@@ -146,3 +146,105 @@ fn migration_160_replay_and_restart_preserve_handoffs_across_rollback_and_failed
             .unwrap()
     );
 }
+
+fn seed_sessions(store: &Store, thread: &str) -> ProviderThreadSessionWatermark {
+    let run = crate::tests::running(store, thread);
+    store.set_engine_session(&run, "old").unwrap();
+    store.finish_run(&run, RunState::Completed, None).unwrap();
+    let active = ProviderThreadSessionWatermark {
+        thread_id: thread.into(),
+        engine: store.thread(thread).unwrap().engine,
+        engine_session: Some("old".into()),
+        last_seen_run_ordinal: 1,
+        last_seen_seq: store.latest_seq(thread).unwrap(),
+        last_used_tokens: None,
+        last_max_tokens: None,
+        auto_compact_threshold: None,
+        updated_at: "2026-12-21T00:00:02Z".into(),
+    };
+    store.upsert_provider_session_watermark(&active).unwrap();
+    let other = ProviderThreadSessionWatermark {
+        engine: "claude".into(),
+        engine_session: Some("keep".into()),
+        ..active
+    };
+    store.upsert_provider_session_watermark(&other).unwrap();
+    other
+}
+
+#[test]
+fn manual_restart_keeps_the_handoff_and_only_other_providers_sessions() {
+    let f = fixture();
+    let other = seed_sessions(&f.store, &f.thread);
+    f.store.set_handoff(&f.thread, "carry forward").unwrap();
+    assert_eq!(f.store.engine_session(&f.thread).unwrap(), None);
+    assert_eq!(
+        f.store.pending_handoff(&f.thread).unwrap().as_deref(),
+        Some("carry forward")
+    );
+    assert_eq!(
+        f.store.list_provider_session_watermarks(&f.thread).unwrap(),
+        vec![other]
+    );
+}
+
+#[test]
+fn clean_retry_forgets_only_the_active_providers_session() {
+    let f = fixture();
+    let other = seed_sessions(&f.store, &f.thread);
+    f.store.clear_engine_session(&f.thread).unwrap();
+    assert_eq!(f.store.engine_session(&f.thread).unwrap(), None);
+    assert_eq!(f.store.pending_handoff(&f.thread).unwrap(), None);
+    assert_eq!(
+        f.store.list_provider_session_watermarks(&f.thread).unwrap(),
+        vec![other]
+    );
+}
+
+#[test]
+fn native_rewind_keeps_the_rolled_back_session_but_forgets_discarded_provider_turns() {
+    for new_session in [None, Some("forked")] {
+        let f = fixture();
+        let other = seed_sessions(&f.store, &f.thread);
+        let through = f.store.latest_seq(&f.thread).unwrap();
+        let run = crate::tests::running(&f.store, &f.thread);
+        f.store.set_engine_session(&run, "old").unwrap();
+        f.store.finish_run(&run, RunState::Completed, None).unwrap();
+        // A cancelled turn may have reached the other provider without
+        // advancing its last completed watermark beyond the retained history.
+        assert_eq!(other.last_seen_seq, through);
+        assert!(f.store.latest_seq(&f.thread).unwrap() > through);
+        let moved = new_session.map(|new_session| crate::NativeSessionMove {
+            before_run_id: &run,
+            old_session: "old",
+            new_session,
+        });
+        f.store
+            .record_rewind(
+                &f.thread,
+                through,
+                None,
+                moved,
+                &crate::AuditRecord {
+                    actor: "tester".into(),
+                    action: "thread.rewind".into(),
+                    target: f.thread.clone(),
+                    decision: None,
+                    source: "user".into(),
+                    thread_id: Some(f.thread.clone()),
+                    run_id: Some(run.clone()),
+                    detail: serde_json::json!({}),
+                },
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            f.store.engine_session(&f.thread).unwrap().as_deref(),
+            Some(new_session.unwrap_or("old"))
+        );
+        assert_eq!(f.store.pending_handoff(&f.thread).unwrap(), None);
+        let remaining = f.store.list_provider_session_watermarks(&f.thread).unwrap();
+        assert!(remaining.iter().all(|wm| wm.engine != other.engine));
+        assert_eq!(remaining.len(), usize::from(new_session.is_none()));
+    }
+}

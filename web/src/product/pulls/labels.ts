@@ -17,19 +17,24 @@ export function checksTone(pull: PullRequest): "fail" | "running" | "pass" | "sk
     return counts.total > 0 ? "skipped" : "none";
   }
   const state = checksOf(pull.checks_state);
-  return state === "fail" ? "fail" : state === "pending" ? "running" : state === "pass" ? "pass" : "none";
+  if (state === "fail") return "fail";
+  if (state === "pending") return "running";
+  if (state === "pass") return "pass";
+  return pull.checks_state === "none" ? "none" : "unknown";
 }
 
-/** The sentence under a row: "4 of 4 checks passed". Null when the forge gave a state but no counts. */
+/** The sentence under a row: "4 of 4 checks passed". Reports unavailable when counts and state are unreported. */
 export function checksSummary(pull: PullRequest): { tone: ReturnType<typeof checksTone>; text: string } | null {
   const tone = checksTone(pull);
   const counts = pull.checks;
+  if (tone === "unknown") return { tone, text: "Checks unavailable" };
   if (tone === "none") return { tone, text: "No checks" };
   if (!counts) return null;
-  if (tone === "fail") return { tone, text: `${counts.failing} of ${counts.total} checks failed` };
-  if (tone === "running") return { tone, text: `${counts.total - counts.running} of ${counts.total} checks done` };
+  const noun = counts.total === 1 ? "check" : "checks";
+  if (tone === "fail") return { tone, text: `${counts.failing} of ${counts.total} ${noun} failed` };
+  if (tone === "running") return { tone, text: `${counts.total - counts.running} of ${counts.total} ${noun} done` };
   if (tone === "skipped") return { tone, text: "No checks ran" };
-  return { tone, text: `${counts.passing} of ${counts.total} checks passed` };
+  return { tone, text: `${counts.passing} of ${counts.total} ${noun} passed` };
 }
 
 /** Open, not a draft, checks passing and mergeable: the Pull requests list's own rule. */

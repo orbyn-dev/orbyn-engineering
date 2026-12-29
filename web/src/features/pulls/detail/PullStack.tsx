@@ -1,5 +1,5 @@
 import { Check, Layers, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PullBulkResult, PullRequest } from "../../../api/types";
 import { projectPullsChanged } from "../model/pullTopics";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -102,6 +102,9 @@ export function Stack({ projectId, number, onOpen }: { projectId: string; number
   const [snapshotLayers, setSnapshotLayers] = useState<PullRequest[] | null>(null);
   const activeKeyRef = useRef(stackKey);
   activeKeyRef.current = stackKey;
+  const orderTriggerRef = useRef<HTMLButtonElement>(null);
+  const planBoxRef = useRef<HTMLDivElement>(null);
+  const restoreOrderFocusRef = useRef(false);
   const pushToast = useUi((state) => state.pushToast);
 
   useEffect(() => {
@@ -110,6 +113,22 @@ export function Stack({ projectId, number, onOpen }: { projectId: string; number
     setResults(null);
     setSnapshotLayers(null);
   }, [stackKey]);
+
+  useLayoutEffect(() => {
+    if (planOpen || !restoreOrderFocusRef.current) return;
+    restoreOrderFocusRef.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    orderTriggerRef.current?.focus({ preventScroll: true });
+  }, [planOpen]);
+
+  const cancelOrderedPlan = () => {
+    const active = document.activeElement;
+    restoreOrderFocusRef.current = !active || active === document.body || active === document.documentElement || Boolean(planBoxRef.current?.contains(active));
+    setPlanOpen(false);
+    setResults(null);
+    setSnapshotLayers(null);
+  };
 
   const rawLayers = stack.data?.layers;
   const planLayers = snapshotLayers ?? rawLayers;
@@ -198,6 +217,7 @@ export function Stack({ projectId, number, onOpen }: { projectId: string; number
           Merge stack
         </Button>
         <Button
+          ref={orderTriggerRef}
           small
           disabled={busy !== null}
           aria-expanded={planOpen}
@@ -216,7 +236,7 @@ export function Stack({ projectId, number, onOpen }: { projectId: string; number
         </Button>
       </div>
       {planOpen ? (
-        <div className="pull-stack-plan-box">
+        <div ref={planBoxRef} className="pull-stack-plan-box">
           <div className="pull-stack-plan-head">
             <strong>Base-first merge order</strong>
             <span className="muted">Stops at the first failure.</span>
@@ -268,7 +288,7 @@ export function Stack({ projectId, number, onOpen }: { projectId: string; number
             <Button small disabled={!plan.ok || busy !== null} onClick={() => void runOrderedMerge()}>
               {busy === "merge" ? "Merging stack…" : "Confirm ordered merge"}
             </Button>
-            <Button small tone="quiet" disabled={busy !== null} onClick={() => { setPlanOpen(false); setResults(null); setSnapshotLayers(null); }}>
+            <Button small tone="quiet" disabled={busy !== null} onClick={cancelOrderedPlan}>
               Cancel
             </Button>
           </div>

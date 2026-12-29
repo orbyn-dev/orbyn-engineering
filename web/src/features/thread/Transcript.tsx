@@ -31,6 +31,7 @@ import { isUnmanaged } from "../../product/engines/unmanaged";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { UnmanagedFirstAction } from "./banners/UnmanagedFirstAction";
 import { useAnnounce } from "./timeline/useAnnounce";
+import { ReturningWorkerCall, useWorkerReturn } from "./background/workerReturn";
 import { useHeldRows } from "./timeline/useHeldRows";
 import { NEAR_BOTTOM, useRowWindow, type Anchor } from "./timeline/useRowWindow";
 
@@ -205,7 +206,8 @@ export function Transcript({
 
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const [restore] = useState(() => scrollMemory.get(threadId) ?? null);
+  const workerReturn = useWorkerReturn(threadId, scroller);
+  const [restore] = useState(() => workerReturn?.anchor ?? scrollMemory.get(threadId) ?? null);
   const pinned = useRef(restore === null);
   const [following, setFollowing] = useState(restore === null);
   const setPinned = useCallback((value: boolean) => {
@@ -215,7 +217,7 @@ export function Transcript({
   const unpin = useCallback(() => setPinned(false), [setPinned]);
 
   const held = useHeldRows(scroller, indexByKey, entryKeys);
-  const win = useRowWindow({ threadId, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });
+  const win = useRowWindow({ threadId, active, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });
   const { scrollToIndex, offsetOfRow, onScroll: windowScrolled, restoreAnchor, targeting } = win;
 
   const { stickToEnd } = win;
@@ -278,6 +280,9 @@ export function Transcript({
   );
   useEffect(() => registerTimelineScroll(threadId, scrollToRun), [threadId, scrollToRun]);
 
+  /** Last user toggle of a transcript disclosure (.work-summary / <details>) so ResizeObserver does not jump past its heading. */
+  const disclosureToggleAt = useRef(0);
+
   // Pinned means pinned: expanding content, late fonts and streaming all stay in view, and
   // so does the end when the view itself shrinks, as when the composer grows or a question docks.
   useEffect(() => {
@@ -286,6 +291,7 @@ export function Transcript({
     if (!element || !content || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       layoutChangedAt.current = Date.now();
+      if (Date.now() - disclosureToggleAt.current < 400) return;
       if (pinned.current) stickToEnd();
     });
     observer.observe(content);
@@ -405,9 +411,22 @@ export function Transcript({
     const onClick = (event: Event) => {
       if (isLayoutTarget(event.target)) markLayout();
     };
+    const DISCLOSURE_TOGGLE = "button.work-summary, details > summary";
+    const onDisclosureClick = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const trigger = target.closest(DISCLOSURE_TOGGLE);
+      if (!trigger) return;
+      disclosureToggleAt.current = Date.now();
+      const expanding =
+        trigger.matches('button.work-summary[aria-expanded="false"]') ||
+        (trigger.matches("details > summary") && !trigger.parentElement?.hasAttribute("open"));
+      if (expanding && pinned.current) setPinned(false);
+    };
     element.addEventListener("wheel", markScroll, { passive: true });
     element.addEventListener("touchstart", markScroll, { passive: true });
     element.addEventListener("touchmove", markScroll, { passive: true });
+    element.addEventListener("click", onDisclosureClick, true);
     document.addEventListener("pointerdown", onPointer, true);
     document.addEventListener("mousedown", onPointer, true);
     document.addEventListener("click", onClick, true);
@@ -416,16 +435,18 @@ export function Transcript({
       element.removeEventListener("wheel", markScroll);
       element.removeEventListener("touchstart", markScroll);
       element.removeEventListener("touchmove", markScroll);
+      element.removeEventListener("click", onDisclosureClick, true);
       document.removeEventListener("pointerdown", onPointer, true);
       document.removeEventListener("mousedown", onPointer, true);
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, []);
+  }, [setPinned]);
 
   const jump = () => {
     const element = scroller.current;
     if (!element) return;
+    disclosureToggleAt.current = 0;
     setPinned(true);
     stickToEnd(true);
   };
@@ -453,6 +474,7 @@ export function Transcript({
       <div
         ref={scroller}
         className="transcript"
+        data-worker-parent={threadId}
         data-following={following ? "true" : "false"}
         onScroll={onScroll}
         tabIndex={0}
@@ -493,7 +515,9 @@ export function Transcript({
                     ) : null}
                     <div ref={win.rowRef} className={`item item-${entry.kind}`} data-entry={entry.key}>
                       {skills?.before && <TurnSkills threadId={threadId} {...skills} />}
-                      <Row entry={entry} live={active} tools={tools} quoteToBot={quoteToBot} />
+                      <ReturningWorkerCall value={!workerReturn?.live && workerReturn?.anchor?.key === entry.key ? workerReturn.callId : null}>
+                        <Row entry={entry} live={active} tools={tools} quoteToBot={quoteToBot} />
+                      </ReturningWorkerCall>
                       {delegatedWork && replyTarget && entry.key === replyEntryKey ? (
                         <G11ReplyFooter status={delegatedWork} replyKey={replyTarget.itemKey} replyRunId={replyTarget.runId} onOpenSession={onOpenSession} />
                       ) : null}

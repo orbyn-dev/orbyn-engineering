@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { desktopPerson } from "../desktop-person";
 import { startProject } from "../service";
 
 const mib = 1024 * 1024;
@@ -27,17 +28,18 @@ async function seedCheckout(repo: string) {
 
 test("Code filters 10,000 files, bounds previews, saves 1 MiB and navigates a large diff", async ({ page }) => {
   test.setTimeout(120_000);
-  const { service } = await startProject({ builtUi: true });
+  const { service } = await startProject({ builtUi: true, parentStdin: true });
   try {
     await seedCheckout(service.repo);
     await page.setViewportSize({ width: 1440, height: 900 });
+    await desktopPerson(page, service.personKey ?? "");
     await page.goto(service.page);
     await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Code", exact: true }).click();
     const code = page.getByRole("region", { name: "Code workspace" });
     await code.getByRole("button").filter({ hasText: service.repo }).click();
     const row = (path: string) => code.locator(`.code-tools button[title="${path}"]`);
     await row("many").click();
-    const filter = code.getByLabel("Filter this folder");
+    const filter = code.getByRole("textbox", { name: "Filter many", exact: true });
     await expect(filter).toBeVisible({ timeout: 15_000 });
     const listed = code.locator('.code-tools button[title^="many/"]');
     await expect(listed).toHaveCount(200);
@@ -46,6 +48,8 @@ test("Code filters 10,000 files, bounds previews, saves 1 MiB and navigates a la
     }
     await expect(listed).toHaveCount(1000);
     await filter.fill("row-9999");
+    await expect(listed).toHaveCount(1);
+    await expect(code.getByLabel("Filter this folder", { exact: true })).toHaveValue("");
     await row("many/row-9999.txt").click();
     await expect(code.getByRole("textbox", { name: "many/row-9999.txt" })).toContainText("last entry");
     await row("many").click();
@@ -65,9 +69,15 @@ test("Code filters 10,000 files, bounds previews, saves 1 MiB and navigates a la
       { timeout: 15_000 }).toBe(true);
 
     await code.getByRole("button", { name: "Source Control", exact: true }).click();
-    await row("patch.txt").click();
-    const last = code.locator(".code-patch span").filter({ hasText: "+change 4999" });
-    await last.scrollIntoViewIfNeeded();
+    await code.getByRole("complementary", { name: "Source Control" }).getByTitle("patch.txt", { exact: true }).click();
+    const patch = code.getByRole("group", { name: "Patch", exact: true });
+    await expect(patch).toContainText("change 0");
+    const expand = code.getByRole("button", { name: "Show anyway" });
+    await expand.click();
+    await expect(expand).toHaveCount(0);
+    // The last row is only mounted when the diff viewport reaches it.
+    await code.locator(".ide-diff-scroll").evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
+    const last = patch.getByText("Added: change 4999", { exact: true });
     await expect(last).toBeInViewport();
     await code.getByRole("button", { name: "Close diff" }).click();
     await expect(editor).toBeEditable();

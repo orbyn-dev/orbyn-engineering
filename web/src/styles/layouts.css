@@ -69,7 +69,7 @@
 }
 :root[data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
   position: absolute;
-  top: var(--titlebar-h);
+  top: var(--panel-overlay-top, var(--titlebar-h));
   right: 14px;
   bottom: 14px;
   z-index: 15;

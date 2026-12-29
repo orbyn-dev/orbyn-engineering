@@ -43,7 +43,7 @@ pub(super) fn hot_query_plans(store: &Store) -> Vec<(&'static str, String)> {
         ("events_after", "SELECT thread_id, seq, run_id, ts, event FROM thread_events WHERE thread_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3".into(), vec![s("t1"), i(0), i(100)]),
         ("run_events_after", "SELECT thread_id, seq, run_id, ts, event FROM thread_events WHERE thread_id = ?1 AND run_id = ?2 AND seq > ?3 ORDER BY seq LIMIT ?4".into(), vec![s("t1"), s("r1"), i(0), i(100)]),
         ("events_of_run", "SELECT event FROM thread_events WHERE run_id = ?1 ORDER BY seq".into(), vec![s("r1")]),
-        ("search_messages_page", "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text FROM thread_messages m JOIN threads t ON t.id = m.thread_id WHERE (t.archived_at IS NOT NULL) = ?1 AND NOT (m.role = 'user' AND LTRIM(m.text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%') AND m.text LIKE ?2 ESCAPE '\\' ORDER BY m.ts DESC, m.seq DESC LIMIT ?3".into(), vec![i(0), s("%needle%"), i(500)]),
+        ("search_messages_page", "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text, m.run_key FROM thread_messages m JOIN threads t ON t.id = m.thread_id WHERE (t.archived_at IS NOT NULL) = ?1 AND NOT (m.role = 'user' AND LTRIM(m.text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%') AND m.text LIKE ?2 ESCAPE '\\' ORDER BY m.ts DESC, m.seq DESC, m.thread_id ASC, m.run_key ASC, m.message_id ASC LIMIT ?3".into(), vec![i(0), s("%needle%"), i(500)]),
         ("approvals_for_thread", "SELECT * FROM approvals WHERE thread_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 200".into(), vec![s("t1")]),
         ("pending_for_thread", "SELECT * FROM approvals WHERE thread_id = ?1 AND state = 'pending' ORDER BY created_at".into(), vec![s("t1")]),
         ("crew_could_not_stop", "SELECT t.*, th.project_id AS lead_project, a.ts AS failed_at FROM crew_tasks t JOIN audit_events a ON a.id = (SELECT MAX(f.id) FROM audit_events f WHERE f.target = t.id AND f.action = 'crew.task.cancel_failed') LEFT JOIN crew_runs r ON r.task_id = t.id LEFT JOIN threads th ON th.id = r.lead_thread_id WHERE t.state NOT IN ('passed', 'stopped') AND NOT EXISTS (SELECT 1 FROM audit_events c WHERE c.target = t.id AND c.id > a.id AND c.action IN ('crew.task.cancelled', 'crew.task.stop_retried')) ORDER BY t.updated_at DESC, t.id".into(), vec![]),
@@ -508,4 +508,62 @@ fn crew_lessons_and_proposals_reads_use_reader_without_write_tx() {
         )
         .unwrap();
     assert_eq!(forgotten, 1);
+}
+
+#[test]
+fn paged_cross_thread_search_preserves_tied_ts_and_seq() {
+    let dir = TempDir::new();
+    let store = Store::open(&dir.path().join("search.sqlite3"), "epoch-a").unwrap();
+    let project = store
+        .add_project(crate::NewProject {
+            path: "/repo",
+            name: "repo",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    for idx in 0..3 {
+        let t = store
+            .create_thread(crate::NewThread {
+                project_id: project.id.clone(),
+                title: format!("thread-{idx}"),
+                engine: "fake".into(),
+                model: None,
+                cwd: "/repo".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        store
+            .writer()
+            .execute(
+                "INSERT INTO thread_messages (thread_id, run_key, message_id, seq, role, ts, text)
+                 VALUES (?1, 'run-1', 'msg-1', 1, 'assistant', '2026-12-04T10:00:00Z', 'shared needle 登录 hit')",
+                [&t.id],
+            )
+            .unwrap();
+    }
+
+    let scope = SearchScope::default();
+    for query in ["needle", "登录"] {
+        let full = store.search_messages(query, &scope).unwrap();
+        assert_eq!(full.hits.len(), 3, "query={query}");
+        let mut cursor = SearchCursor::default();
+        let mut paged = Vec::new();
+        while !cursor.done() {
+            paged.extend(
+                store
+                    .search_messages_page(query, &scope, &mut cursor, 1)
+                    .unwrap()
+                    .hits,
+            );
+        }
+        let paged_ids: Vec<&str> = paged.iter().map(|h| h.thread_id.as_str()).collect();
+        let full_ids: Vec<&str> = full.hits.iter().map(|h| h.thread_id.as_str()).collect();
+        assert_eq!(paged_ids, full_ids, "query={query}");
+    }
 }

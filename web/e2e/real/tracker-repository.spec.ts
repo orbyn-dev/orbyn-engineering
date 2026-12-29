@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test, type Locator, type Page, type Response, type TestInfo } from "@playwright/test";
+import type { ProjectScopeCatalog } from "../../src/generated/ProjectScopeCatalog";
 import { projectSettingsUrl, startProject, type Service } from "./service";
 import {
   addBatchedRemoteProjects,
@@ -13,7 +14,7 @@ import { startForgejoStandIn, type ForgejoStandIn } from "./forgejo-standin";
 import { LINEAR_STANDIN_TOKEN, startLinearStandIn, type LinearStandIn } from "./tracker-standin";
 
 /**
- * R15, the Repository row of Settings › Source control › Issue trackers driven in a browser against the real service, as evidence for
+ * R15, the Repository row of Settings › Source control › Forges & Accounts › Issue trackers driven in a browser against the real service, as evidence for
  * the Designer's twelve `issue-tracker-repository-*` frames. A real `orbynd` with `ORBYN_ISSUES=1`, tokens in memory
  * (`ORBYN_E2E_MEMORY_CREDENTIALS=1`, no keychain), the connect route is the real one, and each tracker is a stand-in behind the debug-only
  * `ORBYN_E2E_TRACKER_ORIGIN_<X>` override (UNVERIFIED against a real tracker). No browser route is mocked: the lists the page draws are
@@ -70,9 +71,9 @@ function rowOf(page: Page, tracker: string) {
     row,
     none: row.locator(".trk-repo-none"),
     value: row.locator(".trk-repo-value"),
-    choose: row.getByRole("button", { name: "Choose…", exact: true }),
-    change: row.getByRole("button", { name: "Change…", exact: true }),
-    remove: row.getByRole("button", { name: "Remove", exact: true }),
+    choose: row.getByRole("button", { name: /^Choose…/ }),
+    change: row.getByRole("button", { name: /^Change…/ }),
+    remove: row.getByRole("button", { name: /^Remove / }),
     save: row.getByRole("button", { name: "Save", exact: true }),
     cancel: row.getByRole("button", { name: "Cancel", exact: true }),
     retry: row.getByRole("button", { name: "Retry", exact: true }),
@@ -85,7 +86,9 @@ function rowOf(page: Page, tracker: string) {
 
 async function openSettings(page: Page, service: Service, projectId: string, tracker: string): Promise<ReturnType<typeof rowOf>> {
   await page.setViewportSize(WINDOW);
-  await page.goto(await projectSettingsUrl(service, projectId, "source-control"));
+  const settings = await projectSettingsUrl(service, projectId, "source-control");
+  await page.goto(`${settings}&tab=forges`);
+  await expect(page.getByRole("tab", { name: "Forges & Accounts" })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
   const parts = rowOf(page, tracker);
   await expect(parts.row).toBeVisible({ timeout: 30_000 });
   return parts;
@@ -314,6 +317,13 @@ test.describe("Forgejo Repository row, list cut short", () => {
     git(service.repo, "remote", "add", "origin", MAIN_REMOTE);
     // Added in small batches so the service is not asked for everything at once.
     await addBatchedRemoteProjects(service, MORE, (index) => `more-${index}`, (index) => `${HOST}/${name(index)}.git`);
+    // The first bounded Git scan can give the target a temporary physical group.
+    // Navigate only when the catalog has identified the checkout by its remote.
+    await expect.poll(async () => {
+      const catalog = await service.api<ProjectScopeCatalog>("POST", "/api/settings/project-scopes", {});
+      const target = catalog.groups.flatMap(group => group.members).find(member => member.project_id === projectId);
+      return target?.repository_key;
+    }, { timeout: 30_000 }).toBeTruthy();
     await service.api("POST", "/api/issues/trackers/forgejo/connect", { host: HOST, token: standIn.token });
   });
   test.afterAll(async () => {
@@ -345,12 +355,15 @@ test.describe("Forgejo Repository row, list cut short", () => {
     const listed = new Set(first.scopes);
     const hidden = everything.filter((scope) => !listed.has(scope));
     expect(hidden).toHaveLength(2);
-    const missing = hidden[0] ?? "";
-    const narrowed = answered(page, "GET", "/api/issues/trackers/forgejo/scopes", searched(missing));
-    await repo.filter.fill(missing);
-    expect(((await (await narrowed).json()) as Scopes).scopes).toEqual([missing]);
-    await expect(repo.radios).toHaveCount(1);
-    await expect(note).toHaveCount(0);
+    for (const scope of hidden) {
+      const narrowed = answered(page, "GET", "/api/issues/trackers/forgejo/scopes", searched(scope));
+      await repo.filter.fill(scope);
+      expect(((await (await narrowed).json()) as Scopes).scopes).toEqual([scope]);
+      await expect(repo.radios).toHaveCount(1);
+      await expect(repo.row.getByRole("radio", { name: scope, exact: true })).toBeVisible();
+      await expect(note).toHaveCount(0);
+    }
+    const missing = hidden[1]!;
     await repo.row.getByRole("radio", { name: missing, exact: true }).check();
     const written = answered(page, "POST", bindingPath(projectId));
     await repo.save.click();

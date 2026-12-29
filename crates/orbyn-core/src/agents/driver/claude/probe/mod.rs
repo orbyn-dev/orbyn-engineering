@@ -20,6 +20,31 @@ pub(super) const USAGE_ID: &str = "orbyn-usage";
 const USAGE_TIMEOUT: Duration = Duration::from_secs(4);
 
 impl ClaudeDriver {
+    /// Environment for capability probes and one-shot text generation: capability defaults,
+    /// per-instance account/router settings, plain launch env, and bound secrets.
+    pub(super) fn capability_env(&self) -> Vec<(String, zeroize::Zeroizing<String>)> {
+        let mut env: Vec<(String, zeroize::Zeroizing<String>)> = CAPABILITY_ENV
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), zeroize::Zeroizing::new((*v).to_owned())))
+            .collect();
+        env.extend(
+            self.instance_env(false)
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v)),
+        );
+        env.extend(
+            self.launch_env
+                .iter()
+                .map(|(name, value)| (name.clone(), zeroize::Zeroizing::new(value.clone()))),
+        );
+        env.extend(
+            self.launch_secrets
+                .iter()
+                .map(|(name, value)| (name.clone(), zeroize::Zeroizing::new(value.clone()))),
+        );
+        env
+    }
+
     /// Reads the CLI's `initialize` response from a process that never gets a
     /// prompt, in an empty folder of its own.
     pub(super) async fn initialize(&self) -> Result<Value> {
@@ -41,19 +66,11 @@ impl ClaudeDriver {
             json!({ "disableAllHooks": true }).to_string().as_bytes(),
         )?;
         let args = capability_args(&mcp_config, &settings);
-        let extra = self.instance_env(false);
-        let mut env = CAPABILITY_ENV.to_vec();
-        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
-        env.extend(
-            self.launch_env
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        env.extend(
-            self.launch_secrets
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
+        let owned_env = self.capability_env();
+        let env: Vec<(&str, &str)> = owned_env
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
         let mut process = spawn_engine_with(&command, &args, dir.path(), &env)?;
         let mut stream = FramedRead::new(
             process.stdout,

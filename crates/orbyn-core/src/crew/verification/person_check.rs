@@ -39,15 +39,6 @@ fn invalid(message: impl Into<String>) -> CrewError {
     CrewError::new(ErrorCode::InvalidObject, message)
 }
 
-/// The state a person's answer leaves the check in.
-fn wanted_state(pass: bool) -> ManualCheckState {
-    if pass {
-        ManualCheckState::Passed
-    } else {
-        ManualCheckState::Failed
-    }
-}
-
 /// The subject a `manual` check's gate names: a hash of the check's id, so a gate and a check can be matched without the key's text.
 pub(crate) fn check_subject(check_id: &str) -> Result<CrewHash, CrewError> {
     let digest = Sha256::digest(format!("{SUBJECT_PREFIX}{check_id}").as_bytes());
@@ -112,9 +103,12 @@ impl Core {
             .store
             .crew_manual_check(&task.id, check_id)
             .map_err(internal)?;
-        let decided = held
-            .as_ref()
-            .is_some_and(|row| row.state == wanted_state(pass));
+        let expected = if pass {
+            ManualCheckState::Passed
+        } else {
+            ManualCheckState::Failed
+        };
+        let decided = held.as_ref().is_some_and(|row| row.state == expected);
         // The opposite answer on a decided check is final, whatever the task went on to do.
         if let Some(row) = &held
             && row.state != ManualCheckState::Awaiting

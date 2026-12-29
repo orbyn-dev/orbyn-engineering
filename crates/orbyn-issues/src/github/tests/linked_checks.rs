@@ -2,40 +2,15 @@
 //! `gh pr view --json statusCheckRollup` per link, in that link's own repository. No real GitHub, no network. The
 //! detail answer is the JSON shape GitHub documents (UNVERIFIED against a real repository).
 
+use super::write_create::{GhAnswer, detail_json, github};
 use super::*;
 use orbyn_scm::forge::{Forge, with_crew_input_fixture};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-/// One scripted `gh` call: its arguments and, when it reads one, the JSON body it sent.
-type GhAnswer = Arc<dyn Fn(Forge, &Path, &[&str], Option<&str>) -> Result<String> + Send + Sync>;
 /// The `(number, repository)` of every linked pull request that was read.
 type Reads = Arc<Mutex<Vec<(String, String)>>>;
-
-fn github() -> GitHub {
-    GitHub {
-        cwd: std::env::temp_dir(),
-    }
-}
-
-/// A `gh issue view --json DETAIL_FIELDS` answer for issue 7.
-fn detail_json() -> Value {
-    json!({
-        "number": 7,
-        "title": "Crash on start",
-        "url": "https://github.com/acme/app/issues/7",
-        "author": { "login": "ann" },
-        "state": "OPEN",
-        "createdAt": "2026-11-01T00:00:00Z",
-        "updatedAt": "2026-11-02T00:00:00Z",
-        "closedAt": "",
-        "assignees": [],
-        "labels": [],
-        "comments": [],
-        "body": "It breaks.",
-    })
-}
 
 /// What `gh issue view --json closedByPullRequestsReferences` answers with.
 fn links(links: Value) -> String {

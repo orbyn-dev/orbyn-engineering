@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use orbyn_contracts::{ActionKind, BriefEffect, LeaseMode, ResultState, StopReason};
+use orbyn_contracts::{ActionKind, LeaseMode, ResultState, StopReason};
 use serde_json::{Value, json};
 
 use super::ground::{Ground, denied_words};
@@ -184,7 +184,7 @@ impl Core {
                 .map(|p| ledger::shown(p, &needles))
                 .collect(),
             brief: ledger::shown(&brief.outcome, &needles),
-            effects: brief.allowed_effects.iter().map(effect_name).collect(),
+            effects: brief.allowed_effects.iter().map(wire_name).collect(),
             tier: tiered.need.tier().to_owned(),
             reasons: tiered.reasons.iter().map(|r| (*r).to_owned()).collect(),
         };
@@ -399,8 +399,4 @@ fn guard_body(found: &Blast) -> Value {
         "list": found.list,
         "resolved": found.resolved,
     })
-}
-
-fn effect_name(effect: &BriefEffect) -> String {
-    wire_name(effect)
 }

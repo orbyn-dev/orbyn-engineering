@@ -289,6 +289,7 @@ pub(super) fn setup_profile(
 
 pub(super) fn turn_input(run_id: &str, prompt: &str) -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: run_id.to_owned(),
         thread_id: format!("thr-{run_id}"),
         user_prompt: prompt.to_owned(),

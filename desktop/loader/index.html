@@ -6,10 +6,10 @@
     <title>Orbyn Engineering</title>
     <style>
       :root { color-scheme: light dark; --bg: #ffffff; --text: rgba(0, 0, 0, .92); --muted: rgba(0, 0, 0, .56); --line: rgba(0, 0, 0, .12);
-        --dot: #3b82f6; --button: #111111; --button-text: #ffffff; --raise: rgba(0, 0, 0, .035); }
+        --dot: #3b82f6; --button: #111111; --button-text: #ffffff; --error: #b91c1c; }
       @media (prefers-color-scheme: dark) {
         :root { --bg: #0a0a0a; --text: rgba(255, 255, 255, .94); --muted: rgba(255, 255, 255, .56); --line: rgba(255, 255, 255, .12);
-          --dot: #60a5fa; --button: #ffffff; --button-text: #0a0a0a; --raise: rgba(255, 255, 255, .05); }
+          --dot: #60a5fa; --button: #ffffff; --button-text: #0a0a0a; --error: #f87171; }
       }
       body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; box-sizing: border-box;
         background: var(--bg); color: var(--text); font: 13px/1.5 system-ui, sans-serif; }
@@ -20,14 +20,21 @@
       .mark { display: block; width: 64px; height: 64px; color: var(--muted); }
       .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .actions { display: flex; gap: 8px; margin-top: 6px; }
+      .command-error { color: var(--error); font-size: 12.5px; }
       button { height: 30px; padding: 0 13px; border: 0; border-radius: 9px; background: var(--button); color: var(--button-text);
         font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
       button.ghost { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
       button:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
       button:disabled { opacity: .45; cursor: default; }
-      [hidden] { display: none; }
       /* The window's title bar is merged into the page on macOS, so the top strip drags it. */
       .drag { position: fixed; top: 0; left: 0; right: 0; height: 44px; }
+      .window-controls { position: fixed; top: 0; right: 0; height: 44px; z-index: 1; display: flex; align-items: stretch; }
+      .window-control { width: 46px; height: 44px; padding: 0; border-radius: 0; background: transparent; color: var(--muted);
+        display: inline-flex; align-items: center; justify-content: center; }
+      .window-control:hover { background: var(--line); color: var(--text); }
+      .window-control-close:hover { background: #e81123; color: #ffffff; }
+      .window-control:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+      [hidden] { display: none; }
       @keyframes orbyn-arrive { from { opacity: 0; } to { opacity: 1; } }
       .starting .mark { animation: orbyn-arrive 140ms ease-out both; }
       .starting .stage { position: absolute; inset-block-start: calc(50% + 42px); animation: orbyn-arrive 140ms ease-out 2s both; }
@@ -38,6 +45,14 @@
   </head>
   <body>
     <div class="drag" data-tauri-drag-region aria-hidden="true"></div>
+    <div id="window-controls" class="window-controls" role="group" aria-label="Window controls" hidden>
+      <button id="win-minimize" type="button" class="window-control" aria-label="Minimize">
+        <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true" focusable="false"><path d="M3 6.5h7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+      </button>
+      <button id="win-close" type="button" class="window-control window-control-close" aria-label="Close">
+        <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true" focusable="false"><path d="m3 3 7 7M10 3l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
     <main>
       <svg id="mark" class="mark" viewBox="0 0 512 512" aria-hidden="true"><circle cx="256" cy="256" r="124.5" fill="none" stroke="currentColor" stroke-width="29"/><polyline points="202,204 262,254 202,304" fill="none" stroke="currentColor" stroke-width="29" stroke-linecap="round" stroke-linejoin="round"/><line x1="286" y1="304" x2="322" y2="304" stroke="currentColor" stroke-width="29" stroke-linecap="round"/><circle cx="344.03" cy="167.97" r="31" fill="var(--dot)"/></svg>
       <h1 id="title" class="sr-only">Starting Orbyn…</h1>
@@ -49,10 +64,25 @@
         <button id="retry">Try again</button>
         <button id="quit" class="ghost">Quit</button>
       </div>
+      <p id="command-error" class="command-error" role="alert" aria-live="assertive" hidden></p>
     </main>
     <script>
       const query = new URLSearchParams(location.search);
       const state = query.get("state");
+      // The shell marks `data-frame="drawn"` when the window uses a borderless Windows frame.
+      if (document.documentElement.dataset.frame === "drawn") {
+        const controls = document.getElementById("window-controls");
+        controls.hidden = false;
+        const invokeWindow = (cmd) => {
+          const invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+          if (typeof invoke !== "function") return;
+          try {
+            Promise.resolve(invoke(cmd)).catch(() => {});
+          } catch {}
+        };
+        document.getElementById("win-minimize").addEventListener("click", () => invokeWindow("plugin:window|minimize"));
+        document.getElementById("win-close").addEventListener("click", () => invokeWindow("plugin:window|close"));
+      }
       const show = (title, detail) => {
         document.getElementById("title").textContent = title;
         document.getElementById("title").classList.remove("sr-only");
@@ -61,14 +91,33 @@
         line.hidden = !detail;
         document.getElementById("live").textContent = detail ? `${title} ${detail}` : title;
       };
+      const commandErrors = {
+        show_core_log: "Couldn’t open the log. Try again.",
+        restart_core: "Couldn’t restart the service. Try again.",
+        quit_core: "Couldn’t quit Orbyn. Try again or close the window.",
+      };
+      const commandError = document.getElementById("command-error");
+      const clearCommandError = () => {
+        commandError.textContent = "";
+        commandError.hidden = true;
+      };
+      const showCommandError = (name) => {
+        commandError.textContent = commandErrors[name] || "That action didn’t work. Try again.";
+        commandError.hidden = false;
+      };
+      let attempt = 0;
       // Every command takes no argument: the shell decides what each one does.
       const command = (button, name) => button.addEventListener("click", () => {
+        const current = ++attempt;
         button.disabled = true;
-        window.__TAURI_INTERNALS__.invoke(name).catch(() => {
-          button.disabled = false;
-        }).then(() => {
-          // Show log and Quit leave this page in place, so they can be used again.
+        clearCommandError();
+        window.__TAURI_INTERNALS__.invoke(name).then(() => {
+          if (current === attempt) clearCommandError();
+          // Show log leaves this page in place, so it can be used again.
           if (name === "show_core_log") button.disabled = false;
+        }, () => {
+          button.disabled = false;
+          if (current === attempt) showCommandError(name);
         });
       });
       if (state !== "restarting" && state !== "failed" && state !== "repeated") {

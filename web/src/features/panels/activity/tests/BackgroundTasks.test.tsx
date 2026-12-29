@@ -154,7 +154,7 @@ describe("BackgroundTasks shared pending stop", () => {
     const activitySection = screen.getByRole("region", { name: "Background tasks" });
 
     // 1) Stop from JobSection disables Stop in BackgroundTasks and prevents duplicate call.
-    fireEvent.click(within(sessionList).getByRole("button", { name: "Stop" }));
+    fireEvent.click(within(sessionList).getByRole("button", { name: "Stop cargo test" }));
     expect(sessionStopSpy).toHaveBeenCalledTimes(1);
     const activityStopping = within(activitySection).getByRole("button", { name: "Stopping cargo test" });
     expect(activityStopping).toBeDisabled();
@@ -167,12 +167,12 @@ describe("BackgroundTasks shared pending stop", () => {
     // 2) Stop from BackgroundTasks disables Stop in JobSection and prevents duplicate call.
     fireEvent.click(within(activitySection).getByRole("button", { name: "Stop cargo test" }));
     expect(panelStopSpy).toHaveBeenCalledTimes(1);
-    const sessionStopping = within(sessionList).getByRole("button", { name: "Stopping…" });
+    const sessionStopping = within(sessionList).getByRole("button", { name: "Stopping… cargo test" });
     expect(sessionStopping).toBeDisabled();
     fireEvent.click(sessionStopping);
     expect(sessionStopSpy).toHaveBeenCalledTimes(1);
 
     await act(async () => { resolvePanelStop(); });
-    expect(within(sessionList).getByRole("button", { name: "Stop" })).not.toBeDisabled();
+    expect(within(sessionList).getByRole("button", { name: "Stop cargo test" })).not.toBeDisabled();
   });
 });

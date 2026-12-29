@@ -19,15 +19,16 @@ use crate::crew::start::Caller;
 use crate::crew::tool::invalid;
 use crate::crew::{lifecycle, valid_id};
 use crate::error::CoreError;
+use crate::store::{CrewRun, CrewTask};
 use crate::tools::mcp::McpBinding;
 
 /// What a lead-stopped task's result says. Code-owned, like the sentence every other stop writes.
 const STOPPED: &str = "The lead stopped the task.";
 
-/// `crew_stop`'s arguments: the task, and nothing else.
+/// `crew_stop` / `crew_resume` arguments: the task, and nothing else.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StopRequest {
+struct LeadTaskRequest {
     task: String,
 }
 
@@ -36,26 +37,28 @@ fn no_task_in_crew(id: &str) -> CrewError {
 }
 
 impl Core {
-    /// `crew_stop`: the lead stops a task it leads. A worker's token, a thread that does not lead the task, an ended task and
-    /// the two states the lifecycle cannot stop from are all refused; nothing is read for a refused caller and nothing is written
-    /// for a refused request.
-    pub async fn crew_stop_tool(
-        self: &Arc<Self>,
+    /// Shared lead-only auth and live-task lookup for `crew_stop` and `crew_resume`.
+    /// Refuses a worker token before reading the requested task, checks crew ownership and
+    /// run lead thread, and rejects tasks that already reached a final state (H7).
+    pub(super) fn lead_live_task(
+        &self,
         binding: &McpBinding,
         args: &Value,
-    ) -> Result<Value, CrewError> {
+        tool: &str,
+        verb: &str,
+    ) -> Result<(CrewTask, CrewRun), CrewError> {
         if !self.crew_enabled() {
-            return Err(CrewError::new(ErrorCode::UnknownTool, "crew_stop"));
+            return Err(CrewError::new(ErrorCode::UnknownTool, tool));
         }
-        // Only the lead stops a task. A worker's token is refused before the requested task is read: the caller's own run row
-        // is what tells them apart, as it does for the report tool, which refuses a caller that is not a worker.
+        // Only the lead acts on a task. A worker's token is refused before the requested task is
+        // read: the caller's own run row is what tells them apart.
         if !matches!(self.crew_caller(binding)?, Caller::Lead) {
             return Err(CrewError::new(
                 ErrorCode::NotAuthorized,
-                "only the lead stops a task",
+                format!("only the lead {verb} a task"),
             ));
         }
-        let request: StopRequest =
+        let request: LeadTaskRequest =
             serde_json::from_value(args.clone()).map_err(|why| invalid(why.to_string()))?;
         valid_id(&request.task).map_err(internal)?;
         let owner = binding.scope.thread_id.as_str();
@@ -71,18 +74,30 @@ impl Core {
             .crew_run(&task.id)
             .map_err(internal)?
             .ok_or_else(|| no_task_in_crew(&task.id))?;
-        // Defence in depth: the store writes a task's `crew_id` and its run's `lead_thread_id` from the same lead thread, so a
-        // task of this crew is this thread's to stop. The check stays in case those two ever come from different threads.
+        // Defence in depth: the store writes a task's `crew_id` and its run's `lead_thread_id`
+        // from the same lead thread; keep the check in case those two ever diverge.
         if run.lead_thread_id != owner {
             return Err(CrewError::new(
                 ErrorCode::NotAuthorized,
-                "only the lead that leads this task stops it",
+                format!("only the lead that leads this task {verb} it"),
             ));
         }
-        // A member tool refuses once the run has ended (H7); a stopped or cancelled task has none left to stop.
+        // A member tool refuses once the run has ended (H7).
         if lifecycle::is_final(&task.state) {
             return Err(CrewError::new(ErrorCode::RunEnded, "this task has ended"));
         }
+        Ok((task, run))
+    }
+
+    /// `crew_stop`: the lead stops a task it leads. A worker's token, a thread that does not lead the task, an ended task and
+    /// the two states the lifecycle cannot stop from are all refused; nothing is read for a refused caller and nothing is written
+    /// for a refused request.
+    pub async fn crew_stop_tool(
+        self: &Arc<Self>,
+        binding: &McpBinding,
+        args: &Value,
+    ) -> Result<Value, CrewError> {
+        let (task, _run) = self.lead_live_task(binding, args, "crew_stop", "stops")?;
         if !lifecycle::allowed(&task.state, "stopped") {
             return Err(CrewError::new(
                 ErrorCode::InvalidTransition,

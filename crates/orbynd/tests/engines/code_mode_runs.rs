@@ -5,10 +5,11 @@
 //! prompt calls the tool on the run's own `/mcp/{token}` endpoint, and the service runs the script
 //! in its real QuickJS executor. Each run is read back through `GET /api/code-runs/{id}`.
 
+use super::code_mode::{ServiceExt, options, service};
 use crate::support;
 
 use serde_json::{Value, json};
-use support::{Options, Service, TempDir, setup, text_of};
+use support::{Service, TempDir, setup, text_of};
 
 const ENGINE: &str = "codex";
 const GATE_DENIAL: &str = "Denied in Orbyn.";
@@ -16,67 +17,6 @@ const CALL_LIMIT: &str = "A script may make 200 calls.";
 const HEAP_LIMIT: &str = "The script used more than its memory limit (heap).";
 const SOURCE_LIMIT: &str = "The script is over 65536 bytes.";
 const LOST: &str = "This run was lost when Orbyn restarted. Call orbyn_code_run again with the same code and run_id to replay it.";
-
-fn options(desktop: bool, code_mode: bool) -> Options {
-    Options {
-        args: if desktop {
-            vec!["--parent-stdin".into()]
-        } else {
-            Vec::new()
-        },
-        env: vec![
-            // The real Person gate: a service with a shell has a key, and this turns off the
-            // development override `support` leaves on for the other tests.
-            ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
-            (
-                "ORBYN_CODE_MODE".into(),
-                if code_mode { "1" } else { "0" }.into(),
-            ),
-        ],
-    }
-}
-
-/// Both this and `support::setup` put the service's data in `<dir>/data`, so a restart here opens
-/// the same data dir.
-fn service(dir: &TempDir, desktop: bool, code_mode: bool) -> Service {
-    Service::start(&dir.path().join("data"), options(desktop, code_mode))
-}
-
-trait ServiceExt {
-    async fn get_raw(&self, path: &str) -> (u16, Value);
-    async fn put_code_mode(&self, engine: &str, body: &str) -> (u16, Value);
-}
-
-/// One raw GET, so a refusal keeps its body.
-impl ServiceExt for Service {
-    async fn get_raw(&self, path: &str) -> (u16, Value) {
-        let response = self.get(path).send().await.expect("the read answers");
-        let status = response.status().as_u16();
-        let text = response.text().await.expect("the body is read");
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-
-    /// `PUT /api/engines/{engine}/code-mode`, with the desktop person key the route needs.
-    async fn put_code_mode(&self, engine: &str, body: &str) -> (u16, Value) {
-        let key = self
-            .person_key
-            .as_deref()
-            .expect("the desktop service has a person key");
-        let response = self
-            .client
-            .put(format!("{}/api/engines/{engine}/code-mode", self.url))
-            .bearer_auth(&self.token)
-            .header("x-orbyn-person", key)
-            .header("content-type", "application/json")
-            .body(body.to_owned())
-            .send()
-            .await
-            .expect("the switch route answers");
-        let status = response.status().as_u16();
-        let text = response.text().await.expect("the body is read");
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-}
 
 async fn enable_code_mode(service: &Service) {
     let (status, body) = service.put_code_mode(ENGINE, r#"{"enabled":true}"#).await;

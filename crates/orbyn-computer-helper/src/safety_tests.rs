@@ -59,6 +59,10 @@ fn double_esc_within_1000ms_aborts_and_respects_toggle() {
 struct SpyHook(Arc<AtomicBool>);
 
 impl SafetyHookHandle for SpyHook {
+    fn is_enabled(&self) -> bool {
+        !self.0.load(Ordering::Acquire)
+    }
+
     fn stop(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
@@ -98,4 +102,60 @@ fn double_esc_abort_stops_active_safety_hook_cleanly() {
         run_gen,
     );
     assert!(s2.load(Ordering::SeqCst));
+}
+
+#[test]
+fn pointer_intent_pauses_without_motion_and_respects_configuration() {
+    let mut state = SafetyStateMachine::new();
+    state.start(false, true, None);
+    assert_eq!(state.on_pointer_intent(), None);
+    state.configure(Some(true), None);
+    assert!(matches!(
+        state.on_pointer_intent(),
+        Some(HelperEvent::PausedByHuman { delta_px: None, .. })
+    ));
+    assert_eq!(state.on_pointer_intent(), None);
+    assert_eq!(state.on_escape_press(1), None);
+    assert_eq!(state.on_escape_press(2), Some(HelperEvent::AbortedByEsc));
+}
+
+#[test]
+fn stopping_or_restarting_cannot_replay_input_queued_before_takeover() {
+    let safety = HelperSafetyController::without_native_hook();
+    safety.start(true, true, None);
+    let before = safety.input_ticket().unwrap();
+    safety.inject_key_press(10, false, 30);
+    assert_eq!(safety.input_ticket(), None);
+    safety.stop();
+    assert_eq!(safety.input_ticket(), None);
+    safety.start(true, true, None);
+    assert_ne!(before, safety.input_ticket().unwrap());
+    safety.panic_stop();
+    assert_eq!(safety.input_ticket(), None);
+}
+
+#[test]
+fn native_input_requires_an_installed_hook_and_completed_start() {
+    // Simulate the native controller without requesting OS permissions.
+    let mut safety = HelperSafetyController::without_native_hook();
+    safety.enable_native_hook = true;
+    assert_eq!(safety.input_ticket(), None);
+    safety.lock_state().start(true, true, None);
+    assert_eq!(safety.input_ticket(), None);
+    assert!(!safety.finish_start().active);
+    assert_eq!(safety.input_ticket(), None);
+
+    let lifecycle = safety.lifecycle_lock.lock().unwrap();
+    safety.lock_state().start(true, true, None);
+    let disabled = Arc::new(AtomicBool::new(false));
+    *safety.hook.lock().unwrap() = Some(Box::new(SpyHook(Arc::clone(&disabled))));
+    assert!(safety.finish_start().active);
+    assert_eq!(safety.input_ticket(), None);
+    drop(lifecycle);
+    assert!(safety.input_ticket().is_some());
+    disabled.store(true, Ordering::Release);
+    assert_eq!(safety.input_ticket(), None);
+    assert!(!safety.finish_start().active);
+    safety.stop_native_hook();
+    assert_eq!(safety.input_ticket(), None);
 }

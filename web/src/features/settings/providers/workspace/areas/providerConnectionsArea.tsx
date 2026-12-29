@@ -1,5 +1,5 @@
 /** Settings → Providers → Connections: accounts, endpoints, credential binding, sign-in panels and add-account methods (frames provider-opencode, provider-connection-binding, provider-claude, provider-codex). */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { EngineStatus } from "../../../../../api/types";
 import type { ConnectionTestResult } from "../../../../../generated/ConnectionTestResult";
 import { useUi } from "../../../../../product/state/ui";
@@ -17,7 +17,7 @@ import { CursorCard } from "../../cursor/CursorCard";
 import { KeyStorageRow, type KeyStorageState } from "../../../engineHost/KeyStorage";
 import { useKeyStorage } from "../../../../enginehost";
 import { useProvidersInUse } from "../../ProviderTable";
-import { Callout, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
+import { Callout, Facts, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { defaultModelSummary, familyOf, formatProbeTime, shortenHome, useInstanceBinding, useInstanceSecretKeys } from "../providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../../providerInstanceData";
 import type { InstanceStore } from "../../ProviderInstances";
@@ -36,13 +36,55 @@ export interface ConnectionsAreaProps {
   onAddProvider(): void;
 }
 
-function backendOf(engine: EngineStatus): string {
+const AUTH_METHOD_LABELS: Record<string, string> = { oauth: "OAuth", api_key: "API key", enterprise: "Enterprise" };
+const HARNESS_INTERFACE_LABELS: Record<string, string> = { acp: "ACP", agui: "AG-UI", native: "Native", terminal: "Terminal" };
+
+function originOf(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+  } catch { /* ignore malformed URLs so paths, queries, and embedded credentials never leak */ }
+  return null;
+}
+
+function formatAuthMethod(method: string | null | undefined): string | null {
+  const trimmed = method?.trim();
+  if (!trimmed) return null;
+  return AUTH_METHOD_LABELS[trimmed.toLowerCase()] ?? trimmed;
+}
+
+function harnessInterfaceOf(tier: string | null | undefined): string | null {
+  const trimmed = tier?.trim();
+  if (!trimmed) return null;
+  return HARNESS_INTERFACE_LABELS[trimmed.toLowerCase()] ?? trimmed;
+}
+
+function opencodeConnectionOf(instance: ProviderInstanceRecord | null): { mode: string; origin: string | null } {
+  if (instance?.server_url?.trim()) {
+    return { mode: "External OpenCode server", origin: originOf(instance.server_url) };
+  }
+  return { mode: "Local OpenCode", origin: null };
+}
+
+function backendOf(engine: EngineStatus, accountEngines: readonly EngineStatus[], instances: readonly ProviderInstanceRecord[]): string {
   switch (familyOf(engine)) {
     case "claude": return "Anthropic via Claude Code";
     case "codex": return "OpenAI via Codex";
     case "antigravity": return "Google via Antigravity";
     case "deepseek": return "DeepSeek via ACP";
-    case "opencode": return "OpenCode server";
+    case "opencode": {
+      let hasExternal = false;
+      let hasLocal = false;
+      for (const account of accountEngines) {
+        const inst = instances.find((candidate) => candidate.id === account.id);
+        if (inst?.server_url?.trim()) hasExternal = true;
+        else hasLocal = true;
+      }
+      if (hasExternal && hasLocal) return "Local OpenCode · External OpenCode server";
+      return hasExternal ? "External OpenCode server" : "Local OpenCode";
+    }
     case "pi": return "Pi provider";
     default: return engine.tier === "acp" ? "ACP agent" : "Provider CLI";
   }
@@ -71,7 +113,8 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
 }
 
 /** Changing an endpoint never moves a stored credential silently; the service keeps the binding and asks for explicit rebind. */
-function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
+function EndpointBinding({ accountName, endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
+  accountName: string;
   endpointKey: string;
   binding: ReturnType<typeof useInstanceBinding>;
   loading: boolean;
@@ -95,9 +138,9 @@ function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit,
       tone={unbound ? "alert" : "warn"}
       actions={<>
         {unbound ? (
-          <NativeButton size="sm" variant="primary" busy={rebinding} onClick={onRebind}>Rebind saved credentials</NativeButton>
+          <NativeButton size="sm" variant="primary" busy={rebinding} aria-label={`Rebind saved credentials for ${accountName}`} onClick={onRebind}>Rebind saved credentials</NativeButton>
         ) : null}
-        <NativeButton size="sm" variant={unbound ? "secondary" : "primary"} onClick={onEdit}>Change endpoint</NativeButton>
+        <NativeButton size="sm" variant={unbound ? "secondary" : "primary"} aria-label={`Change endpoint for ${accountName}`} onClick={onEdit}>Change endpoint</NativeButton>
       </>}
     >
       <p>
@@ -110,12 +153,13 @@ function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit,
 }
 
 
-function AccountRow({ account, instance, store, onEdit, inUse }: {
+function AccountRow({ account, instance, store, onEdit, inUse, limited = false }: {
   account: EngineStatus;
   instance: ProviderInstanceRecord | null;
   store: InstanceStore;
   onEdit(): void;
   inUse: ReturnType<typeof useProvidersInUse>;
+  limited?: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
@@ -135,8 +179,10 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   const models = useEngineModels(canModels ? account.id : null);
   const summary = canModels && models ? defaultModelSummary(models) : null;
   const family = familyOf(account);
+  const opencode = family === "opencode";
+  const opencodeConn = opencode ? opencodeConnectionOf(instance) : null;
   const title = instance
-    ? `${instance.name ?? instance.id} · ${instance.server_url ? "compatible endpoint" : instance.base_url ? "router endpoint" : family === "opencode" ? "native login" : "account"}`
+    ? `${instance.name ?? instance.id} · ${opencode ? opencodeConn!.mode : instance.server_url ? "compatible endpoint" : instance.base_url ? "router endpoint" : "account"}`
     : account.name;
   const pill = needsDeepSeekKey(account)
     ? { tone: "wait" as const, label: "Not connected" }
@@ -146,7 +192,9 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
       ? { tone: "wait" as const, label: "Sign in required" }
       : account.auth === "not_applicable"
         ? { tone: "muted" as const, label: "Sign-in not required" }
-        : { tone: "wait" as const, label: "Sign-in unknown" };
+        : limited
+          ? { tone: "muted" as const, label: "No sign-in action" }
+          : { tone: "wait" as const, label: "Sign-in unknown" };
   const storedCredential = !instance
     ? null
     : keys.loading
@@ -156,7 +204,17 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
         : keys.keys.length > 0
           ? `Orbyn secret store · ${keys.keys.join(", ")}`
           : null;
-  const customEndpoint = instance?.server_url ?? instance?.base_url ?? account.endpoint_origin ?? null;
+  const customEndpoint = opencode ? null : (instance?.server_url ?? instance?.base_url ?? account.endpoint_origin ?? null);
+  const authMethod = opencode ? formatAuthMethod(instance?.auth_method) : null;
+  const harnessInterface = opencode ? harnessInterfaceOf(account.tier) : null;
+  const opencodeFacts: readonly (readonly [string, ReactNode])[] | null = opencode
+    ? [
+        ["Connection", opencodeConn!.origin ? `${opencodeConn!.mode} · ${opencodeConn!.origin}` : opencodeConn!.mode],
+        ["Auth method", authMethod ?? <span className="pw-muted">Not reported</span>],
+        ["Organization", <span className="pw-muted">Not reported by OpenCode</span>],
+        ...(harnessInterface ? [["Harness interface", harnessInterface] as const] : []),
+      ]
+    : null;
   const defaultModelText = summary && summary.main !== "—"
     ? (summary.small ? `${summary.main} · ${summary.small}` : summary.main)
     : null;
@@ -242,11 +300,18 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
         />
         {instance ? (
           <>
-            <NativeButton size="sm" aria-label={`Edit ${account.name}`} onClick={onEdit}>{instance.server_url ? "Change endpoint" : "Edit account"}</NativeButton>
+            <NativeButton
+              size="sm"
+              aria-label={`${instance.server_url ? "Change endpoint" : "Edit account"}: ${account.name}`}
+              onClick={onEdit}
+            >
+              {instance.server_url ? "Change endpoint" : "Edit account"}
+            </NativeButton>
             <NativeButton size="sm" variant="ghost" className="set-remove" aria-label={`Remove ${account.name}`} disabled={running !== undefined} title={runningReason ?? undefined} onClick={() => setConfirming(true)}>Remove…</NativeButton>
           </>
         ) : null}
       </div>
+      {opencodeFacts ? <Facts items={opencodeFacts} /> : null}
       {instanceMeta.length > 0 ? (
         <div className="pw-account-meta">
           {instanceMeta.map((item) => <span key={item}>{item}</span>)}
@@ -255,12 +320,12 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
       {runningReason ? <p className="pw-muted">{runningReason}</p> : null}
       {instance ? (
         <div className="pw-row-actions">
-          <NativeButton size="sm" busy={testing} disabled={testing || bindingLoading} onClick={() => void runTest()}>Test connection</NativeButton>
+          <NativeButton size="sm" busy={testing} disabled={testing || bindingLoading} aria-label={`Test connection for ${account.name}`} onClick={() => void runTest()}>Test connection</NativeButton>
           {testError ? (
             <span className="pw-error" role="alert">
               {testError.message}
               {testError.code === "endpoint_binding_required" && savedAliases.length > 0 ? (
-                <> <NativeButton size="sm" busy={rebinding} onClick={() => void runRebind()}>Rebind saved credentials</NativeButton></>
+                <> <NativeButton size="sm" busy={rebinding} aria-label={`Rebind saved credentials for ${account.name}`} onClick={() => void runRebind()}>Rebind saved credentials</NativeButton></>
               ) : null}
             </span>
           ) : testResult ? (
@@ -274,6 +339,7 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
       ) : null}
       {instance ? (
         <EndpointBinding
+          accountName={account.name}
           endpointKey={endpointKey}
           binding={binding}
           loading={bindingLoading}
@@ -410,17 +476,17 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   return (
     <div className="pw-connections">
       <SummaryStrip>
-        <span>Account <b>{needsDeepSeekKey(engine) ? "Not connected" : engine.account ?? (engine.auth === "logged_in" ? (family === "deepseek" ? "Connected" : "Signed in") : engine.auth === "logged_out" ? (family === "deepseek" ? "Not connected" : "Sign in required") : "Unknown")}</b></span>
-        <span>Backend <b>{backendOf(engine)}</b></span>
-        <span>Endpoint <b>{engine.endpoint_origin ? shortenHome(engine.endpoint_origin) : "Provider default"}</b></span>
+        <span>Account <b>{needsDeepSeekKey(engine) ? "Not connected" : engine.account ?? (engine.auth === "logged_in" ? (family === "deepseek" ? "Connected" : "Signed in") : engine.auth === "logged_out" ? (family === "deepseek" ? "Not connected" : "Sign in required") : engine.auth === "not_applicable" ? "Sign-in not required" : limited ? "No sign-in action" : "Unknown")}</b></span>
+        <span>Backend <b>{backendOf(engine, accountEngines, instances)}</b></span>
+        <span>Endpoint <b>{engine.endpoint_origin ? (originOf(engine.endpoint_origin) ?? "Custom endpoint") : "Provider default"}</b></span>
         <span>Accounts <b>{accountEngines.length}</b></span>
       </SummaryStrip>
       {offline ? <p className="pw-muted">Offline · account details are from the last known state.</p> : null}
       {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
       {limited ? (
-        <Callout title="This adapter declares no login">
+        <Callout title="This adapter has no sign-in action">
           <p>
-            This adapter declares no login, so sign-in controls are hidden; use Advanced for Locate executable and Recheck.
+            This adapter has no sign-in action, so sign-in controls are hidden. Use Locate executable and Recheck in the header above, or open Advanced for runtime details.
           </p>
         </Callout>
       ) : null}
@@ -443,6 +509,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
             store={store}
             onEdit={() => onEditInstance(account.id)}
             inUse={inUse}
+            limited={limited}
           />
         );
       })}

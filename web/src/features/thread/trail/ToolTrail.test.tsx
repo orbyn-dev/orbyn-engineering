@@ -135,7 +135,7 @@ describe("the trail of tool calls", () => {
 
   it("tc-failed-collapsed: counts a collapsed group's failed calls apart and keeps its count, without naming the call or its exit code", () => {
     render(<Trail items={[ok("ls"), failed("npm test")]} />);
-    const group = screen.getByRole("button", { name: "Ran 2 commands · 1 failed 7.8s, failed" });
+    const group = screen.getByRole("button", { name: "Ran 2 commands · 1 failed 7.8s" });
     expect(group).toHaveAttribute("aria-expanded", "false");
     // The group keeps its kind icon and plain styling; only the failed count is danger.
     expect(group).not.toHaveClass("s-fail");

@@ -13,9 +13,25 @@ use crate::error::Result;
 
 const MAX_SPOKEN_SUMMARY_CHARS: usize = 180;
 
+/// Public selection only. Credentials, routes and request headers stay in core.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct ChiefChatModel {
+    pub thread_id: String,
+    pub profile_id: String,
+    pub model_id: String,
+    /// Verified model capability, not approval to execute a task.
+    pub tools_available: bool,
+}
+
 /// Optional request payload for `POST /api/voice/live/start`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct LiveTalkerStartRequest {
+    /// Optional, one-use Chief call ID for fenced cleanup even if the reply is lost.
+    #[serde(default)]
+    pub call_id: Option<String>,
+    /// Reject the start if routing changed after the caller checked its settings.
+    #[serde(default)]
+    pub expected_routing_mode: Option<orbyn_contracts::VoiceRoutingMode>,
     #[serde(default)]
     pub provider: Option<LiveTalkerProvider>,
     #[serde(default)]
@@ -84,9 +100,27 @@ pub struct LiveTalkerInterruptResponse {
     pub ok: bool,
 }
 
+/// JSON response returned by `POST /api/voice/live/tts-pause`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerTtsPauseResponse {
+    pub ok: bool,
+    pub paused: bool,
+}
+
+/// JSON response returned by `POST /api/voice/live/tts-resume`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerTtsResumeResponse {
+    pub ok: bool,
+    pub resumed: bool,
+}
+
 /// Request payload for `POST /api/voice/live/transcript`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LiveTalkerTranscriptRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     pub text: String,
     #[serde(default)]
     pub is_final: bool,
@@ -95,6 +129,8 @@ pub struct LiveTalkerTranscriptRequest {
 /// Request payload for `POST /api/voice/live/audio`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LiveTalkerAudioRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub pcm16_base64: String,
     pub sample_rate_hz: u32,
 }
@@ -296,14 +332,17 @@ pub struct VoiceStartResponse {
 }
 
 /// Optional request payload for `POST /api/voice/stop`.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VoiceStopRequest {
     #[serde(default)]
     pub cancel: bool,
+    /// Capture acknowledged by Start. Omitting it preserves the legacy global stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// JSON response returned by `POST /api/voice/stop`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VoiceStopResponse {
     pub stopped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

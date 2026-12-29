@@ -11,7 +11,7 @@ mod writer;
 
 use writer::backup;
 
-use orbyn_contracts::RecentRequest;
+use orbyn_contracts::{RecentRequest, TraceDiagnostics, TraceSpanSummary};
 use serde::{Deserialize, Serialize};
 
 const MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -214,27 +214,6 @@ impl Drop for TimingSpan {
     }
 }
 
-#[derive(Serialize)]
-pub struct SpanSummary {
-    pub name: String,
-    pub count: usize,
-    pub per_minute: Option<f64>,
-    pub p50_ms: f64,
-    pub p90_ms: f64,
-    pub max_ms: f64,
-    pub interrupted: usize,
-    pub failed: usize,
-}
-
-#[derive(Serialize)]
-pub struct TraceSummary {
-    pub span_count: usize,
-    pub skipped_lines: usize,
-    pub first_end_ms: Option<u64>,
-    pub last_end_ms: Option<u64>,
-    pub spans: Vec<SpanSummary>,
-}
-
 #[derive(Default)]
 struct Samples {
     values: Vec<f64>,
@@ -243,7 +222,7 @@ struct Samples {
 }
 
 /// Reads existing local files only; no service, engine or network is needed.
-pub fn summarize(data: &Path, since: Option<Duration>) -> io::Result<TraceSummary> {
+pub fn summarize(data: &Path, since: Option<Duration>) -> io::Result<TraceDiagnostics> {
     let since_ms = since.map(|window| {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -329,7 +308,7 @@ pub fn summarize(data: &Path, since: Option<Duration>) -> io::Result<TraceSummar
         .map(|(name, mut group)| {
             group.values.sort_by(f64::total_cmp);
             let count = group.values.len();
-            SpanSummary {
+            TraceSpanSummary {
                 name,
                 count,
                 per_minute: (minutes > 0.0).then_some(count as f64 / minutes),
@@ -347,7 +326,7 @@ pub fn summarize(data: &Path, since: Option<Duration>) -> io::Result<TraceSummar
             .cmp(&left.count)
             .then(left.name.cmp(&right.name))
     });
-    Ok(TraceSummary {
+    Ok(TraceDiagnostics {
         span_count: count,
         skipped_lines: skipped,
         first_end_ms: first,

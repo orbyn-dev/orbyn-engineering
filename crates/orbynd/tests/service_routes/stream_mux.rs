@@ -3,9 +3,9 @@
 
 use crate::support;
 
-use std::path::Path;
 use std::time::Duration;
 
+use super::person_key::repo;
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir, run_git, setup};
 
@@ -91,16 +91,6 @@ async fn open_count_settles_at(service: &Service, want: i64) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(open_count(service).await, want);
-}
-
-fn repo(path: &Path) {
-    std::fs::create_dir_all(path).unwrap();
-    run_git(path, &["init", "-q", "-b", "main"]);
-    run_git(path, &["config", "user.email", "t@example.com"]);
-    run_git(path, &["config", "user.name", "T"]);
-    std::fs::write(path.join("a.txt"), "one\n").unwrap();
-    run_git(path, &["add", "."]);
-    run_git(path, &["commit", "-q", "-m", "first"]);
 }
 
 #[tokio::test]

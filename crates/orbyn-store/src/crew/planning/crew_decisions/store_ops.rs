@@ -39,7 +39,7 @@ impl Store {
         approved_by: &str,
     ) -> Result<CrewDecision> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let current = load_decision(tx, project_id, decision_id)?;
             let prev = current
                 .current_version
@@ -55,9 +55,10 @@ impl Store {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or(&prev.origin_revision);
             let assumptions_json =
-                serde_json::to_string(&req.assumptions.clone().unwrap_or_default())?;
-            let invalidation_json =
-                serde_json::to_string(&req.invalidation_conditions.clone().unwrap_or_default())?;
+                serde_json::to_string(req.assumptions.as_deref().unwrap_or_default())?;
+            let invalidation_json = serde_json::to_string(
+                req.invalidation_conditions.as_deref().unwrap_or_default(),
+            )?;
             let rationale = req.rationale.as_deref().unwrap_or("");
 
             // Hard rule 6: audit BEFORE mutating.
@@ -137,7 +138,7 @@ impl Store {
         req: &AttachDecisionEvidenceRequest,
     ) -> Result<CrewDecision> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let decision = load_decision(tx, project_id, decision_id)?;
             let target_version_id = req
                 .version_id
@@ -227,7 +228,7 @@ impl Store {
 
     pub fn delete_decision(&self, project_id: &str, decision_id: &str) -> Result<()> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let exists: Option<String> = tx
                 .query_row(
                     "SELECT id FROM crew_decisions WHERE project_id = ?1 AND id = ?2",
@@ -276,7 +277,7 @@ impl Store {
             return Ok(());
         }
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let ts = now();
             for version_id in version_ids {
                 tx.execute(
@@ -299,7 +300,7 @@ impl Store {
         reason: &str,
     ) -> Result<bool> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let row: Option<(String, String)> = tx
                 .query_row(
                     "SELECT v.decision_id, v.lifecycle_state

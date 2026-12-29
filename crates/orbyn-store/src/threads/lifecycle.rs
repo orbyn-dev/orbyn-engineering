@@ -2,6 +2,8 @@
 //! Each change and its log notice commit together, so a client following the
 //! thread sees it without polling.
 
+mod permissions;
+
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
@@ -64,61 +66,8 @@ pub(crate) fn has_active_run(tx: &Transaction<'_>, id: &str) -> Result<bool> {
     )?)
 }
 
-/// Keys with an empty value leave the map, so `""` means the engine's default.
-pub(crate) fn merge_options(
-    current: &mut BTreeMap<String, String>,
-    changes: &BTreeMap<String, String>,
-) {
-    for (key, value) in changes {
-        if value.trim().is_empty() {
-            current.remove(key);
-        } else {
-            current.insert(key.clone(), value.trim().to_owned());
-        }
-    }
-}
-
-/// Writes a selection onto a thread. Absent parts are left alone and an empty
-/// string goes back to the engine's default.
-pub(crate) fn apply_selection(
-    tx: &Transaction<'_>,
-    appended: &mut Appended,
-    id: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
-    options: Option<&BTreeMap<String, String>>,
-) -> Result<()> {
-    if let Some(model) = model {
-        let value = Some(model.trim()).filter(|model| !model.is_empty());
-        tx.execute(
-            "UPDATE threads SET model = ?2 WHERE id = ?1",
-            params![id, value],
-        )?;
-        notify(tx, appended, id, "model")?;
-    }
-    if let Some(effort) = effort {
-        let value = Some(effort.trim()).filter(|effort| !effort.is_empty());
-        tx.execute(
-            "UPDATE threads SET effort = ?2 WHERE id = ?1",
-            params![id, value],
-        )?;
-        notify(tx, appended, id, "effort")?;
-    }
-    if let Some(changes) = options.filter(|changes| !changes.is_empty()) {
-        let text: String =
-            tx.query_row("SELECT options FROM threads WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })?;
-        let mut current: BTreeMap<String, String> = serde_json::from_str(&text)?;
-        merge_options(&mut current, changes);
-        tx.execute(
-            "UPDATE threads SET options = ?2 WHERE id = ?1",
-            params![id, serde_json::to_string(&current)?],
-        )?;
-        notify(tx, appended, id, "options")?;
-    }
-    Ok(())
-}
+mod selection;
+pub(crate) use selection::{apply_selection, replace_engine_selection};
 
 pub(crate) fn notify(
     tx: &Transaction<'_>,
@@ -177,6 +126,17 @@ pub struct LimitStop {
 impl Store {
     /// Applies one patch in one transaction: it lands whole or not at all.
     pub fn update_thread(&self, id: &str, patch: &UpdateThread, actor: &str) -> Result<Thread> {
+        self.update_thread_if_mode(id, patch, actor, None)
+    }
+
+    /// Rejects the whole patch if the mode used to authorize it has changed.
+    pub fn update_thread_if_mode(
+        &self,
+        id: &str,
+        patch: &UpdateThread,
+        actor: &str,
+        expected: Option<orbyn_contracts::PermissionMode>,
+    ) -> Result<Thread> {
         let snooze = patch
             .snoozed_until
             .as_deref()
@@ -211,6 +171,7 @@ impl Store {
             if !exists {
                 return Err(CoreError::NotFound("thread".into()));
             }
+            permissions::check_expected(tx, id, expected)?;
             let busy = has_active_run(tx, id)?;
             let stamp = now();
             if let Some(title) = &title {
@@ -253,38 +214,7 @@ impl Store {
                 crate::profiles::mark_customized(tx, id)?;
             }
             if let Some(mode) = patch.permission_mode {
-                tx.execute(
-                    "UPDATE threads SET permission_mode = ?2 WHERE id = ?1",
-                    params![id, crate::wire_name(mode)?],
-                )?;
-                audit(
-                    tx,
-                    actor,
-                    "thread.permission_mode",
-                    id,
-                    json!({ "mode": mode }),
-                )?;
-                notify(tx, appended, id, "permission_mode")?;
-                // A run copies its mode when it starts, so a change made while one is
-                // live applies from the next run; the thread says so.
-                let live: bool = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM runs WHERE thread_id = ?1
-                     AND state IN ('starting', 'running', 'awaiting_approval'))",
-                    [id],
-                    |row| row.get(0),
-                )?;
-                if live {
-                    insert_event(
-                        tx,
-                        appended,
-                        id,
-                        None,
-                        &AgUiEvent::Custom {
-                            name: "permission.updated".into(),
-                            value: json!({ "mode": mode, "applies": "next_run" }),
-                        },
-                    )?;
-                }
+                permissions::apply(tx, appended, id, actor, mode)?;
             }
             apply_selection(
                 tx,
@@ -510,7 +440,6 @@ impl Store {
         })
     }
 
-    /// Writes a generated title unless someone renamed the thread meanwhile.
     /// How many runs a thread has been given, this one included.
     pub fn run_count(&self, thread_id: &str) -> Result<i64> {
         Ok(self.reader().query_row(
@@ -520,6 +449,7 @@ impl Store {
         )?)
     }
 
+    /// Writes a generated title unless someone renamed the thread meanwhile.
     pub fn apply_generated_title(&self, id: &str, expected: &str, title: &str) -> Result<bool> {
         self.commit(|tx, appended| {
             let changed = tx.execute(
@@ -590,15 +520,15 @@ impl Store {
         project_rules: &BTreeMap<String, (Option<i64>, bool)>,
     ) -> Result<TickReport> {
         self.commit(|tx, appended| {
+            // The undo window can expire even when nobody writes another lesson or proposal.
+            Self::purge_expired_lessons(tx, rules.now)?;
             let mut report = TickReport::default();
-            let mut statement = tx
-                .prepare("SELECT id, snoozed_until FROM threads WHERE snoozed_until IS NOT NULL")?;
-            let snoozed = statement
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(statement);
+            let snoozed = tx
+                .prepare_cached(
+                    "SELECT id, snoozed_until FROM threads WHERE snoozed_until IS NOT NULL",
+                )?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<Vec<(String, String)>, _>>()?;
             for (id, until) in snoozed {
                 if parse_time(&until).is_none_or(|at| at <= rules.now) {
                     tx.execute(
@@ -650,9 +580,8 @@ impl Store {
 
     pub fn settings(&self) -> Result<ServerSettings> {
         let stored = self.setting(SETTINGS_KEY)?;
-        Ok(stored
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_else(default_settings))
+        let parsed = stored.as_deref().map(serde_json::from_str).transpose()?;
+        Ok(parsed.unwrap_or_else(default_settings))
     }
 
     pub fn save_settings(&self, settings: &ServerSettings, actor: &str) -> Result<()> {

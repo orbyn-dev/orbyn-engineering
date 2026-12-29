@@ -5,7 +5,7 @@ import "../../styles/panels/panel-surface.css";
 import "../../styles/toolcalls.css";
 import "../../styles/detailsCard.css";
 import "../../styles/panelTabs.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { useUi } from "../../product/state/ui";
 import { IconButton } from "../../ui/controls";
@@ -41,13 +41,40 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
   const [view, setView] = useState<View | null>(null);
   // "Setup and tools…" opens the hub on step 1, "Agent access…" opens it on step 3.
   const [hubStep, setHubStep] = useState<1 | 3>(1);
-  const openHub = (step: 1 | 3) => { setHubStep(step); setView("setup"); };
   const [overrides, setOverrides] = useState<ReadonlyMap<string, Device>>(new Map());
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const emptyActionsRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const restoreListFocusRef = useRef(false);
+  const subpageOpenerRef = useRef<"menu" | "empty-setup" | "tabs" | null>(null);
+  const restoreBackFocusRef = useRef(false);
+  const openHub = (step: 1 | 3, opener: "menu" | "empty-setup" | "tabs" = "menu") => {
+    subpageOpenerRef.current = opener;
+    setHubStep(step);
+    setView("setup");
+  };
+  const openVersions = () => {
+    subpageOpenerRef.current = "menu";
+    setView("versions");
+  };
+  const returnToDevices = () => {
+    const activeEl = document.activeElement;
+    if (
+      !activeEl ||
+      activeEl === document.body ||
+      activeEl === document.documentElement ||
+      (panelRef.current?.contains(activeEl) ?? false)
+    ) {
+      restoreBackFocusRef.current = true;
+    }
+    setView("devices");
+  };
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const setupSupported = usePlannedSupport();
   const [showList, setShowList] = useState(false);
@@ -80,9 +107,38 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
 
   const closeDevice = (id: string) => {
     const next = open.filter((one) => one !== id);
-    const active = stored.active === id ? next[0] ?? null : stored.active;
-    save({ open: next, active, float: stored.float?.id === id ? null : stored.float });
+    if (next.length === 0) {
+      const activeEl = document.activeElement;
+      if (activeEl === null || activeEl === document.body || (panelRef.current?.contains(activeEl) ?? false)) {
+        restoreListFocusRef.current = true;
+      }
+    }
+    const nextActive = stored.active === id ? next[0] ?? null : stored.active;
+    save({ open: next, active: nextActive, float: stored.float?.id === id ? null : stored.float });
   };
+
+  useEffect(() => {
+    if (!restoreListFocusRef.current || open.length > 0 || showList) return;
+    restoreListFocusRef.current = false;
+    const activeEl = document.activeElement;
+    if (activeEl !== null && activeEl !== document.body) return;
+    listRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [open.length, showList, devices.length]);
+
+  useLayoutEffect(() => {
+    if (view !== "devices" || !restoreBackFocusRef.current) return;
+    restoreBackFocusRef.current = false;
+    const opener = subpageOpenerRef.current;
+    subpageOpenerRef.current = null;
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl !== document.body && activeEl !== document.documentElement && activeEl.isConnected) return;
+    const target =
+      (opener === "empty-setup" ? emptyActionsRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)") : null) ??
+      (opener === "tabs" ? panelRef.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]:not(:disabled)') : null) ??
+      menuButtonRef.current ??
+      panelRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    target?.focus();
+  }, [view]);
 
   const rename = (id: string, value: string) => {
     const names = { ...stored.names };
@@ -120,30 +176,32 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
   };
 
   const onChanged = (next: Device) => setOverrides((held) => new Map(held).set(next.id, next));
+  const refresh = () => { setOverrides(new Map()); setGone(new Set()); setNotice(""); setFailure(""); reload(); };
 
   if (list === null && !listError) return settled ? null : <section className="dev" aria-busy="true" aria-label="Devices" />;
   if (list === null) return <section className="dev"><p className="field-error" role="alert">{plain(listError?.message, 200)}</p></section>;
 
   const menuItems: MenuItem[] = [
-    { label: "Setup and tools…", onSelect: () => openHub(1) },
-    { label: "Tool versions…", onSelect: () => setView("versions") },
-    { label: "Agent access…", onSelect: () => openHub(3) },
+    { label: "Setup and tools…", onSelect: () => openHub(1, "menu") },
+    { label: "Tool versions…", onSelect: openVersions },
+    { label: "Agent access…", onSelect: () => openHub(3, "menu") },
     { label: "All devices", separatorBefore: true, onSelect: () => { setShowList(true); setFailure(""); } },
   ];
 
   return (
-    <section className="dev" aria-label="Devices">
+    <section ref={panelRef} className="dev" aria-label="Devices">
       <div className="dev-head">
         <div className="dev-head-title">
           <b>Devices</b>
           <StatusPill tone="preview" label="Beta" />
         </div>
         <div className="dev-head-actions">
-          {view !== "devices" ? <NativeButton size="sm" variant="ghost" onClick={() => setView("devices")}>Back to devices</NativeButton> : null}
-          <IconButton label="Refresh devices" onClick={() => { setOverrides(new Map()); setGone(new Set()); setNotice(""); setFailure(""); reload(); }} disabled={busy}>
+          {view !== "devices" ? <NativeButton size="sm" variant="ghost" onClick={returnToDevices}>Back to devices</NativeButton> : null}
+          <IconButton label="Refresh devices" onClick={refresh} disabled={busy}>
             <RefreshCw size={14} strokeWidth={1.5} aria-hidden />
           </IconButton>
           <IconButton
+            ref={menuButtonRef}
             label="Devices menu"
             pressed={menu !== null}
             aria-haspopup="menu"
@@ -165,11 +223,11 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
           key={`setup:${seen}:${hubStep}:${platforms.map((one) => `${one.platform}:${one.available}`).join(",")}`}
           platforms={platforms}
           deviceToOpen={device ?? devices[0] ?? null}
-          onOpen={(id) => { setView("devices"); if (id) openDevice(id); }}
-          onClose={() => setView("devices")}
+          onOpen={(id) => { returnToDevices(); if (id) openDevice(id); }}
+          onClose={returnToDevices}
         />
       ) : view === "versions" ? (
-        <ToolVersions onBack={() => setView("devices")} />
+        <ToolVersions onBack={returnToDevices} />
       ) : (
         <>
           {platforms.filter((one) => !one.available).map((one) => (
@@ -193,8 +251,8 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
                   save({ active: id, float: { id, ...floatPlace } });
                   useUi.getState().closePanel();
                 }}
-                onSetup={() => openHub(1)}
-                onAgentAccess={() => openHub(3)}
+                onSetup={() => openHub(1, "tabs")}
+                onAgentAccess={() => openHub(3, "tabs")}
                 onShutdown={(one) => void shutdown(one)}
               />
               {device ? (
@@ -210,11 +268,17 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
               )}
             </>
           ) : devices.length === 0 ? (
-            <p className="dev-note">No devices are listed.</p>
+            <div className="dev-empty">
+              <p className="dev-note">No devices are listed.</p>
+              <div ref={emptyActionsRef} className="dev-empty-actions">
+                <NativeButton size="sm" onClick={() => openHub(1, "empty-setup")}>Setup and tools…</NativeButton>
+                <NativeButton size="sm" variant="ghost" disabled={busy} onClick={refresh}>Refresh</NativeButton>
+              </div>
+            </div>
           ) : (
             <>
               <p className="dev-note">Nothing is selected until a row is chosen.</p>
-              <ul className="dev-list" aria-label="Devices">
+              <ul ref={listRef} className="dev-list" aria-label="Devices">
                 {devices.map((one) => (
                   <li key={one.id}>
                     <button type="button" className="dev-row" disabled={busy} onClick={() => openDevice(one.id)}>

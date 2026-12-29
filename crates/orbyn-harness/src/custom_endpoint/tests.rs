@@ -344,3 +344,47 @@ fn extra_headers_carry_onto_admitted_plan_and_strip_forbidden_headers_defensivel
     assert!(!plan.extra_headers.contains_key("authorization"));
     assert!(!plan.extra_headers.contains_key("x-api-key"));
 }
+
+#[test]
+fn deepseek_responses_uses_root_only_for_the_official_base() {
+    for (base, suffix) in [
+        ("https://api.deepseek.com", "/responses"),
+        ("https://api.deepseek.com.example", "/v1/responses"),
+        ("https://api.deepseek.com/v1", "/responses"),
+    ] {
+        let (_, preview) = resolve_custom_endpoint(&base_spec(OpenAiResponses, base)).unwrap();
+        assert_eq!(preview.final_request_url, format!("{base}{suffix}"));
+    }
+}
+
+#[test]
+fn deepseek_messages_only_rewrites_the_official_base_root() {
+    for (base, target, discovery) in [
+        (
+            "https://api.deepseek.com/",
+            "https://api.deepseek.com/anthropic/v1/messages",
+            "https://api.deepseek.com/models",
+        ),
+        (
+            "https://api.deepseek.com.example",
+            "https://api.deepseek.com.example/v1/messages",
+            "https://api.deepseek.com.example/v1/models",
+        ),
+        (
+            "https://api.deepseek.com/custom",
+            "https://api.deepseek.com/custom/v1/messages",
+            "https://api.deepseek.com/custom/v1/models",
+        ),
+    ] {
+        let (profile, preview) =
+            resolve_custom_endpoint(&base_spec(AnthropicMessages, base)).unwrap();
+        assert_eq!(profile.normalized_route, target);
+        assert_eq!(preview.final_request_url, target);
+        assert_eq!(preview.models_probe_url.as_deref(), Some(discovery));
+    }
+    let mut full = base_spec(AnthropicMessages, "https://api.deepseek.com/v1/messages");
+    full.url_mode = EndpointUrlMode::FullRoute;
+    let (_, preview) = resolve_custom_endpoint(&full).unwrap();
+    assert_eq!(preview.final_request_url, full.endpoint_url);
+    assert_eq!(preview.models_probe_url, None);
+}

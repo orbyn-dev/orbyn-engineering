@@ -76,8 +76,8 @@ test("a thread woken early says so until dismissed", async ({ page }) => {
   expect(run.active_run.id).toBeTruthy();
   await expect.poll(async () => (await thread(target.id)).lifecycle.woke_at).toBeTruthy();
   await page.reload();
-  await row(page, target.id).getByRole("button", { name: "Dismiss Woke" }).click();
-  await expect(row(page, target.id).getByRole("button", { name: "Dismiss Woke" })).toBeHidden();
+  await row(page, target.id).getByRole("button", { name: /^Woke, dismiss/ }).click();
+  await expect(row(page, target.id).getByRole("button", { name: /^Woke, dismiss/ })).toBeHidden();
   await expect.poll(async () => (await thread(target.id)).lifecycle.woke_at).toBeUndefined();
 });
 

@@ -19,13 +19,13 @@ it("s-general: Notifications and App & power show Thread notifications, In-app t
   render(<GeneralSection />);
 
   expect(screen.getByText("Thread notifications")).toBeVisible();
-  expect(screen.getByText("When a thread finishes, fails or needs you")).toBeVisible();
+  expect(screen.getByText("Desktop alerts appear when Orbyn is in the background. Sound can play while you work.")).toBeVisible();
   const notifications = screen.getByRole("radiogroup", { name: "Thread notifications" });
   for (const name of ["Off", "Notifications", "Sound", "Both"]) expect(within(notifications).getByRole("radio", { name })).toBeVisible();
   expect(within(notifications).getByRole("radio", { name: "Off" })).toBeChecked();
 
   expect(screen.getByText("In-app toasts", { selector: ".setting-line-title" })).toBeVisible();
-  expect(screen.getByText("A toast when another thread finishes, fails or needs input")).toBeVisible();
+  expect(screen.getByText("Show a banner in Orbyn when another thread finishes, fails or needs input.")).toBeVisible();
   expect(screen.getByRole("switch", { name: "Scheduled run alerts" })).toBeVisible();
   expect(await screen.findByRole("switch", { name: "Terminal agents waiting for you" })).toBeVisible();
 
@@ -67,11 +67,13 @@ it("s-appearance: Theme, Readability and the two font fields read cleanly, and A
   const code = screen.getByRole("textbox", { name: "Code font" });
   expect(code).toHaveAttribute("placeholder", "Any installed font");
   // An empty field draws no button; once a font is set, Reset to default returns to the app font.
-  expect(screen.queryByRole("button", { name: "Reset Interface font to default" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reset to default: Interface font" })).toBeNull();
   const ui = screen.getByRole("textbox", { name: "Interface font" });
   await user.type(ui, "Geist");
   await user.tab();
-  await user.click(await screen.findByRole("button", { name: "Reset Interface font to default" }));
+  const reset = await screen.findByRole("button", { name: "Reset to default: Interface font" });
+  expect(reset.getAttribute("aria-label")?.startsWith(reset.textContent?.trim() ?? "")).toBe(true);
+  await user.click(reset);
   expect(useUi.getState().typography.uiFont).toBe("");
 
   // Accent colour has no app setting yet, so it stays hidden until it does.

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,29 +46,29 @@ describe("ProvidersModelsHub cleanup, sub-view isolation, and retired Git routes
     // Redundant cross-link stub rows removed from Providers & Models.
     expect(screen.queryByRole("link", { name: "Inspect MCP & tools" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Open Tools & Apps" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Git, pull requests & accounts" })).toHaveAttribute("aria-expanded", "false");
 
     // Opening + Add provider hides sibling hub cards and syncs URL hash.
     await user.click(screen.getByRole("button", { name: "Add provider" }));
     expect(await screen.findByRole("heading", { name: "Add provider" })).toBeVisible();
     expect(window.location.hash).toBe("#/settings/providers?view=add-provider");
-    expect(screen.queryByRole("button", { name: "Git, Pull Requests & Forges" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Git, pull requests & accounts" })).toBeNull();
 
     // Clicking Providers & Models in the Settings sidebar returns cleanly to the Provider Index.
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     await user.click(within(nav).getByRole("link", { name: "Providers & Models" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Git, pull requests & accounts" })).toBeVisible();
 
     // Opening a Provider Detail hides sibling hub cards and syncs URL hash; sidebar click returns to index.
     await user.click(screen.getByRole("button", { name: "Open Claude Code" }));
     expect(await screen.findByRole("button", { name: "All providers" })).toBeVisible();
     expect(window.location.hash).toBe("#/settings/providers?provider=claude");
-    expect(screen.queryByRole("button", { name: "Git, Pull Requests & Forges" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Git, pull requests & accounts" })).toBeNull();
 
     await user.click(within(nav).getByRole("link", { name: "Providers & Models" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Git, pull requests & accounts" })).toBeVisible();
   });
 
   it.each([
@@ -75,18 +77,18 @@ describe("ProvidersModelsHub cleanup, sub-view isolation, and retired Git routes
     ["#/settings/git", "Git & PRs"],
     ["#/settings/worktrees", "Worktrees"],
     ["#/settings/source-control?tab=forges", "Forges & Accounts"],
-  ])("opens Git, Pull Requests & Forges expanded on %s with tab %s selected", async (hash, tabLabel) => {
+  ])("opens Git, pull requests & accounts expanded on %s with tab %s selected", async (hash, tabLabel) => {
     window.location.hash = hash;
     render(<RoutedSettings />);
 
-    const disclosure = await screen.findByRole("button", { name: "Git, Pull Requests & Forges" });
+    const disclosure = await screen.findByRole("button", { name: "Git, pull requests & accounts" });
     expect(disclosure).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("tab", { name: tabLabel })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("expands Git, Pull Requests & Forges when navigating from #/settings/providers to #/settings/worktrees", async () => {
+  it("expands Git, pull requests & accounts when navigating from #/settings/providers to #/settings/worktrees", async () => {
     render(<RoutedSettings />);
-    const disclosure = await screen.findByRole("button", { name: "Git, Pull Requests & Forges" });
+    const disclosure = await screen.findByRole("button", { name: "Git, pull requests & accounts" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
 
     act(() => {
@@ -94,7 +96,7 @@ describe("ProvidersModelsHub cleanup, sub-view isolation, and retired Git routes
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Git, pull requests & accounts" })).toHaveAttribute("aria-expanded", "true"));
     expect(screen.getByRole("tab", { name: "Worktrees" })).toHaveAttribute("aria-selected", "true");
   });
 
@@ -121,5 +123,58 @@ describe("ProvidersModelsHub cleanup, sub-view isolation, and retired Git routes
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
     await waitFor(() => expect(screen.getByRole("tab", { name: "Git & PRs" })).toHaveAttribute("aria-selected", "true"));
+  });
+
+  it("adds a Providers jump anchor to #providers-index-head and tightens Model defaults card spacing (UX-155)", async () => {
+    const user = userEvent.setup();
+    render(<RoutedSettings />);
+    await screen.findByRole("table", { name: "Providers" });
+
+    const jumps = screen.getByRole("navigation", { name: "On this page" });
+    const providersJump = within(jumps).getByRole("link", { name: "Providers" });
+    expect(providersJump).toHaveAttribute("href", "#/settings/providers/index-head");
+
+    await user.click(providersJump);
+    const head = document.getElementById("providers-index-head");
+    expect(head).not.toBeNull();
+    await waitFor(() => expect(head).toHaveFocus());
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    expect(screen.queryByText(/This setting is unavailable/i)).toBeNull();
+
+    const css = readFileSync(join(process.cwd(), "src/features/settings/providers/workspace/providerAreas.css"), "utf8");
+    expect(css).toMatch(/\.pw-defaults-card\s*\{\s*margin:\s*0 0 14px;\s*padding:\s*10px 14px;/);
+  });
+
+  it("scrolls and focuses #providers-git-prs on direct Git/PRs routes without stealing focus on in-group tab switches or row deep links (UX-186)", async () => {
+    const user = userEvent.setup();
+    const scrollSpy = vi.mocked(Element.prototype.scrollIntoView);
+    window.location.hash = "#/settings/source-control";
+    const { unmount } = render(<RoutedSettings />);
+
+    await screen.findByRole("button", { name: "Git, pull requests & accounts" });
+    const gitGroup = document.getElementById("providers-git-prs") as HTMLElement;
+    expect(gitGroup).not.toBeNull();
+    await waitFor(() => expect(gitGroup).toHaveFocus());
+    expect(scrollSpy).toHaveBeenCalled();
+    const callsAfterLand = scrollSpy.mock.calls.length;
+
+    // Switching tabs inside #providers-git-prs keeps focus on the clicked tab and does not re-scroll.
+    const worktreesTab = screen.getByRole("tab", { name: "Worktrees" });
+    await user.click(worktreesTab);
+    expect(worktreesTab).toHaveAttribute("aria-selected", "true");
+    expect(worktreesTab).toHaveFocus();
+    expect(scrollSpy.mock.calls.length).toBe(callsAfterLand);
+    unmount();
+
+    // Deep-linking to a specific row lets the row own focus/scroll rather than #providers-git-prs.
+    scrollSpy.mockClear();
+    window.location.hash = "#/settings/providers/writing-style";
+    render(<RoutedSettings />);
+    const row = await waitFor(() => {
+      const el = document.getElementById("source-control-writing-style");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await waitFor(() => expect(row).toHaveFocus());
   });
 });

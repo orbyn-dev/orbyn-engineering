@@ -11,20 +11,6 @@ use crate::error::{CoreError, Result};
 use crate::store::*;
 use crate::testing::TempDir;
 
-trait StoreWriterExt {
-    fn writer(&self) -> std::sync::MutexGuard<'_, Connection>;
-}
-
-impl StoreWriterExt for Store {
-    fn writer(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.writer_for_test()
-    }
-}
-
-mod migrations {
-    pub use crate::store::MIGRATIONS;
-}
-
 mod tests {
     use super::*;
 
@@ -136,6 +122,17 @@ mod crew_escapes_tests {
         )
         .unwrap();
         task
+    }
+
+    pub(super) fn seed_waiting(store: &Store, n: u32) -> String {
+        seed(
+            &store.writer_for_test(),
+            n,
+            "waiting",
+            None,
+            "alpha",
+            i64::from(n),
+        )
     }
 
     pub(super) fn open() -> (TempDir, Store) {

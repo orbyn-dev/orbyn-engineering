@@ -23,11 +23,8 @@ fn config(dir: &TempDir) -> CoreConfig {
     config
 }
 
-/// Opens a fresh Core over the same data dir and registers the stand-in engine the way the
-/// daemon would before `run_lifecycle` calls `continue_interrupted`.
-fn open(dir: &TempDir) -> Arc<Core> {
-    let core = Arc::new(Core::open(config(dir)).unwrap());
-    let info = |name: &str| ModelInfo {
+fn model(name: &str) -> ModelInfo {
+    ModelInfo {
         id: name.into(),
         label: name.into(),
         description: None,
@@ -38,8 +35,14 @@ fn open(dir: &TempDir) -> Arc<Core> {
         context_window: None,
         supports_tools: None,
         upgrade: None,
-    };
-    register_stub_engine(&core, "alpha", vec![info("alpha-big")]);
+    }
+}
+
+/// Opens a fresh Core over the same data dir and registers the stand-in engine the way the
+/// daemon would before `run_lifecycle` calls `continue_interrupted`.
+fn open(dir: &TempDir) -> Arc<Core> {
+    let core = Arc::new(Core::open(config(dir)).unwrap());
+    register_stub_engine(&core, "alpha", vec![model("alpha-big")]);
     core.runs.ensure_crew_bound(&core);
     core
 }

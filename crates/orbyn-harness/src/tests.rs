@@ -9,8 +9,9 @@ use crate::{
     TurnLimits, TurnOutcome, run_turn,
 };
 
-fn turn_input(prompt: &str) -> TurnInput {
+pub(super) fn turn_input(prompt: &str) -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: "run-1".into(),
         thread_id: "thread-1".into(),
         user_prompt: prompt.into(),
@@ -21,7 +22,7 @@ fn turn_input(prompt: &str) -> TurnInput {
     }
 }
 
-async fn collect_all(mut rx: mpsc::Receiver<HarnessEvent>) -> Vec<HarnessEvent> {
+pub(super) async fn collect_all(mut rx: mpsc::Receiver<HarnessEvent>) -> Vec<HarnessEvent> {
     let mut events = Vec::new();
     while let Some(event) = rx.recv().await {
         events.push(event);
@@ -108,6 +109,33 @@ async fn slow_stream_cancellation_emits_cancelled_once_and_drops_late_output() {
             HarnessEvent::TextDelta { delta, .. } if delta.contains("LATE_AFTER_CANCEL")
         )),
         "late chunk must be dropped after cancel: {rest:?}"
+    );
+}
+
+#[tokio::test]
+async fn final_completion_reclaims_transport_before_usage_is_read() {
+    // Stay on one worker. An abort request alone cannot drop the sender
+    // before run_turn returns to its caller and the caller reads usage.
+    let transport = Arc::new(ScriptedModel::new(vec![
+        ScriptStep::Chunk(ModelChunk::Complete),
+        ScriptStep::WaitCancelled(Duration::from_secs(30)),
+    ]));
+    let producer = Arc::downgrade(&transport);
+    let (tx, rx) = mpsc::channel(8);
+    run_turn(
+        turn_input("finish"),
+        transport,
+        tx,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(
+        producer.upgrade().is_none(),
+        "terminal producer still alive"
+    );
+    assert_eq!(
+        collect_all(rx).await,
+        [HarnessEvent::Finished(TurnOutcome::Completed)]
     );
 }
 
@@ -361,4 +389,32 @@ fn frozen_schema_round_trips_through_json() {
     let decoded_tool: HarnessEvent =
         serde_json::from_str(&encoded_tool).expect("deserialize tool event");
     assert_eq!(decoded_tool, tool_event);
+}
+
+#[test]
+fn turn_images_are_ephemeral_and_never_accept_paths_or_urls() {
+    use crate::TurnImage;
+    for source in [
+        "/file.png",
+        "https://example.com/file.png",
+        "data:image/png;base64,AAAA",
+    ] {
+        assert!(TurnImage::from_bytes(source.as_bytes().to_vec()).is_err());
+    }
+    let mut input = turn_input("inspect");
+    let text_only = serde_json::to_value(&input).unwrap();
+    input
+        .images
+        .push(TurnImage::from_bytes(b"GIF89aPRIVATE".to_vec()).unwrap());
+    assert_eq!(
+        format!("{:?}", input.images[0]),
+        r#"TurnImage { media_type: "image/gif", bytes: "[REDACTED]" }"#
+    );
+    assert_eq!(serde_json::to_value(&input).unwrap(), text_only);
+    assert!(
+        serde_json::from_value::<TurnInput>(text_only)
+            .unwrap()
+            .images
+            .is_empty()
+    );
 }

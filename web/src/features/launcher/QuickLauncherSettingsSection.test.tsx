@@ -92,7 +92,7 @@ it("quick-launcher-shortcut-failed (Settings): shows inline amber error without 
 });
 
 it("shows conflict diagnostics from state.shortcut_message when a requested shortcut conflicts", async () => {
-  const conflict = "Global shortcut ⌘⇧K is already used by Point & Chat — choose a new key in Settings. Previous shortcut remains active.";
+  const conflict = "Global shortcut ⌘⇧K is already used by Point and Chat — choose a new key in Settings. Previous shortcut remains active.";
   const { transport } = mockTransport({ platform: "macos", shortcut_registered: false, shortcut_message: conflict });
   const baseInvoke = transport.invoke;
   transport.invoke = async (command, args) => {
@@ -202,4 +202,98 @@ it("ignores out-of-order responses and surfaces configure errors while refreshin
   expect(errorNote).toBeVisible();
   expect(errorNote).toHaveAttribute("role", "alert");
   expect(useQuickLauncher.getState().state?.shortcut_registered).toBe(false);
+});
+
+it("allows Tab/Shift+Tab navigation without trapping focus", async () => {
+  const { transport } = mockTransport({ platform: "macos", shortcut_registered: true });
+  installLauncherTransport(transport);
+  await useQuickLauncher.getState().start();
+
+  render(<><button>Before</button><QuickLauncherSettingsSection /><button>After</button></>);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Change" }));
+
+  const recorder = screen.getByRole("group", { name: "Quick launcher shortcut recorder" });
+  const cancelButton = screen.getByRole("button", { name: "Cancel" });
+  expect(recorder).toHaveFocus();
+
+  await user.tab();
+  expect(cancelButton).toHaveFocus();
+
+  await user.tab({ shift: true });
+  expect(recorder).toHaveFocus();
+
+  await user.tab({ shift: true });
+  expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+  await user.tab();
+  expect(recorder).toHaveFocus();
+  await user.tab();
+  expect(cancelButton).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "After" })).toHaveFocus();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(useUi.getState().quickLauncherShortcut).toEqual(DEFAULT_QUICK_LAUNCHER_SHORTCUT);
+});
+
+it("lets Enter and Space activate Cancel and restores focus to Change", async () => {
+  const { transport } = mockTransport({ platform: "macos", shortcut_registered: true });
+  installLauncherTransport(transport);
+  await useQuickLauncher.getState().start();
+
+  render(<QuickLauncherSettingsSection />);
+  const user = userEvent.setup();
+
+  await user.click(await screen.findByRole("button", { name: "Change" }));
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("group", { name: "Quick launcher shortcut recorder" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "Change" }));
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await user.keyboard(" ");
+  expect(screen.queryByRole("group", { name: "Quick launcher shortcut recorder" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
+});
+
+it("cancels recording on Escape and restores focus to Change", async () => {
+  const { transport } = mockTransport({ platform: "macos", shortcut_registered: true });
+  installLauncherTransport(transport);
+  await useQuickLauncher.getState().start();
+
+  render(<QuickLauncherSettingsSection />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Change" }));
+
+  const recorder = screen.getByRole("group", { name: "Quick launcher shortcut recorder" });
+  expect(recorder).toHaveFocus();
+
+  await user.keyboard("{Escape}");
+  expect(recorder).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
+});
+
+it("captures a valid shortcut and restores focus to Change", async () => {
+  const { transport, calls } = mockTransport({ platform: "macos", shortcut_registered: true });
+  installLauncherTransport(transport);
+  await useQuickLauncher.getState().start();
+
+  render(<QuickLauncherSettingsSection />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Change" }));
+
+  const recorder = screen.getByRole("group", { name: "Quick launcher shortcut recorder" });
+  expect(recorder).toHaveFocus();
+
+  await user.keyboard("{Meta>}{Shift>}j{/Shift}{/Meta}");
+  await waitFor(() =>
+    expect(calls.some((call) =>
+      call.command === "quick_launcher_configure"
+      && (call.args?.quick_launcher_shortcut as { key?: string; mod?: boolean; shift?: boolean } | undefined)?.key === "j",
+    )).toBe(true),
+  );
+  expect(recorder).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
 });

@@ -1,12 +1,9 @@
 import type { Thread } from "../../../api/types";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
-import { fileName, type FileTarget } from "../../../product/state/ui";
+import { fileName } from "../../../product/state/ui";
 import {
-  checkoutFileTarget,
-  checkoutFileKey,
   checkoutFolderKey,
   checkoutKey,
-  fileKey,
   folderKey,
   groupKey,
   threadPathOf,
@@ -14,7 +11,6 @@ import {
   type Row,
   type ThreadCheckout,
 } from "./model";
-import { levelKey, repoLevelKey } from "./store";
 
 export type CreateKind = "file" | "folder";
 
@@ -169,50 +165,3 @@ export function parentPlaceOf(place: FolderPlace, thread: Thread | null): Folder
 
 export const childPath = (place: FolderPlace, name: string) => joinPath(place.levelPath, name);
 export const childOpPath = (place: FolderPlace, name: string) => joinPath(place.opFolder, name);
-export const childDiskPath = (place: FolderPlace, name: string) => diskPath(place.displayPath, name);
-
-/** The explorer row key of a child folder. */
-export const folderKeyOf = (place: FolderPlace, path: string): string =>
-  place.kind === "worktree" ? folderKey(place.projectId, place.worktree!.id, path) : checkoutFolderKey(place.checkout!, path);
-
-/** The explorer row key of a child file. */
-export const fileKeyOf = (place: FolderPlace, path: string): string =>
-  place.kind === "worktree" ? fileKey(place.projectId, place.worktree!.id, path) : checkoutFileKey(place.checkout!, path);
-
-/** The store key of the level this folder draws. */
-export const levelKeyOf = (place: FolderPlace): string =>
-  place.kind === "worktree"
-    ? levelKey(place.projectId, place.worktree!.id, place.levelPath)
-    : repoLevelKey(place.projectId, place.checkout!.threadId, place.checkout!.readRepoId, place.levelPath);
-
-/** A file's tab target when it is opened from its explorer row. */
-export function rowFileTarget(place: FolderPlace, path: string): FileTarget {
-  if (place.checkout) return checkoutFileTarget(place.checkout, path);
-  return { kind: "explorer", projectId: place.projectId, worktreeId: place.worktree!.id, path };
-}
-
-/** The tab a newly created file opens as: the open thread's own file, as a message names it. */
-export function createdFileTarget(place: FolderPlace, name: string): FileTarget {
-  if (place.checkout) return checkoutFileTarget(place.checkout, childPath(place, name));
-  return { kind: "thread", path: childOpPath(place, name) };
-}
-
-/** Every tab a file may be open as, before and after a rename. */
-export function renameTargets(place: FolderPlace, cwd: string, path: string, nextPath: string): { from: FileTarget; to: FileTarget }[] {
-  const pairs: { from: FileTarget; to: FileTarget }[] = [];
-  if (place.checkout) {
-    pairs.push({ from: checkoutFileTarget(place.checkout, path), to: checkoutFileTarget(place.checkout, nextPath) });
-    return pairs;
-  }
-  const worktree = place.worktree!;
-  pairs.push({
-    from: { kind: "explorer", projectId: place.projectId, worktreeId: worktree.id, path },
-    to: { kind: "explorer", projectId: place.projectId, worktreeId: worktree.id, path: nextPath },
-  });
-  const oldThreadPath = threadPathOf(worktree.path, cwd, path);
-  const newThreadPath = threadPathOf(worktree.path, cwd, nextPath);
-  if (oldThreadPath !== null && newThreadPath !== null) {
-    pairs.push({ from: { kind: "thread", path: oldThreadPath }, to: { kind: "thread", path: newThreadPath } });
-  }
-  return pairs;
-}

@@ -1,52 +1,11 @@
 //! A thread over two repositories through the real service: the Changes and Git reads name one repository, so a
 //! task folder is never handed to Git.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::support::{self, Options, Service, TempDir, run_git};
+use crate::multi_repo_support::{add_trusted, options, seed_repo};
+use crate::support::{Options, Service, TempDir, run_git};
 use serde_json::{Value, json};
-
-fn options() -> Options {
-    Options {
-        env: vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())],
-        ..Options::default()
-    }
-}
-
-/// A repository with one commit on `main`, so HEAD exists.
-fn seed_repo(path: &Path, files: &[(&str, &str)]) -> PathBuf {
-    std::fs::create_dir_all(path).unwrap();
-    run_git(path, &["init", "-q", "-b", "main"]);
-    run_git(path, &["config", "user.email", "t@example.com"]);
-    run_git(path, &["config", "user.name", "T"]);
-    run_git(path, &["config", "core.autocrlf", "false"]);
-    for (name, contents) in files {
-        std::fs::write(path.join(name), contents).unwrap();
-    }
-    run_git(path, &["add", "."]);
-    run_git(path, &["commit", "-q", "-m", "first"]);
-    support::canonical(path)
-}
-
-/// Adds a folder of `project` as a repository and trusts it, as the person's two calls do.
-async fn add_trusted(service: &Service, project: &str, repo: &Path) -> String {
-    let (status, added) = service
-        .send(
-            &format!("/api/projects/{project}/repos/add-folder"),
-            json!({ "path": repo.to_string_lossy() }),
-        )
-        .await;
-    assert_eq!(status, 200, "{added}");
-    let repo_id = added["id"].as_str().unwrap().to_owned();
-    let (status, trusted) = service
-        .send(
-            &format!("/api/projects/{project}/repos/{repo_id}/trust"),
-            json!({}),
-        )
-        .await;
-    assert_eq!(status, 200, "{trusted}");
-    repo_id
-}
 
 /// The worktree of one repository in a task folder, at `root/name`.
 fn worktree_of(task: &Value, repo_id: &str) -> PathBuf {

@@ -11,7 +11,7 @@
 //! route table, so a `/api/crew` route registered without the gate fails there.
 //!
 //! **Writes only through the core's guards.** The only routes that change anything are in `orbyn_core::crew::changes::STATE_CHANGING`
-//! (the marker Autopilot's N1 refuses by path), each with its guard in [`GUARDS`]. No route takes a command from the client or runs
+//! (the marker Autopilot's N1 refuses by path), each with its guard in [`guards::guards`]. No route takes a command from the client or runs
 //! one. The typed `/tasks/{id}/merge` route requests Core-owned forge queue/process/watch operations with stored targets and
 //! person-owned startup CI policy; it grants no agent direct merge authority. A local compatibility revert runs only the repository's own checks (`.orbyn/crew.json` at the commit before the
 //! merge, a commit the crew did not write) in a scratch checkout under the data folder, which is always removed, and then moves the

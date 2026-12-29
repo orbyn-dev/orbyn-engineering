@@ -42,7 +42,7 @@ fn fixture() -> Fixture {
     let core = Core::open(config).unwrap();
     // Ensure private security review tables exist even before migrations.rs wiring.
     core.store
-        .reader()
+        .writer_for_test()
         .execute_batch(include_str!(
             "../../../../orbyn-store/src/sql/private_security_reviews.sql"
         ))

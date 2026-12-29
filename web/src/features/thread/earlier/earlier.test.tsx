@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
@@ -97,4 +97,74 @@ it("puts the real client back when the installed one is cleared", async () => {
   vi.stubGlobal("fetch", fetching);
   await expect(earlierApi().read("t", {}, new AbortController().signal)).resolves.toMatchObject({ source: "Claude Code" });
   expect(String(fetching.mock.calls[0]![0])).toBe("/api/threads/t/earlier");
+});
+
+it("UX-520: keeps focus on Show earlier for intermediate pages, moves to the Earlier messages landmark on the final page, and recovers after retry", async () => {
+  const user = userEvent.setup();
+  const read = vi.fn()
+    .mockResolvedValueOnce(page({ next_before: "c2" }))
+    .mockResolvedValueOnce(page({ next_before: "c1", messages: [{ role: "user", text: "Middle question." }] }))
+    .mockRejectedValueOnce(new ApiFailure("bad_cursor", "stale", 409))
+    .mockResolvedValueOnce(page({ next_before: "c1" }))
+    .mockResolvedValueOnce(page({ next_before: null, messages: [{ role: "user", text: "Oldest question." }] }));
+  install(read);
+
+  render(
+    <>
+      <EarlierMessages threadId="t" imported />
+      <button type="button">Edit from here</button>
+    </>,
+  );
+
+  // Intermediate page keeps focus on Show earlier and announces progress.
+  const showBtn = await screen.findByRole("button", { name: "Show earlier" });
+  showBtn.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText("Middle question.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show earlier" })).toHaveFocus();
+  expect(screen.getByRole("status")).toHaveTextContent("Loaded 1 earlier message.");
+
+  // Cursor conflict moves focus to Try again; retry restores focus to Show earlier.
+  await user.keyboard("{Enter}");
+  const retryBtn = await screen.findByRole("button", { name: "Try again" });
+  expect(retryBtn).toHaveFocus();
+  await user.keyboard("{Enter}");
+  const restoredShowBtn = await screen.findByRole("button", { name: "Show earlier" });
+  expect(restoredShowBtn).toHaveFocus();
+
+  // Final page removes Show earlier and focuses the Earlier messages landmark instead of document.body.
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText("Oldest question.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show earlier" })).toBeNull();
+  expect(screen.getByRole("region", { name: "Earlier messages" })).toHaveFocus();
+  expect(screen.getByRole("status")).toHaveTextContent("Loaded all 312 earlier messages.");
+});
+
+it("UX-520: does not steal focus when the user deliberately moves elsewhere while loading the final page", async () => {
+  const user = userEvent.setup();
+  let resolveFinal!: (value: EarlierPage) => void;
+  const read = vi.fn()
+    .mockResolvedValueOnce(page({ next_before: "c1" }))
+    .mockImplementationOnce(() => new Promise<EarlierPage>((resolve) => { resolveFinal = resolve; }));
+  install(read);
+
+  render(
+    <>
+      <EarlierMessages threadId="t" imported />
+      <button type="button">Outside control</button>
+    </>,
+  );
+
+  const showBtn = await screen.findByRole("button", { name: "Show earlier" });
+  showBtn.focus();
+  await user.keyboard("{Enter}");
+  const outside = screen.getByRole("button", { name: "Outside control" });
+  await user.click(outside);
+  expect(outside).toHaveFocus();
+
+  await act(async () => {
+    resolveFinal(page({ next_before: null, messages: [{ role: "user", text: "Oldest question." }] }));
+  });
+  expect(await screen.findByText("Oldest question.")).toBeInTheDocument();
+  expect(outside).toHaveFocus();
 });

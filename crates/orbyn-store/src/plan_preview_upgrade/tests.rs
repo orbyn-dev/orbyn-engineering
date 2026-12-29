@@ -411,7 +411,7 @@ fn a_failure_recording_126_rolls_back_the_whole_window_and_retries_after_reopen(
     ] {
         let dir = crate::testing::TempDir::new();
         let path = dir.path().join("late.db");
-        let mut conn = Connection::open(&path).unwrap();
+        let mut conn = baseline::open_writer(&path);
         if initial < first {
             shipped(&conn, initial);
         } else {
@@ -427,7 +427,7 @@ fn a_failure_recording_126_rolls_back_the_whole_window_and_retries_after_reopen(
         let error = migrate(&mut conn).unwrap_err();
         assert!(error.to_string().contains("injected failure at 126"));
         drop(conn);
-        let mut conn = Connection::open(&path).unwrap();
+        let mut conn = baseline::open_writer(&path);
         assert_eq!(snapshot(&conn), before);
         conn.execute_batch("DROP TRIGGER fail_last_record").unwrap();
         let upgrade = migrate(&mut conn).unwrap().unwrap();

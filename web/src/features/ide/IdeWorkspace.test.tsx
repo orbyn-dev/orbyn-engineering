@@ -428,6 +428,16 @@ it("syncs live two-way agent locks, names the blocking thread with View thread, 
   expect(screen.queryByText(/Refactor billing/)).toBeNull();
 });
 
+it("preserves a file drag claimed by a drop target alongside Code", async () => {
+  await open();
+  const { getByLabelText } = render(
+    <div aria-label="Attachment target" onDragOver={event => event.preventDefault()} />,
+  );
+  const dataTransfer = { types: ["Files"], dropEffect: "copy" };
+  expect(fireEvent.dragOver(getByLabelText("Attachment target"), { dataTransfer })).toBe(false);
+  expect(dataTransfer.dropEffect).toBe("copy");
+});
+
 it("prevents external Finder file drops from navigating the webview while mounted", async () => {
   await open();
   const dragOver = new Event("dragover", { bubbles: true, cancelable: true });

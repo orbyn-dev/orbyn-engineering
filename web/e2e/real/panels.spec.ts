@@ -62,8 +62,9 @@ test("each panel scrolls alone, past both ends, with the chat parked mid-way", a
   await page.keyboard.press("ControlOrMeta+p");
   await page.getByRole("dialog", { name: "Command palette" }).getByRole("combobox", { name: "Search" }).fill("big.txt");
   await page.getByRole("dialog", { name: "Command palette" }).getByRole("option", { name: /big\.txt/ }).click();
-  await expectChatUntouched(page, page.locator(".ed-ta"));
-
+  const preview = page.getByRole("region", { name: "Read big.txt", exact: true });
+  await expectChatUntouched(page, preview);
+  expect(await preview.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 });
 
 test("images and binaries open from the raw route, and oversized text opens in full on request", async ({ page }) => {
@@ -93,10 +94,17 @@ test("images and binaries open from the raw route, and oversized text opens in f
   await open("huge.log");
   // editor-large: over the 4 MiB read cap nothing is read until the person asks for the whole file.
   await expect(page.getByText("Not opened · 4.8 MiB.")).toBeVisible();
+  const preview = page.getByRole("region", { name: "Read huge.log", exact: true });
+  await expect(preview).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Edit huge.log" })).toHaveCount(0);
   await page.getByRole("button", { name: "Open anyway" }).click();
   await expect(page.getByText("Opened in full · 4.8 MiB.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Edit huge.log" })).toHaveValue(/^start of the log\nx{100}/);
+  await expect(preview).toBeVisible();
+  // Check the entire payload in the browser without serializing 5 MB into a failure report.
+  const complete = await preview.locator(".fv-txt").evaluateAll((lines) =>
+    lines.map((line) => line.textContent).join("") === "start of the log\n" + "x".repeat(5_000_000),
+  );
+  expect(complete).toBe(true);
 });
 
 test("a historical turn shows file changes without per-file restore", async ({ page }) => {

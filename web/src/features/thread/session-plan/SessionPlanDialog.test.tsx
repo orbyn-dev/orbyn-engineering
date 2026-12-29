@@ -1,5 +1,6 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { projects, threads } from "../../../../mock/fixtures";
 import * as assignments from "../../../api/endpoints/threads";
@@ -10,6 +11,7 @@ import type { SessionPlanState } from "../../../generated/SessionPlanState";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import * as threadApi from "../api";
 import { SessionPlanDialog } from "./SessionPlanDialog";
 import { TimelineThread } from "../timeline/timelineThread";
 import { PlanCard } from "../plan/PlanCard";
@@ -307,4 +309,275 @@ it("explains automatic Chief of Staff plan attachment in the empty state with a 
   expect(attach).toBeVisible();
   expect(attach.className).not.toContain("btn-primary");
   expect(screen.getByText("Rev 0")).toBeVisible();
+});
+
+it("preserves keyboard focus across Compare revisions with available, empty, and failed history and restores trigger on back/Escape", async () => {
+  const user = userEvent.setup();
+  api.handle("POST", path, { expected_revision: 0, plan: initial });
+  api.handle("POST", path, { expected_revision: 1, plan: { ...state().plan!, title: "Invoice exports v2" } });
+  render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+
+  // 1. Available history: focus moves into compare controls (never document.body) and returns to Compare revisions.
+  await user.click(await button("Compare revisions"));
+  const fromSelect = await screen.findByLabelText("From revision");
+  await waitFor(() => expect(document.activeElement).toBe(fromSelect));
+  expect(document.activeElement).not.toBe(document.body);
+
+  await user.click(await button("Back to plan"));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Compare revisions" })));
+
+  // 2. Empty / unavailable history (<2 revisions): focus lands on Back to plan, never document.body.
+  const emptySpy = vi.spyOn(threadApi, "readPlanHistory").mockResolvedValueOnce([]);
+  await user.click(screen.getByRole("button", { name: "Compare revisions" }));
+  expect(await screen.findByText("Two saved revisions are needed to compare.")).toBeVisible();
+  const backButton = screen.getByRole("button", { name: "Back to plan" });
+  await waitFor(() => expect(document.activeElement).toBe(backButton));
+  expect(document.activeElement).not.toBe(document.body);
+  emptySpy.mockRestore();
+
+  // Escape from compare returns to summary and restores focus to Compare revisions.
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Compare revisions" })));
+
+  // 3. Error history: focus lands on Retry, never document.body, and Retry recovery focuses From revision.
+  api.fail(`${path}/history`, 1, 503, "unavailable", "History unavailable", "GET");
+  await user.click(screen.getByRole("button", { name: "Compare revisions" }));
+  const retryButton = await button("Retry");
+  await waitFor(() => expect(document.activeElement).toBe(retryButton));
+  expect(document.activeElement).not.toBe(document.body);
+
+  await user.click(retryButton);
+  const recoveredSelect = await screen.findByLabelText("From revision");
+  await waitFor(() => expect(document.activeElement).toBe(recoveredSelect));
+});
+
+it("preserves focus across edit, detach, fork, conflict compare views and restores opener focus on Escape", async () => {
+  const user = userEvent.setup();
+  api.handle("POST", path, { expected_revision: 0, plan: initial });
+  api.handle("POST", path, { expected_revision: 1, plan: { ...state().plan!, title: "Invoice exports v2" } });
+
+  function Host() {
+    const [open, setOpen] = useState(false);
+    return <>
+      <button type="button" onClick={() => setOpen(true)}>View / Edit plan</button>
+      {open ? <SessionPlanDialog threadId="t-done" onClose={() => setOpen(false)} /> : null}
+    </>;
+  }
+
+  render(<Host />);
+  const opener = screen.getByRole("button", { name: "View / Edit plan" });
+  await user.click(opener);
+  await button("Revise plan");
+
+  // Edit view focuses Title and Cancel returns to Revise plan.
+  await user.click(screen.getByRole("button", { name: "Revise plan" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Title")));
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Revise plan" })));
+
+  // Detach view focuses Cancel and Cancel returns to Detach plan.
+  await user.click(screen.getByRole("button", { name: "Detach plan" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" })));
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Detach plan" })));
+
+  // Fork view focuses inside dialog and Back to plan returns to Fork plan….
+  await user.click(screen.getByRole("button", { name: "Fork plan…" }));
+  const dialog = screen.getByRole("dialog");
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+  expect(document.activeElement).not.toBe(document.body);
+  await user.click(screen.getByRole("button", { name: "Back to plan" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Fork plan…" })));
+
+  // Conflict Compare revisions keeps focus inside dialog rather than dropping to document.body.
+  await user.click(screen.getByRole("button", { name: "Revise plan" }));
+  await user.type(screen.getByLabelText("Title"), " — draft");
+  api.handle("POST", path, { expected_revision: 2, plan: { ...state().plan!, title: "Server title" } });
+  await user.click(screen.getByRole("button", { name: "Save revision" }));
+  await user.click(await button("Compare revisions"));
+  await waitFor(() => {
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  // Conflict -> merge preserves PlanMergeReview's intentional intro focus, and Back restores Review combined draft.
+  await user.click(screen.getByRole("button", { name: "Review combined draft" }));
+  const mergeIntro = await screen.findByText("Independent changes are combined. Choose which version to keep for each conflict.");
+  await waitFor(() => expect(document.activeElement).toBe(mergeIntro));
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Review combined draft" })));
+
+  await user.click(screen.getByRole("button", { name: "Use latest revision" }));
+  await waitFor(() => expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true));
+
+  // Escape from summary closes the dialog and restores focus to the original page opener.
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+it("never steals focus when the user deliberately moves focus outside the dialog before an async history load completes", async () => {
+  const user = userEvent.setup();
+  api.handle("POST", path, { expected_revision: 0, plan: initial });
+  api.handle("POST", path, { expected_revision: 1, plan: { ...state().plan!, title: "Invoice exports v2" } });
+  const historyRows = api.handle("GET", `${path}/history`).body as SessionPlanState[];
+  let resolveHistory!: (rows: SessionPlanState[]) => void;
+  vi.spyOn(threadApi, "readPlanHistory").mockImplementationOnce(
+    () => new Promise<SessionPlanState[]>((resolve) => { resolveHistory = resolve; }),
+  );
+
+  render(<>
+    <button type="button">Outside control</button>
+    <SessionPlanDialog threadId="t-done" onClose={vi.fn()} />
+  </>);
+
+  await user.click(await button("Compare revisions"));
+  const outside = screen.getByRole("button", { name: "Outside control" });
+  outside.focus();
+  expect(document.activeElement).toBe(outside);
+
+  await act(async () => {
+    resolveHistory(historyRows);
+  });
+  expect(await screen.findByLabelText("From revision")).toBeVisible();
+  expect(document.activeElement).toBe(outside);
+});
+
+it.each(["kept", "removed-step", "no-open-steps"] as const)(
+  "UX-509: restores keyboard focus inside SessionPlanDialog when a deferred revision (%s) arrives during handoff cancel",
+  async (scenario) => {
+    const user = userEvent.setup();
+    const stopRefresh = startDataRefresh();
+    try {
+      useConnection.setState({ crewPreview: true });
+      const thread = threads().find((t) => t.id === "t-done")!;
+      useWorkspace.setState({
+        projects: { data: projects, loading: false, error: null },
+        threads: { [thread.id]: thread },
+      });
+      api.handle("POST", path, {
+        expected_revision: 0,
+        plan: {
+          ...initial,
+          steps: [
+            { id: "step-a", title: "Check CSV", completed: false },
+            { id: "step-b", title: "Export totals", completed: false },
+          ],
+        },
+      });
+      render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+
+      const handoffBtn = await button("Hand off to Crew");
+      handoffBtn.focus();
+      await user.click(handoffBtn);
+      const startDialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
+      const goal = startDialog.getByLabelText("Goal");
+      await user.clear(goal);
+      await user.type(goal, "Keep custom handoff goal");
+
+      const currentPlan = state().plan!;
+      const nextSteps =
+        scenario === "kept"
+          ? currentPlan.steps
+          : scenario === "removed-step"
+            ? [currentPlan.steps[1]!]
+            : currentPlan.steps.map((step) => ({ ...step, completed: true }));
+      api.handle("POST", path, {
+        expected_revision: 1,
+        plan: { ...currentPlan, title: "Invoice exports rev 2", steps: nextSteps },
+      });
+      const planGetsBefore = vi.mocked(fetch).mock.calls.filter(([u, i]) => u === path && (!i?.method || i.method === "GET")).length;
+      await act(async () => {
+        dataChanged(`session_plan:t-done`);
+      });
+      await waitFor(() =>
+        expect(vi.mocked(fetch).mock.calls.filter(([u, i]) => u === path && (!i?.method || i.method === "GET")).length)
+          .toBeGreaterThan(planGetsBefore),
+      );
+
+      // Deferred while nested dialog is open: draft and old revision stay intact.
+      expect(goal).toHaveValue("Keep custom handoff goal");
+      expect(startDialog.getByText(/Revision 1/)).toBeVisible();
+
+      await user.click(startDialog.getByRole("button", { name: "Cancel" }));
+      expect(await screen.findByText("Invoice exports rev 2")).toBeVisible();
+
+      if (scenario === "kept") {
+        await waitFor(() => expect(screen.getByRole("button", { name: "Hand off to Crew" })).toHaveFocus());
+      } else if (scenario === "removed-step") {
+        await waitFor(() => expect(screen.getByLabelText("Open step for Crew")).toHaveFocus());
+      } else {
+        await waitFor(() => expect(screen.getByRole("button", { name: "Compare revisions" })).toHaveFocus());
+      }
+      expect(document.activeElement).not.toBe(document.body);
+    } finally {
+      stopRefresh();
+    }
+  },
+);
+
+it("UX-509: does not steal a deliberate focus move while deferred revision handoffs load", async () => {
+  const user = userEvent.setup();
+  const stopRefresh = startDataRefresh();
+  try {
+    useConnection.setState({ crewPreview: true });
+    const thread = threads().find((t) => t.id === "t-done")!;
+    useWorkspace.setState({
+      projects: { data: projects, loading: false, error: null },
+      threads: { [thread.id]: thread },
+    });
+    api.handle("POST", path, { expected_revision: 0, plan: initial });
+    render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+
+    await user.click(await button("Hand off to Crew"));
+    const startDialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
+    api.handle("POST", path, { expected_revision: 1, plan: { ...state().plan!, title: "Invoice exports rev 2" } });
+    await act(async () => {
+      dataChanged("session_plan:t-done");
+    });
+
+    let resolveAssignments!: (rows: []) => void;
+    vi.spyOn(assignments, "readAssignments").mockImplementationOnce(
+      () => new Promise<[]>((resolve) => { resolveAssignments = resolve; }),
+    );
+    await user.click(startDialog.getByRole("button", { name: "Cancel" }));
+    const compareBtn = await button("Compare revisions");
+    compareBtn.focus();
+    expect(compareBtn).toHaveFocus();
+
+    await act(async () => {
+      resolveAssignments([]);
+    });
+    expect(await button("Hand off to Crew")).toBeEnabled();
+    expect(compareBtn).toHaveFocus();
+  } finally {
+    stopRefresh();
+  }
+});
+
+it("UX-264: keeps revision note in the fixed header and reveals newly added step input clear of the footer", async () => {
+  const user = userEvent.setup();
+  render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+  await user.click(await button("Attach plan"));
+
+  const dialog = screen.getByRole("dialog", { name: "Attach plan" });
+  const head = dialog.querySelector<HTMLElement>(".dialog-head")!;
+  const body = dialog.querySelector<HTMLElement>(".dialog-body")!;
+  expect(within(head).getByText("Current revision 0")).toBeVisible();
+  expect(within(body).queryByText("Current revision 0")).toBeNull();
+
+  // Simulate a scrolled viewport where the newly added Step 1 input sits near the footer edge.
+  vi.spyOn(body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 360, 582));
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  body.scrollTop = 0;
+
+  await user.click(await button("Add step"));
+  const stepInput = screen.getByRole("textbox", { name: "Step 1" });
+  expect(stepInput).toHaveFocus();
+  expect(scrollIntoView).toHaveBeenCalled();
+
+  vi.spyOn(stepInput, "getBoundingClientRect").mockReturnValue(new DOMRect(14, 655, 280, 38));
+  fireEvent.focus(stepInput);
+  // 655 + 38 + 24 clearance - 682 bottom = 35px scroll nudge so lower border and focus ring clear the footer.
+  expect(body.scrollTop).toBe(35);
 });

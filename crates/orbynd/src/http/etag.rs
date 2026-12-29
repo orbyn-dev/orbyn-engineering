@@ -50,18 +50,7 @@ pub fn with_weak_etag(mut resp: Response, etag: &str) -> Response {
     }
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    let has_vary = resp
-        .headers()
-        .get_all(header::VARY)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .map(str::trim)
-        .any(|v| v == "*" || v.eq_ignore_ascii_case("accept-encoding"));
-    if !has_vary {
-        resp.headers_mut()
-            .append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-    }
+    super::ensure_vary_accept_encoding(resp.headers_mut());
     resp
 }
 

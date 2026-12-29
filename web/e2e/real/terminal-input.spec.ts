@@ -120,14 +120,14 @@ test("a multi-line command is kept across a reload, and a secret anywhere in a c
 
   // A command over more than one line runs as one entry and is kept with its line breaks.
   const kept = "echo KEPT_ONE\necho KEPT_TWO";
-  // The shell prints its prompt before the second command's output, so that row reads "$ KEPT_TWO".
-  await runLine(page, kept, /^(\$ )?KEPT_TWO\s*$/);
+  // The shell prints its prompt before the second command's output, using "$ " or "# " depending on the user.
+  await runLine(page, kept, /^([$#] )?KEPT_TWO\s*$/);
   await expect(rows(page).filter({ hasText: /^KEPT_ONE\s*$/ })).toBeVisible();
   expect(await storedCommands(page)).toContain(kept);
 
   // A secret-looking line anywhere in a command drops the whole entry, while the shell still runs it.
   const secret = "echo SECRET_RAN\nexport ORBYN_TOKEN=sk-live-0123456789abcdef";
-  await runLine(page, secret, /^(\$ )?SECRET_RAN\s*$/);
+  await runLine(page, secret, /^([$#] )?SECRET_RAN\s*$/);
   expect(await storedCommands(page)).not.toContain(secret);
   expect(await storedCommands(page)).not.toContain("sk-live-0123456789abcdef");
 
@@ -246,10 +246,14 @@ test("Plain English Undo within 10 seconds stops a started run and removes a que
     );
     await undoBar.getByRole("button", { name: "Undo", exact: true }).click();
     expect((await cancelled).ok()).toBe(true);
-    await expect(page.locator(".toasts .toast").filter({ hasText: "Stopped the run that started. Your text is back in the line." })).toBeVisible();
+    const stopped = page.locator(".toasts .toast").filter({ hasText: "Stopped the run that started. Your text is back in the line." });
+    await expect(stopped).toBeVisible();
     await expect(field(page)).toHaveValue(firstPrompt);
     await expect(field(page)).toBeFocused();
     await expect(undoBar).toHaveCount(0);
+    // Hovering the toast pauses dismissal and can obscure the next ten-second Undo offer.
+    await stopped.getByRole("button", { name: /Dismiss/ }).click();
+    await expect(stopped).toHaveCount(0);
     await settled(hangService, thread.id);
 
     // A prompt sent while another run is active is queued, and Undo withdraws it from the queue.

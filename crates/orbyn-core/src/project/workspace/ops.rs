@@ -46,7 +46,7 @@ impl Workspace {
                     return Err(CoreError::Invalid(msg.into()));
                 }
                 None => {
-                    let u = url.unwrap_or_else(|| migrate(self.default_url.clone()));
+                    let u = url.unwrap_or_else(|| self.default_url.clone());
                     let state = self.clone_library(&u).await?;
                     self.install_state_locked(state).await?;
                     false
@@ -87,7 +87,7 @@ impl Workspace {
             json!({ "adopted": state.adopted, "url": state.url }),
         )?;
         // Another library replaces the one any overlay revision was validated from.
-        self.clear_skill_library_overlay()?;
+        self.skill_library.clear_overlay()?;
         self.save(state)
     }
 
@@ -119,7 +119,7 @@ impl Workspace {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(error);
         }
-        self.clear_skill_library_overlay()?;
+        self.skill_library.clear_overlay()?;
         std::fs::rename(&staging, &root)?;
         Ok(WorkspaceState {
             root,
@@ -558,7 +558,7 @@ impl Workspace {
                 match self.skill_library.restore_overlay(checkpoint) {
                     Ok(()) => return Err(error),
                     Err(restore_error) => {
-                        let _ = self.clear_skill_library_overlay();
+                        let _ = self.skill_library.clear_overlay();
                         return Err(CoreError::Invalid(format!(
                             "The rollback reset failed and the previous overlay could not be restored; the overlay was cleared so the workspace root is read. Root: {actual}. Reset error: {error}. Restore error: {restore_error}."
                         )));
@@ -568,7 +568,7 @@ impl Workspace {
             // The root is not where the prior overlay points, or the prior overlay did
             // not match it. Fall back to the root so both agree and report honestly. Keep
             // rollback state only when the root is still at the pre-rollback commit.
-            let _ = self.clear_skill_library_overlay();
+            let _ = self.skill_library.clear_overlay();
             if actual != rollback.to {
                 state.rollback = None;
                 self.save(state)?;

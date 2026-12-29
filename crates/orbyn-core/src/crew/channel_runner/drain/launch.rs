@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole, DelegateTask,
-    DirectBotMessageStatus, FlowSubagents, ModelSelection, ProjectCrewProfile, RunState, Thread,
-    ThreadChannelState, UpdateThread, Worktree,
+    BotQueueItem, CrewBotConfig, CrewBotRole, DelegateTask, DirectBotMessageStatus, FlowSubagents,
+    ModelSelection, ProjectCrewProfile, RunState, Thread, ThreadChannelState, UpdateThread,
+    Worktree,
 };
 
 use super::super::prompts::build_worker_prompt;
@@ -14,14 +14,13 @@ use super::super::{
 };
 use crate::agents::driver::EngineDriver;
 use crate::app::Core;
-use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::flow::helpers::NativeSubagentTracker;
 use crate::crew::flow::map::reports_subagents;
 use crate::crew::guard::redact;
 use crate::crew::ops::channel_api::direct::attachments::{
     stage_worker_attachments, unavailable_block,
 };
-use crate::error::Result as CoreResult;
+use crate::error::{CoreError, Result as CoreResult};
 
 pub(super) struct AcquiredBotLaunch<'a> {
     pub(super) project_id: &'a str,
@@ -70,11 +69,22 @@ impl Core {
 
         let exec_snap = match self.crew.bot_drain.grant_execution(thread_id, bot_id) {
             Ok(snap) => snap,
-            Err(_) => {
-                if let Some(updated) = self.crew.bot_drain.snapshot(thread_id, bot_id) {
-                    self.crew
-                        .channels
-                        .sync_bot_waiting_lease(thread_id, bot_id, &updated);
+            Err(err) => {
+                if matches!(err, CoreError::Invalid(ref msg) if msg.starts_with("SingleWriteLease:"))
+                {
+                    if let Some(updated) = self.crew.bot_drain.snapshot(thread_id, bot_id) {
+                        self.crew
+                            .channels
+                            .sync_bot_waiting_lease(thread_id, bot_id, &updated);
+                    }
+                } else {
+                    tracing::warn!(
+                        thread_id,
+                        bot_id,
+                        task_id = %item.task_id,
+                        %err,
+                        "aborting bot launch because grant_execution failed"
+                    );
                 }
                 return;
             }
@@ -240,6 +250,33 @@ impl Core {
         worker_prompt.push_str("\n\n");
         worker_prompt.push_str(&brief);
 
+        let register_executing = |child_id: &str| {
+            {
+                let mut reg = self
+                    .crew
+                    .channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reg.clear_last_launch_turns(&active_entry.task_id);
+                reg.insert_active_child(child_id.to_owned(), active_entry.clone());
+                reg.last_owned_paths_by_child
+                    .insert(child_id.to_owned(), effective_owned_paths.clone());
+            }
+            self.crew.channels.sync_bot_executing(
+                thread_id,
+                bot_id,
+                &exec_snap,
+                child_id,
+                worktree_path.clone(),
+                item.owned_paths.clone(),
+                Some(if active_entry.reports_subagents {
+                    FlowSubagents::Reported
+                } else {
+                    FlowSubagents::NotReported
+                }),
+            );
+        };
+
         let start_result: CoreResult<String> = if let Err(error) = self
             .start_goal_attempt(
                 parent_thread,
@@ -293,30 +330,7 @@ impl Core {
                     ) {
                         let _ = self.store.clear_engine_session(&child_id);
                     }
-                    {
-                        let mut reg = self
-                            .crew
-                            .channel_runs
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        reg.clear_last_launch_turns(&active_entry.task_id);
-                        reg.insert_active_child(child_id.clone(), active_entry.clone());
-                        reg.last_owned_paths_by_child
-                            .insert(child_id.clone(), effective_owned_paths.clone());
-                    }
-                    self.crew.channels.sync_bot_executing(
-                        thread_id,
-                        bot_id,
-                        &exec_snap,
-                        &child_id,
-                        worktree_path.clone(),
-                        item.owned_paths.clone(),
-                        Some(if active_entry.reports_subagents {
-                            FlowSubagents::Reported
-                        } else {
-                            FlowSubagents::NotReported
-                        }),
-                    );
+                    register_executing(&child_id);
                     // The reused child keeps its old options map; clear every key this selection no
                     // longer carries so the run sends exactly the resolved record's options.
                     let mut queued = wanted.clone();
@@ -383,30 +397,7 @@ impl Core {
                         "crew",
                     )?;
                 }
-                {
-                    let mut reg = self
-                        .crew
-                        .channel_runs
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    reg.clear_last_launch_turns(&active_entry.task_id);
-                    reg.insert_active_child(child.id.clone(), active_entry.clone());
-                    reg.last_owned_paths_by_child
-                        .insert(child.id.clone(), effective_owned_paths.clone());
-                }
-                self.crew.channels.sync_bot_executing(
-                    thread_id,
-                    bot_id,
-                    &exec_snap,
-                    &child.id,
-                    worktree_path.clone(),
-                    item.owned_paths.clone(),
-                    Some(if active_entry.reports_subagents {
-                        FlowSubagents::Reported
-                    } else {
-                        FlowSubagents::NotReported
-                    }),
-                );
+                register_executing(&child.id);
                 Ok(())
             };
             let created = match (
@@ -490,7 +481,6 @@ impl Core {
                 None,
                 false,
             );
-            let mut should_rekick = false;
             let failed_snap = self
                 .crew
                 .bot_drain
@@ -499,61 +489,27 @@ impl Core {
                     self.crew
                         .bot_drain
                         .settle_interrupted_turn(thread_id, bot_id, true)
-                });
-            if let Ok(snap) = failed_snap {
-                should_rekick = snap.state == BotSessionState::Queued
-                    || !self
-                        .crew
-                        .bot_drain
-                        .queued_sessions_for_project(project_id)
-                        .is_empty();
-                self.crew.channels.sync_bot_finished(
-                    thread_id,
-                    bot_id,
-                    &snap,
-                    "Failed".to_owned(),
-                    None,
-                    Some(scrubbed.clone()),
-                );
-            }
-            self.crew
-                .channels
-                .mark_task_failed(thread_id, &item.task_id);
+                })
+                .ok();
             let outcome_target = self.resolve_bot_outcome_target(
                 thread_id,
                 &item.origin,
                 active_entry.caller_thread_id.as_deref(),
             );
-            self.post_bot_outcome_to_parent(
-                &outcome_target,
-                bot_id,
-                &bot_cfg.name,
-                bot_cfg.role,
-                &item.task_id,
-                None,
-                worktree_path.as_deref(),
-                "Failed",
-                None,
-                Some(&scrubbed),
-                None,
-                active_entry.batch_run_id.as_deref(),
-            );
-            self.record_cos_wake_outcome(
-                &outcome_target,
+            self.settle_failed_launch(super::outcome::FailedLaunch {
+                thread_id,
                 project_id,
-                BotWakeOutcome {
-                    review_notice: None,
-                    bot_id: bot_id.to_owned(),
-                    bot_name: bot_cfg.name.clone(),
-                    task_id: item.task_id.clone(),
-                    status: "Failed".to_owned(),
-                    summary: None,
-                    error: Some(scrubbed),
-                },
-            );
-            if should_rekick {
-                self.kick_channel_drain(project_id.to_owned());
-            }
+                bot_id,
+                bot_name: &bot_cfg.name,
+                role: bot_cfg.role,
+                task_id: &item.task_id,
+                outcome_target: &outcome_target,
+                worktree_path: worktree_path.as_deref(),
+                batch_run_id: active_entry.batch_run_id.as_deref(),
+                snap: failed_snap.as_ref(),
+                scrubbed,
+                sync_plan_step_failed: false,
+            });
         } else {
             self.sync_session_plan_step_status(
                 thread_id,

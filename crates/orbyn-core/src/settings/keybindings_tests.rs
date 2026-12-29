@@ -439,3 +439,23 @@ fn merged_normalizes_keys_and_respects_when_on_remove() {
         "remove rule must only remove the matching `when` context"
     );
 }
+
+#[test]
+fn unreadable_keybindings_file_reports_issue_and_refuses_clobber() {
+    let dir = crate::testing::TempDir::new();
+    let path = dir.path().join("keybindings.json");
+    let raw = vec![0xFF, 0xFE, 0x00, 0x80];
+    std::fs::write(&path, &raw).unwrap();
+    let (rules, issues) = read(&path);
+    assert!(rules.is_empty());
+    assert!(!issues.is_empty(), "non-UTF-8 file must report an issue");
+
+    let writer = std::sync::Mutex::new(());
+    let err = write_synced_rules(&path, &writer, &[rule("mod+k", "custom.cmd", None)]).unwrap_err();
+    assert!(matches!(err, CoreError::Invalid(_)), "{err:?}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        raw,
+        "unreadable keybindings file must not be overwritten"
+    );
+}

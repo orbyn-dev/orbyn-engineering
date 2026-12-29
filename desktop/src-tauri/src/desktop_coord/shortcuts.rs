@@ -20,7 +20,7 @@ impl ShortcutOwner {
         match self {
             Self::Voice => "Voice",
             Self::QuickLauncher => "Quick Launcher",
-            Self::PointAndChat => "Point & Chat",
+            Self::PointAndChat => "Point and Chat",
         }
     }
 }

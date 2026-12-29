@@ -320,15 +320,13 @@ pub(crate) fn reconcile_prior_run(
     store: &Arc<Store>,
     thread_id: &str,
     current_run_id: &str,
-) -> PriorReconciliation {
-    let Ok(Some(prev_run_id)) = store.previous_run(thread_id, current_run_id) else {
-        return PriorReconciliation::default();
+) -> crate::error::Result<PriorReconciliation> {
+    let Some(prev_run_id) = store.previous_run(thread_id, current_run_id)? else {
+        return Ok(PriorReconciliation::default());
     };
     let coordinator = StepReceiptCoordinator::new(Arc::clone(store));
-    let _ = coordinator.reconcile_run(&prev_run_id);
-    let Ok(receipts) = coordinator.list_receipts(&prev_run_id) else {
-        return PriorReconciliation::default();
-    };
+    coordinator.reconcile_run(&prev_run_id)?;
+    let receipts = coordinator.list_receipts(&prev_run_id)?;
 
     let mut unknown_call_ids = HashSet::new();
     let mut unknown_digests = HashSet::new();
@@ -344,7 +342,7 @@ pub(crate) fn reconcile_prior_run(
         }
     }
     if summaries.is_empty() {
-        return PriorReconciliation::default();
+        return Ok(PriorReconciliation::default());
     }
     let notice = format!(
         "[harness:reconciliation] Prior run {prev_run_id} was interrupted between dispatch and \
@@ -352,11 +350,11 @@ pub(crate) fn reconcile_prior_run(
          verification commands automatically; inspect current repository state first.",
         summaries.join("; ")
     );
-    PriorReconciliation {
+    Ok(PriorReconciliation {
         unknown_call_ids,
         unknown_digests,
         context_notice: Some(notice),
-    }
+    })
 }
 
 /// Composite governed `HostPort` for native coding turns:

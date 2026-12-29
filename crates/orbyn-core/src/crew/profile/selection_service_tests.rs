@@ -2,69 +2,10 @@
 //! routes. Migration and the primary resolver tests live in `selection_tests.rs`.
 
 use super::*;
-use crate::crew::profile::selection::{
-    migrate_legacy_selection, no_catalog, resolve_bot_selection,
-};
+use crate::crew::profile::selection::tests::{bot, catalog, stored_record};
+use crate::crew::profile::selection::{migrate_legacy_selection, resolve_bot_selection};
 use orbyn_contracts::{ModelSelectionIdentity, SelectionValue};
 use serde_json::json;
-
-fn catalog(engine: &str, model: &str, values: &[(&str, &str)]) -> EngineModels {
-    serde_json::from_value(json!({
-            "engine": engine,
-            "source": "engine",
-            "models": [{
-                "id": model, "label": model, "description": null, "is_default": true, "custom": false,
-                "options": [{
-                    "id": "effort", "label": "Effort",
-                    "values": values.iter().map(|(id, label)| json!({ "id": id, "label": label, "default": false })).collect::<Vec<_>>(),
-                }],
-            }],
-            "error": null,
-            "checked_at": "2026-12-16T00:00:00Z",
-        }))
-        .unwrap()
-}
-
-fn bot(id: &str, provider: &str, model: &str, effort: BotEffort) -> CrewBotConfig {
-    CrewBotConfig {
-        skill_profile: None,
-        face_style: Default::default(),
-        id: id.into(),
-        name: id.into(),
-        role: Default::default(),
-        face_shape: Default::default(),
-        face_color: String::new(),
-        provider: provider.into(),
-        model: model.into(),
-        effort,
-        worktree_isolated: false,
-        enabled: true,
-    }
-}
-
-fn stored_record(
-    provider: &str,
-    model: &str,
-    effort: (&str, &str),
-    runtime: &str,
-) -> SelectionRecord {
-    let mut record =
-        migrate_legacy_selection(provider, model, BotEffort::Default, &no_catalog(provider));
-    record.effort = Some(SelectionValue {
-        id: effort.0.into(),
-        label: Some(effort.1.into()),
-    });
-    record.identity = Some(ModelSelectionIdentity {
-        model: model.into(),
-        runtime_version: Some(runtime.into()),
-        host: Some("local".into()),
-        profile: None,
-        connection: None,
-        backend: None,
-        config_generation: 3,
-    });
-    record
-}
 
 /// DeepSeek's session advertises its effort config at the engine level (`reasoning_effort`),
 /// exposed by the ACP catalog as the canonical `effort` offer rather than a model option.

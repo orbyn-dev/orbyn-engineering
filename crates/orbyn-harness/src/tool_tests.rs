@@ -5,30 +5,11 @@ use async_trait::async_trait;
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
+use super::tests::{collect_all, turn_input};
 use crate::{
     HarnessEvent, HostPort, ModelChunk, ModelTransport, ScriptStep, ScriptedModel, ToolOutcome,
-    ToolProposal, TurnInput, TurnLimits, TurnOutcome, run_turn, run_turn_with_host,
+    ToolProposal, TurnInput, TurnOutcome, run_turn, run_turn_with_host,
 };
-
-fn turn_input(prompt: &str) -> TurnInput {
-    TurnInput {
-        run_id: "run-1".into(),
-        thread_id: "thread-1".into(),
-        user_prompt: prompt.into(),
-        context: "workspace context".into(),
-        model: None,
-        limits: TurnLimits::default(),
-        tool_results: Vec::new(),
-    }
-}
-
-async fn collect_all(mut rx: mpsc::Receiver<HarnessEvent>) -> Vec<HarnessEvent> {
-    let mut events = Vec::new();
-    while let Some(event) = rx.recv().await {
-        events.push(event);
-    }
-    events
-}
 
 struct MockHost;
 

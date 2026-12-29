@@ -17,7 +17,6 @@ pub(in crate::routes::crew) async fn classes(
     State(state): State<AppState>,
     pairs: ClassQuery,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.crew_preview_state()?;
     let pairs = class_pairs(pairs)?;
     let (thread, project) = class_ids(&pairs)?;
     Ok(Json(state.core.crew_classes_view(thread, project).await?))
@@ -28,8 +27,6 @@ pub(in crate::routes::crew) async fn classes_test(
     State(state): State<AppState>,
     pairs: ClassQuery,
 ) -> ApiResult<impl IntoResponse> {
-    // The flag comes before the query is read, so with it off every request is the absent route.
-    state.core.crew_preview_state()?;
     let pairs = class_pairs(pairs)?;
     let (thread, project) = class_ids(&pairs)?;
     let paths: Vec<String> = pairs
@@ -145,7 +142,6 @@ pub(in crate::routes::crew) async fn dismiss_flow_finding(
     Path(id): Path<String>,
     body: Bytes,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.crew_preview_state()?;
     let body: serde_json::Value = if body.iter().all(u8::is_ascii_whitespace) {
         serde_json::json!({})
     } else {

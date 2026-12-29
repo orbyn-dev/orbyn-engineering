@@ -36,7 +36,7 @@ fn knob(name: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
-/// Writes the heavy thread's log: per turn a user message, an assistant message in 12 deltas, a tool call
+/// Writes the heavy thread's log: per turn a user message, an assistant message in 8 deltas, a tool call
 /// and a run, so a thread of `turns` turns holds `turns * 19` events.
 fn seed_log(conn: &mut rusqlite::Connection, thread: &str, turns: usize) -> i64 {
     let tx = conn.transaction().unwrap();

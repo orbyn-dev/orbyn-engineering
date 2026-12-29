@@ -8,13 +8,22 @@ const html = readFileSync(resolve(__dirname, "../../../desktop/loader/index.html
 type Invoke = (name: string, ...rest: unknown[]) => Promise<unknown>;
 
 /** Loads the real loader page with its inline script running for the given query string. */
-function load(query: string, invoke: Invoke = () => new Promise(() => {})) {
+function load(
+  query: string,
+  invoke: Invoke = () => new Promise(() => {}),
+  options: { urlBase?: string; drawnFrame?: boolean; includeInternals?: boolean } = {},
+) {
   const mock = vi.fn(invoke);
-  const dom = new JSDOM(html, {
+  const source = options.drawnFrame
+    ? html.replace('<html lang="en">', '<html lang="en" data-frame="drawn">')
+    : html;
+  const dom = new JSDOM(source, {
     runScripts: "dangerously",
-    url: `http://loader.test/index.html${query}`,
+    url: `${options.urlBase ?? "http://loader.test/index.html"}${query}`,
     beforeParse(window) {
-      (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke: mock };
+      if (options.includeInternals !== false) {
+        (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke: mock };
+      }
     },
   });
   const doc = dom.window.document;
@@ -143,15 +152,82 @@ describe.each([["failed"], ["repeated"]])("loader page commands in the %s state"
   });
 
   it.each([
-    ["log", "show_core_log"],
-    ["retry", "restart_core"],
-    ["quit", "quit_core"],
-  ])("%s button is enabled again after the call is rejected", async (id) => {
-    const page = load(`?state=${state}`, () => Promise.reject(new Error("no")));
+    ["log", "show_core_log", "Couldn’t open the log. Try again."],
+    ["retry", "restart_core", "Couldn’t restart the service. Try again."],
+    ["quit", "quit_core", "Couldn’t quit Orbyn. Try again or close the window."],
+  ])("%s button is enabled again and announces a safe alert after %s rejects", async (id, _name, expectedMessage) => {
+    const query = state === "failed"
+      ? `?state=failed&reason=${encodeURIComponent("port 5391 is in use")}`
+      : `?state=${state}`;
+    const rawError = new Error("ENOENT: /Users/private/secret.log\n    at reveal (file:///app/core.js:42:9)");
+    const page = load(query, () => Promise.reject(rawError));
+    const alert = page.el("command-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.getAttribute("aria-live")).toBe("assertive");
+    expect(alert.hidden).toBe(true);
+
     page.button(id).click();
     expect(page.button(id).disabled).toBe(true);
     await page.flush();
+
     expect(page.button(id).disabled).toBe(false);
+    expect(alert.hidden).toBe(false);
+    expect(alert.textContent).toBe(expectedMessage);
+    expect(alert.textContent).not.toContain("/Users/private");
+    expect(alert.textContent).not.toContain("file:///");
+    expect(alert.textContent).not.toContain("ENOENT");
+
+    if (state === "failed") {
+      expect(page.el("detail").textContent).toBe("The service didn’t start.");
+      expect(page.el("detail").nextElementSibling?.textContent).toBe("port 5391 is in use");
+    } else {
+      expect(page.el("detail").textContent).toBe("The service keeps stopping, so Orbyn can’t open.");
+    }
+  });
+
+  it("starting a new command attempt clears the previous command error", async () => {
+    let calls = 0;
+    const page = load(`?state=${state}`, () => {
+      calls += 1;
+      return calls === 1 ? Promise.reject(new Error("boom")) : new Promise(() => {});
+    });
+    const alert = page.el("command-error");
+
+    page.button("retry").click();
+    await page.flush();
+    expect(alert.hidden).toBe(false);
+    expect(alert.textContent).toBe("Couldn’t restart the service. Try again.");
+
+    page.button("log").click();
+    expect(alert.hidden).toBe(true);
+    expect(alert.textContent).toBe("");
+  });
+
+  it("Show log clears a stale command error when it succeeds and stays repeatable", async () => {
+    let calls = 0;
+    const page = load(`?state=${state}`, () => {
+      calls += 1;
+      return calls === 1 ? Promise.reject(new Error("boom")) : Promise.resolve();
+    });
+    const alert = page.el("command-error");
+
+    page.button("log").click();
+    await page.flush();
+    expect(page.button("log").disabled).toBe(false);
+    expect(alert.hidden).toBe(false);
+    expect(alert.textContent).toBe("Couldn’t open the log. Try again.");
+
+    page.button("log").click();
+    expect(alert.hidden).toBe(true);
+    await page.flush();
+    expect(page.button("log").disabled).toBe(false);
+    expect(alert.hidden).toBe(true);
+    expect(alert.textContent).toBe("");
+
+    page.button("log").click();
+    await page.flush();
+    expect(page.button("log").disabled).toBe(false);
+    expect(page.invoke).toHaveBeenCalledTimes(3);
   });
 
   it("Show log is enabled again after it resolves, while Try again and Quit stay disabled", async () => {
@@ -164,5 +240,58 @@ describe.each([["failed"], ["repeated"]])("loader page commands in the %s state"
     expect(page.button("log").disabled).toBe(false);
     expect(page.button("retry").disabled).toBe(true);
     expect(page.button("quit").disabled).toBe(true);
+  });
+});
+
+describe("loader page Windows borderless caption controls (NS-02)", () => {
+  it.each([
+    ["starting", ""],
+    ["restarting", "?state=restarting"],
+    ["failed", "?state=failed"],
+    ["repeated", "?state=repeated"],
+  ])("shows accessible Minimize and Close controls in %s state when data-frame=drawn", async (_name, query) => {
+    const page = load(query, () => Promise.resolve(), {
+      urlBase: "http://orbyn-startup.localhost/index.html",
+      drawnFrame: true,
+    });
+    const controls = page.el("window-controls");
+    expect(controls.hidden).toBe(false);
+    expect(controls.getAttribute("role")).toBe("group");
+    expect(controls.getAttribute("aria-label")).toBe("Window controls");
+
+    const minimize = page.button("win-minimize");
+    const close = page.button("win-close");
+    expect(minimize.type).toBe("button");
+    expect(minimize.getAttribute("aria-label")).toBe("Minimize");
+    expect(close.type).toBe("button");
+    expect(close.getAttribute("aria-label")).toBe("Close");
+
+    minimize.click();
+    close.click();
+    await page.flush();
+    expect(page.invoke.mock.calls).toEqual([["plugin:window|minimize"], ["plugin:window|close"]]);
+  });
+
+  it("keeps caption controls hidden and inert without data-frame=drawn, even on orbyn-startup.localhost", async () => {
+    for (const urlBase of ["http://loader.test/index.html", "http://orbyn-startup.localhost/index.html"]) {
+      for (const query of ["", "?state=restarting", "?state=failed", "?state=repeated"]) {
+        const page = load(query, () => Promise.resolve(), { urlBase, drawnFrame: false });
+        expect(page.el("window-controls").hidden).toBe(true);
+        page.button("win-minimize").click();
+        page.button("win-close").click();
+        await page.flush();
+        expect(page.invoke).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("ignores caption clicks safely when __TAURI_INTERNALS__ is absent", async () => {
+    const page = load("", () => Promise.resolve(), { drawnFrame: true, includeInternals: false });
+    expect(page.el("window-controls").hidden).toBe(false);
+    expect(() => {
+      page.button("win-minimize").click();
+      page.button("win-close").click();
+    }).not.toThrow();
+    await page.flush();
   });
 });

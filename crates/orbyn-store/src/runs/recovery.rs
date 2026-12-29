@@ -217,7 +217,7 @@ fn close_open_tools(
 
 /// Puts a message that never reached an engine back at the front of a held queue, so
 /// what was typed is neither lost nor sent again without someone choosing to. Its
-/// attachment ids went with the queue row; the files stay on the thread.
+/// admitted input and reviewed mode follow the prompt to its new queue row.
 fn return_message(tx: &Transaction<'_>, run_id: &str, thread_id: &str) -> Result<bool> {
     let wanted = format!("{run_id}:prompt");
     let prompt = events_of_run(tx, run_id)?
@@ -232,9 +232,66 @@ fn return_message(tx: &Transaction<'_>, run_id: &str, thread_id: &str) -> Result
         return Ok(false);
     };
     tx.execute(
-        "INSERT INTO queued_messages (id, thread_id, prompt, attachment_ids, held, urgent, created_at)
-         VALUES (?1, ?2, ?3, '[]', 1, 1, ?4)",
-        params![new_id(), thread_id, prompt, now()],
+        "INSERT INTO queued_messages (id, thread_id, prompt, attachment_ids, held, urgent, created_at, expected_mode)
+         SELECT ?1, thread_id, ?3, COALESCE(admitted_attachment_ids, '[]'), 1, 1, ?4, expected_mode
+         FROM runs WHERE id = ?5 AND thread_id = ?2",
+        params![new_id(), thread_id, prompt, now(), run_id],
     )?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        Admission, ChannelMode, SendAttempt, Store,
+        error::CoreError,
+        tests::{fixture, seed_attachment},
+    };
+    use orbyn_contracts::CrewThreadMode;
+
+    #[test]
+    fn recovered_admissions_keep_their_audience_and_ordered_inputs() {
+        let f = fixture();
+        let ids = ["second".to_string(), "first".to_string()];
+        for id in &ids {
+            seed_attachment(&f.store, &f.thread, id);
+        }
+        let key = SendAttempt::new("recover", "runs", &("ask", &ids))
+            .unwrap()
+            .expecting(CrewThreadMode::Solo, ChannelMode::default())
+            .unwrap();
+        f.store
+            .admit_prepared_once(
+                Admission {
+                    thread_id: &f.thread,
+                    prompt: "ask",
+                    actor: "user",
+                },
+                &ids,
+                None,
+                Some(&key),
+            )
+            .unwrap();
+        drop(f.store);
+        let db = Store::open(&f.path, "next").unwrap();
+        assert_eq!(db.recover().unwrap().returned_messages, 1);
+        let queue = db.list_queue(&f.thread).unwrap();
+        assert!(queue[0].held);
+        assert_eq!(queue[0].attachment_ids, ids);
+        db.set_crew_thread_mode(&f.thread, CrewThreadMode::Team)
+            .unwrap();
+        db.release_queue(&f.thread).unwrap();
+        assert!(matches!(
+            db.admit_next(&f.thread, "user"),
+            Err(CoreError::Stale(_))
+        ));
+        db.set_crew_thread_mode(&f.thread, CrewThreadMode::Solo)
+            .unwrap();
+        let (_, message) = db.admit_next(&f.thread, "user").unwrap().unwrap();
+        assert_eq!(message.attachment_ids, ids);
+        assert_eq!(
+            db.active_run_mode(&f.thread).unwrap(),
+            Some(CrewThreadMode::Solo)
+        );
+    }
 }

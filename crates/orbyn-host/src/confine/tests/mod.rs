@@ -7,6 +7,34 @@ use super::*;
 #[cfg(target_os = "macos")]
 mod macos_tests;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn seed_fixture_data(data: &Path) -> Confinement {
+    for dir in [
+        "runs/mine",
+        "runs/other",
+        "workspace/repo/p",
+        "workspace/lib",
+    ] {
+        std::fs::create_dir_all(data.join(dir)).unwrap();
+    }
+    for (file, text) in [
+        ("orbyn.sqlite3", "store"),
+        ("service.json", "{}"),
+        ("runs/mine/mcp.json", "mine"),
+        ("runs/other/mcp.json", "other"),
+        ("workspace/lib/skill.md", "skill"),
+    ] {
+        std::fs::write(data.join(file), text).unwrap();
+    }
+    Confinement::new(
+        data,
+        &data.join("runs/mine"),
+        &[&data.join("workspace/lib")],
+        &[&data.join("workspace/repo/p")],
+    )
+    .unwrap()
+}
+
 /// The message of a refusal to confine a worker; any other result fails the test.
 pub(super) fn refused<T: std::fmt::Debug>(result: Result<T>) -> String {
     match result {
@@ -416,5 +444,30 @@ fn a_read_only_path_inside_a_read_allowance_is_fine_but_one_holding_it_or_in_the
     assert_refused(
         rules.with_git_control(&[run.canonicalize().unwrap().join("x")]),
         "overlaps a place the worker needs",
+    );
+}
+
+#[test]
+fn with_read_only_enforces_combined_max_paths_across_calls() {
+    let dir = orbyn_util::testing::TempDir::new();
+    let data = dir.path().join("data");
+    let run = data.join("runs/mine");
+    let checkout = data.join("workspace/repo");
+    for folder in [&run, &checkout] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let rules = Confinement::new(&data, &run, &[], &[&checkout]).unwrap();
+    let canonical = std::fs::canonicalize(&checkout).unwrap();
+    let half = read_only::MAX_PATHS / 2 + 1;
+    let git_paths: Vec<PathBuf> = (0..half)
+        .map(|idx| canonical.join(format!("git-control-{idx}")))
+        .collect();
+    let rel_paths: Vec<String> = (0..half).map(|idx| format!("extra-ro-{idx}")).collect();
+    assert_refused(
+        rules
+            .with_git_control(&git_paths)
+            .unwrap()
+            .with_read_only(&checkout, &rel_paths),
+        "more than a profile can name",
     );
 }

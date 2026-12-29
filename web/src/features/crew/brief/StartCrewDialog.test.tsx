@@ -179,4 +179,13 @@ describe("the Start a crew dialog", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
     expect(screen.getByRole("button", { name: "Start crew" })).toBeEnabled();
   });
+
+  it("moves focus to the Brief textarea when removing attached terminal output", async () => {
+    const user = userEvent.setup();
+    mount();
+    const removeBtn = screen.getByRole("button", { name: "Remove terminal output" });
+    await user.click(removeBtn);
+    expect(screen.queryByRole("button", { name: "Remove terminal output" })).toBeNull();
+    expect(screen.getByLabelText("Brief")).toHaveFocus();
+  });
 });

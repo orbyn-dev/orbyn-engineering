@@ -36,7 +36,7 @@ import { chatDrop, useChatDropOffer } from "../../features/ide/tools/chatDrop";
 import { clampThreadDockWidth, readStoredThreadDockWidth, THREAD_DOCK_DEFAULT_WIDTH, writeStoredThreadDockWidth, type CodeNarrowTab } from "../../features/ide/chrome/chromeTypes";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
 import { NarrowIdeTabs } from "../../features/ide/chrome/NarrowIdeTabs";
-import { isMacClient } from "../../lib/platform";
+import { isAltGraphInput, isMacClient } from "../../lib/platform";
 import { PaneSplitter } from "../../ui/native";
 import {
   FloatingVoicePill,
@@ -195,7 +195,11 @@ export function Shell() {
   const threadDockOpen = localDock === "docked";
   const [threadDockWidth, setThreadDockWidth] = useState(() => readStoredThreadDockWidth());
   const threadDockWidthRef = useRef(threadDockWidth);
-  threadDockWidthRef.current = threadDockWidth;
+  const resizeThreadDock = (width: number) => {
+    // Keyboard resizing commits in the same event, before the next render.
+    threadDockWidthRef.current = clampThreadDockWidth(width);
+    setThreadDockWidth(threadDockWidthRef.current);
+  };
   const ignoreRouteScreen = useCallback(() => undefined, []);
   useLayoutEffect(() => {
     // Keep ideIntegrated true while Settings overlays Code (TitleBar resets code={false} separately)
@@ -351,7 +355,7 @@ export function Shell() {
   useEffect(() => {
     if (!integratedIde || settingsVisible) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.shiftKey) return;
+      if (event.defaultPrevented || event.isComposing || event.shiftKey || isAltGraphInput(event)) return;
       const mac = isMacClient();
       const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       // macOS Option+B produces "∫" in event.key, so match event.code === "KeyB" too.
@@ -516,14 +520,14 @@ export function Shell() {
                 <div
                   className="ide-dock-splitter"
                   onDoubleClick={() => {
-                    setThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH);
+                    resizeThreadDock(THREAD_DOCK_DEFAULT_WIDTH);
                     writeStoredThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH);
                   }}
                 >
                   <PaneSplitter
                     orientation="vertical"
                     label="Resize docked chat"
-                    onDelta={(delta) => setThreadDockWidth((prev) => clampThreadDockWidth(prev - delta))}
+                    onDelta={(delta) => resizeThreadDock(threadDockWidthRef.current - delta)}
                     onResizeEnd={() => writeStoredThreadDockWidth(threadDockWidthRef.current)}
                   />
                 </div>

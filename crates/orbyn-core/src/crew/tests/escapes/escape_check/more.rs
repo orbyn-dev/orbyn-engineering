@@ -80,9 +80,7 @@ impl Rig {
     }
 }
 
-fn unix_now() -> i64 {
-    crate::util::unix_now()
-}
+use crate::util::unix_now;
 
 #[tokio::test]
 async fn an_unrestricted_proof_waits_for_a_persons_approval_of_the_exact_change() {
@@ -254,7 +252,7 @@ async fn a_failed_check_is_not_queueable_and_an_unreadable_one_fails_closed() {
     // A check row that cannot be read refuses, with a plain reason, and nothing is queued.
     r.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("UPDATE crew_escape_checks SET proof = '{\"x\":1}'")
         .unwrap();
     for answer in r.queue_attempts(&task).await {
@@ -485,7 +483,7 @@ async fn a_recorded_task_fails_closed_when_the_record_cannot_be_read() {
     assert_eq!(r.finish().await, EscapeCheckState::Proven);
     r.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("ALTER TABLE crew_escape_check_tasks RENAME TO crew_escape_check_tasks_gone")
         .unwrap();
     for answer in r.queue_attempts(&task).await {
@@ -648,12 +646,6 @@ async fn a_withdraw_is_refused_while_the_merge_is_landing_and_never_errors_after
     assert!(why.contains("landing"), "{why}");
     assert_eq!(r.check().state, EscapeCheckState::Proven);
     assert!(!r.audits().iter().any(|a| a.ends_with("withdraw")));
-    // A forge intent already requested is just as far along.
-    r.w.core
-        .store
-        .set_merge_entry_state(&task, &crate::store::OPEN_MERGE_STATES, "queued", None)
-        .unwrap()
-        .expect_moved();
     // An entry that is already out of the queue: the withdraw succeeds and says so.
     r.w.core
         .store

@@ -11,7 +11,8 @@ use std::time::Duration;
 use orbyn_device_client as dc;
 use orbyn_device_client::KeyStore as _;
 
-use super::engine_server::{ACCOUNT, EMAIL, Server, Wire};
+use super::engine_server::{Server, Wire};
+use super::sealed::{FIRST, SECOND, identity, label};
 use super::*;
 use crate::account::DeviceApi as _;
 use crate::account::api::AccountApi;
@@ -19,9 +20,6 @@ use crate::account::engine::{
     Anchor, DEV_SERVICE, EngineAccount, EngineZones, Failure, KeychainKeyStore, Kind, Paired,
     Probe, SealedSnapshots, SecretBackend, SnapshotStore, Vault, choose, parts_with,
 };
-
-const FIRST: &str = "0a0a0a0a-0000-4000-8000-0000000000a1";
-const SECOND: &str = "0a0a0a0a-0000-4000-8000-0000000000b2";
 
 /// A keychain in memory. `fail_delete` makes every delete fail; `fail_set` every write; `down` makes
 /// every call fail the way a locked, refused or absent keychain does.
@@ -75,24 +73,6 @@ impl SecretBackend for Fake {
         self.items()
             .remove(&(service.to_owned(), account.to_owned()));
         Ok(())
-    }
-}
-
-fn label(what: &str) -> String {
-    format!("{what}-{}", crate::util::new_id())
-}
-
-fn identity(token: &str, device: &str) -> dc::StoredIdentity {
-    dc::StoredIdentity {
-        device_keys: dc::DeviceKeys::generate().unwrap().to_bytes(),
-        account_id: ACCOUNT.to_owned(),
-        device_id: device.to_owned(),
-        email: EMAIL.to_owned(),
-        session: Some(dc::StoredSession {
-            token: dc::Zeroizing::new(token.to_owned()),
-            expires_at: "2099-01-01T00:00:00Z".to_owned(),
-        }),
-        vault_key: dc::Zeroizing::new(crate::util::random_bytes::<32>().unwrap()),
     }
 }
 
@@ -230,15 +210,14 @@ fn the_probe_tells_a_working_keychain_a_missing_one_and_one_that_said_no() {
     assert!(fake.items().is_empty(), "the probe leaves nothing");
     fake.down(Some(Failure::Unusable));
     assert_eq!(keys.probe(), Probe::Unusable);
-    // Locked, interaction not allowed, a refused prompt: the keychain exists and may hold the identity.
-    fake.down(Some(Failure::Blocked));
-    assert_eq!(keys.probe(), Probe::Blocked);
+    // Locked, interaction not allowed, a refused prompt, or ACL denial: the keychain exists and
+    // may hold the identity.
+    for failure in [Failure::Blocked, Failure::AccessDenied] {
+        fake.down(Some(failure));
+        assert_eq!(keys.probe(), Probe::Blocked, "{failure:?}");
+    }
     fake.down(Some(Failure::Other));
-    assert_eq!(
-        keys.probe(),
-        Probe::Blocked,
-        "a transient error is not an absent keychain"
-    );
+    assert_eq!(keys.probe(), Probe::Blocked, "transient error");
     fake.down(None);
     fake.fail_set.store(true, Ordering::SeqCst);
     assert_eq!(keys.probe(), Probe::Blocked);
@@ -264,7 +243,7 @@ fn marker_text(dir: &std::path::Path, profile: &str) -> Option<String> {
 
 #[test]
 fn a_keychain_that_is_locked_or_failing_never_switches_the_profile_to_the_file_store() {
-    for failure in [Failure::Blocked, Failure::Other] {
+    for failure in [Failure::Blocked, Failure::AccessDenied, Failure::Other] {
         let dir = TempDir::new();
         let fake = Arc::new(Fake::default());
         let keys = store(&fake, "p");
@@ -320,7 +299,8 @@ fn the_marker_is_final_in_both_directions() {
         Ok(Kind::Keychain)
     );
     // The keychain goes away, even for good: the profile is unavailable, not moved to a file.
-    for failure in [Failure::Unusable, Failure::Blocked, Failure::Other] {
+    use Failure::{AccessDenied, Blocked, Other, Unusable};
+    for failure in [Unusable, Blocked, AccessDenied, Other] {
         fake.down(Some(failure));
         assert!(
             choose(dir.path(), "p", Some(&keys), false).is_err(),

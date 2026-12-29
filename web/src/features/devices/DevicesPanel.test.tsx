@@ -143,26 +143,44 @@ it("offers nothing to do on a device that is shut down", async () => {
   expect(screen.queryByRole("toolbar", { name: "Device controls" })).toBeNull();
 });
 
+// Keep the write pending until the test has inspected the busy toolbar, even on a slow runner.
+function holdDeviceWrite() {
+  const mock = createDevicesMock();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  setDevicesApi({
+    ...mock,
+    async act(id, action) {
+      const result = await mock.act(id, action);
+      await gate;
+      return result;
+    },
+  });
+  return { release, writes: mock.writes };
+}
+
 it("sends one write per click, and a second click while one runs sends nothing", async () => {
-  const mock = createDevicesMock({ delayMs: 100 });
-  setDevicesApi(mock);
+  const { release, writes } = holdDeviceWrite();
   render(<DevicesPanel />);
   const user = await open(/Pixel Fold/);
   const bar = await toolbar();
   const home = within(bar).getByRole("button", { name: "Home" });
   await user.click(home);
   await user.click(home);
+  release();
   await waitFor(() => expect(within(bar).getByRole("button", { name: "Home" })).toBeEnabled());
-  expect(mock.writes).toEqual([`${FOLD}:button:home`]);
+  expect(writes).toEqual([`${FOLD}:button:home`]);
 });
 
 it("disables every control while a write runs", async () => {
-  setDevicesApi(createDevicesMock({ delayMs: 40 }));
+  const { release, writes } = holdDeviceWrite();
   render(<DevicesPanel />);
   const user = await open(/Pixel Fold/);
   const bar = await toolbar();
   await user.click(within(bar).getByRole("button", { name: "Fold" }));
+  expect(writes).toEqual([`${FOLD}:fold`]);
   for (const button of within(bar).getAllByRole("button")) expect(button).toBeDisabled();
+  release();
   await waitFor(() => expect(within(bar).getByRole("button", { name: "Unfold" })).toBeEnabled());
 });
 
@@ -460,4 +478,52 @@ it("omits the stale disabled Device tools stub item from the active device tab m
     "Agent access…",
     "Shut down",
   ]);
+});
+
+it("UX-512: restores focus to the subpage opener on header and footer Back to devices", async () => {
+  const user = userEvent.setup();
+  setDevicesApi(createDevicesMock({ devices: [] }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  const view = render(<DevicesPanel />);
+  const menuBtn = await screen.findByRole("button", { name: "Devices menu" });
+
+  // Menu -> Tool versions -> footer Back to devices -> restores Devices menu.
+  menuBtn.focus();
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("menuitem", { name: "Tool versions…" }));
+  const versionsBacks = await screen.findAllByRole("button", { name: "Back to devices" });
+  expect(versionsBacks).toHaveLength(2);
+  versionsBacks[1]!.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Devices menu" })).toHaveFocus());
+
+  // Menu -> Setup -> header Back to devices -> restores Devices menu.
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("menuitem", { name: "Setup and tools…" }));
+  const setupBacks = await screen.findAllByRole("button", { name: "Back to devices" });
+  setupBacks[0]!.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Devices menu" })).toHaveFocus());
+
+  // Empty-state Setup button -> footer Back -> restores empty-state Setup button.
+  const emptySetup = screen.getByRole("button", { name: "Setup and tools…" });
+  emptySetup.focus();
+  await user.keyboard("{Enter}");
+  const footBack = (await screen.findAllByRole("button", { name: "Back to devices" }))[1]!;
+  footBack.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Setup and tools…" })).toHaveFocus());
+  view.unmount();
+
+  // Populated list: Menu -> Tool versions -> footer Back -> restores Devices menu.
+  setDevicesApi(createDevicesMock());
+  render(<DevicesPanel />);
+  const popMenu = await screen.findByRole("button", { name: "Devices menu" });
+  popMenu.focus();
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("menuitem", { name: "Tool versions…" }));
+  const popBack = (await screen.findAllByRole("button", { name: "Back to devices" }))[1]!;
+  popBack.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Devices menu" })).toHaveFocus());
 });

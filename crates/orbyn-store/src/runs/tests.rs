@@ -484,6 +484,7 @@ fn queued_edit_survives_reopen_and_cannot_recreate_a_dispatched_message() {
     let (dir, store, project) = open();
     let tid = thread(&store, &project, "codex", None);
     let selection = orbyn_contracts::ModelSelection::default();
+    crate::tests::seed_attachment(&store, &tid, "file-a");
     let first = store
         .enqueue(&tid, "before", &["file-a".into()], &selection)
         .unwrap();

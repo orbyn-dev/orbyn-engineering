@@ -18,10 +18,10 @@ use tokio::sync::Barrier;
 use super::harness_coding::{
     HARNESS_ENGINE, extract_revision, openai_call_tool, text_reply, tool_messages,
 };
-use super::routing_mock::{
-    LoopbackProviderServer, MockReply, RecordedReq, is_probe_req, openai_chunk, openai_done,
-    probe_reply,
+use super::harness_crew::{
+    approve, assert_no_workers, edit_step, has_all, rd, supervised_thread, task_id_of,
 };
+use super::routing_mock::{LoopbackProviderServer, is_probe_req, probe_reply};
 use crate::support::{Options, Service, TempDir, run_git, text_of};
 
 const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
@@ -65,16 +65,6 @@ fn qual_opts(crew: bool, verify_profiles: Value) -> Options {
     Options {
         env,
         args: Vec::new(),
-    }
-}
-
-fn rd(r: &Path, f: &str) -> String {
-    std::fs::read_to_string(r.join(f)).expect("read file")
-}
-
-fn has_all(hay: &str, ns: &[&str]) {
-    for n in ns {
-        assert!(hay.contains(n), "missing {n}");
     }
 }
 
@@ -123,76 +113,6 @@ async fn setup_verified_profile(svc: &Service, id: &str, url: &str, model: &str)
     (probe, probe_ms)
 }
 
-async fn supervised_thread(svc: &Service, project: &str) -> String {
-    let thread = svc.thread(project, HARNESS_ENGINE).await;
-    let (st, body) = svc
-        .patch(&thread, json!({ "permission_mode": "supervised" }))
-        .await;
-    assert_eq!(st, 200, "set supervised mode: {body}");
-    thread
-}
-
-async fn approve_kind(svc: &Service, expected_kind: &str) -> Value {
-    let req = svc.pending().await;
-    assert_eq!(req["kind"], expected_kind, "unexpected approval: {req}");
-    let id = req["id"].as_str().expect("approval id");
-    assert_eq!(svc.decide(id, true).await.0, 200);
-    req
-}
-
-fn task_id_of(req: &RecordedReq) -> Option<String> {
-    let sys = req.body["messages"]
-        .as_array()?
-        .iter()
-        .find(|m| m["role"] == "system")?["content"]
-        .as_str()?;
-    Some(
-        sys.split_once("task_id=")?
-            .1
-            .split_whitespace()
-            .next()?
-            .to_owned(),
-    )
-}
-
-fn assert_no_crew_workers(data: &Path) {
-    let Ok(entries) = std::fs::read_dir(data.join("runs")) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let cw = entry.path().join("crew-workers");
-        if let Ok(mut kids) = std::fs::read_dir(&cw) {
-            assert!(kids.next().is_none(), "leftover worker in {}", cw.display());
-        }
-    }
-}
-
-fn barrier_edit(path: &str, old: &str, new: &str, t: &[String], b: Arc<Barrier>) -> MockReply {
-    match t.len() {
-        0 => {
-            let args = json!({ "path": path }).to_string();
-            let tc = json!({"index":0,"id":format!("r_{path}"),"type":"function","function":{"name":"read_file","arguments":args}});
-            let frames = vec![
-                openai_chunk(
-                    path,
-                    json!({"role":"assistant","tool_calls":[tc]}),
-                    None,
-                    None,
-                ),
-                openai_chunk(path, json!({}), Some("tool_calls"), None),
-                openai_done(),
-            ];
-            MockReply::BarrierSse { barrier: b, frames }
-        }
-        1 => {
-            let rev = extract_revision(&t[0]).unwrap_or_default();
-            let a = json!({"path":path,"expected_revision":rev,"old_text":old,"new_text":new});
-            openai_call_tool(path, &format!("e_{path}"), "edit_file", a)
-        }
-        _ => text_reply(path, &format!("{path}-fixed")),
-    }
-}
-
 #[tokio::test]
 async fn journey1_settings_read_approved_edit_confined_verify_and_transcript() {
     let server = LoopbackProviderServer::start(|_idx, req| {
@@ -232,39 +152,24 @@ async fn journey1_settings_read_approved_edit_confined_verify_and_transcript() {
     let run_id = svc.admit(&thread, "Fix add() in app.py and verify.").await;
 
     assert_eq!(
-        approve_kind(&svc, "file_change").await["detail"]["path"],
+        approve(&svc, "file_change").await["detail"]["path"],
         "app.py"
     );
-    assert_eq!(
-        approve_kind(&svc, "command").await["detail"]["profile_id"],
-        "py-unittest"
-    );
-    assert_eq!(svc.finished(&thread).await, "completed");
+    super::verification::finish_verification(
+        &svc,
+        &thread,
+        "py-unittest",
+        "journey1-complete",
+        &["\"exit_code\":0", "\"status\":\"passed\"", "OK"],
+    )
+    .await;
 
     assert_eq!(rd(&repo, "app.py"), FIXED_APP_PY);
     assert_eq!(rd(&repo, "test_app.py"), TEST_APP_PY);
     assert!(py_unittest_ok(&repo, "test_app.py"));
 
-    let text = text_of(&svc.all_events(&thread).await);
-    has_all(
-        &text,
-        &[
-            "journey1-complete",
-            "\"exit_code\":0",
-            "\"status\":\"passed\"",
-            "OK",
-        ],
-    );
     svc.stop().await;
-
-    let store = Store::open(&data.join("orbyn.sqlite3"), "inspect-j1").expect("open store");
-    let receipts = store.list_harness_receipts(&run_id).expect("receipts");
-    assert_eq!(receipts.len(), 2);
-    assert!(
-        receipts
-            .iter()
-            .all(|r| r.state == HarnessReceiptState::Completed)
-    );
+    super::verification::assert_coding_receipts(&data, &run_id);
 }
 
 #[tokio::test]
@@ -286,19 +191,19 @@ async fn journey2_parallel_crew_builders_and_dependent_verification() {
         match task_id_of(req).as_deref() {
             None if t.is_empty() => openai_call_tool("l0", "c_crew", "delegate_crew", plan.clone()),
             None => text_reply("l1", &format!("journey2-crew-done: {}", t[0])),
-            Some("builder-calc") => barrier_edit(
+            Some("builder-calc") => edit_step(
                 "calc.py",
                 "return a - b",
                 "return a + b",
                 &t,
-                Arc::clone(&barrier),
+                Some(Arc::clone(&barrier)),
             ),
-            Some("builder-greet") => barrier_edit(
+            Some("builder-greet") => edit_step(
                 "greet.py",
                 "return 'bye ' + name",
                 "return 'hello ' + name",
                 &t,
-                Arc::clone(&barrier),
+                Some(Arc::clone(&barrier)),
             ),
             Some("verify-suite") if t.is_empty() => openai_call_tool(
                 "v0",
@@ -336,17 +241,35 @@ async fn journey2_parallel_crew_builders_and_dependent_verification() {
 
     let project = svc.project(&repo, true).await;
     let thread = supervised_thread(&svc, &project).await;
-    let _ = svc
+    let run = svc
         .admit(&thread, "Fix calc.py and greet.py in parallel.")
         .await;
 
-    approve_kind(&svc, "file_change").await;
-    approve_kind(&svc, "file_change").await;
-    approve_kind(&svc, "command").await;
+    if cfg!(windows) {
+        super::verification::assert_batch_refused(
+            svc,
+            &thread,
+            &run,
+            &data,
+            &server,
+            0,
+            "journey2-crew-done",
+        )
+        .await;
+        assert_eq!(rd(&repo, "calc.py"), BUGGY_APP_PY);
+        assert_eq!(
+            rd(&repo, "greet.py"),
+            "def hi(name):\n    return 'bye ' + name\n"
+        );
+        return;
+    }
+    approve(&svc, "file_change").await;
+    approve(&svc, "file_change").await;
+    approve(&svc, "command").await;
     assert_eq!(svc.finished(&thread).await, "completed");
 
     assert!(py_unittest_ok(&repo, "test_suite.py"));
-    assert_no_crew_workers(&data);
+    assert_no_workers(&data);
 
     let text = text_of(&svc.all_events(&thread).await);
     has_all(
@@ -435,10 +358,14 @@ async fn journey3_faults_revoked_credential_restart_and_engine_rollback() {
     // 2. Failed verification -> non-zero exit + bounded output surfaced cleanly.
     let fail_t = supervised_thread(&svc, &project).await;
     let _ = svc.admit(&fail_t, "FAIL_VERIFY test_app.py").await;
-    approve_kind(&svc, "command").await;
-    assert_eq!(svc.finished(&fail_t).await, "completed");
-    let fail_text = text_of(&svc.all_events(&fail_t).await);
-    assert!(fail_text.contains("failed-test-observed") && fail_text.contains("exit_failed"));
+    super::verification::finish_verification(
+        &svc,
+        &fail_t,
+        "py-unittest",
+        "failed-test-observed",
+        &["exit_failed"],
+    )
+    .await;
 
     // 3. Mid-approval cancellation -> cancelled cleanly, zero disk mutation.
     let can_t = supervised_thread(&svc, &project).await;

@@ -21,7 +21,7 @@ test("review linked work and cancel an editable investigation without sending it
   await page.goto("/__mock/scenario/issue-triage");
   await page.goto("/#/issues");
   const issue = page.getByRole("button", { name: "Login sends people back to /home" });
-  await expect(page.getByRole("button", { name: "Open thread · 2 linked threads" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Linked threads" }).getByRole("link")).toHaveCount(2);
   await issue.press("Enter");
   await page.getByRole("button", { name: "Start a thread", exact: true }).click();
   const dialog = page.getByRole("dialog");

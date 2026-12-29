@@ -12,7 +12,7 @@ const ready = <T,>(data: T) => ({ data, error: null, loading: false });
 const path = "/api/projects/p-app/session-plans/search";
 const title = "Resolve two failed date edits";
 const hits = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === path);
-const row = () => screen.findByRole("button", { name: /Resolve two failed date edits · Open · Open session · orbyn-engineering-app · Check invoice dates · 1\/3/ });
+const row = () => screen.findByRole("option", { name: /Resolve two failed date edits · Open · Open session · orbyn-engineering-app · Check invoice dates · 1\/3/ });
 let mock: ReturnType<typeof installMockFetch>;
 
 beforeEach(() => {
@@ -48,7 +48,10 @@ it("debounces local POSTs, counts Unicode characters and keeps the search out of
   expect(hits()).toHaveLength(0);
   await user.clear(field);
   await user.type(field, "failed date");
-  expect(await row()).toBeVisible();
+  const match = await row();
+  expect(match).toBeVisible();
+  expect(screen.getByRole("listbox", { name: "Plan steps" })).toHaveAttribute("id", "step-matches");
+  expect(field).toHaveAttribute("aria-activedescendant", match.id);
   expect(hits()).toHaveLength(1);
   expect(hits()[0]?.[1]?.method).toBe("POST");
   expect(JSON.parse(String(hits()[0]?.[1]?.body))).toEqual({ query: "failed date" });
@@ -111,7 +114,7 @@ it("labels bounded answers and discards a late result from a previous query", as
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   await user.clear(field);
   await user.type(field, "column");
-  expect(await screen.findByRole("button", { name: /Check column order · Complete/ })).toBeVisible();
+  expect(await screen.findByRole("option", { name: /Check column order · Complete/ })).toBeVisible();
   expect(screen.getByText(/Showing limited results/)).toBeVisible();
   await act(async () => { finish(); });
   expect(screen.queryByText(title)).toBeNull();

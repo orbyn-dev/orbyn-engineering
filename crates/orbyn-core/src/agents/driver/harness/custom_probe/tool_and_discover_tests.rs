@@ -62,12 +62,13 @@ async fn tool_probe_requires_actual_tool_call_across_all_three_protocols() {
             "{protocol:?}"
         );
         assert_eq!(
-            out.to_capability_snapshot(None).observed_tools,
+            out.capabilities.to_snapshot(None).observed_tools,
             Some(false),
             "{protocol:?}"
         );
         assert!(
-            !out.to_capability_snapshot(None)
+            !out.capabilities
+                .to_snapshot(None)
                 .tools_verified(out.verification_state),
             "{protocol:?}"
         );
@@ -147,7 +148,10 @@ async fn tool_probe_requires_actual_tool_call_across_all_three_protocols() {
             "{protocol:?}"
         );
         assert_eq!(out.capabilities.tools, CapabilitySupport::Verified);
-        assert_eq!(out.to_capability_snapshot(None).observed_tools, Some(true));
+        assert_eq!(
+            out.capabilities.to_snapshot(None).observed_tools,
+            Some(true)
+        );
         assert!(out.diagnostic.is_none());
     }
 
@@ -178,7 +182,7 @@ async fn discover_models_is_free_rejects_unsafe_urls_redirects_and_scrubs_secret
             200,
             json!({
                 "data": [
-                    { "id": "gemini-2.5-pro" },
+                    { "id": "gemini-2.5-pro","context_window":8192, "name": SECRET },
                     { "id": "gemini-2.5-flash" },
                     { "id": "gemini-2.5-pro" }
                 ]
@@ -214,6 +218,10 @@ async fn discover_models_is_free_rejects_unsafe_urls_redirects_and_scrubs_secret
         res.discovered_models,
         vec!["gemini-2.5-pro", "gemini-2.5-flash"]
     );
+    assert_eq!(res.model_details.len(), 2);
+    assert_eq!(res.model_details[0].context_window, Some(8192));
+    assert_eq!(res.model_details[0].name, None);
+    assert_eq!(res.model_details[1].context_window, None);
     let recorded = srv.recorded();
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0].method, "GET");
@@ -277,9 +285,15 @@ async fn discover_models_is_free_rejects_unsafe_urls_redirects_and_scrubs_secret
 async fn discover_models_handles_large_openrouter_scale_payloads_over_64kb() {
     // Build a >100 KB /models JSON payload (well above the 64 KB probe cap).
     let padding = "x".repeat(400);
-    let items: Vec<Value> = (0..260)
+    let mut items: Vec<Value> = (0..1000)
         .map(|i| json!({ "id": format!("provider/model-{i:03}"), "description": padding }))
         .collect();
+    items[999] = json!({
+        "id":"Provider/Last:free",
+        "architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},
+        "supported_parameters":["tools","reasoning"],
+        "context_length":131072,"top_provider":{"max_completion_tokens":8192}
+    });
     let payload = json!({ "data": items });
     assert!(
         payload.to_string().len() > 100 * 1024,
@@ -297,9 +311,15 @@ async fn discover_models_handles_large_openrouter_scale_payloads_over_64kb() {
         .await
         .expect("large discover");
     assert_eq!(res.error, None);
-    assert_eq!(res.discovered_models.len(), 260);
+    assert_eq!(res.discovered_models.len(), 1000);
     assert_eq!(res.discovered_models[0], "provider/model-000");
-    assert_eq!(res.discovered_models[259], "provider/model-259");
+    assert_eq!(res.discovered_models[999], "Provider/Last:free");
+    assert_eq!(res.model_details[998].supports_tools, None);
+    let last = &res.model_details[999];
+    assert_eq!(last.supports_tools, Some(true));
+    assert_eq!(last.effort_levels, None);
+    assert_eq!(last.max_output_tokens, Some(8192));
+    assert_eq!(last.input_modalities.as_ref().unwrap(), &["text", "image"]);
 }
 
 #[tokio::test]
@@ -344,4 +364,161 @@ async fn tool_probe_rejects_unrelated_tool_name_that_is_not_ping() {
         out.diagnostic.as_deref(),
         Some(super::TEXT_ONLY_TOOL_PROBE_DIAGNOSTIC)
     );
+}
+
+#[tokio::test]
+async fn models_probe_and_discovery_fail_on_invalid_json_response() {
+    let srv = MockSrv::start(|req| match (req.method.as_str(), req.path.as_str()) {
+        ("GET", p) if p.ends_with("/models") => Reply::Text(200, "text/html", "<html>login</html>"),
+        _ => Reply::Json(404, json!({})),
+    })
+    .await;
+
+    let spec = spec_for(OpenAiChatCompletions, srv.url("/v1"));
+    let creds = MemoryHarnessCredentialResolver::new();
+    let out = probe_custom_endpoint(
+        &spec,
+        &creds,
+        &ProbePolicy::non_generating(),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("probe result");
+    assert!(
+        matches!(out.status, ProbeStatus::Failed(ref msg) if msg.contains("invalid JSON")),
+        "invalid JSON /models response must fail probe, got {:?}",
+        out.status
+    );
+    assert_eq!(
+        out.capabilities.model_listing,
+        CapabilitySupport::Unverified
+    );
+
+    let discovered = discover_models_for_endpoint(&spec, None, CancellationToken::new())
+        .await
+        .expect("discover result");
+    assert!(discovered.discovered_models.is_empty());
+    assert!(
+        discovered
+            .error
+            .as_deref()
+            .is_some_and(|msg| msg.contains("invalid JSON")),
+        "invalid JSON /models response must report error, got {:?}",
+        discovered.error
+    );
+}
+
+#[tokio::test]
+async fn messages_listing_pages_use_only_original_route_and_encoded_cursor() {
+    let srv = MockSrv::start(|req| match req.path.as_str() {
+        "/v1/models" => Reply::Json(200, json!({
+            "data":[{"id":"a/b:1","max_input_tokens":1000}],
+            "has_more":true, "last_id":"a/b:1", "next":"https://other.invalid/"
+        })),
+        "/v1/models?after_id=a%2Fb%3A1" => Reply::Json(200, json!({
+            "data":[{"id":"a/b:1"},{"id":"test-model","max_input_tokens":2000}], "has_more":false
+        })),
+        _ => Reply::Json(404, json!({})),
+    }).await;
+    let spec = spec_for(AnthropicMessages, srv.url("/v1"));
+    let result = discover_models_for_endpoint(&spec, None, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(result.discovered_models, ["a/b:1", "test-model"]);
+    assert_eq!(result.model_details[0].max_input_tokens, Some(1000));
+    assert_eq!(result.model_details[1].max_input_tokens, Some(2000));
+    let probe = probe_custom_endpoint(
+        &spec,
+        &MemoryHarnessCredentialResolver::new(),
+        &ProbePolicy::non_generating(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(probe.model_details, result.model_details);
+    assert_eq!(srv.recorded().len(), 4);
+}
+
+#[tokio::test]
+async fn cancelled_or_repeated_cursor_discards_partial_results() {
+    let cancel = CancellationToken::new();
+    let signal = cancel.clone();
+    let srv = MockSrv::start(move |req| {
+        if req.path.contains("after_id") {
+            signal.cancel();
+        }
+        Reply::Json(
+            200,
+            json!({"data":[{"id":"a"}],"has_more":true,"last_id":"a"}),
+        )
+    })
+    .await;
+    let spec = spec_for(AnthropicMessages, srv.url("/v1"));
+    let result = discover_models_for_endpoint(&spec, None, cancel)
+        .await
+        .unwrap();
+    assert_eq!(result.error.as_deref(), Some("probe cancelled"));
+    assert!(result.model_details.is_empty());
+    let repeated = discover_models_for_endpoint(&spec, None, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(repeated.error.unwrap().contains("repeated"));
+    assert!(repeated.discovered_models.is_empty());
+    assert_eq!(srv.recorded().len(), 4);
+}
+
+#[test]
+fn only_trusted_local_ollama_library_qwen_gets_a_non_thinking_ping() {
+    let mut spec = spec_for(OpenAiChatCompletions, "http://127.0.0.1:11434/v1".into());
+    spec.model_id = "qwen3:0.6b".into();
+    let route = "http://127.0.0.1:11434/v1/chat/completions";
+    let page = super::listing::parse_page(
+        r#"{"data":[{"id":"qwen3:0.6b","object":"model","owned_by":"library"}]}"#,
+        None,
+    )
+    .unwrap();
+    let payload = super::tool_probe_for_endpoint(&spec, route, page.library_qwen);
+    assert_eq!(payload["reasoning_effort"], "none");
+    assert_eq!(payload["max_tokens"], 64);
+    spec.model_id = "  qwen3:0.6b  ".into();
+    assert_eq!(super::tool_probe_for_endpoint(&spec, route, true), payload);
+    spec.model_id = "qwen3:0.6b".into();
+    let unchanged = |s: &CustomEndpointSpec, url, listed| {
+        assert_eq!(
+            super::tool_probe_for_endpoint(s, url, listed),
+            super::build_synthetic_tool_probe_payload(s.protocol, &s.model_id)
+        );
+    };
+    unchanged(&spec, route, false);
+    unchanged(&spec, "https://gateway.example/v1/chat/completions", true);
+    unchanged(&spec, "http://localhost:8000/v1/chat/completions", true);
+    spec.model_id = "qwen3:8b".into();
+    unchanged(&spec, route, true);
+    spec.model_id = "qwen3:0.6b".into();
+    spec.auth_mode = AuthMode::BearerKey;
+    unchanged(&spec, route, true);
+}
+
+#[tokio::test]
+async fn exhausted_tool_probe_is_inconclusive_and_never_retried() {
+    let srv = MockSrv::start(|req| match req.method.as_str() {
+        "GET" => Reply::Json(200, json!({"data":[{"id":"test-model"}]})),
+        _ => Reply::Json(
+            200,
+            json!({"choices":[{"finish_reason":"length","message":{"content":""}}]}),
+        ),
+    })
+    .await;
+    let spec = spec_for(OpenAiChatCompletions, srv.url("/v1"));
+    let out = probe_custom_endpoint(
+        &spec,
+        &MemoryHarnessCredentialResolver::new(),
+        &ProbePolicy::metered_tools(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(out.status,ProbeStatus::Failed(ref msg) if msg.contains("token limit")));
+    assert_eq!(out.capabilities.tools, CapabilitySupport::Unverified);
+    assert_eq!(srv.recorded().len(), 2);
 }

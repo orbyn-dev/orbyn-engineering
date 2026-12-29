@@ -344,12 +344,7 @@ async fn the_draft_frames_the_issue_text_as_data() {
 #[tokio::test]
 async fn a_thread_start_that_cannot_finish_creates_no_thread() {
     let (w, _, _) = ready().await;
-    let before = w
-        .core
-        .store
-        .list_threads(None, false)
-        .map(|t| t.len())
-        .unwrap_or(0);
+    let before = w.core.store.list_threads(None, false).unwrap().len();
     let start = |message: &str, project: &str, key: &str| StartIssueThread {
         tracker: TrackerKind::Gitlab,
         scope: "team/app".into(),
@@ -387,11 +382,7 @@ async fn a_thread_start_that_cannot_finish_creates_no_thread() {
         "no default engine is set"
     );
     assert_eq!(
-        w.core
-            .store
-            .list_threads(None, false)
-            .map(|t| t.len())
-            .unwrap_or(0),
+        w.core.store.list_threads(None, false).unwrap().len(),
         before
     );
 }

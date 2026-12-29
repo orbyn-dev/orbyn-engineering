@@ -21,7 +21,8 @@ const feedbackResponse = (page: Page) => page.waitForResponse((response) =>
 async function openFeedback(page: Page) {
   await page.goto(`${service.page}#/settings/providers`);
   await page.getByRole("table", { name: "Providers" }).getByRole("button", { name: "Open Codex", exact: true }).click();
-  await page.getByRole("button", { name: "Send feedback", exact: true }).click();
+  await page.getByRole("tab", { name: "Advanced", exact: true }).click();
+  await page.getByRole("button", { name: "Open send feedback", exact: true }).click();
   return page.getByRole("dialog", { name: "Send feedback to Codex?", exact: true });
 }
 
@@ -41,7 +42,7 @@ test("cancel sends nothing; explicit send preserves the default privacy choice a
   await expect(dialog.getByRole("switch", { name: "Include Codex logs" })).not.toBeChecked();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(uploads()).toEqual([]);
-  await page.getByRole("button", { name: "Send feedback", exact: true }).click();
+  await page.getByRole("button", { name: "Open send feedback", exact: true }).click();
   dialog = page.getByRole("dialog", { name: "Send feedback to Codex?", exact: true });
   await dialog.getByLabel("What went wrong? (optional)").fill("  synthetic report  ");
   const reply = feedbackResponse(page);

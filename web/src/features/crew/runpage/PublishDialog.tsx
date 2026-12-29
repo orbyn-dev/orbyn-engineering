@@ -1,16 +1,21 @@
-import { useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { Button } from "../../../ui/controls";
+import { tabbables } from "../../../ui/focusReturn";
 import { CHOICES, DEFAULT_CHOICES, kb, sizesOf, type Choice } from "./publishChoices";
 import { hasDiff, runPageMarkdown, type Include, type RunPageModel } from "./runExport";
+import { useReceipt } from "./proof/usePublication";
+import { ReportActions, ReportPreview } from "./proof/ReportPreview";
 
 interface Props {
+  taskId: string;
   model: RunPageModel;
   pull: number | null;
   /** A file was saved on this device, so the comment carries that one line and never a path. */
   saved: boolean;
-  onSave(chosen: Include): void;
+  onSave(chosen: Include, preview: boolean): void;
   onCopy(chosen: Include): void;
+  onBack?(): void;
   onClose(): void;
 }
 
@@ -73,9 +78,26 @@ function countOf(model: RunPageModel, part: Choice): string {
  * chooses what a reader will see and previews it section by section before anything is written or copied. Nothing is
  * uploaded. The result is always in and secrets are always hidden, so both are drawn locked with their reason.
  */
-export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: Props) {
+export function PublishDialog({ taskId, model, pull, saved, onSave, onCopy, onBack, onClose }: Props) {
+  // A background read can replace a receipt even at the same commit. Ignore
+  // only the time this client formatted it. Never export a replacement.
+  const receipt = useReceipt(taskId, pull, model);
+  const [opened, setOpened] = useState<string | null>(receipt);
+  if (opened !== null && opened !== receipt) setOpened(null);
   const [chosen, setChosen] = useState<Include>(DEFAULT_CHOICES);
   const [view, setView] = useState<"choose" | "preview">("choose");
+  const dialogId = useId();
+  const prevView = useRef(view);
+  useLayoutEffect(() => {
+    if (prevView.current === view) return;
+    prevView.current = view;
+    const dialog = document.getElementById(dialogId);
+    if (!dialog) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== dialog && dialog.contains(active)) return;
+    const target = view === "preview" ? ".dialog-foot button" : "[data-report-preview-open]";
+    (dialog.querySelector<HTMLElement>(target) ?? tabbables(dialog)[0])?.focus();
+  }, [dialogId, view]);
   const hasPlan = model.plan != null && model.plan.length > 0;
   const hasRunDiff = hasDiff(model.diff);
   const hasPrompt = model.prompt != null;
@@ -93,40 +115,48 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
   const available = (part: Choice): boolean =>
     part === "plan" ? hasPlan : part === "diff" ? hasRunDiff : part === "prompt" ? hasPrompt : true;
   const sizes = useMemo(() => sizesOf(model, effective), [model, effective]);
+  if (opened !== receipt) return (
+    <Dialog id={dialogId} title="Save or copy this run" onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}>
+      <p role="alert">This revision is unavailable.</p>
+    </Dialog>
+  );
   const actions = (save: string) => (
     <>
-      {view === "preview" ? <Button onClick={() => setView("choose")}>Back</Button> : <Button onClick={onClose}>Cancel</Button>}
+      {view === "preview" ? <Button key="back" onClick={() => { onBack?.(); setView("choose"); }}>Back</Button> : <Button key="cancel" onClick={onClose}>Cancel</Button>}
       <Button onClick={() => onCopy(effective)}>Copy PR comment</Button>
-      <Button tone="primary" onClick={() => onSave(effective)}>{save}</Button>
+      {view === "preview" && <ReportActions model={model} include={effective} />}
+      <Button tone="primary" onClick={() => onSave(effective, view === "preview")}>{save}</Button>
     </>
   );
 
   if (view === "preview") {
     const left = CHOICES.filter((part) => !effective[part]).map((part) => WORDS[part].name);
     return (
-      <Dialog title="Preview: what is saved or copied" className="rp-dialog" onClose={onClose} footer={actions("Save as file…")}>
-        <div className="rp-table-wrap">
-          <table className="rp-table">
-            <thead><tr><th scope="col">What is saved or copied</th><th scope="col">Size</th></tr></thead>
-            <tbody>
-              <tr><td>Result</td><td>{kb(sizes.result)}</td></tr>
-              {CHOICES.filter((part) => effective[part]).map((part) => (
-                <tr key={part}><td>{WORDS[part].name}{countOf(model, part)}</td><td>{kb(sizes[part])}</td></tr>
-              ))}
-              {left.length > 0 ? <tr><td><b>Not included</b><small>{left.join(", ")}</small></td><td>—</td></tr> : null}
-            </tbody>
-          </table>
-        </div>
-        <p className="rp-muted">
-          {sizes.hidden === 0
-            ? "No value was hidden. Keys and tokens are always hidden in the file and comment; this cannot be turned off."
-            : `${sizes.hidden} ${sizes.hidden === 1 ? "value" : "values"} hidden: a key, a token or a path on this machine. ${sizes.hidden === 1 ? "It is" : "They are"} replaced by [hidden] in the file and in the comment. This cannot be turned off.`}
-        </p>
-        <b>The comment, as Markdown</b>
-        <div className="rp-md-box">
-          <pre className="rp-md" aria-label="The comment, as Markdown">{runPageMarkdown(model, pull, saved, effective)}</pre>
-        </div>
-        <p className="rp-muted">Save as file writes one static HTML page locally. Copy PR comment copies the Markdown to your clipboard. Neither uploads anything.</p>
+      <Dialog id={dialogId} title="Preview: what is saved or copied" className="rp-dialog rp-report-dialog" onClose={onClose} footer={actions("Save as file…")}>
+        <ReportPreview model={model} include={effective}>
+          <div className="rp-table-wrap">
+            <table className="rp-table">
+              <thead><tr><th scope="col">What is saved or copied</th><th scope="col">Size</th></tr></thead>
+              <tbody>
+                <tr><td>Result</td><td>{kb(sizes.result)}</td></tr>
+                {CHOICES.filter((part) => effective[part]).map((part) => (
+                  <tr key={part}><td>{WORDS[part].name}{countOf(model, part)}</td><td>{kb(sizes[part])}</td></tr>
+                ))}
+                {left.length > 0 ? <tr><td><b>Not included</b><small>{left.join(", ")}</small></td><td>—</td></tr> : null}
+              </tbody>
+            </table>
+          </div>
+          <p className="rp-muted">
+            {sizes.hidden === 0
+              ? "No value was hidden. Keys and tokens are always hidden in the file and comment; this cannot be turned off."
+              : `${sizes.hidden} ${sizes.hidden === 1 ? "value" : "values"} hidden: a key, a token or a path on this machine. ${sizes.hidden === 1 ? "It is" : "They are"} replaced by [hidden] in the file and in the comment. This cannot be turned off.`}
+          </p>
+          <b>The comment, as Markdown</b>
+          <div className="rp-md-box">
+            <pre className="rp-md" aria-label="The comment, as Markdown">{runPageMarkdown(model, pull, saved, effective)}</pre>
+          </div>
+          <p className="rp-muted">Save as file writes one static HTML page locally. Copy PR comment copies the Markdown to your clipboard. Neither uploads anything.</p>
+        </ReportPreview>
       </Dialog>
     );
   }
@@ -134,41 +164,46 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
   const choiceRow = (part: Choice) => {
     const isAvailable = available(part);
     const isChecked = effective[part];
+    const inputId = `${dialogId}-opt-${part}`;
     return (
       <li key={part} className={`rp-opt ${isAvailable ? "" : "rp-dis"}`}>
         <input
+          id={inputId}
           type="checkbox"
           aria-label={WORDS[part].name}
           checked={isChecked}
           disabled={!isAvailable}
           onChange={(event) => setChosen({ ...chosen, [part]: event.target.checked })}
         />
-        <span>
+        <label htmlFor={inputId}>
           <b>{WORDS[part].name}</b>
           <small>{!isAvailable ? unavailableOf(model, part) : isChecked ? WORDS[part].note : WORDS[part].off}</small>
-        </span>
+        </label>
         <span className="rp-sz">{isAvailable ? kb(sizes[part]) : ""}</span>
       </li>
     );
   };
 
+  const resultId = `${dialogId}-opt-result`;
+  const secretsId = `${dialogId}-opt-secrets`;
+
   return (
-    <Dialog title="Save or copy this run" className="rp-dialog" onClose={onClose} footer={actions("Save as file")}>
+    <Dialog id={dialogId} title="Save or copy this run" className="rp-dialog" onClose={onClose} footer={actions("Save as file")}>
       <p className="rp-muted">Orbyn uploads nothing. Choose what a reader will see; Save as file and Copy PR comment use the same choices.</p>
       <ul className="rp-opts" aria-label="What is included">
         <li className="rp-opt">
-          <input type="checkbox" aria-label="Result" checked disabled />
-          <span><b>Result</b><small>Included.</small></span>
+          <input id={resultId} type="checkbox" aria-label="Result" checked disabled />
+          <label htmlFor={resultId}><b>Result</b><small>Included.</small></label>
           <span className="rp-sz">{kb(sizes.result)}</span>
         </li>
         {CHOICES.map(choiceRow)}
         <li className="rp-opt">
-          <input type="checkbox" aria-label="Secrets hidden" checked disabled />
-          <span><b>Secrets hidden</b><small>Locked on: keys and tokens are always hidden, and this cannot be turned off.</small></span>
+          <input id={secretsId} type="checkbox" aria-label="Secrets hidden" checked disabled />
+          <label htmlFor={secretsId}><b>Secrets hidden</b><small>Locked on: keys and tokens are always hidden, and this cannot be turned off.</small></label>
           <span className="rp-sz">{sizes.hidden} {sizes.hidden === 1 ? "value" : "values"}</span>
         </li>
       </ul>
-      <div><Button small onClick={() => setView("preview")}>Preview what is saved or copied</Button></div>
+      <div className="rp-preview-open"><Button small data-report-preview-open="" onClick={() => setView("preview")}>Preview what is saved or copied</Button></div>
     </Dialog>
   );
 }

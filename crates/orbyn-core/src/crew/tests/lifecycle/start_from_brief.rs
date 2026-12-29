@@ -534,13 +534,13 @@ fn the_evidence_cut_is_16_kib_and_never_splits_a_character() {
 fn the_start_refusals_keep_the_plain_errors_the_other_starts_give() {
     let budget = CrewError::new(
         ErrorCode::NotAuthorized,
-        "The crew has spent its turn budget, so no new task can start.",
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced.",
     );
     let mapped = refusal(budget);
     assert_eq!((mapped.status(), mapped.code()), (403, "policy_denied"));
     assert_eq!(
         mapped.public_message(),
-        "The crew has spent its turn budget, so no new task can start."
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced."
     );
 
     let disk = CrewError::disk_low(

@@ -79,10 +79,6 @@ pub use billing::billed_events::{
 #[cfg(any(test, feature = "test-support"))]
 pub use crew::last_events_sql;
 pub use crew::*;
-pub use crew::{
-    ForgeCorrection, Lane, Publication, PublicationState, ReviewConsent, ReviewControl,
-    crew_decisions, lane,
-};
 pub use devices::grants::{DeviceGrant, DeviceGrantFacts};
 pub use devices::usage_snapshots::StoredPeerUsageSnapshot;
 pub use governance::approvals::{NewApproval, RememberRule};
@@ -110,11 +106,11 @@ pub use pulls::issue_watches::{IssueWatchRow, IssueWatchUpdate};
 pub use pulls::issues::{TrackerConnection, tracker_of, tracker_text as tracker_name};
 pub use pulls::queue::{PullGuideWrite, WatchRow, WatchUpdate};
 pub use runs::{
-    Admission, CumulativeTokens, HarnessReceiptKey, HarnessReceiptState,
+    Admission, ChannelMode, CumulativeTokens, HarnessReceiptKey, HarnessReceiptState,
     MAX_HARNESS_RECEIPT_RESULT_BYTES, MAX_USAGE_REQUEST_ROWS, NewHarnessStepIntent,
-    NewUsageRequest, Recovery, RunUsageContext, RunUsageTotal, StoredHarnessStepReceipt,
-    StoredUsageRequest, USAGE_REQUEST_RETENTION_DAYS, UsageLedgerWrite, UsageRequestsIter,
-    UsageSnapshotWrite, WriterRecoveryInput,
+    NewUsageRequest, Recovery, RunUsageContext, RunUsageTotal, SendAttempt,
+    StoredHarnessStepReceipt, StoredUsageRequest, USAGE_REQUEST_RETENTION_DAYS, UsageLedgerWrite,
+    UsageRequestsIter, UsageSnapshotWrite, WriterRecoveryInput,
 };
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;

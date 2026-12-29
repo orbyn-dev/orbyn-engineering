@@ -426,4 +426,21 @@ async fn the_next_claude_turn_adopts_a_process_started_for_it_only_when_inputs_m
         1
     );
     claude_launches_reach(&file, 5).await;
+
+    // A changed checkout also invalidates an idle process even with the same permissions.
+    let checkout = dir.path().join("library/repo/project");
+    support::run_git(&checkout, &["checkout", "-q", "-b", "fresh-context"]);
+    service.admit(&thread, "after changing branch").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    assert_eq!(
+        warm_adoptions(&events_through(&service, &thread, 4).await),
+        1
+    );
+    claude_launches_reach(&file, 7).await;
+    assert!(service.launches().iter().any(|launch| {
+        launch["mode"] == "claude-context"
+            && launch["args"][0]
+                .as_str()
+                .is_some_and(|ctx| ctx.contains("on fresh-context"))
+    }));
 }

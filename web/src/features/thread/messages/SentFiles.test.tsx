@@ -216,7 +216,7 @@ it("x-chat-attach: draws a sent image as a thumbnail in its message's gallery, o
   await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:shot1"));
 });
 
-it("says where a sent Snap Shot came from, as text", async () => {
+it("shows each sent Point and Chat source and expands it independently", async () => {
   URL.createObjectURL = vi.fn(() => "blob:snap");
   URL.revokeObjectURL = vi.fn();
   vi.stubGlobal("fetch", png());
@@ -226,8 +226,18 @@ it("says where a sent Snap Shot came from, as text", async () => {
     mime: "image/png",
     size: 1,
     source: { kind: "snap_shot", captured_at: "2026-11-22T14:32:08Z", app_name: "Safari", window_title: "Acme · Sign in" },
+  }, {
+    id: "a10", name: "notes.png", mime: "image/png", size: 1,
+    source: { kind: "snap_shot", captured_at: "2026-11-22T14:32:08Z", app_name: "Notes", window_title: "Invoice totals" },
   }]);
-  expect(await screen.findByText("Snap Shot · Safari · Acme · Sign in")).toBeVisible();
+  await screen.findByRole("button", { name: "Open notes.png" });
+  const [first, second] = screen.getAllByText("Point and Chat");
+  expect(screen.getByText("Safari · Acme · Sign in")).toBeVisible();
+  expect(screen.getByText("Notes · Invoice totals")).toBeVisible();
+  await userEvent.click(first!);
+  expect(first!.parentElement).toHaveAttribute("open");
+  expect(second!.parentElement).not.toHaveAttribute("open");
+  expect(screen.getByText("Acme · Sign in")).toBeVisible();
 });
 
 it("opens gallery images and file chips in their respective right-panel attachment tabs", async () => {

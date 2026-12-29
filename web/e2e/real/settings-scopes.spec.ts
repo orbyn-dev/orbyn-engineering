@@ -41,7 +41,7 @@ test("logical project settings resolve Mixed and reset explicit overrides throug
     type Preference = { key: string; value: unknown; source: string };
     const pref = async (id: string, key: string) => (await service.api<Preference[]>("GET", `/api/preferences?project_id=${id}`)).find((entry) => entry.key === key);
     await page.getByRole("combobox", { name: "Search settings" }).fill("Branch prefix");
-    await page.getByRole("option", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
+    await page.getByRole("option", { name: "Branch prefix · Providers & Models", exact: true }).click();
     expect(page.url()).toContain(`project=${encodeURIComponent(group!.key)}`);
     const prefix = page.getByRole("textbox", { name: "Branch prefix", exact: true });
     await expect(prefix).toHaveAttribute("placeholder", "Mixed");
@@ -58,7 +58,7 @@ test("logical project settings resolve Mixed and reset explicit overrides throug
     await expect(page.getByRole("menuitemradio", { name: "All projects", exact: true })).toHaveAttribute("aria-checked", "false");
     await page.keyboard.press("Escape");
     await page.getByRole("combobox", { name: "Search settings" }).fill("Branch prefix");
-    await page.getByRole("option", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
+    await page.getByRole("option", { name: "Branch prefix · Providers & Models", exact: true }).click();
     await expect(prefix).toHaveValue("shared");
     await prefix.fill("one-only"); await prefix.press("Tab");
     await expect.poll(async () => (await pref(one.id, "branch_name_prefix"))?.value).toBe("one-only");

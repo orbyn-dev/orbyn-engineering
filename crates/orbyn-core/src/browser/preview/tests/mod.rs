@@ -93,24 +93,22 @@ fn browser_profile_rename_persists_the_selected_id_after_reopening_core() {
     );
 }
 
-fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
+pub(super) fn build_fixture_tab(
+    session: BrowserSession,
+    info: Value,
+    workspace_mode: Option<orbyn_contracts::SessionWorkspaceMode>,
+    workspace_id: &str,
+    workspace_generation: u64,
+    worker_id: &str,
+    worker_name: &str,
+) -> Arc<Tab> {
     let (frames, _) = broadcast::channel(8);
     let (worker_frames, _) = broadcast::channel(16);
     let (worker_pointers, _) = broadcast::channel(16);
     let (pointers, _) = broadcast::channel(16);
     let (agent_paused_tx, _) = watch::channel(AgentLeaseSignal::default());
     Arc::new(Tab {
-        info: Mutex::new(
-            serde_json::from_value(json!({
-                "id": "tab", "thread_id": "thread", "url": "http://fixture/",
-                "control": control, "recording": false, "viewers": 0,
-                "width": 100, "height": 100, "can_go_back": false,
-                "can_go_forward": false, "title": "", "zoom": 1.0,
-                "appearance": "system", "mobile": false, "private": false,
-                "profile": null, "opened_by": "person", "crashed": false, "load": "idle"
-            }))
-            .unwrap(),
-        ),
+        info: Mutex::new(serde_json::from_value(info).unwrap()),
         session: tokio::sync::Mutex::new(session),
         frames,
         worker_frames,
@@ -135,12 +133,31 @@ fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
         cadence_tracker: Mutex::new(super::worker_stream::PreviewCadenceTracker::default()),
         viewport_epoch: AtomicU64::new(1),
         in_flight_navigation: AtomicBool::new(false),
-        workspace_mode: None,
-        workspace_id: "ws-fixture".into(),
-        workspace_generation: 1,
-        worker_id: "worker-fixture".into(),
-        worker_name: "Worker Fixture".into(),
+        workspace_mode,
+        workspace_id: workspace_id.into(),
+        workspace_generation,
+        worker_id: worker_id.into(),
+        worker_name: worker_name.into(),
     })
+}
+
+fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
+    build_fixture_tab(
+        session,
+        json!({
+            "id": "tab", "thread_id": "thread", "url": "http://fixture/",
+            "control": control, "recording": false, "viewers": 0,
+            "width": 100, "height": 100, "can_go_back": false,
+            "can_go_forward": false, "title": "", "zoom": 1.0,
+            "appearance": "system", "mobile": false, "private": false,
+            "profile": null, "opened_by": "person", "crashed": false, "load": "idle"
+        }),
+        None,
+        "ws-fixture",
+        1,
+        "worker-fixture",
+        "Worker Fixture",
+    )
 }
 
 /// A tab holding `profile`, for a test that needs a profile in use without launching a browser.

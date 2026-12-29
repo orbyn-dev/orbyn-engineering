@@ -24,14 +24,19 @@ describe("Settings › Crew operational eviction (CrewSettingsPage)", () => {
     expect(screen.queryByRole("link", { name: "Open Escape report" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
+    expect(screen.getByRole("link", { name: "Configure Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
     expect(screen.getByRole("link", { name: "Open Lessons" })).toHaveAttribute("href", "#/settings/crew/lessons?repo=p-app");
     expect(screen.getByRole("link", { name: "Open Crew" })).toHaveAttribute("href", "#/crew/team");
 
     await user.click(screen.getByRole("button", { name: "Applying settings for" }));
     await user.click(screen.getByRole("option", { name: "orbyn-web" }));
     await user.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
+    const webCapacityLink = screen.getByRole("link", { name: "Configure Review capacity" });
+    expect(webCapacityLink).toHaveTextContent("Configure");
+    expect(webCapacityLink).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
+    const webLessonsLink = screen.getByRole("link", { name: "View Lessons" });
+    expect(webLessonsLink).toHaveTextContent("View");
+    expect(webLessonsLink).toHaveAttribute("href", "#/settings/crew/lessons?repo=p-web");
     expect(screen.getByRole("link", { name: "Open Crew" })).toHaveAttribute("href", "#/crew/team?project=p-web");
   });
 });
@@ -158,7 +163,7 @@ it("restores the chosen project on Back from Review capacity opened through the 
   await user.click(scope());
   await user.click(screen.getByRole("option", { name: "orbyn-web" }));
   await user.click(screen.getByRole("button", { name: "Advanced" }));
-  const href = screen.getByRole("link", { name: "Open Review capacity" }).getAttribute("href")!;
+  const href = screen.getByRole("link", { name: "Configure Review capacity" }).getAttribute("href")!;
   expect(href).toBe("#/settings/crew/capacity?repo=p-web");
   act(() => goToHash(href.slice(1)));
   expect(window.location.hash).toBe(href);
@@ -167,7 +172,7 @@ it("restores the chosen project on Back from Review capacity opened through the 
   window.history.back();
   await waitFor(() => expect(scope()).toHaveTextContent("orbyn-web"));
   await user.click(screen.getByRole("button", { name: "Advanced" }));
-  expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
+  expect(screen.getByRole("link", { name: "Configure Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
 });
 
 it.each(["missing", ""])("keeps unavailable repo=%s isolated until All projects is explicitly requested", async (repo) => {
@@ -194,5 +199,36 @@ it("keeps the global editor hidden until the requested project loads", async () 
     useWorkspace.setState({ projects: { data: [makeProject("p-web", "orbyn-web")], loading: false, error: null } });
   });
   expect(await screen.findByRole("button", { name: "Applying settings for" })).toHaveTextContent("orbyn-web");
+  expect(window.location.hash).toBe("#/settings/crew?repo=p-web");
+});
+
+it("preserves focus when opening/closing Add custom role and removing a custom role row", async () => {
+  const user = userEvent.setup();
+  render(<CrewSettingsPage />);
+
+  await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+  const bar = screen.getByRole("group", { name: "Add custom role" });
+  expect(bar.contains(document.activeElement)).toBe(true);
+
+  await user.click(within(bar).getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "+ Add custom role" })).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+  await user.click(screen.getByRole("button", { name: "Add role" }));
+  expect(screen.getByRole("button", { name: "+ Add custom role" })).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: /^Remove / }));
+  expect(document.activeElement).not.toBe(document.body);
+  expect(screen.getByRole("table", { name: "Default team template" }).contains(document.activeElement)).toBe(true);
+});
+
+it("shows Skill proposal in the breadcrumb for skill-proposal routes without exposing the raw slug", async () => {
+  const user = userEvent.setup();
+  window.location.hash = "#/settings/crew/lessons/proposal?id=prop-1&repo=p-web";
+  render(<CrewSettingsSection />);
+  const nav = screen.getByRole("navigation", { name: "Crew settings navigation" });
+  expect(within(nav).getByText("Skill proposal")).toBeVisible();
+  expect(within(nav).queryByText("skill-proposal")).toBeNull();
+  await user.click(within(nav).getByRole("link", { name: "Crew & Bots" }));
   expect(window.location.hash).toBe("#/settings/crew?repo=p-web");
 });

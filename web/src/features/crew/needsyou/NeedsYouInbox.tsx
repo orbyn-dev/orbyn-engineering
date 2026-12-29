@@ -69,7 +69,10 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   const projects = useWorkspace((s) => s.projects.data);
   const threads = useWorkspace((s) => s.threads);
   const override = useAreaOverride({ project, reload: () => { if (state.status === "ready") void state.reloadAreas(); } });
-  const [filter, setFilter] = useState<NeedsKind | "all">(() => savedFilters.get(scopeKey) ?? "all");
+  // Team opens a specific row. A later refresh must not hide it behind a saved filter.
+  const [initialFilter] = useState(() => savedFilters.get(scopeKey) ?? "all");
+  const [pickedFilter, setFilter] = useState<NeedsKind | "all">();
+  const filter = pickedFilter ?? (requestId ? "all" : initialFilter);
   const pickFilter = useCallback(
     (next: NeedsKind | "all") => {
       if (next === "all") savedFilters.delete(scopeKey);
@@ -78,9 +81,6 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     },
     [scopeKey],
   );
-  useEffect(() => {
-    setFilter(savedFilters.get(scopeKey) ?? "all");
-  }, [scopeKey]);
   const [narrowRef, narrow] = useNarrow();
   const rootRef = useRef<HTMLElement | null>(null);
   const ref = useCallback(
@@ -90,8 +90,13 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     },
     [narrowRef],
   );
+  const retryScroll = useRef<(() => void) | null>(null);
   const restoredForScope = useRef<string | null>(null);
+  const route = useRoute();
+  const behindSettings = route.name === "settings";
   useLayoutEffect(() => {
+    // Settings borrows #main without unmounting the Inbox. Restore on its return.
+    if (behindSettings) return;
     const root = rootRef.current;
     if (!root) return;
     const main = root.closest<HTMLElement>("#main, main");
@@ -104,21 +109,32 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       else main.removeAttribute("data-inbox-scroll-restored");
     }
 
-    const applySaved = () => {
-      if (!saved || requestId || root.closest("[hidden]")) return;
-      if (main) main.scrollTop = saved.main;
-      if (scroller) scroller.scrollTop = saved.scroller;
-    };
-
     let raf = 0;
     if (!hidden && state.status === "ready" && restoredForScope.current !== scopeKey) {
       restoredForScope.current = scopeKey;
       if (!requestId) {
         if (saved) {
-          applySaved();
-          raf = requestAnimationFrame(applySaved);
-        } else if (scroller) {
-          scroller.scrollTop = 0;
+          if (main) main.scrollTop = saved.main;
+          if (scroller) scroller.scrollTop = saved.scroller;
+          // Retry after layout only where the initial scroll hasn't been superseded.
+          let initialMain = main?.scrollTop;
+          let initialScroller = scroller?.scrollTop;
+          const retry = () => {
+            if (root.closest("[hidden]")) return;
+            if (main && main.scrollTop === initialMain) {
+              main.scrollTop = saved.main;
+              initialMain = main.scrollTop;
+            }
+            if (scroller && scroller.scrollTop === initialScroller) {
+              scroller.scrollTop = saved.scroller;
+              initialScroller = scroller.scrollTop;
+            }
+          };
+          retryScroll.current = retry;
+          raf = requestAnimationFrame(retry);
+        } else {
+          if (main) main.scrollTop = 0;
+          if (scroller) scroller.scrollTop = 0;
         }
       }
     }
@@ -135,6 +151,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     main?.addEventListener("scroll", save, { passive: true });
     scroller?.addEventListener("scroll", save, { passive: true });
     return () => {
+      retryScroll.current = null;
       if (raf) cancelAnimationFrame(raf);
       save();
       main?.removeEventListener("scroll", save);
@@ -144,12 +161,18 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       // restore the saved scroll on the next show instead of treating this scope as already restored.
       restoredForScope.current = null;
     };
-  }, [scopeKey, state.status, requestId]);
+  }, [scopeKey, state.status, requestId, behindSettings]);
+  // The first rows can be too short to restore the offset, even after a frame.
+  const checking = state.status === "ready" && state.checking;
+  useLayoutEffect(() => {
+    if (checking) return;
+    retryScroll.current?.();
+    retryScroll.current = null;
+  }, [checking, scopeKey, state.status, requestId, behindSettings]);
   const [asking, setAsking] = useState<NeedsItem | null>(null);
   const ops = useWrites((writes) => writes.ops);
   const remote = useConnection((connection) => connection.remote);
   const disconnected = useConnectionKind() !== null;
-  const route = useRoute();
   const selected = route.name === "crew" ? route.repo : undefined;
   const activity = { name: "crew", tab: "activity", ...(selected ? { repo: selected } : {}) } as const;
   const ready = state.status === "ready" ? state : null;

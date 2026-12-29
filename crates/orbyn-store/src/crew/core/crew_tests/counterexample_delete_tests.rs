@@ -2,8 +2,8 @@
 use orbyn_contracts::ComparisonState;
 use rusqlite::params;
 
-use super::CoreError;
-use super::comparison_tests::{add_project, comparison, open};
+use super::comparison_tests::{add_project, comparison};
+use super::{CoreError, open};
 
 #[test]
 fn deleting_a_comparison_requires_a_settled_unbound_record() {

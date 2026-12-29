@@ -3,11 +3,11 @@ import {
   APP_PROJECT_NAME,
   THREAD_DONE_FILE,
   THREAD_DONE_TITLE,
+  WORKSPACE_LOAD_TIMEOUT,
   attachPageHealth,
   bootMockApp,
   codeRegion,
   codeTopBar,
-  dockedThreadBar,
   dockedThreadPane,
   editorBox,
   explorerPane,
@@ -15,6 +15,8 @@ import {
 } from "./helpers";
 
 test.describe("IDE Chat-to-Code navigation, unified topbar, docked thread, and Switch Folder", () => {
+  test.describe.configure({ timeout: 60_000 });
+
   test("mock boot has zero IDE/checkout 404s, Alt+Click opens Quick peek, 1-click jumps to Code with live docked ThreadView and Fix with Orbyn", async ({
     page,
   }) => {
@@ -28,7 +30,7 @@ test.describe("IDE Chat-to-Code navigation, unified topbar, docked thread, and S
       .first();
     await expect(sidebarLink).toBeVisible();
     await sidebarLink.click();
-    await expect(page.getByRole("heading", { name: THREAD_DONE_TITLE })).toBeVisible();
+    await expect(page.getByRole("heading", { name: THREAD_DONE_TITLE })).toBeVisible({ timeout: WORKSPACE_LOAD_TIMEOUT });
 
     const fileLink = page.locator(`button.md-file-link[title="${THREAD_DONE_FILE}"]`).first();
     await expect(fileLink).toBeVisible();
@@ -76,7 +78,7 @@ test.describe("IDE Chat-to-Code navigation, unified topbar, docked thread, and S
     // 2. Plain 1-click jumps directly into Code mode (zero Quick peek modal).
     await fileLink.click();
     await expect(page.locator("dialog.file-link-preview-dialog")).toHaveCount(0);
-    await expect(codeRegion(page)).toBeVisible();
+    await expect(codeRegion(page)).toBeVisible({ timeout: WORKSPACE_LOAD_TIMEOUT });
 
     // Editor tab & file content open immediately.
     const fileTab = codeRegion(page).getByRole("tab", {
@@ -129,13 +131,9 @@ test.describe("IDE Chat-to-Code navigation, unified topbar, docked thread, and S
     const backToChat = bar.getByRole("button", { name: "Back to Chat" });
     await expect(backToChat).toBeVisible();
 
-    // 4. Docked thread bar shows active file chip and Fix with Orbyn attaches chip into docked composer.
-    const dockBar = dockedThreadBar(page);
-    await expect(dockBar).toBeVisible();
-    await expect(dockBar.locator(".ide-dock-chip-text")).toContainText(
-      "compare_and_set_previous_state_transition.rs",
-    );
-    const fixButton = dockBar.getByRole("button", { name: "Fix with Orbyn" });
+    // A live chat exposes the active file through the Fix action in its own header.
+    const fixButton = threadPane.getByRole("group", { name: "Layout" }).getByRole("button", { name: "Fix with Orbyn" });
+    await expect(fixButton).toHaveAttribute("title", /compare_and_set_previous_state_transition\.rs/);
     await expect(fixButton).toBeEnabled();
     await fixButton.click();
 

@@ -2796,6 +2796,7 @@ name = "orbyn-harness"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2874,6 +2875,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "time",
  "tokio",
  "tracing",
  "zeroize",
@@ -2976,6 +2978,7 @@ dependencies = [
  "image",
  "orbyn-contracts 0.1.0",
  "orbyn-core",
+ "orbyn-util",
  "orbyn-voice",
  "reqwest",
  "rusqlite",

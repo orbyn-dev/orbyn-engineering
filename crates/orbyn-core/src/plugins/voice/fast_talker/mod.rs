@@ -2,6 +2,8 @@
 //! asynchronous Chief of Staff delegation via `delegate_task`, `steer_task`, `task_status`,
 //! and `stop_task`.
 
+pub(super) mod controls;
+mod handoff;
 mod prompt;
 mod resolve;
 #[cfg(test)]
@@ -18,7 +20,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use self::prompt::{build_fast_talker_context, build_fast_talker_system_prompt};
-pub(crate) use self::resolve::resolve_fast_talker_client;
+pub(crate) use self::resolve::{resolve_chief_chat_client, resolve_fast_talker_client};
 
 use super::live_hybrid_router::{LocalHybridRouter, SentenceChunker, TtsSpeakOptions};
 use super::live_tools::{collapse_whitespace, execute_talker_tool, truncate_chars};
@@ -49,6 +51,8 @@ pub struct VoiceTurn {
 pub struct VoiceMemory {
     turns: VecDeque<VoiceTurn>,
     total_chars: usize,
+    account: Option<(String, u64)>,
+    handoff: Option<orbyn_voice::live::ChiefHandoffReceipt>,
 }
 
 impl VoiceMemory {
@@ -72,8 +76,9 @@ impl VoiceMemory {
     pub fn snapshot(&self) -> Vec<VoiceTurn> {
         self.turns.iter().cloned().collect()
     }
-    #[cfg(test)]
     pub fn clear(&mut self) {
+        self.account = None;
+        self.handoff = None;
         self.turns.clear();
         self.total_chars = 0;
     }
@@ -100,6 +105,9 @@ pub(super) enum FastTalkerOutcome {
 #[async_trait]
 pub trait FastTalkerModelClient: Send + Sync {
     fn model_id(&self) -> &str;
+    fn account(&self) -> Option<(String, u64)> {
+        None
+    }
     async fn stream_turn(
         &self,
         request: &FastTalkerRequest,
@@ -195,6 +203,10 @@ impl<'a> TurnSink<'a> {
     }
 }
 
+fn chief_turn_id(session: &str, generation: u64) -> String {
+    format!("voice-{session}-{generation}")
+}
+
 pub(super) struct FastTalkerBrain;
 
 impl FastTalkerBrain {
@@ -218,18 +230,53 @@ impl FastTalkerBrain {
             return FastTalkerOutcome::Handled;
         }
         router.emit_notice(gen_id, tok, VoiceTurnNoticeKind::Thinking, "Thinking…");
-        let turn_id = format!("voice-fast-{}", new_id());
-        let system_prompt = build_fast_talker_system_prompt(&build_fast_talker_context(
-            core,
-            tid,
-            opts.locale.as_deref(),
-        ));
+        let session_id = if router.chief_chat {
+            let Some(session) = core.voice.inner.live.active_session_snapshot() else {
+                return FastTalkerOutcome::Handled;
+            };
+            Some(session.session_id)
+        } else {
+            None
+        };
+        let turn_id = session_id.as_ref().map_or_else(
+            || format!("voice-fast-{}", new_id()),
+            |session| chief_turn_id(session, gen_id),
+        );
+        let system_prompt = if tools.is_empty() {
+            "You are Orbyn’s voice companion. Give short conversational answers. You cannot inspect a repository, run tasks or control the computer. Direct action requests to the Chief chat.".to_owned()
+        } else if router.chief_chat {
+            handoff::PROMPT.to_owned()
+        } else {
+            build_fast_talker_system_prompt(&build_fast_talker_context(
+                core,
+                tid,
+                opts.locale.as_deref(),
+            ))
+        };
         let lock_mem = || {
             memory
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        let history = lock_mem().snapshot();
+        let account = client.account();
+        let (history, mut previous) = {
+            let mut mem = lock_mem();
+            if router.is_stale(gen_id, tok) {
+                return FastTalkerOutcome::Handled;
+            }
+            if mem.account != account {
+                if let Some(session) = session_id.as_deref() {
+                    core.voice.inner.live.clear_handoff(session);
+                }
+                mem.clear();
+                mem.account = account.clone();
+            }
+            // Disarm the old target before a new request can fail or be interrupted.
+            if router.chief_chat && handoff::task(&user_text).is_some() {
+                mem.handoff = None;
+            }
+            (mem.snapshot(), mem.handoff.clone())
+        };
         let mut sink = TurnSink {
             router,
             gen_id,
@@ -247,9 +294,91 @@ impl FastTalkerBrain {
             tool_results: Vec::new(),
         };
         tracing::debug!(model = %client.model_id(), tools = req.tools.len(), history = req.history.len(), "fast voice companion turn");
-        let (calls, err, cancelled) = sink.stream_round(&client, req.clone()).await;
+        let (calls, err, cancelled) = if let Some(session) = session_id.as_deref()
+            && let Some(action) = controls::parse(&user_text, previous.as_ref(), gen_id)
+        {
+            if sink.is_stale() {
+                return FastTalkerOutcome::Handled;
+            }
+            let summary = controls::apply(
+                core,
+                tid,
+                session,
+                client.as_ref(),
+                previous.as_mut(),
+                action,
+            );
+            if let Some(receipt) = previous {
+                let mut mem = lock_mem();
+                if mem.account == account && !sink.is_stale() {
+                    mem.handoff = Some(receipt);
+                }
+            }
+            if !sink.emit_delta(summary).await {
+                return FastTalkerOutcome::Handled;
+            }
+            (vec![], None, false)
+        } else {
+            sink.stream_round(&client, req.clone()).await
+        };
         if cancelled || sink.is_stale() {
             return FastTalkerOutcome::Handled;
+        }
+        if req.tools.is_empty()
+            && (err.is_some() || !calls.is_empty() || sink.full.trim().is_empty())
+        {
+            return FastTalkerOutcome::FallbackToDirectThread;
+        }
+        if let Some(session_id) = session_id {
+            if err.is_some() {
+                return FastTalkerOutcome::FallbackToDirectThread;
+            }
+            if !calls.is_empty() {
+                // A failed or ambiguous newer handoff must not retarget the previous run.
+                {
+                    let mut mem = lock_mem();
+                    if mem.account != account || sink.is_stale() {
+                        return FastTalkerOutcome::Handled;
+                    }
+                    mem.handoff = None;
+                }
+                let valid = matches!(calls.as_slice(), [call] if call.name == "delegate_task" && call.arguments.as_object().is_some_and(|args| args.is_empty()));
+                let summary =
+                    if !valid || !sink.full.is_empty() || handoff::task(&user_text).is_none() {
+                        "What specific task should I send to Chief?"
+                    } else if let Ok(receipt) =
+                        handoff::dispatch(core, tid, &session_id, &req, client.as_ref())
+                    {
+                        if sink.is_stale() {
+                            return FastTalkerOutcome::Handled;
+                        }
+                        let status = match receipt.state.as_str() {
+                            "held" => "The task is on hold in the Chief chat.",
+                            "queued" => "The task is queued in the Chief chat.",
+                            "unavailable" => "Check the Chief chat for the status of that request.",
+                            _ => "Chief received that request.",
+                        };
+                        if let Some(owner) = account.clone()
+                            && core.voice.inner.live.follow_handoff(
+                                core,
+                                receipt.clone(),
+                                owner,
+                                gen_id,
+                            )
+                        {
+                            let mut mem = lock_mem();
+                            if mem.account == account && !sink.is_stale() {
+                                mem.handoff = Some(receipt);
+                            }
+                        }
+                        status
+                    } else {
+                        "I couldn't confirm the handoff. Check the Chief chat before trying again."
+                    };
+                if !sink.emit_delta(summary).await {
+                    return FastTalkerOutcome::Handled;
+                }
+            }
         }
         let mut save_to_memory = true;
         if let Some(err) = err {
@@ -261,7 +390,7 @@ impl FastTalkerBrain {
             save_to_memory = false;
         }
 
-        if !calls.is_empty() {
+        if !router.chief_chat && !calls.is_empty() {
             let (mut results, mut fallbacks) = (Vec::new(), Vec::new());
             for p in calls.into_iter().take(MAX_TOOL_CALLS_PER_TURN) {
                 if sink.is_stale() {
@@ -328,12 +457,15 @@ impl FastTalkerBrain {
         }
         let done = sink.full.trim().to_owned();
         if !done.is_empty() && !sink.is_stale() {
-            router.emit_assistant_text(done.clone(), true);
             if save_to_memory {
                 let mut mem = lock_mem();
+                if mem.account != account || sink.is_stale() {
+                    return FastTalkerOutcome::Handled;
+                }
                 mem.push(VoiceTurnRole::User, &user_text);
                 mem.push(VoiceTurnRole::Assistant, &done);
             }
+            router.emit_assistant_text(done, true);
         }
         FastTalkerOutcome::Handled
     }

@@ -1,5 +1,5 @@
 import { Copy, Lock, Pencil, Terminal, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { NativeButton, StatusPill } from "../../ui/native";
 import { ConfirmDialog } from "../../ui/Dialog";
@@ -172,7 +172,13 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
   // The service’s own words when a value save answered `keychain_unavailable`: a Planned state, not an error.
   const [plannedNote, setPlannedNote] = useState<string | null>(null);
   const pending = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const editorFormRef = useRef<HTMLFormElement>(null);
+  const openerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const restoreFocusTarget = useRef<{ setId: string; key: string } | null>(null);
   const stored = "status" in set;
+  const setIdentity = stored ? set.id : `repo:${set.name}`;
+  const lastSetIdentity = useRef(setIdentity);
   const names = stored ? set.keys.map((key) => ({ name: key.name, present: key.present })) : set.keys.map((name) => ({ name, present: false }));
   const note = stored ? keychainNote(set) : null;
   const hasSavedValues = stored && set.status === "stored" && names.some((key) => key.present);
@@ -183,6 +189,42 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
       ? "Open a thread to apply this environment set to a terminal."
       : undefined;
 
+  useEffect(() => {
+    if (lastSetIdentity.current === setIdentity) return;
+    lastSetIdentity.current = setIdentity;
+    restoreFocusTarget.current = null;
+    setAdding(null);
+  }, [setIdentity]);
+
+  useEffect(() => {
+    if (adding !== null) return;
+    const target = restoreFocusTarget.current;
+    if (target === null) return;
+    restoreFocusTarget.current = null;
+    if (!stored || target.setId !== set.id) return;
+    const exact = openerRefs.current.get(target.key);
+    if (exact && !exact.disabled) {
+      exact.focus();
+      return;
+    }
+    const nextOpener = Array.from(openerRefs.current.values()).find((button) => !button.disabled);
+    if (nextOpener) {
+      nextOpener.focus();
+      return;
+    }
+    headingRef.current?.focus();
+  }, [adding, stored, set]);
+
+  const closeEditor = (key: string) => {
+    const active = document.activeElement;
+    const editorOwnsFocus =
+      active === null ||
+      active === document.body ||
+      (editorFormRef.current !== null && editorFormRef.current.contains(active));
+    restoreFocusTarget.current = editorOwnsFocus && stored ? { setId: set.id, key } : null;
+    setAdding(null);
+  };
+
   const remove = async (key: string) => {
     if (pending.current || !stored) return;
     pending.current = true;
@@ -192,7 +234,13 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
       await libraryApi().removeKey(set.id, key);
       onChanged();
     } catch (error) {
-      setProblem(error instanceof ApiFailure && error.code === "keychain_blocked" ? "The keychain is locked or the prompt was cancelled. Unlock it, then try again." : "Couldn’t remove the value. Try again.");
+      if (error instanceof ApiFailure && error.code === "keychain_blocked") {
+        setProblem("The keychain is locked or the prompt was cancelled. Unlock it, then try again.");
+      } else if (error instanceof ApiFailure && error.code === "keychain_access_denied") {
+        setProblem("macOS refused this build access to the saved value. Allow Orbyn in Keychain Access, then try again.");
+      } else {
+        setProblem("Couldn’t remove the value. Try again.");
+      }
     } finally {
       pending.current = false;
       setRemoving(null);
@@ -201,25 +249,62 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
 
   return (
     <div className="lib-page">
-      <h3 className="lib-h">{plain(set.name, 60)}{stored && set.status === "planned" ? <StatusPill tone="idle" label="Names only" /> : null}</h3>
+      <h3 ref={headingRef} tabIndex={-1} className="lib-h">{plain(set.name, 60)}{stored && set.status === "planned" ? <StatusPill tone="idle" label="Names only" /> : null}</h3>
       {set.description ? <p className="field-hint">{plain(set.description, 200)}</p> : null}
       <div className="field">
         <span className="lib-label">Variables · {names.length}</span>
         <ul className="lib-keys" aria-label="Variables">
-          {names.map((key) => (
+          {names.map((key) => {
+            const keyLabel = plain(key.name, 128);
+            return (
             <li key={key.name} className="lib-key">
-              <code>{plain(key.name, 128)}</code>
+              <code>{keyLabel}</code>
               {repo ? <span className="field-hint">Name only</span> : key.present ? <span className="lib-masked" aria-label="A value is set">{MASK}</span> : <span className="field-hint">No value on this computer</span>}
               {!repo && stored && set.status === "stored" ? (
                 <span className="lib-key-actions">
-                  <NativeButton size="sm" variant="ghost" disabled={adding !== null || removing !== null} onClick={() => setAdding(key.name)}>{key.present ? "Replace value" : "Add value"}</NativeButton>
-                  {key.present ? <NativeButton size="sm" variant="ghost" busy={removing === key.name} disabled={removing !== null} onClick={() => void remove(key.name)}>Remove value</NativeButton> : null}
+                  <NativeButton
+                    ref={(element) => {
+                      if (element) openerRefs.current.set(key.name, element);
+                      else openerRefs.current.delete(key.name);
+                    }}
+                    size="sm"
+                    variant="ghost"
+                    disabled={adding !== null || removing !== null}
+                    aria-label={`${key.present ? "Replace value" : "Add value"} for ${keyLabel}`}
+                    onClick={() => setAdding(key.name)}
+                  >
+                    {key.present ? "Replace value" : "Add value"}
+                  </NativeButton>
+                  {key.present ? (
+                    <NativeButton
+                      size="sm"
+                      variant="ghost"
+                      busy={removing === key.name}
+                      disabled={adding !== null || removing !== null}
+                      aria-label={`Remove value for ${keyLabel}`}
+                      onClick={() => void remove(key.name)}
+                    >
+                      Remove value
+                    </NativeButton>
+                  ) : null}
                 </span>
               ) : null}
             </li>
-          ))}
+            );
+          })}
         </ul>
-        {adding !== null && stored ? <ValueForm key={adding} setId={set.id} keyName={adding} replacing={names.find((key) => key.name === adding)?.present ?? false} onDone={() => { setAdding(null); onChanged(); }} onPlanned={(message) => { setAdding(null); setPlannedNote(message); onChanged(); }} onCancel={() => setAdding(null)} /> : null}
+        {adding !== null && stored ? (
+          <ValueForm
+            key={adding}
+            formRef={editorFormRef}
+            setId={set.id}
+            keyName={adding}
+            replacing={names.find((key) => key.name === adding)?.present ?? false}
+            onDone={() => { closeEditor(adding); onChanged(); }}
+            onPlanned={(message) => { closeEditor(adding); setPlannedNote(message); onChanged(); }}
+            onCancel={() => closeEditor(adding)}
+          />
+        ) : null}
         {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       </div>
       {note ? <p className="field-hint" role="note">{note}</p> : plannedNote ? <p className="field-hint" role="note">{plannedNote}</p> : null}

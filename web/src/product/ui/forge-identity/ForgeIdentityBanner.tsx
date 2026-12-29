@@ -1,5 +1,5 @@
 import { ShieldAlert, ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../../api/client";
 import type { JsonValue } from "../../../api/types";
 import type { ForgeIdentityStatus } from "../../../generated/ForgeIdentityStatus";
@@ -107,6 +107,14 @@ export interface ForgeIdentityBannerProps {
   compact?: boolean;
 }
 
+interface FetchState {
+  key: string | null;
+  identity: ResolvedForgeIdentity | null;
+  error: string | null;
+  notApplicable: boolean;
+  loading: boolean;
+}
+
 export function ForgeIdentityBanner({
   projectId,
   repoId,
@@ -115,60 +123,65 @@ export function ForgeIdentityBanner({
   onManageAccounts,
   compact = false,
 }: ForgeIdentityBannerProps) {
-  const [fetched, setFetched] = useState<ResolvedForgeIdentity | null>(null);
-  const [fetchError, setFetchError] = useState<string | null>(null);
-  const [notApplicable, setNotApplicable] = useState(false);
+  const targetKey = preloaded === undefined && projectId ? JSON.stringify([projectId, repoId ?? null]) : null;
   const [attempt, setAttempt] = useState(0);
-  const [loading, setLoading] = useState(Boolean(preloaded === undefined && projectId));
+  const [fetchState, setFetchState] = useState<FetchState>(() => ({
+    key: targetKey,
+    identity: null,
+    error: null,
+    notApplicable: false,
+    loading: targetKey !== null,
+  }));
 
   useEffect(() => {
-    if (preloaded !== undefined || !projectId) {
-      setLoading(false);
-      setFetchError(null);
-      setNotApplicable(false);
+    if (targetKey === null || !projectId) {
+      setFetchState({ key: targetKey, identity: null, error: null, notApplicable: false, loading: false });
       return;
     }
     const controller = new AbortController();
-    setLoading(true);
-    setFetched(null);
-    setFetchError(null);
-    setNotApplicable(false);
+    setFetchState({ key: targetKey, identity: null, error: null, notApplicable: false, loading: true });
     void api
       .projectForgeIdentity(projectId, repoId, controller.signal)
       .then((resolved) => {
         if (!controller.signal.aborted) {
-          setFetched(resolved ?? null);
-          setLoading(false);
+          setFetchState({ key: targetKey, identity: resolved ?? null, error: null, notApplicable: false, loading: false });
         }
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) {
           const failure = toFailure(cause);
-          setFetched(null);
           if (failure.code === "unsupported") {
-            setNotApplicable(true);
-            setFetchError(null);
+            setFetchState({ key: targetKey, identity: null, error: null, notApplicable: true, loading: false });
           } else {
-            setFetchError(failure.message);
+            setFetchState({ key: targetKey, identity: null, error: failure.message, notApplicable: false, loading: false });
           }
-          setLoading(false);
         }
       });
     return () => controller.abort();
-  }, [preloaded, projectId, repoId, attempt]);
+  }, [targetKey, projectId, repoId, attempt]);
+
+  // Drop stale identity/error/notApplicable synchronously on the render that switches (projectId, repoId).
+  const isCurrentTarget = fetchState.key === targetKey;
+  const fetched = isCurrentTarget ? fetchState.identity : null;
+  const fetchError = isCurrentTarget ? fetchState.error : null;
+  const notApplicable = isCurrentTarget ? fetchState.notApplicable : false;
+  const loading = targetKey !== null && (!isCurrentTarget || fetchState.loading);
 
   const resolved = preloaded !== undefined ? preloaded : fetched;
   // Fail-closed while checking or if the pre-write identity check fails on an authenticated write dialog.
   // Repositories where scoped forge identities do not apply (e.g. Bitbucket or no origin remote) do not block.
-  const blocked = preloaded === undefined && projectId
+  const blocked = targetKey !== null
     ? loading || (!notApplicable && (fetchError !== null || isForgeIdentityBlocked(resolved)))
     : isForgeIdentityBlocked(resolved);
 
-  useEffect(() => {
-    onBlockedChange?.(blocked);
-  }, [blocked, onBlockedChange]);
+  const onBlockedChangeRef = useRef(onBlockedChange);
+  onBlockedChangeRef.current = onBlockedChange;
 
-  useEffect(() => () => onBlockedChange?.(false), [onBlockedChange]);
+  useLayoutEffect(() => {
+    onBlockedChange?.(blocked);
+  }, [blocked, targetKey, onBlockedChange]);
+
+  useEffect(() => () => onBlockedChangeRef.current?.(false), []);
 
   const handleManage = () => {
     onManageAccounts?.();

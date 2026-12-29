@@ -284,3 +284,29 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }
+
+/// Only the active session was rolled back. A different provider can remember
+/// a failed or cancelled turn even when its completion watermark predates it.
+pub(super) fn rewind_sessions(
+    tx: &rusqlite::Transaction<'_>,
+    thread_id: &str,
+    through: i64,
+    handoff: Option<&str>,
+    moved: Option<&super::NativeSessionMove<'_>>,
+) -> Result<()> {
+    if let Some(handoff) = handoff {
+        tx.execute(
+            "UPDATE threads SET handoff = ?2, engine_session = NULL WHERE id = ?1",
+            params![thread_id, handoff],
+        )?;
+    }
+    tx.execute(
+        "DELETE FROM provider_thread_sessions WHERE thread_id = ?1
+           AND (?2 OR last_seen_seq > ?3 OR NOT EXISTS (
+             SELECT 1 FROM threads t WHERE t.id = ?1
+               AND t.engine = provider_thread_sessions.engine
+               AND t.engine_session = provider_thread_sessions.engine_session))",
+        params![thread_id, handoff.is_some() || moved.is_some(), through],
+    )?;
+    Ok(())
+}

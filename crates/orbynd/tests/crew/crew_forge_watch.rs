@@ -109,7 +109,7 @@ fn history(dir: &Path) -> (PathBuf, String, Vec<String>) {
 }
 
 /// A task with a stored brief and answer key, as the Crew queue leaves one.
-fn seed_task(store: &Store, label: &str) -> String {
+pub(super) fn seed_task(store: &Store, label: &str) -> String {
     let stamper = Stamper {
         crew_id: wire::CrewId::new("crew-1").unwrap(),
         engine: wire::CrewToken::new("claude").unwrap(),

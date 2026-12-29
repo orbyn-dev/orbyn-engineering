@@ -45,7 +45,7 @@ export function AdvancedGroup({
   }, []);
 
   return (
-    <section ref={rootRef} className="set-adv" id={id}>
+    <section ref={rootRef} className="set-adv" id={id} tabIndex={-1}>
       <button
         type="button"
         className="set-adv-toggle"

@@ -1,15 +1,15 @@
 //! Free pre-save `GET /models` discovery probe (zero metered tokens, zero persistence).
 
 use orbyn_harness::{
-    AuthMode, CustomEndpointError, CustomEndpointSpec, resolve_custom_endpoint,
-    validate_extra_headers,
+    AuthMode, CustomEndpointError, CustomEndpointSpec, HarnessModelDetails, ProviderProfile,
+    ProviderProtocol, resolve_custom_endpoint, validate_extra_headers,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use super::http::{
     DEFAULT_PROBE_TIMEOUT, MAX_DISCOVER_MODELS_BODY_BYTES, build_probe_client, format_http_error,
-    parse_discovered_models, read_bounded_body, redirect_err, send_authed,
+    read_bounded_body, redirect_err, send_authed,
 };
 use crate::agents::driver::harness::credentials::RedactedSecret;
 
@@ -17,6 +17,8 @@ use crate::agents::driver::harness::credentials::RedactedSecret;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoverModelsResult {
     pub discovered_models: Vec<String>,
+    #[serde(default)]
+    pub model_details: Vec<orbyn_harness::HarnessModelDetails>,
     pub models_probe_url: Option<String>,
     pub error: Option<String>,
 }
@@ -37,6 +39,7 @@ pub async fn discover_models_for_endpoint(
     let Some(models_url) = preview.models_probe_url.clone() else {
         return Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: None,
             error: Some("Model listing is not available in full-route mode.".into()),
         });
@@ -44,6 +47,7 @@ pub async fn discover_models_for_endpoint(
     if cancel.is_cancelled() {
         return Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: Some(models_url),
             error: Some("probe cancelled".into()),
         });
@@ -55,6 +59,7 @@ pub async fn discover_models_for_endpoint(
     {
         return Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: Some(models_url),
             error: Some("credential is missing".into()),
         });
@@ -66,65 +71,114 @@ pub async fn discover_models_for_endpoint(
             Err(err) => {
                 return Ok(DiscoverModelsResult {
                     discovered_models: Vec::new(),
+                    model_details: Vec::new(),
                     models_probe_url: Some(models_url),
                     error: Some(err),
                 });
             }
         };
 
-    let req = client.get(&models_url);
-    let resp = match send_authed(req, &profile, secret.as_ref(), &validated_headers, &cancel).await
-    {
-        Ok(resp) => resp,
-        Err(err) => {
-            drop(secret);
-            return Ok(DiscoverModelsResult {
-                discovered_models: Vec::new(),
-                models_probe_url: Some(models_url),
-                error: Some(err),
-            });
-        }
+    let listing = ModelListing {
+        client: &client,
+        profile: &profile,
+        secret: secret.as_ref(),
+        headers: &validated_headers,
+        cancel: &cancel,
+        url: &models_url,
     };
-    let status = resp.status();
-    if status.is_redirection() {
-        drop(secret);
-        return Ok(DiscoverModelsResult {
-            discovered_models: Vec::new(),
+    match listing.fetch(DEFAULT_PROBE_TIMEOUT).await {
+        Ok(Some((model_details, _))) => Ok(DiscoverModelsResult {
+            discovered_models: model_details.iter().map(|m| m.id.clone()).collect(),
+            model_details,
             models_probe_url: Some(models_url),
-            error: Some(redirect_err(status)),
-        });
-    }
-    if !status.is_success() {
-        let msg = format_http_error(status, resp, &cancel, secret.as_ref()).await;
-        drop(secret);
-        return Ok(DiscoverModelsResult {
+            error: None,
+        }),
+        result => Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: Some(models_url),
-            error: Some(msg),
-        });
+            error: Some(result.err().unwrap_or_else(|| {
+                "Model listing is unavailable. Enter a model ID manually.".into()
+            })),
+        }),
     }
-    let body = match read_bounded_body(
-        resp,
-        MAX_DISCOVER_MODELS_BODY_BYTES,
-        &cancel,
-        secret.as_ref(),
-    )
-    .await
-    {
-        Ok(body) => body,
-        Err(err) => {
-            drop(secret);
-            return Ok(DiscoverModelsResult {
-                discovered_models: Vec::new(),
-                models_probe_url: Some(models_url),
-                error: Some(err),
-            });
+}
+
+/// Shared by free preview and connection checks. No partial results on failure.
+pub(super) struct ModelListing<'a> {
+    pub client: &'a reqwest::Client,
+    pub profile: &'a ProviderProfile,
+    pub secret: Option<&'a RedactedSecret>,
+    pub headers: &'a std::collections::BTreeMap<String, String>,
+    pub cancel: &'a CancellationToken,
+    pub url: &'a str,
+}
+
+impl ModelListing<'_> {
+    pub async fn fetch(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<Option<(Vec<HarnessModelDetails>, bool)>, String> {
+        tokio::time::timeout(timeout, self.pages())
+            .await
+            .map_err(|_| "Model listing timed out.")?
+    }
+
+    async fn pages(&self) -> Result<Option<(Vec<HarnessModelDetails>, bool)>, String> {
+        use reqwest::StatusCode;
+        use std::collections::BTreeSet;
+        let mut remaining = MAX_DISCOVER_MODELS_BODY_BYTES;
+        let mut models = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut cursors = BTreeSet::new();
+        let mut req = self.client.get(self.url);
+        for page in 0..32 {
+            let resp =
+                send_authed(req, self.profile, self.secret, self.headers, self.cancel).await?;
+            let status = resp.status();
+            if status.is_redirection() {
+                return Err(redirect_err(status));
+            }
+            if page == 0
+                && matches!(
+                    status,
+                    StatusCode::NOT_FOUND
+                        | StatusCode::METHOD_NOT_ALLOWED
+                        | StatusCode::NOT_IMPLEMENTED
+                )
+            {
+                return Ok(None);
+            }
+            if !status.is_success() {
+                return Err(format_http_error(status, resp, self.cancel, self.secret).await);
+            }
+            let body = read_bounded_body(resp, remaining + 1, self.cancel, self.secret).await?;
+            remaining = remaining
+                .checked_sub(body.len())
+                .ok_or("Model listing exceeds 4 MiB.")?;
+            let parsed = super::listing::parse_page(&body, self.secret)?;
+            for row in parsed.models {
+                if seen.insert(row.id.clone()) {
+                    if models.len() == super::listing::MAX_MODELS {
+                        return Err("Model listing exceeds 8192 unique models.".into());
+                    }
+                    models.push(row);
+                }
+            }
+            if self.cancel.is_cancelled() {
+                return Err("probe cancelled".into());
+            }
+            let Some(cursor) = parsed.cursor else {
+                return Ok(Some((models, parsed.library_qwen)));
+            };
+            if self.profile.protocol != ProviderProtocol::AnthropicMessages
+                || !cursors.insert(cursor.clone())
+            {
+                return Err("Model listing has an unsupported or repeated continuation.".into());
+            }
+            // Never follow provider-supplied URLs or carry credentials across origins.
+            req = self.client.get(self.url).query(&[("after_id", cursor)]);
         }
-    };
-    drop(secret);
-    Ok(DiscoverModelsResult {
-        discovered_models: parse_discovered_models(&body),
-        models_probe_url: Some(models_url),
-        error: None,
-    })
+        Err("Model listing exceeds 32 pages.".into())
+    }
 }

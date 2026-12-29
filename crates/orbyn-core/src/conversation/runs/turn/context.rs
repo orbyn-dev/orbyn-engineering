@@ -69,7 +69,6 @@ fn contrib(
 }
 
 /// Assemble a single-path turn context via ordered, budgeted contributors.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_context(
     run: &RunContext<'_>,
     engine_family: &str,

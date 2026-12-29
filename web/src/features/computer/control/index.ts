@@ -8,6 +8,7 @@ export {
   setComputerSafetyHelperOwned,
   type ComputerSafetyConfigureOptions,
 } from "./computerSafety";
+export * from "./computerConfigSync";
 export * from "./computerTccBridge";
 export {
   useComputerPreview,

@@ -9,7 +9,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir, run_git};
 
-fn repo(path: &Path) {
+pub(super) fn repo(path: &Path) {
     std::fs::create_dir_all(path).unwrap();
     run_git(path, &["init", "-q", "-b", "main"]);
     run_git(path, &["config", "user.email", "t@example.com"]);
@@ -45,7 +45,7 @@ fn options(dir: &TempDir) -> Options {
 
 /// A stand-in `gh` so GitHub counts as connected; it is never run by the binding.
 #[cfg(unix)]
-fn stand_in_gh(dir: &TempDir) {
+pub(super) fn stand_in_gh(dir: &TempDir) {
     use std::os::unix::fs::PermissionsExt;
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -53,8 +53,17 @@ fn stand_in_gh(dir: &TempDir) {
     std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-#[cfg(not(unix))]
-fn stand_in_gh(_dir: &TempDir) {}
+/// A bare name resolves through `PATHEXT` on Windows, and a `.cmd` shim is followed to the script it
+/// wraps, so the stand-in is a plain file called `gh.exe`: the service resolves it and runs nothing.
+#[cfg(windows)]
+pub(super) fn stand_in_gh(dir: &TempDir) {
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("gh.exe"), "stand-in\n").unwrap();
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn stand_in_gh(_dir: &TempDir) {}
 
 /// A service with one trusted Git project whose origin names `acme/app`.
 async fn fixture() -> (TempDir, Service, String) {
@@ -75,12 +84,10 @@ fn bindings(events: &[Value]) -> Vec<&Value> {
 }
 
 async fn audit(service: &Service) -> Vec<Value> {
-    service
-        .json("/api/audit?limit=200")
-        .await
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
+    let body = service.json("/api/audit?limit=200").await;
+    body.as_array()
+        .unwrap_or_else(|| panic!("expected audit JSON array, got: {body}"))
+        .clone()
 }
 
 #[cfg(unix)]

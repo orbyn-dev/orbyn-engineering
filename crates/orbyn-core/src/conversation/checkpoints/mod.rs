@@ -47,15 +47,7 @@ pub(crate) fn claude_write_paths(block: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A refusal with the status and code a client already knows, and plain words for a person.
-pub(super) fn refused(status: u16, code: &'static str, message: &str) -> CoreError {
-    CoreError::Refused {
-        status,
-        code,
-        message: message.to_owned(),
-        detail: Value::Null,
-    }
-}
+pub(super) use crate::conversation::transcripts::refused;
 
 impl Core {
     /// The thread a checkpoint read diffs the checkout of: the repository asked for, else the primary, with

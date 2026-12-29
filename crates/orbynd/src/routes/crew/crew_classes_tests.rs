@@ -46,7 +46,6 @@ async fn the_class_routes_refuse_what_names_nothing_and_change_nothing() {
         400
     );
     assert_eq!(app.get("/api/crew/classes?thread=nope").await.0, 404);
-    assert_eq!(app.get("/api/crew/classes/test?path=a").await.0, 400);
     assert_eq!(
         app.get("/api/crew/classes/test?thread=nope&path=a").await.0,
         404

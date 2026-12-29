@@ -10,13 +10,14 @@
 
 mod discover;
 mod http;
+mod listing;
 
 use std::time::Duration;
 
 use orbyn_harness::{
-    AdmittedProviderPlan, AuthMode, CapabilitySnapshot, CapabilitySupport,
-    CustomEndpointCapabilities, CustomEndpointError, CustomEndpointSpec, ProviderProtocol,
-    VerificationState, resolve_custom_endpoint, validate_extra_headers,
+    AdmittedProviderPlan, AuthMode, CapabilitySupport, CustomEndpointCapabilities,
+    CustomEndpointError, CustomEndpointSpec, ProviderProtocol, VerificationState,
+    resolve_custom_endpoint, validate_extra_headers,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -24,9 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 pub use discover::{DiscoverModelsResult, discover_models_for_endpoint};
 use http::{
-    DEFAULT_PROBE_TIMEOUT, MAX_DISCOVER_MODELS_BODY_BYTES, MAX_PROBE_BODY_BYTES,
-    build_probe_client, extract_and_scrub_error, format_http_error, parse_discovered_models,
-    read_bounded_body, redirect_err, send_authed,
+    DEFAULT_PROBE_TIMEOUT, MAX_PROBE_BODY_BYTES, build_probe_client, extract_and_scrub_error,
+    format_http_error, read_bounded_body, redirect_err, send_authed,
 };
 
 use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
@@ -85,6 +85,7 @@ pub struct ProbeOutcome {
     pub models_probe_url: Option<String>,
     pub metered_tokens_sent: bool,
     pub discovered_models: Vec<String>,
+    pub model_details: Vec<orbyn_harness::HarnessModelDetails>,
     pub capabilities: CustomEndpointCapabilities,
     pub verification_state: VerificationState,
     pub manual_model_fallback: bool,
@@ -93,16 +94,11 @@ pub struct ProbeOutcome {
     pub diagnostic: Option<String>,
 }
 
-impl ProbeOutcome {
-    pub fn to_capability_snapshot(&self, max_context_tokens: Option<u64>) -> CapabilitySnapshot {
-        self.capabilities.to_snapshot(max_context_tokens)
-    }
-}
-
 struct ProbeState {
     final_request_url: String,
     models_probe_url: Option<String>,
     discovered_models: Vec<String>,
+    model_details: Vec<orbyn_harness::HarnessModelDetails>,
     capabilities: CustomEndpointCapabilities,
     manual_model_fallback: bool,
 }
@@ -121,6 +117,7 @@ impl ProbeState {
             models_probe_url: self.models_probe_url,
             metered_tokens_sent: metered,
             discovered_models: self.discovered_models,
+            model_details: self.model_details,
             capabilities: self.capabilities,
             verification_state: vs,
             manual_model_fallback: self.manual_model_fallback,
@@ -166,6 +163,7 @@ pub async fn probe_custom_endpoint_at_revision(
         final_request_url: preview.final_request_url.clone(),
         models_probe_url: preview.models_probe_url.clone(),
         discovered_models: Vec::new(),
+        model_details: Vec::new(),
         capabilities: preview.capabilities,
         manual_model_fallback: preview.models_probe_url.is_none(),
     };
@@ -194,41 +192,30 @@ pub async fn probe_custom_endpoint_at_revision(
 
     let run_metered = policy.allow_metered_text_probe || policy.allow_metered_tool_probe;
 
+    let mut library_qwen = false;
     if let Some(models_url) = state.models_probe_url.clone() {
-        let req = client.get(&models_url);
-        let resp =
-            match send_authed(req, &profile, secret.as_ref(), &validated_headers, &cancel).await {
-                Ok(resp) => resp,
-                Err(err) => return Ok(state.failed(false, err)),
-            };
-        let status = resp.status();
-        if status.is_redirection() {
-            return Ok(state.failed(false, redirect_err(status)));
-        }
-        if status.is_success() {
-            let body = match read_bounded_body(
-                resp,
-                MAX_DISCOVER_MODELS_BODY_BYTES,
-                &cancel,
-                secret.as_ref(),
-            )
-            .await
-            {
-                Ok(body) => body,
-                Err(err) => return Ok(state.failed(false, err)),
-            };
-            state.discovered_models = parse_discovered_models(&body);
-            state.capabilities.model_listing = CapabilitySupport::Verified;
-            state.manual_model_fallback = state.discovered_models.is_empty();
-        } else if matches!(
-            status,
-            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
-        ) {
-            state.capabilities.model_listing = CapabilitySupport::Unsupported;
-            state.manual_model_fallback = true;
-        } else {
-            let msg = format_http_error(status, resp, &cancel, secret.as_ref()).await;
-            return Ok(state.failed(false, msg));
+        let listing = discover::ModelListing {
+            client: &client,
+            profile: &profile,
+            secret: secret.as_ref(),
+            headers: &validated_headers,
+            cancel: &cancel,
+            url: &models_url,
+        };
+        match listing.fetch(timeout).await {
+            Ok(Some((models, listed_qwen))) => {
+                library_qwen = listed_qwen;
+                state.model_details = models;
+                state.discovered_models =
+                    state.model_details.iter().map(|m| m.id.clone()).collect();
+                state.capabilities.model_listing = CapabilitySupport::Verified;
+                state.manual_model_fallback = state.discovered_models.is_empty();
+            }
+            Ok(None) => {
+                state.capabilities.model_listing = CapabilitySupport::Unsupported;
+                state.manual_model_fallback = true;
+            }
+            Err(err) => return Ok(state.failed(false, err)),
         }
     } else if !run_metered {
         let req = client.request(reqwest::Method::OPTIONS, &state.final_request_url);
@@ -265,7 +252,7 @@ pub async fn probe_custom_endpoint_at_revision(
     }
 
     let payload = if policy.allow_metered_tool_probe {
-        build_synthetic_tool_probe_payload(profile.protocol, &profile.model_id)
+        tool_probe_for_endpoint(spec, &state.final_request_url, library_qwen)
     } else {
         build_synthetic_text_probe_payload(profile.protocol, &profile.model_id)
     };
@@ -323,6 +310,17 @@ pub async fn probe_custom_endpoint_at_revision(
     }
     drop(secret);
     if policy.allow_metered_tool_probe {
+        if profile.protocol == ProviderProtocol::OpenAiChatCompletions
+            && parsed
+                .pointer("/choices/0/finish_reason")
+                .and_then(Value::as_str)
+                == Some("length")
+        {
+            return Ok(state.failed(
+                true,
+                "The test reached its token limit before tool use could be verified.".into(),
+            ));
+        }
         if response_contains_valid_tool_call(profile.protocol, &parsed) {
             state.capabilities.tools = CapabilitySupport::Verified;
             Ok(state.finish(
@@ -365,6 +363,29 @@ fn build_synthetic_text_probe_payload(protocol: ProviderProtocol, model_id: &str
             "stream": false
         }),
     }
+}
+
+fn tool_probe_for_endpoint(spec: &CustomEndpointSpec, route: &str, library_qwen: bool) -> Value {
+    let model_id = spec.model_id.trim();
+    let mut payload = build_synthetic_tool_probe_payload(spec.protocol, model_id);
+    // Only the qualified local Ollama model spends the entire ping budget thinking.
+    // Listing metadata tunes the synthetic request only, never admission.
+    if library_qwen
+        && model_id == "qwen3:0.6b"
+        && spec.protocol == ProviderProtocol::OpenAiChatCompletions
+        && spec.auth_mode == AuthMode::NoneLocalTrusted
+        && spec.explicit_local_trust
+        && spec.extra_headers.is_empty()
+        && matches!(
+            route,
+            "http://127.0.0.1:11434/v1/chat/completions"
+                | "http://localhost:11434/v1/chat/completions"
+                | "http://[::1]:11434/v1/chat/completions"
+        )
+    {
+        payload["reasoning_effort"] = json!("none");
+    }
+    payload
 }
 
 fn build_synthetic_tool_probe_payload(protocol: ProviderProtocol, model_id: &str) -> Value {

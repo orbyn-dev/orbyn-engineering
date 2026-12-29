@@ -295,4 +295,4 @@ impl Core {
 
 #[cfg(test)]
 #[path = "forge_enforcement_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -87,7 +87,13 @@ fn competing_writes_are_reported_but_reviewers_and_disjoint_scopes_are_not() {
     assert_eq!(overlapping_writes(&same_observed).len(), 1);
 }
 
-fn bot(id: &str, name: &str, role: CrewBotRole, provider: &str, enabled: bool) -> CrewBotConfig {
+pub(super) fn bot(
+    id: &str,
+    name: &str,
+    role: CrewBotRole,
+    provider: &str,
+    enabled: bool,
+) -> CrewBotConfig {
     CrewBotConfig {
         skill_profile: None,
         face_style: Default::default(),

@@ -7,21 +7,6 @@ use orbyn_contracts::{SteerResult, SteerState, ThreadUsage};
 use super::*;
 use crate::CoreError;
 
-fn thread_custom_events(core: &Core, thread_id: &str, name: &str) -> Vec<Value> {
-    core.store
-        .events_after(thread_id, 0, 500)
-        .unwrap()
-        .into_iter()
-        .filter_map(|record| match record.event {
-            AgUiEvent::Custom {
-                name: event_name,
-                value,
-            } if event_name == name => Some(value),
-            _ => None,
-        })
-        .collect()
-}
-
 #[tokio::test]
 async fn usage_event_broadcasts_custom_usage_and_carries_context_window() {
     let turn = Arc::new(AtomicUsize::new(0));
@@ -292,14 +277,12 @@ async fn steer_compact_is_rejected_and_steering_active_compact_queues_followup()
                 .await;
         })
     });
-    let f = fixture_steering(
+    let f = fixture_opts(
         script,
-        "echo updated",
-        Duration::from_secs(30),
-        None,
-        capabilities(),
-        false,
-        Some(steer_log.clone()),
+        FixtureOpts {
+            steer_log: Some(steer_log.clone()),
+            ..Default::default()
+        },
     )
     .await;
 

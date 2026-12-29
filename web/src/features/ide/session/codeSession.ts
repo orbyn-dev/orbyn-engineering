@@ -23,6 +23,7 @@ import {
   resolveDirectoryOpen,
   resolveStagedOnDirtyDoc,
 } from "./codeBufferBridge";
+import { noteCodeSave } from "./noteCodeSave";
 import type { Document, Point, Tool } from "./codeTypes";
 export type { ConflictKind, Document, Point, Tool } from "./codeTypes";
 
@@ -270,6 +271,12 @@ function createSession(root: CodeRoot) {
         content: doc.text,
         base_revision: base === undefined ? doc.file.revision : base,
       });
+      // Only the snapshot actually replaced by this write can anchor an annotation.
+      const previous = base === undefined || base === doc.file.revision ? doc.file
+        : base === doc.conflict?.revision ? doc.conflict : undefined;
+      // Comment verification may need a task-folder read. It cannot hold up
+      // the editor or turn a committed write into a failed save.
+      void noteCodeSave(root, previous, file).catch(() => undefined);
       update(path, { file, saving: false, pinned: true, conflict: undefined, conflictKind: undefined, recoveryBase: undefined });
       set(s => ({ version: s.version + 1 }));
       return find(path)?.text === file.content;

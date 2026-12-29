@@ -41,19 +41,24 @@ impl Core {
         );
     }
 
-    pub(in crate::crew::autopilot) fn held_needles(&self, task_id: &str) -> Vec<String> {
-        self.store
-            .crew_answer_key(task_id)
-            .ok()
-            .flatten()
+    pub(in crate::crew::autopilot) fn held_needles(&self, task_id: &str) -> Result<Vec<String>> {
+        Ok(self
+            .store
+            .crew_answer_key(task_id)?
             .map(|key| key_needles(&key))
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     /// One ledger row for a hold. A row that cannot be written is logged: the in-memory decision stands, as the hold itself is
     /// not a record.
     fn held_row(&self, held: &Held, kind: &str, extra: &Value) -> Option<i64> {
-        let needles = self.held_needles(&held.task_id);
+        let needles = match self.held_needles(&held.task_id) {
+            Ok(needles) => needles,
+            Err(error) => {
+                tracing::warn!(%error, task = %held.task_id, "autopilot could not read answer key for held ledger redaction; skipping row");
+                return None;
+            }
+        };
         let mut body = json!({
             "hold": held.id,
             // A deny or a dismiss has no proof of who sent it, so it says only that the call came from a local caller.

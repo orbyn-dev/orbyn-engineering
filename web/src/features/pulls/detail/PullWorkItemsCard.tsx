@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
-import { useContext, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type { ForgeStatus } from "../../../api/types";
 import type { PullWorkItem } from "../../../generated/PullWorkItem";
 import { useWaited } from "../../../lib/motion";
@@ -54,6 +54,10 @@ function WorkItems(props: Props & { head: string | null; open: boolean }) {
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState<number | null>(null);
   const [problem, setProblem] = useState<Failure | null>(null);
+  const rowRefs = useRef(new Map<number, HTMLDivElement>());
+  const inputRef = useRef<HTMLInputElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const pendingUnlinkRef = useRef<{ removedId: number; fallbackId: number | null } | null>(null);
   const { projectId, number, head, open, offline, refreshPull } = props;
   const repo = usePullRepo();
   const api = pullsIn(repo);
@@ -79,6 +83,11 @@ function WorkItems(props: Props & { head: string | null; open: boolean }) {
   };
   const save = async (itemId: number, linked: boolean) => {
     if (!data || !editable || busy || read.refreshing || (linked && (!valid || duplicate))) return;
+    const active = document.activeElement;
+    const row = !linked ? rowRefs.current.get(itemId) : undefined;
+    const hadFocus = !linked && (!active || active === document.body || active === document.documentElement || Boolean(row?.contains(active)));
+    const idx = !linked ? data.items.findIndex((item) => item.id === itemId) : -1;
+    const fallbackId = idx >= 0 ? (data.items[idx + 1]?.id ?? data.items[idx - 1]?.id ?? null) : null;
     setSaving(itemId);
     try {
       const updated = await api.setWorkItem(projectId, number, {
@@ -89,6 +98,7 @@ function WorkItems(props: Props & { head: string | null; open: boolean }) {
         setProblem({ id: itemId, code: "unconfirmed", status: 0 });
         return;
       }
+      if (hadFocus) pendingUnlinkRef.current = { removedId: itemId, fallbackId };
       read.setData(updated);
       if (linked) setDraft("");
     } catch (error) {
@@ -99,11 +109,24 @@ function WorkItems(props: Props & { head: string | null; open: boolean }) {
     }
   };
   const visible = expanded && !offline && !failure && !stale ? data : null;
+  useLayoutEffect(() => {
+    const pending = pendingUnlinkRef.current;
+    if (!pending || visible?.items.some((item) => item.id === pending.removedId)) return;
+    pendingUnlinkRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const fallbackRow = pending.fallbackId !== null ? rowRefs.current.get(pending.fallbackId) : undefined;
+    const target =
+      fallbackRow?.querySelector<HTMLElement>("button:not(:disabled), a[href]") ??
+      inputRef.current ??
+      toggleRef.current;
+    target?.focus({ preventScroll: true });
+  }, [visible]);
   const Chevron = expanded ? ChevronDown : ChevronRight;
   return (
     <section className="pull-card pull-work-items">
       <div className="pull-work-line">
-        <button type="button" aria-expanded={expanded} disabled={busy} onClick={() => { setProblem(null); setExpanded(!expanded); }}>
+        <button ref={toggleRef} type="button" aria-expanded={expanded} disabled={busy} onClick={() => { setProblem(null); setExpanded(!expanded); }}>
           <Chevron size={15} aria-hidden />Azure Boards{visible?.items.length ? ` · ${visible.items.length}` : ""}
         </button>
         {visible ? <IconButton label="Refresh work items" onClick={refresh} disabled={busy}><RefreshCw size={14} aria-hidden /></IconButton> : null}
@@ -128,7 +151,14 @@ function WorkItems(props: Props & { head: string | null; open: boolean }) {
             const url = itemLink(item);
             const label = `#${item.id} ${item.title}`;
             return (
-              <div key={item.id} className="pull-work-line">
+              <div
+                key={item.id}
+                ref={(node) => {
+                  if (node) rowRefs.current.set(item.id, node);
+                  else rowRefs.current.delete(item.id);
+                }}
+                className="pull-work-line"
+              >
                 <div>
                   {url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : label}
                   <div className="muted">{item.state}</div>
@@ -140,7 +170,7 @@ function WorkItems(props: Props & { head: string | null; open: boolean }) {
           {editable ? (
             <>
               <form className="pull-work-line" onSubmit={(event) => { event.preventDefault(); void save(id, true); }}>
-                <input aria-label="Work item ID" placeholder="Work item ID" inputMode="numeric" value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value.trim())} />
+                <input ref={inputRef} aria-label="Work item ID" placeholder="Work item ID" inputMode="numeric" value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value.trim())} />
                 <Button small type="submit" tone="primary" disabled={busy || !valid || duplicate} busy={saving === id && !duplicate}>Link</Button>
               </form>
               {draft && (!valid || duplicate) ? <span role="status" className="muted">{valid ? "Already linked." : "Enter a work item ID from 1 to 2147483647."}</span> : null}

@@ -36,11 +36,12 @@ async fn scripted_harness_streams_text_and_reconnects_without_duplicate_text() {
     let dir = TempDir::new();
     let (service, thread) = setup_git_harness(&dir).await;
 
-    let _run = service.admit(&thread, "hello over http").await;
+    let _run = service.admit(&thread, "[harness:reconnect]").await;
+    let expected = format!("{} final delta", "a".repeat(8 * 1024));
     let events = service.all_events(&thread).await;
     assert_eq!(service.finished(&thread).await, "completed");
 
-    assert_eq!(text_of(&events), "Hello from orbyn-harness.");
+    assert_eq!(text_of(&events), expected);
     let finished_count = events
         .iter()
         .filter(|event| event["event"]["type"] == "RUN_FINISHED")
@@ -88,7 +89,7 @@ async fn scripted_harness_streams_text_and_reconnects_without_duplicate_text() {
     );
     assert_eq!(
         format!("{before_text}{replayed_text}"),
-        "Hello from orbyn-harness.",
+        expected,
         "reconnected stream must not duplicate or drop text"
     );
 

@@ -6,7 +6,7 @@
 //! and accept a one-time code on stdin (never logged).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -133,7 +133,7 @@ fn create_temp_login_dir() -> Result<PathBuf> {
 }
 
 #[cfg(unix)]
-fn write_browser_helper(dir: &Path, captured_path: &Path) -> Result<PathBuf> {
+fn write_browser_helper(dir: &std::path::Path, captured_path: &std::path::Path) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let helper = dir.join("browser");
     let partial = dir.join("url.partial");
@@ -524,8 +524,11 @@ pub async fn auth_status(binary: &str, config_dir: Option<&str>) -> Result<Value
     if !output.status.success() {
         return Ok(json!({ "loggedIn": false }));
     }
-    Ok(serde_json::from_slice::<Value>(&output.stdout)
-        .unwrap_or_else(|_| json!({ "loggedIn": false })))
+    serde_json::from_slice::<Value>(&output.stdout).map_err(|err| {
+        CoreError::EngineUnavailable(format!(
+            "Claude Code returned invalid auth status JSON: {err}"
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -573,5 +576,24 @@ mod tests {
         assert_eq!(validate_method("console").unwrap(), "console");
         assert_eq!(validate_method("sso").unwrap(), "sso");
         assert!(validate_method("other").is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn auth_status_rejects_invalid_json_on_zero_exit() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = crate::testing::TempDir::new();
+        let script = dir.path().join("fake-claude-auth");
+        std::fs::write(&script, "#!/bin/sh\nprintf 'not-json'\nexit 0\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = auth_status(script.to_str().unwrap(), None)
+            .await
+            .expect_err("invalid JSON on exit 0 must not fabricate loggedIn: false");
+        assert!(
+            matches!(err, CoreError::EngineUnavailable(ref msg) if msg.contains("invalid auth status JSON")),
+            "expected EngineUnavailable parse error, got {err:?}"
+        );
     }
 }

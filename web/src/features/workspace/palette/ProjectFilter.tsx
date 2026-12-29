@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Folder, Settings } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Project } from "../../../api/types";
 import { navigate } from "../../../product/state/route";
@@ -29,6 +29,7 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
+  const listId = useId();
   // Where the popup sits: under its trigger, kept inside the window. Fixed, so no ancestor decides it.
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -61,6 +62,8 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
     return needle ? projects.filter((project) => project.name.toLowerCase().includes(needle)) : projects;
   }, [projects, query]);
   const items: (Project | null)[] = query.trim() ? [...matches] : [null, ...matches];
+  const clampedAt = items.length > 0 ? Math.min(at, items.length - 1) : -1;
+  const activeOptionId = clampedAt >= 0 ? `${listId}-opt-${clampedAt}` : undefined;
 
   const toggle = (id: string) =>
     setPrefs({
@@ -82,10 +85,12 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
     navigate({ name: "settings", section: "projects" });
   };
 
+  const visibleLabel =
+    scoped.length > 1 ? `${scoped.length} projects` : scoped[0]?.name ?? "Projects";
   const label =
-    scoped.length > 0
-      ? `Filter chats by project: ${scoped.map((project) => project.name).join(", ")}`
-      : "Filter chats by project";
+    scoped.length > 1
+      ? `${visibleLabel}, filter chats by project: ${scoped.map((project) => project.name).join(", ")}`
+      : `${visibleLabel}, filter chats by project`;
 
   return (
     <div className="project-filter">
@@ -115,7 +120,7 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
           <ProjectBadge name={scoped[0].name} project={scoped[0]} />
         ) : null}
         <span className="project-scope-name">
-          {scoped.length > 1 ? scoped.length + " projects" : scoped[0]?.name ?? "Projects"}
+          {visibleLabel}
         </span>
         <ChevronDown size={13} aria-hidden />
       </NativeButton>
@@ -130,11 +135,11 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
                 setAt((current) => Math.min(items.length - 1, Math.max(0, current + step)));
               } else if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
                 event.preventDefault();
-                const item = items[at];
+                const item = clampedAt >= 0 ? items[clampedAt] : undefined;
                 if (item !== undefined) pick(item, event.shiftKey);
               } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
                 event.preventDefault();
-                if (items[at]) projectSettings();
+                if (clampedAt >= 0 && items[clampedAt]) projectSettings();
               }
             }}
           >
@@ -142,6 +147,10 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
               value={query}
               placeholder="Search projects..."
               ariaLabel="Search projects"
+              role="combobox"
+              ariaExpanded={open}
+              ariaControls={listId}
+              ariaActiveDescendant={activeOptionId}
               onChange={(next) => {
                 setQuery(next);
                 setAt(0);
@@ -149,7 +158,7 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
             />
           </div>
           {items.length === 0 ? <p className="filter-empty">No matching projects.</p> : null}
-          <div role="listbox" aria-multiselectable aria-label="Projects">
+          <div id={listId} role="listbox" aria-multiselectable aria-label="Projects">
             {items.map((project, index) => {
               const selected = project ? filter.includes(project.id) : filter.length === 0;
               return (
@@ -160,11 +169,12 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
                   onPointerEnter={() => setAt((prev) => (prev === index ? prev : index))}
                 >
                   <div
+                    id={`${listId}-opt-${index}`}
                     role="option"
                     aria-selected={selected}
                     className="filter-item"
                     style={{ flex: 1, minWidth: 0 }}
-                    data-active={index === at || undefined}
+                    data-active={index === clampedAt || undefined}
                     onClick={(event) => pick(project, event.shiftKey)}
                     onContextMenu={(event) => {
                       if (!project) return;

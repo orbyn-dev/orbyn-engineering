@@ -46,13 +46,6 @@ pub(in crate::crew) enum Decision {
     },
 }
 
-/// The remembered default branch. The store checks it as it reads the row (a row that does not parse, or a commit that is not a
-/// full object id, is `CoreError::StoredDataDamaged`), so no caller can compare against a broken pin. Callers fail closed on
-/// the error.
-pub(super) fn stored(store: &Store, project_id: &str) -> Result<Option<CrewPinnedRef>> {
-    store.crew_pinned_ref(project_id)
-}
-
 /// What the checkout's default branch says now, against the commit last accepted for this project. Reads only.
 pub(in crate::crew) async fn decide(root: &Path, stored: Option<&CrewPinnedRef>) -> Decision {
     match read_pinned(root).await {
@@ -163,7 +156,7 @@ pub(super) enum Shown {
 
 /// The decision a view shows. A broken stored row is an error, never "nothing remembered".
 pub(super) async fn show(store: &Store, project_id: &str, root: &Path) -> Result<Shown> {
-    let stored = stored(store, project_id)?;
+    let stored = store.crew_pinned_ref(project_id)?;
     Ok(match decide(root, stored.as_ref()).await {
         Decision::None => Shown::None,
         Decision::Read { pin, file, .. } | Decision::Unreadable { pin, file } => {
@@ -197,7 +190,7 @@ impl Core {
     /// and whether a start would accept it without a person.
     pub async fn crew_pinned_ref_view(&self, project_id: &str) -> Result<wire::CrewPinnedRefView> {
         let root = self.pin_root(project_id)?;
-        let stored = stored(&self.store, project_id)?;
+        let stored = self.store.crew_pinned_ref(project_id)?;
         let decision = decide(&root, stored.as_ref()).await;
         let (current_ref, current_commit, accepted, missing, blocked) = match decision {
             Decision::None => (None, None, true, false, None),

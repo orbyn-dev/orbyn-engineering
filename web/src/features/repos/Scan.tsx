@@ -55,7 +55,7 @@ function FolderRow({ folder, added, checked, disabled, onToggle, onTrust }: {
           <>
             <StatusPill tone={added.trusted ? "done" : "waiting"} label={added.trusted ? "Added, trusted" : "Added, not trusted"} />
             {!added.trusted ? (
-              <NativeButton size="sm" disabled={disabled} onClick={() => onTrust(added)}>Trust…</NativeButton>
+              <NativeButton size="sm" disabled={disabled} aria-label={`Trust… ${plain(added.name)}`} onClick={() => onTrust(added)}>Trust…</NativeButton>
             ) : null}
           </>
         ) : folder.refused ? (
@@ -135,8 +135,10 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
     }
   };
 
+  const canBrowse = mode === "folder" && canPickFolder();
+
   const browse = async () => {
-    if (picking || adding) return;
+    if (!canBrowse || picking || adding) return;
     setPicking(true);
     setError(null);
     try {
@@ -281,7 +283,7 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
                   }
                 }}
               />
-              {canPickFolder() ? (
+              {canBrowse ? (
                 <NativeButton type="button" busy={picking} disabled={adding} onClick={() => void browse()}>
                   Browse…
                 </NativeButton>

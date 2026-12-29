@@ -18,9 +18,7 @@
 
 use crate::support;
 
-use orbyn_contracts as wire;
 use orbyn_contracts::{CrewObject, object_id};
-use orbyn_core::crew::Stamper;
 use orbyn_core::store::Store;
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir};
@@ -40,36 +38,8 @@ const COMMIT: &str = "dddddddddddddddddddddddddddddddddddddddd";
 
 /// A task with a stored brief and answer key, as the Crew queue leaves one. Returns its id and its run.
 fn seed_task(store: &Store, label: &str) -> (String, String) {
-    let stamper = Stamper {
-        crew_id: wire::CrewId::new("crew-1").unwrap(),
-        engine: wire::CrewToken::new("claude").unwrap(),
-        member: wire::CrewMember::new("lead-01").unwrap(),
-        now: wire::CrewTimestamp::new("2026-12-02T10:00:00Z").unwrap(),
-    };
-    let brief = stamper
-        .brief(&json!({
-            "kind": "implement",
-            "outcome": format!("Task {label}."),
-            "inputs": [],
-            "files": [{ "path": "src/**", "mode": "write" }],
-            "allowed_effects": ["read_repo", "write_leased", "run_checks"],
-            "stop_when": ["Done."],
-            "budget": { "turns": 20, "minutes": 30 }
-        }))
-        .unwrap();
-    let key = stamper
-        .answer_key(
-            &json!({
-                "checks": [{ "id": "chk-run", "kind": "command", "params": { "run": "echo key-check" },
-                    "proves": "It runs." }],
-                "protected_paths": ["tests/**"]
-            }),
-            &brief.id,
-        )
-        .unwrap();
-    let run = format!("run-{label}");
-    let task = store.create_crew_task(&brief, &key, &run).unwrap().id;
-    (task, run)
+    let task = super::crew_forge_watch::seed_task(store, label);
+    (task, format!("run-{label}"))
 }
 
 /// One core-written object, hashed and parsed the way the store checks it.

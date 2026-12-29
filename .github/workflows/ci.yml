@@ -5,18 +5,9 @@ run-name: CI • ${{ inputs.mode == 'diagnose-web' && 'diagnose-web (diagnostic 
 # the GitHub Actions UI or `gh workflow run ci.yml --ref <branch>` — defaulting to the full multi-OS
 # suite (Rust on Linux/macOS/Windows, Web, Engine host, E2E, desktop builds, and packaged smoke).
 #
-# Fast PR checks run automatically on every pull request in separate lightweight workflows:
-#   - Title (`.github/workflows/pr-title.yml`)
-#   - Commit trailers (`.github/workflows/pr-commit-trailers.yml`)
-#   - PR AI usage (`.github/workflows/pr-ai-usage.yml`)
-#   - Arch guardrails (`.github/workflows/arch-guardrails.yml`)
-#   - Real-spec smoke (`.github/workflows/real-smoke.yml`, informational)
-#   - Contributor licence agreement (`.github/workflows/cla.yml`)
-#
-# The ruleset on main requires one code-owner approval and no status checks, so no check
-# name below gates a merge; the aggregate names below are kept intact for manual full runs
-# (`scripts/check_ci_required_names.py`). If a merge turns main red, the person who merged
-# it fixes or reverts it.
+# See CONTRIBUTING.md for automatic PR checks and the required UI screenshots
+# status. scripts/check_ci_required_names.py verifies the aggregate job names
+# for manual CI runs. Verify the selected scope before citing a result.
 on:
   workflow_dispatch:
     inputs:
@@ -109,8 +100,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       # The macOS signing config read at rest: only the engine host is signed with an entitlements file.
-      # The desktop build's macOS leg proves it against real ad hoc codesign, but that job is skipped on a
-      # light pull request, so this guard runs here too, wherever scripts/ changes.
+      # Check the signing config even when desktop packaging is outside the selected scope.
       - if: env.RUST == 'true'
         run: node --test scripts/macos-signing-config.test.mjs scripts/release/config.test.mjs
       # Shared deterministic archive and license helpers used by release packing and evidence: pure node, no network.
@@ -125,18 +115,9 @@ jobs:
         run: npm run check
         working-directory: web
 
-  # Rust on Linux, tests half, split into 2 shards by test count (nextest --partition). It also
-  # runs on main and with the full-ci label. Clippy runs beside it in rust-linux-clippy. Both
-  # start with Cheap checks (they need only changes): clippy took about 1.1 minutes, so waiting
-  # for lint and running them in series would put about 2.5 minutes on the critical path.
-  # Measured on one job: 7m40s = about 3.0 min compiling tests + about 4.3 min running 3,712 tests
-  # on 4 cores. Each shard still compiles every test, so the test run drops to about 2.2 min per
-  # shard and the Rust critical path to about 5.3-5.8 min. This is an estimate until a sharded run
-  # is measured. Two shards cost one more hosted job per pull request run.
-  # Both shards share one cache (they compile the same tests); on main only shard 1 saves it.
-  # Doc tests (about 5 s) and the wire-types check do not depend on the test count, so shard 1
-  # runs them once. The wire-types check is platform-independent, so it lives here, where every
-  # pull request runs it.
+  # Both nextest shards compile the workspace and share a cache. Only shard 1
+  # saves it on main and runs the doc tests. Check generated types in the
+  # parallel Clippy job so a long test shard cannot consume its time budget.
   rust-linux-build:
     name: Rust build (ubuntu-24.04) shard ${{ matrix.shard }}/2
     needs: changes
@@ -155,7 +136,35 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
-      - name: Enable lld linker
+      - &linux-test-host
+        name: Prepare Linux worker confinement and Rust audio dependencies
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          packages=()
+          if [[ "$GITHUB_JOB" == rust-* ]] && ! pkg-config --exists alsa; then packages+=(libasound2-dev); fi
+          if ! command -v bwrap >/dev/null; then packages+=(bubblewrap); fi
+          if (( ${#packages[@]} )); then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          fi
+          # Match orbyn-host's bwrap_worker probe as the unprivileged test user.
+          probe_worker() { bwrap --bind / / --dev /dev --proc /proc /bin/true; }
+          if ! probe_worker; then
+            # Noble ships this optional bwrap policy with a restricted child profile.
+            # Load only that file into this VM, without replacing any existing policy.
+            if (( ${#packages[@]} == 0 )); then sudo apt-get update -qq; fi
+            policy_dir=$(mktemp -d "$RUNNER_TEMP/bwrap-policy.XXXXXXXX")
+            cd "$policy_dir"
+            apt-get download apparmor-profiles
+            dpkg-deb -x ./apparmor-profiles_*.deb ./pkg
+            profile="$policy_dir/pkg/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+            test -f "$profile"
+            sudo apparmor_parser --add --skip-cache "$profile"
+            probe_worker
+          fi
+      - &linux-test-linker
+        name: Enable lld linker
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -230,31 +239,48 @@ jobs:
       - run: cargo nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}/2
       - if: matrix.shard == 1
         run: cargo test --workspace --doc
-      - if: matrix.shard == 1
-        name: Generated wire types are committed
-        shell: bash
-        run: |
-          # The sharded suite may run a contract export test in the other shard, so regenerate every type here.
-          cargo test -p orbyn-contracts
-          git add --intent-to-add web/src/generated
-          git diff --exit-code --stat -- web/src/generated
+
+  # Release compilation has a separate cache and time budget from the nextest shards.
+  rust-linux-release:
+    name: Release-profile Kernel tests (ubuntu-24.04)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    timeout-minutes: 30
+    # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
+    runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
+      - *linux-test-host
+      - *linux-test-linker
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: rust-linux-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       # Release-profile optimization and debug-assertions-off coverage for the compiled Kernel:
       # the normal nextest shards build the dev/test profile. `cargo test --release` still links
       # the test harness with unwind, so this step does not exercise `panic = "abort"`; the
       # desktop/release builds cover that profile. LTO/codegen overrides keep the step short.
-      - if: matrix.shard == 1
-        name: Release-profile Kernel tests
+      - name: Release-profile Kernel and Crew delivery tests
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           cargo test --release -p orbyn-core --lib plugins::kernel::tests
           cargo test --release -p orbyn-core --lib crew::briefing
+          cargo test --release -p orbyn-core --lib conversation::plan_kernel
+          cargo test --release -p orbyn-core --lib crew::goal_delivery
           cargo test --release -p orbyn-core --lib app::kernel
 
-  # Rust on Linux, lint half: clippy in its own job so it runs beside the tests, not inside
-  # them. Same runner, scope and timeout as rust-linux-build, but its own cache key: a check build shares no artifacts with the test build, and one key would let whichever job finishes first on main save a cache the other cannot use. Not an aggregate name:
-  # the "Rust (linux)" aggregate below needs it.
+  # The Linux aggregate requires this job whenever Rust is in scope.
+  # Keep its check artifacts separate from the nextest cache.
   rust-linux-clippy:
     name: Rust clippy (ubuntu-24.04)
     needs: changes
@@ -269,6 +295,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
+      - name: Install ALSA headers for live audio
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          if ! pkg-config --exists alsa; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libasound2-dev
+          fi
       - name: Enable lld linker
         if: runner.os == 'Linux'
         shell: bash
@@ -289,13 +323,19 @@ jobs:
         with:
           node-version: 22
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Regenerate all contracts in one checkout, independent of the test partition.
+      - &check-wire-types
+        name: Generated wire types are committed
+        shell: bash
+        run: |
+          cargo test -p orbyn-contracts
+          git add --intent-to-add web/src/generated
+          git diff --exit-code --stat -- web/src/generated
 
-  # The "Rust (linux)" aggregate check; see the note on the changes job. It needs the test shard
-  # job and the clippy job. A matrix job reports one result (success only when both shards
-  # succeeded), so the aggregate passes only when that and clippy succeeded or the scope left both out.
+  # When Rust is in scope both nextest shards, Clippy, wire types and the release tests must pass.
   rust-linux:
     name: Rust (linux)
-    needs: [changes, lint, rust-linux-build, rust-linux-clippy]
+    needs: [changes, lint, rust-linux-build, rust-linux-clippy, rust-linux-release]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -306,12 +346,13 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.rust }}
           BUILD: ${{ needs.rust-linux-build.result }}
+          RELEASE: ${{ needs.rust-linux-release.result }}
           CLIPPY: ${{ needs.rust-linux-clippy.result }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE shards=$BUILD clippy=$CLIPPY"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE shards=$BUILD clippy=$CLIPPY release=$RELEASE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$CLIPPY" "$SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$CLIPPY" "$SCOPE" && need "$RELEASE" "$SCOPE"
 
   # macOS runs the whole Rust lane in one job. Windows is split below, because its tests are
   # slow to start processes (about 20 minutes in one job against 6 on macOS).
@@ -344,12 +385,7 @@ jobs:
       # a time, which took over 20 minutes on Windows.
       - run: cargo nextest run --workspace --no-fail-fast
       - run: cargo test --workspace --doc
-      - name: Generated wire types are committed
-        shell: bash
-        run: |
-          cargo test -p orbyn-contracts
-          git add --intent-to-add web/src/generated
-          git diff --exit-code --stat -- web/src/generated
+      - *check-wire-types
 
   # The "Rust (macos-15)" aggregate check; see the note on the changes job.
   rust-macos:
@@ -556,6 +592,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Install ALSA headers for live audio
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          if ! pkg-config --exists alsa; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libasound2-dev
+          fi
       - name: Enable lld linker
         shell: bash
         run: |
@@ -602,25 +646,25 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The browser suite, split by file across six runners (fewer, longer shards keep the run's
-  # hosted-job count low). web/scripts/e2e-shards.mjs
-  # gives each shard the files that balance the measured durations in
-  # web/e2e/shard-durations.json (refresh steps at the top of that script).
+  # Keep a single worker per runner. File weights come from web/e2e/shard-durations.json.
   e2e-shard:
-    name: E2E shard ${{ matrix.shard }}/6
+    name: E2E shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [changes, lint, e2e-build]
     if: needs.changes.outputs.e2e == 'true'
-    # Running time only. A shard took 7-12 minutes in a measured run; the cap is over twice that.
+    # Bound the test step separately so a stuck shard can still upload progress.
     timeout-minutes: 25
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Fresh Claude worker sessions need Bubblewrap even on hosts with Landlock.
+      # Probe on each shard VM before the browser suite starts a worker.
+      - *linux-test-host
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: e2e-service
@@ -660,22 +704,24 @@ jobs:
           if [ -z "$(find node_modules/playwright-core/.local-browsers -type f -name chrome-headless-shell 2>/dev/null | head -n 1)" ]; then
             npm run test:e2e:install
           fi
-      # No apt step: the runner image already carries Chrome's libraries, and
+      # The runner image already carries Chrome's libraries, and
       # `playwright install-deps` took from 10 seconds to over 8 minutes on the apt
       # mirrors. If the headless shell ever lacks a library, it fails at launch.
       # The host is downloaded above, so it is here: the host-actions spec reads
       # ORBYN_REQUIRE_SEA_HOST and fails, never skips, when the binary is missing (#1588).
-      - shell: bash
+      - name: Run browser tests
+        shell: bash
+        timeout-minutes: 21
         env:
           ORBYN_REQUIRE_SEA_HOST: "1"
-          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/e2e-timing/shard-${{ matrix.shard }}.json
+          ORBYN_E2E_TIMING: ${{ github.workspace }}/e2e-timing/shard-${{ matrix.shard }}
         run: |
-          files=$(node scripts/e2e-shards.mjs ${{ matrix.shard }} 6)
+          files=$(node scripts/e2e-shards.mjs ${{ matrix.shard }} ${{ strategy.job-total }})
           # An empty list would run the whole suite.
           [ -n "$files" ] || { echo "no spec files for this shard"; exit 1; }
-          echo "$files"
-          # shellcheck disable=SC2086
-          npm run test:e2e -- --reporter=dot,json $files
+          mapfile -t filters <<< "$files"
+          npm run test:e2e -- --reporter=./scripts/e2e/e2e-progress.mjs "${filters[@]}"
+          test -s "$ORBYN_E2E_TIMING.json"
         working-directory: web
       # Per-spec durations, the input for refreshing web/e2e/shard-durations.json.
       - name: Keep timings
@@ -716,6 +762,25 @@ jobs:
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
           [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHARDS" "$SCOPE"
 
+  # The installer tests package stand-in binaries and serve them over loopback.
+  # Run the Windows PowerShell cases alongside the build so repeated cold starts
+  # cannot consume the time reserved for testing and uploading the real bundle.
+  windows-installer:
+    name: Windows installer tests
+    needs: [changes, lint]
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: node --test scripts/install.test.mjs
+        shell: bash
+
   # The build's own name is not an aggregate name (see the note on the changes job). The matrix
   # comes from the changes job: the Windows leg is left out when Windows has nothing to do.
   desktop-build:
@@ -726,8 +791,7 @@ jobs:
     timeout-minutes: 45
     runs-on: ${{ matrix.os }}
     env:
-      # A pull request builds the faster `ci-release` profile (no link-time optimisation); main,
-      # nightly and manual runs build the real `release` profile. Read by prepare-bundle and smoke-app.
+      # Manual dispatch uses the release profile for prepare-bundle and smoke-app.
       ORBYN_CARGO_PROFILE: ${{ github.event_name == 'pull_request' && 'ci-release' || 'release' }}
     strategy:
       fail-fast: false
@@ -798,7 +862,10 @@ jobs:
           done
       - name: Release script tests
         shell: bash
-        run: node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs scripts/voice/stage-voice-models.test.mjs scripts/macos/build-computer-use-helper.test.mjs
+        run: |
+          installer=()
+          if [ "$RUNNER_OS" != Windows ]; then installer+=(scripts/install.test.mjs); fi
+          node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs "${installer[@]}" scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs scripts/voice/stage-voice-models.test.mjs scripts/macos/build-computer-use-helper.test.mjs scripts/macos/build-local-app.test.mjs
       - name: Load the packaged service
         shell: bash
         run: node scripts/smoke-package.mjs
@@ -831,9 +898,8 @@ jobs:
           path: bundle.tar
           retention-days: 1
 
-  # Lints the desktop shell crate on a light pull request that changes it (#1966). The crate is outside the Cargo
-  # workspace, and it has macOS-only modules, so this runs on macOS with empty stand-ins for the sidecars and resources
-  # its build script requires; nothing is built or run. Not an aggregate check: the ruleset on main requires no status checks.
+  # The desktop shell crate is outside the Cargo workspace and includes macOS-only
+  # modules. Lint it on macOS with stand-ins for the sidecars and resources (#1966).
   desktop-lint:
     name: Desktop lint (macos-15)
     needs: [changes]
@@ -869,7 +935,7 @@ jobs:
   # failed leg on one OS turns both red; a leg the scope left out passes.
   desktop-macos:
     name: Unsigned desktop build (macos-15)
-    needs: [changes, lint, desktop-build, desktop-lint]
+    needs: [changes, lint, desktop-build, desktop-lint, windows-installer]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -880,17 +946,18 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.desktop }}
           BUILD: ${{ needs.desktop-build.result }}
+          INSTALLER: ${{ needs.windows-installer.result }}
           SHELL_LINT: ${{ needs.desktop-lint.result }}
           SHELL_LINT_SCOPE: ${{ needs.changes.outputs.desktop_lint }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD installer=$INSTALLER shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$INSTALLER" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
 
   desktop-windows:
     name: Unsigned desktop build (windows-2022)
-    needs: [changes, lint, desktop-build, desktop-lint]
+    needs: [changes, lint, desktop-build, desktop-lint, windows-installer]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -901,17 +968,16 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.desktop }}
           BUILD: ${{ needs.desktop-build.result }}
+          INSTALLER: ${{ needs.windows-installer.result }}
           SHELL_LINT: ${{ needs.desktop-lint.result }}
           SHELL_LINT_SCOPE: ${{ needs.changes.outputs.desktop_lint }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD installer=$INSTALLER shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$INSTALLER" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
 
-  # Pull requests restore this cache (a cache saved on the default branch is readable from
-  # every branch), so their first desktop build is warm. Pushes to main only; not required, and
-  # it publishes nothing.
+  # This push-only cache warmer stays skipped on manual dispatch.
   desktop-cache-warm:
     name: Desktop cache warm (${{ matrix.os }})
     if: github.event_name == 'push'
@@ -970,7 +1036,7 @@ jobs:
   packaged:
     name: Packaged app with signed-out Codex (${{ matrix.os }})
     # Runs only after every desktop build leg succeeded, on the same legs.
-    needs: [changes, desktop-build]
+    needs: [changes, desktop-build, windows-installer]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

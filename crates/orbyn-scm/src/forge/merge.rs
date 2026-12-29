@@ -334,6 +334,43 @@ pub fn strip_agent_credits(message: &str) -> String {
     kept.join("\n").trim_end().to_owned()
 }
 
+/// Validates a Git branch name and percent-encodes each `/`-separated segment for a GitHub API ref path.
+fn encode_github_branch_ref(head: &str) -> Result<String> {
+    if head.is_empty()
+        || head.starts_with('/')
+        || head.ends_with('/')
+        || head.starts_with('-')
+        || head.contains("//")
+        || head.contains("..")
+        || head.contains("@{")
+        || head.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '?' | '#' | '\\' | '~' | '^' | ':' | '*' | '[')
+        })
+    {
+        return Err(CoreError::Invalid("Invalid branch name.".into()));
+    }
+    let mut out = String::with_capacity(head.len());
+    for (idx, segment) in head.split('/').enumerate() {
+        if segment.is_empty() || matches!(segment, "." | "..") {
+            return Err(CoreError::Invalid("Invalid branch name.".into()));
+        }
+        if idx > 0 {
+            out.push('/');
+        }
+        for byte in segment.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
+                out.push(byte as char);
+            } else {
+                use std::fmt::Write as _;
+                let _ = write!(out, "%{byte:02X}");
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub async fn pull_action(
     forge: Forge,
     cwd: &Path,
@@ -350,12 +387,15 @@ pub async fn pull_action(
         (Forge::GitHub, "rebase") => {
             vec!["pr".into(), "update-branch".into(), id, "--rebase".into()]
         }
-        (Forge::GitHub, "delete_branch") => vec![
-            "api".into(),
-            "-X".into(),
-            "DELETE".into(),
-            format!("repos/{{owner}}/{{repo}}/git/refs/heads/{head}"),
-        ],
+        (Forge::GitHub, "delete_branch") => {
+            let encoded = encode_github_branch_ref(head)?;
+            vec![
+                "api".into(),
+                "-X".into(),
+                "DELETE".into(),
+                format!("repos/{{owner}}/{{repo}}/git/refs/heads/{encoded}"),
+            ]
+        }
         (Forge::GitLab, "close") => vec!["mr".into(), "close".into(), id],
         (Forge::GitLab, "reopen") => vec!["mr".into(), "reopen".into(), id],
         (Forge::GitLab, "rebase") => vec!["mr".into(), "rebase".into(), id],

@@ -17,6 +17,26 @@ pub(super) enum PostOutcome {
 
 pub(super) trait LiveDaemonTransport: Send + Sync {
     fn post_json(&self, path: &str, body: &str) -> PostOutcome;
+
+    fn stop_session(&self, session_id: &str) {
+        let body = serde_json::json!({"expected_session_id": session_id});
+        let _ = self.post_json("/api/voice/live/stop-session", &body.to_string());
+    }
+
+    fn send_final(&self, session_id: &str, text: &str) -> orbyn_voice::VoiceResult<PostOutcome> {
+        use base64::Engine as _;
+        // Construct once, outside the transport's keep-alive reconnect loop.
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|_| {
+            orbyn_voice::VoiceError::Audio("Cannot identify the spoken turn.".into())
+        })?;
+        let request_id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
+        let body = serde_json::json!({
+            "text": text, "is_final": true, "session_id": session_id, "request_id": request_id
+        })
+        .to_string();
+        Ok(self.post_json("/api/voice/live/transcript", &body))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -83,7 +103,7 @@ impl HttpDaemonTransport {
     }
 }
 
-fn drain_chunked(r: &mut BufReader<TcpStream>, line: &mut String) -> bool {
+fn drain_chunked(output: &mut dyn Write, r: &mut BufReader<TcpStream>, line: &mut String) -> bool {
     let mut total = 0usize;
     loop {
         line.clear();
@@ -123,8 +143,7 @@ fn drain_chunked(r: &mut BufReader<TcpStream>, line: &mut String) -> bool {
         total = total.saturating_add(sz);
         let mut crlf = [0u8; 2];
         if total > 65_536
-            || !io::copy(&mut r.by_ref().take(sz as u64), &mut io::sink())
-                .is_ok_and(|n| n == sz as u64)
+            || !io::copy(&mut r.by_ref().take(sz as u64), output).is_ok_and(|n| n == sz as u64)
             || r.read_exact(&mut crlf).is_err()
             || &crlf != b"\r\n"
         {
@@ -133,7 +152,11 @@ fn drain_chunked(r: &mut BufReader<TcpStream>, line: &mut String) -> bool {
     }
 }
 
-fn send_and_read(r: &mut BufReader<TcpStream>, req: &[u8]) -> Result<(u16, bool), bool> {
+fn send_and_read(
+    output: &mut dyn Write,
+    r: &mut BufReader<TcpStream>,
+    req: &[u8],
+) -> Result<(u16, bool), bool> {
     r.get_mut().write_all(req).map_err(|e| {
         matches!(
             e.kind(),
@@ -201,12 +224,11 @@ fn send_and_read(r: &mut BufReader<TcpStream>, req: &[u8]) -> Result<(u16, bool)
     let mut keep_alive = headers_done && !close && (!http_10 || ka) && !matches!(code, 100..=199);
     if !matches!(code, 100..=199 | 204 | 304) {
         keep_alive &= if chunked {
-            drain_chunked(r, &mut line)
+            drain_chunked(output, r, &mut line)
         } else {
             len.is_some_and(|n| {
                 n <= 65_536
-                    && io::copy(&mut r.by_ref().take(n as u64), &mut io::sink())
-                        .is_ok_and(|d| d == n as u64)
+                    && io::copy(&mut r.by_ref().take(n as u64), output).is_ok_and(|d| d == n as u64)
             })
         };
     }
@@ -215,8 +237,23 @@ fn send_and_read(r: &mut BufReader<TcpStream>, req: &[u8]) -> Result<(u16, bool)
 
 impl LiveDaemonTransport for HttpDaemonTransport {
     fn post_json(&self, path: &str, body: &str) -> PostOutcome {
+        self.request("POST", path, body, &mut io::sink())
+    }
+}
+
+impl HttpDaemonTransport {
+    pub(super) fn session_active(&self, expected: &str) -> Option<bool> {
+        let mut bytes = Vec::new();
+        if self.request("GET", "/api/voice/live/status", "", &mut bytes) != PostOutcome::Ok {
+            return None;
+        }
+        let status: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        Some(status["active"].as_bool()? && status["session_id"].as_str()? == expected)
+    }
+
+    fn request(&self, method: &str, path: &str, body: &str, output: &mut dyn Write) -> PostOutcome {
         let mut req = format!(
-            "POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
              Content-Length: {}\r\nAccept: application/json\r\nConnection: keep-alive\r\n",
             self.0.host,
             body.len()
@@ -247,7 +284,7 @@ impl LiveDaemonTransport for HttpDaemonTransport {
                     BufReader::new(s)
                 }
             };
-            match send_and_read(&mut reader, req.as_bytes()) {
+            match send_and_read(output, &mut reader, req.as_bytes()) {
                 Ok((code, keep_alive)) => {
                     if keep_alive {
                         *slot = Some(reader);

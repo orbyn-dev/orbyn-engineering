@@ -6,6 +6,19 @@ use orbyn_contracts::{ExplorerReadOnlyReason, Thread};
 
 use super::super::{CoreError, Result, plain};
 
+impl crate::app::Core {
+    /// Include live consoles outside the project so shared checkout locks remain visible.
+    pub(in crate::project::explorer) fn explorer_session_candidates(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<Thread>> {
+        let consoles = self
+            .terminals
+            .live_owners_named(crate::agents::console::CONSOLE_TERMINAL);
+        self.store.explorer_threads(project_id, &consoles)
+    }
+}
+
 /// Whether a thread currently holds an active run or an open engine console.
 pub(in crate::project::explorer) fn is_session_active(
     terminals: &crate::host::terminal::TerminalManager,

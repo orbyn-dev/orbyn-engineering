@@ -15,7 +15,12 @@ use crate::error::CoreError;
 use crate::governance::approvals::{ActionAsk, RunScope, WriteScope};
 use crate::store::{Admission, NewApproval, NewProject, NewThread};
 
-fn acct(host: &str, account: &str, active: bool, available: bool) -> ForgeHostAccount {
+pub(in crate::source_control::scm) fn acct(
+    host: &str,
+    account: &str,
+    active: bool,
+    available: bool,
+) -> ForgeHostAccount {
     ForgeHostAccount {
         host: host.into(),
         account: account.into(),

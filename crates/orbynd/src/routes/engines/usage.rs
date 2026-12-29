@@ -281,11 +281,15 @@ fn map_org_billing_error(error: OrgBillingError) -> ApiFailure {
         | OrgBillingError::InvalidBaseUrl(_)
         | OrgBillingError::InvalidWindow(_) => (StatusCode::BAD_REQUEST, "invalid_input"),
         OrgBillingError::NotConnected(_) => (StatusCode::NOT_FOUND, "not_connected"),
+        OrgBillingError::ConnectionChanged => {
+            (StatusCode::CONFLICT, "org_billing_connection_changed")
+        }
         OrgBillingError::KeyBindingMismatch(_) => (StatusCode::CONFLICT, "key_binding_mismatch"),
         OrgBillingError::KeychainUnavailable => {
             (StatusCode::SERVICE_UNAVAILABLE, "keychain_unavailable")
         }
         OrgBillingError::KeychainBlocked => (StatusCode::CONFLICT, "keychain_blocked"),
+        OrgBillingError::KeychainAccessDenied => (StatusCode::CONFLICT, "keychain_access_denied"),
         OrgBillingError::KeychainFailed => (StatusCode::INTERNAL_SERVER_ERROR, "keychain_failed"),
         OrgBillingError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "store_error"),
         // Never return HTTP 401/403 from reconcile: upstream provider auth failures must not

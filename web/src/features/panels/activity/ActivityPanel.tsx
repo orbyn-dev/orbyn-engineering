@@ -227,6 +227,9 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
   const returnTop = useRef<number | null>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const timelineRef = useRef<HTMLOListElement>(null);
+  const pendingFocus = useRef<"search" | "timeline" | null>(null);
   useLayoutEffect(() => {
     const panel = root.current?.closest(".tabpanel");
     if (reviewing) {
@@ -288,6 +291,18 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
   }, [more, shown, reviewing]);
   const anchored = useRef(false);
   useEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    if (target === "search" && filtered) return;
+    if (target === "timeline" && (newer > 0 || start > 0)) return;
+    pendingFocus.current = null;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      if (target === "search") searchInput.current?.focus({ preventScroll: true });
+      else timelineRef.current?.focus({ preventScroll: true });
+    }
+  }, [filtered, newer, start]);
+  useEffect(() => {
     if (target < 0 || anchored.current) return;
     const anchor = root.current?.querySelector<HTMLElement>(`[data-activity-seq="${initialSeq}"] .timeline-label`);
     if (anchor) { anchor.focus(); anchored.current = true; }
@@ -346,7 +361,7 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
               <span className="activity-summary-inline">
                 <b>{summary.count}</b> {summary.count === 1 ? "tool call" : "tool calls"}{partial ? " loaded" : ""}
                 {summary.span ? <> · <b>{summary.span}</b></> : null}
-                {range ? <> · <span className="activity-range">{range}</span></> : null}
+                {range ? <> · <span>{range}</span></> : null}
               </span>
               {overview && failures > 0 ? <>
                 <span className="activity-failure-text">{failureText}</span>
@@ -358,13 +373,13 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
               </> : null}
             </div>
             <div className="activity-filter-bar">
-              <input type="search" aria-label="Search activity" placeholder="Search activity" value={query}
+              <input ref={searchInput} type="search" aria-label="Search activity" placeholder="Search activity" value={query}
                 onChange={(event) => { setQuery(event.target.value); setLimit(BATCH); }} />
               <Filters filter={filter} change={changeFilter} />
             </div>
             {filtered ? <div className="activity-matches">
               <span role="status">{matches}</span>
-              <Button small tone="quiet" onClick={() => { changeFilter("all"); setQuery(""); }}>Clear filter</Button>
+              <Button small tone="quiet" onClick={() => { pendingFocus.current = "search"; changeFilter("all"); setQuery(""); }}>Clear filter</Button>
             </div> : null}
           </div>}
           {incoming > 0 && <button type="button" className="bt activity-live" onClick={() => {
@@ -374,6 +389,7 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
           }}>{incoming} newer {incoming === 1 ? "failure" : "failures"} · Jump to live</button>}
           {!reviewing && (newer || start > 0) ? (
             <button type="button" className="bt activity-live" onClick={() => {
+              pendingFocus.current = "timeline";
               setIncludeNewer(true);
               setLimit(BATCH);
               resume();
@@ -382,7 +398,7 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
             </button>
           ) : null}
           {selected.length === 0 ? <Empty title={run && !filtered ? "No events loaded for this run" : "Nothing matches this filter"} /> : (
-            <ol className="timeline">
+            <ol className="timeline" ref={timelineRef} tabIndex={-1}>
               {selected.slice(start, shown).map((row, index) => {
                 const group = !reviewing && groups?.[start + index];
                 const seq = row.entry.seq;

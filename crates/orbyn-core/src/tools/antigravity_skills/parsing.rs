@@ -142,9 +142,6 @@ pub(super) fn read_frontmatter(
         (Vec::new(), [0u8; CHUNK_BYTES], 0u8, 0u8, None);
     while buf.len() <= limit {
         let to_read = (limit + 1 - buf.len()).min(CHUNK_BYTES);
-        if to_read == 0 {
-            break;
-        }
         let Ok(n) = file.read(&mut chunk[..to_read]) else {
             return Ok(None);
         };

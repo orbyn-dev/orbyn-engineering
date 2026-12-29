@@ -369,4 +369,26 @@ describe("IDE-P08 narrow 390px 4-tab layout, Windows breakpoints, vibrancy token
       threadId: "t-narrow",
     });
   });
+
+  it("restores focus off document.body when dismissing narrow tool drawer via Close pane or Escape", async () => {
+    render(<Shell />);
+    await waitFor(() => expect(useIdeMode.getState().chrome?.projectId).toBe("p-atlas"));
+    fireEvent.click(screen.getByRole("tab", { name: "Explorer" }));
+    await screen.findByRole("button", { name: "App.tsx" });
+
+    // Dismissing via Close pane moves focus off document.body to active NarrowIdeTabs button.
+    const closeBtn = screen.getByRole("button", { name: "Close pane" });
+    closeBtn.focus();
+    fireEvent.click(closeBtn);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull());
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Editor" })).toHaveFocus());
+
+    // Re-open Explorer and dismiss via Escape; focus returns cleanly off document.body.
+    fireEvent.click(screen.getByRole("tab", { name: "Explorer" }));
+    const fileBtn = await screen.findByRole("button", { name: "App.tsx" });
+    fileBtn.focus();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull());
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Editor" })).toHaveFocus());
+  });
 });

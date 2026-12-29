@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, type Request } from "@playwright/test";
-import { clearResources, journey, mean, quietFrames, raw, readResources, twoFrames, type Journey, type Stats } from "./harness";
+import { clearResources, journey, mean, quietFrames, raw, stats, readResources, twoFrames, type Journey, type Stats } from "./harness";
 
 export const INBOX_PLAN_MARKER = "Verify Inbox lead only";
 export const INBOX_LEAD_TITLE = "Kernel inbox lead thread";
@@ -75,21 +75,24 @@ export interface InboxChatRoundTripReport {
 
 export interface InboxChatWarmReport {
   warmup: number;
+  /** Pointerdown to the first frame without the Inbox row, a proxy for visible feedback. */
+  row_hidden_ms: Stats & { raw: number[] };
   open_chat: { page_ms: Stats; wall_ms: Stats; raw: { page_ms: number[]; wall_ms: number[] } };
   back_to_inbox: { page_ms: Stats; wall_ms: Stats; raw: { page_ms: number[]; wall_ms: number[] } };
 }
 
 /**
  * Seeds a real, worker-capable Crew task whose undecided licence_scan check puts a
- * `task_needs_person` row tied to a 2-turn Codex lead thread into `GET /api/crew/needs-you`.
+ * `task_needs_person` row tied to a Codex lead thread with two chunk scenes into `GET /api/crew/needs-you`.
  */
 export async function seedWorkerInboxThread(
   api: ApiClient,
   makeThread: (title: string, turns: number) => Promise<string>,
   attachPlan: (threadId: string) => Promise<void>,
   settled: (threadId: string) => Promise<void>,
+  appendChunk: (threadId: string, turn: number) => Promise<void>,
 ): Promise<InboxThreadSeed> {
-  const leadThreadId = await makeThread(INBOX_LEAD_TITLE, 2);
+  const leadThreadId = await makeThread(INBOX_LEAD_TITLE, 1);
   await attachPlan(leadThreadId);
   const call = {
     brief: {
@@ -121,12 +124,10 @@ export async function seedWorkerInboxThread(
   await settled(leadThreadId);
 
   let matched: NeedsYouRow | null = null;
-  let threadRows = 0;
   await expect
     .poll(
       async () => {
         const list = await api<{ items: NeedsYouRow[] }>("GET", "/api/crew/needs-you");
-        threadRows = list.items.filter((item) => Boolean(item.thread_id)).length;
         matched =
           list.items.find(
             (item) => item.kind === "task_needs_person" && item.thread_id === leadThreadId,
@@ -140,7 +141,28 @@ export async function seedWorkerInboxThread(
   if (!matched) {
     throw new Error("worker-capable fixture did not produce a task_needs_person row for the lead thread");
   }
-  const found: NeedsYouRow = matched;
+  const original: NeedsYouRow = matched;
+  // The question can appear before its result is admitted to the lead queue.
+  // Observe that specific turn before waiting for idle, or an idle gap can race it.
+  await expect.poll(async () => {
+    const messages = await api<{ text: string }[]>("GET", `/api/threads/${leadThreadId}/messages?limit=20`);
+    return messages.some(({ text }) => text.includes("<crew-result ") && text.includes(`brief="${original.id}"`));
+  }, { timeout: 30_000 }).toBe(true);
+  await settled(leadThreadId);
+
+  // The worker exchange can push Reply 24 outside the virtualized transcript.
+  // Finish with the second chunk so the measured reply is in the opening viewport.
+  const itemsPath = `/api/threads/${leadThreadId}/items`;
+  const before = await api<unknown[]>("GET", itemsPath);
+  await appendChunk(leadThreadId, 1);
+  const after = await api<unknown[]>("GET", itemsPath);
+  expect(after, "the second scene adds 50 distinct inspector items").toHaveLength(before.length + 50);
+
+  const { items } = await api<{ items: NeedsYouRow[] }>("GET", "/api/crew/needs-you");
+  const found = items.find((item) => item.id === original.id && item.question_id === original.question_id
+    && item.kind === "task_needs_person" && item.thread_id === leadThreadId);
+  if (!found) throw new Error("the second scene lost the worker question linked to the lead thread");
+  const threadRows = items.filter((item) => Boolean(item.thread_id)).length;
   expect(threadRows, "GET /api/crew/needs-you reports at least one thread-backed row").toBeGreaterThanOrEqual(1);
   const questionId = found.question_id?.trim() || "";
   const rowId = questionId ? `question:${found.id}:${questionId}` : `question:${found.id}`;
@@ -155,15 +177,17 @@ export async function seedWorkerInboxThread(
   };
 }
 
-async function seedReadingPosition(page: Page, composer: Locator, transcript: Locator) {
+export async function seedReadingPosition(page: Page, composer: Locator, transcript: Locator) {
   await composer.fill(INBOX_DRAFT);
 
   // Scroll the transcript up via genuine wheel input so it unpins (data-following="false").
   const box = await transcript.boundingBox();
   if (!box) throw new Error("transcript bounding box unavailable");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // Keep a nonzero reading position even when a short fixture has less than 600px of travel.
+  const distance = await transcript.evaluate((el) => Math.min(600, Math.floor((el.scrollHeight - el.clientHeight) / 2)));
   for (let step = 0; step < 6; step++) {
-    await page.mouse.wheel(0, -600);
+    await page.mouse.wheel(0, -distance);
     await twoFrames(page);
     if ((await transcript.getAttribute("data-following")) === "false") break;
   }
@@ -223,7 +247,7 @@ export async function verifyInboxChatRoundTrip(
   const firstOpen = await journey(
     page,
     () => openBtn.click({ timeout: 15_000 }),
-    { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id },
+    { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id, feedbackSelector: `li[data-request-id="${seed.row_id}"]` },
     30_000,
   );
   const firstHash = await page.evaluate(() => window.location.hash);
@@ -236,9 +260,7 @@ export async function verifyInboxChatRoundTrip(
   await expect(composer).toBeVisible({ timeout: 15_000 });
   const { savedScroll, seededComposer } = await seedReadingPosition(page, composer, transcript);
 
-  // Navigate chat -> Crew Inbox via history back (same back transition as backHome; avoids
-  // useRailFocus in railFocus.ts overriding Composer autofocus when returning to the same thread
-  // after a sidebar-nav click) and verify focus, main#main scroll, and no duplicate requests.
+  // Exercise browser Back here. The cross-thread journeys use sidebar navigation.
   await clearResources(page);
   const chatToInbox = await journey(
     page,
@@ -300,7 +322,7 @@ export async function verifyInboxChatRoundTrip(
   const inboxToChat = await journey(
     page,
     () => openBtn.click({ timeout: 15_000 }),
-    { selectors: [".transcript", "form.composer textarea"], urlIncludes: seed.thread_id },
+    { selectors: [".transcript", "form.composer textarea"], urlIncludes: seed.thread_id, feedbackSelector: `li[data-request-id="${seed.row_id}"]` },
     30_000,
   );
   await quietFrames(page, 250);
@@ -393,7 +415,7 @@ export async function measureInboxChatWarm(
   await expect(row).toBeVisible({ timeout: 30_000 });
   const openBtn = row.getByRole("button", { name: /^Open thread\b/ });
   const inboxNav = page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first();
-  const toChatTarget = { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id };
+  const toChatTarget = { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id, feedbackSelector: `li[data-request-id="${seed.row_id}"]` };
   const toInboxTarget = { selectors: [".ny-root", `li[data-request-id="${seed.row_id}"]`], hashEquals: "#/crew/inbox" };
 
   for (let i = 0; i < warmupCount; i++) {
@@ -406,8 +428,10 @@ export async function measureInboxChatWarm(
     toChat.push(await journey(page, () => openBtn.click({ timeout: 15_000 }), toChatTarget, 30_000));
     toInbox.push(await journey(page, () => inboxNav.click({ timeout: 15_000 }), toInboxTarget, 30_000));
   }
+  const feedback = toChat.map((sample) => sample.feedback_ms!);
   return {
     warmup: warmupCount,
+    row_hidden_ms: { ...stats(feedback), raw: feedback },
     open_chat: { page_ms: mean(toChat, "page_ms"), wall_ms: mean(toChat, "wall_ms"), raw: raw(toChat) },
     back_to_inbox: { page_ms: mean(toInbox, "page_ms"), wall_ms: mean(toInbox, "wall_ms"), raw: raw(toInbox) },
   };
@@ -444,7 +468,12 @@ export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: 
   await expect(page.getByText("Reply 24").last()).toBeVisible({ timeout: 60_000 });
   await quietFrames(page, 250);
   const { savedScroll, seededComposer } = await seedReadingPosition(page, original, transcript);
-  await page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first().click();
+  // The sidebar started the read. Leaving the thread must release it before the preview timer expires.
+  const released = reconnect && page.waitForResponse((response) =>
+    response.ok() && response.request().method() === "POST" &&
+    new URL(response.url()).pathname.endsWith("/unsubscribe") &&
+    response.request().postDataJSON()?.topic === `thread:${longId}`, { timeout: 5_000 });
+  await Promise.all([released, page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first().click()]);
   const row = page.locator(`li[data-request-id="${seed.row_id}"]`);
   await expect(row).toBeVisible({ timeout: 30_000 });
 

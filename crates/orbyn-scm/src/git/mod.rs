@@ -16,6 +16,7 @@ pub use exec::is_git_repo;
 pub use restore::{preview_missing_worktree, restore_missing_worktree};
 pub use worktree::{RegisteredWorktree, WorktreeOptions};
 
+pub(crate) use diff_parse::patch_chunk_path;
 pub use diff_parse::{patch_chunk_is_for, per_file_patch_byte_exact, split_git_patch};
 pub use exec::{
     checkout_root, command, git, git_byte_exact, git_byte_exact_capped, git_hardened,
@@ -27,8 +28,6 @@ pub use snapshot::{
     restore_worktree, same_tree, snapshot, staged_diff,
 };
 pub use unstage::{unstage_hunk, validate_unstage_hunk};
-#[allow(unused_imports)]
-pub use worktree::worktree_records;
 pub use worktree::{
     MAX_PURPOSE_CHARS, PURPOSE_RULE, WorktreeRecord, clear_missing_worktree, create_worktree,
     linked_worktrees, populate_submodules, reuses_worktree, valid_purpose, worktree_path,

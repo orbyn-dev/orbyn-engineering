@@ -258,9 +258,7 @@ impl Core {
                 created_at: started,
                 updated_at: finished,
             };
-            if self.store.counterexample_insert_run(&run).is_err() {
-                return Ok(None);
-            }
+            self.store.counterexample_insert_run(&run)?;
             run_ids.push(run.id);
         }
         let verifier_bot_id = finding
@@ -327,9 +325,7 @@ impl Core {
                     row.attempts = row.attempts.saturating_add(1);
                     row.verification = Some(verification.clone());
                     if row.attempts >= MAX_FAILED_REPAIRS {
-                        if row.state != FindingState::Escalated {
-                            just_escalated = true;
-                        }
+                        just_escalated = true;
                         row.state = FindingState::Escalated;
                     } else {
                         row.state = FindingState::Assigned;

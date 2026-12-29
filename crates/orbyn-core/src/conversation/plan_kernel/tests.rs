@@ -487,7 +487,6 @@ fn restart_recovers_a_fresh_registered_plan_read() {
 
 struct BlockingPlanHandler {
     entered: Arc<Mutex<mpsc::Sender<()>>>,
-    release: Arc<Mutex<mpsc::Receiver<()>>>,
 }
 
 impl QueryHandler<PlanQuery> for BlockingPlanHandler {
@@ -498,7 +497,6 @@ impl QueryHandler<PlanQuery> for BlockingPlanHandler {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .send(());
         while !call.cancel.is_cancelled() {
-            let _ = self.release.lock().unwrap().try_recv();
             thread::yield_now();
         }
         Ok(SessionPlanState {
@@ -514,15 +512,12 @@ fn a_call_cancelled_by_disposal_falls_back_and_is_observed_as_cancelled() {
     let (_project_id, thread_id, _saved) = plan_fixture(&core, &dir);
     let expected = core.session_plan_original(&thread_id).unwrap();
     let (entered_tx, entered_rx) = mpsc::channel::<()>();
-    let (release_tx, release_rx) = mpsc::channel::<()>();
     let entered = Arc::new(Mutex::new(entered_tx));
-    let release = Arc::new(Mutex::new(release_rx));
     core.kernel = installed(|builder| {
         builder
             .register_query::<PlanQuery>(PLAN_PLUGIN, move |_deps| {
                 Ok(Box::new(BlockingPlanHandler {
                     entered: Arc::clone(&entered),
-                    release: Arc::clone(&release),
                 }) as Box<dyn QueryHandler<PlanQuery>>)
             })
             .unwrap();
@@ -537,7 +532,6 @@ fn a_call_cancelled_by_disposal_falls_back_and_is_observed_as_cancelled() {
         .recv_timeout(Duration::from_secs(10))
         .expect("the registered handler started");
     core.kernel.shutdown();
-    let _ = release_tx.send(());
     let actual = worker.join().unwrap().unwrap();
     // The cancelled registered result is discarded and the original serves the read.
     assert_eq!(actual, expected);

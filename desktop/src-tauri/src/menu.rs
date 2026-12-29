@@ -3,6 +3,8 @@
 //! the like belong to the page, which has its own rules for them, so no item takes them.
 
 mod code_menu;
+mod point_and_chat;
+pub(crate) use point_and_chat::sync_point_and_chat;
 
 use crate::core_process::ShellAction;
 use crate::window_actions::{self, Target, ViewerZoom};
@@ -140,6 +142,10 @@ pub fn set_quit_confirmation(app: &AppHandle, mode: crate::core_process::QuitCon
 
 pub fn on_event(app: &AppHandle, event: MenuEvent) {
     let id = event.id().as_ref();
+    if id == point_and_chat::ID {
+        crate::snapshot::shortcut::request(app);
+        return;
+    }
     if id == "quit" {
         app.exit(0);
         return;
@@ -264,6 +270,9 @@ fn file_entries(os: Os) -> Vec<Entry> {
         item_at("ide-close-tab", "Close Tab", None),
         item_at("ide-reveal", reveal_label, None),
     ];
+    if os == Os::Mac {
+        entries.insert(1, item_at(point_and_chat::ID, "Point and Chat", None));
+    }
     if os == Os::Other {
         entries.push(Entry::Separator);
         entries.push(item_at("settings", "Settings...", Some("CmdOrCtrl+,")));
@@ -379,6 +388,9 @@ fn realize(app: &AppHandle, title: &str, entries: &[Entry]) -> tauri::Result<Sub
                     && let Some(slot) = app.try_state::<QuitItem>()
                 {
                     *slot.0.lock().expect("quit item") = Some(made.clone());
+                }
+                if *id == point_and_chat::ID {
+                    point_and_chat::register(app, &made);
                 }
                 code_menu::register(app, id, &made);
                 menu.item(&made)

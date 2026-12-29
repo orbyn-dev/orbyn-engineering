@@ -11,7 +11,7 @@ export function FamilyLine({ thread }: { thread: Thread }) {
   const parent = useWorkspace((state) => (parentId ? state.threads[parentId] : undefined));
   const relation = relationLabel(thread.lifecycle?.relation);
   if (!parent || !relation) return null;
-  const Icon = thread.lifecycle?.relation === "subagent" ? Bot : thread.lifecycle?.relation === "side" ? MessageSquare : GitFork;
+  const Icon = thread.lifecycle?.relation === "subagent" ? Bot : (thread.lifecycle?.relation === "side" || thread.lifecycle?.relation === "side_chat") ? MessageSquare : GitFork;
   return (
     <span className="page-sub-item fam-line">
       <Icon size={13} aria-hidden />

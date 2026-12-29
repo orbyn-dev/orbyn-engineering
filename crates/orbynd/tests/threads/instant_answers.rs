@@ -23,6 +23,10 @@ const GH: &str = r#"#!/bin/sh
 echo "$@" >> "$GH_LOG"
 [ -f "$GH_DELAY" ] && sleep "$(cat "$GH_DELAY")"
 case "$1 $2" in
+  "auth token")
+    [ "$*" = "auth token --hostname github.com --user octo" ] || exit 1
+    echo "fixture-only"
+    exit 0 ;;
   "--version "*|"auth status"|"api user") ;;
   *) [ -f "$GH_FAIL" ] && { echo "the forge is down" >&2; exit 1; } ;;
 esac
@@ -268,7 +272,7 @@ async fn an_answer_is_never_served_for_another_project() {
         .await
         .1;
     assert_eq!(again["pull"]["title"], mine["pull"]["title"]);
-    // A different pull request number is a different key too.
+    // Each project holds its own cached answer for PR 12 (two fetches total, one per project).
     assert_eq!(f.asked("pr view 12"), 2);
     // The list across projects holds each project's own.
     let all = f.timed("/api/pulls").await.1;
@@ -412,17 +416,14 @@ async fn a_push_and_a_workflow_approval_drop_what_was_kept_for_the_project() {
     let f = fixture().await;
     let base = format!("/api/projects/{}/pulls/12", f.project);
     let checks = format!("{base}/checks");
-    // A real remote to push to; unknown hosts are GitHub, so `gh` still answers the reads.
+    // The SSH stand-in serves a real push to the local bare remote.
     let checkout = f.dir.path().join("library/repo/project");
     let remote = f.dir.path().join("remote.git");
     run_git(
         f.dir.path(),
         &["init", "-q", "--bare", remote.to_str().unwrap()],
     );
-    run_git(
-        &checkout,
-        &["remote", "set-url", "origin", remote.to_str().unwrap()],
-    );
+    support::local_forge::serve_origin(&checkout, &remote);
     std::fs::write(checkout.join("work.txt"), "work\n").unwrap();
     run_git(&checkout, &["add", "."]);
     run_git(&checkout, &["commit", "-q", "-m", "work"]);

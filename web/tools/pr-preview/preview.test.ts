@@ -84,7 +84,7 @@ describe("the catalog", () => {
     expect(watches).toHaveLength(23);
     for (const [id, frame] of watches) expect(frame.scenario).toEqual(id);
     expect(catalog["crew-step-watch-setup"]?.steps).toMatchObject([
-      { do: "click", name: "Pull requests" }, { do: "click", name: "Watch this step" },
+      { do: "click", name: "#184, Pull requests" }, { do: "click", name: "Watch this step" },
       { do: "select", label: "Plan step", value: "verify" },
     ]);
     for (const state of ["handoff", "blocked", "assigned"]) {
@@ -154,7 +154,7 @@ describe("the catalog", () => {
       route: "#/crew/activity?project=p-app", scenario: "crew-decisions",
       steps: [
         { do: "click", role: "button", name: "Diagram this run", exact: true },
-        { do: "click", role: "button", name: "Show evidence for decision 3", exact: true },
+        { do: "click", role: "button", name: "Review · Fail · Finding · 2026-11-07 13:29:00 UTC", exact: true },
       ],
     });
     expect(catalog["eng2-run-diagram"]?.steps?.[0]).toMatchObject({ role: "button", name: "Diagram this run" });
@@ -244,6 +244,13 @@ describe("the catalog", () => {
       if (frame.width === undefined) continue;
       expect(Number.isInteger(frame.width) && frame.width > 0, id).toBe(true);
     }
+  });
+
+  it("UX-561: routes stopped-task previews to t-bg-stopped fixtures while preserving thread-empty", () => {
+    expect(catalog["thread-background-stopped"]).toEqual({ route: "#/threads/t-bg-stopped" });
+    expect(catalog["thread-background-stopped-many"]).toEqual({ route: "#/threads/t-bg-stopped-many" });
+    expect(catalog["thread-background-stopped-narrow"]).toEqual({ route: "#/threads/t-bg-stopped", width: 640 });
+    expect(catalog["thread-empty"]).toEqual({ route: "#/threads/t-empty" });
   });
 
   it("takes each frame's width from the catalog, and the wide window otherwise", () => {

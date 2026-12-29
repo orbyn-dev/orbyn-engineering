@@ -1,5 +1,5 @@
 /** Settings → Providers → Config ownership (frames provider-config, provider-config-conflict): read effective config, preview, write, reset and show a real 409 conflict from the W10 config endpoints. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EngineStatus } from "../../../../../api/types";
 import type { ConfigChange } from "../../../../../generated/ConfigChange";
 import type { ConfigEdit } from "../../../../../generated/ConfigEdit";
@@ -13,11 +13,11 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
 import { useConfigPreview } from "./mcp/useConfigPreview";
 import { useDraftValue } from "../state/providerDrafts";
-import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
+import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, resetBlockedReasonOf, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
 import { ConfigMcpSection, McpPreviewTable, configMcpOf, type ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
-import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, ownershipFacts } from "./providerConfigOwnershipUi";
+import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, configEditingSummary, ownershipFacts } from "./providerConfigOwnershipUi";
 import {
-  PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore,
+  PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore, writeSuccessText,
 } from "./providerConfigRestore";
 
 export interface ConfigAreaProps {
@@ -50,6 +50,9 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
   const [edits, setEdits] = useDraftValue<ConfigEdit[] | null>(`${slot}:edits`, null);
   const [busy, setBusy] = useState<"preview" | "apply" | "reset" | "keep" | "restore" | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const conflictRecoveryRef = useRef<HTMLButtonElement | null>(null);
+  const focusConflictRef = useRef(false);
+  const conflictTriggerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setConfirmReset(false);
@@ -61,6 +64,16 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
 
   const configOwnership = view ? configOwnershipOf(view, isCodex) : null;
   const readOnlyConfig = configOwnership?.readOnly === true;
+  useEffect(() => {
+    if (!conflict) { if (busy === null) { focusConflictRef.current = false; conflictTriggerRef.current = null; } return; }
+    if (!focusConflictRef.current || readOnlyConfig || busy !== null) return;
+    focusConflictRef.current = false;
+    const trigger = conflictTriggerRef.current;
+    conflictTriggerRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== trigger) return;
+    conflictRecoveryRef.current?.focus();
+  }, [conflict, busy, readOnlyConfig]);
   const supported = view?.supported === true;
   const editing = supported && ownership === "edit" && !readOnlyConfig;
   const pendingEdits = view ? editsFor(view, drafts) : [];
@@ -80,6 +93,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
 
   const enterConflict = async (failure: ApiFailure, pending: ConfigEdit[], reset: boolean, pendingMcp: ConfigMcpEdit[] = mcpEdits) => {
     const detail = failure.detail as { current_generation?: string; expected_generation?: string } | null | undefined;
+    focusConflictRef.current = true;
     setPreview(null);
     setConflict({
       message: failure.message,
@@ -123,6 +137,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
     return apiFailure;
   };
   const applyPreview = async (edits: ConfigEdit[], previewed: ProviderConfigPreview) => {
+    captureTrigger();
     setBusy("apply");
     try {
       const result = await api.writeProviderConfig(target, {
@@ -140,9 +155,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       setConfigNotice({
         tone: "ok",
         title: result.unchanged ? "Nothing changed" : `Written · ${totalChanges} change${totalChanges === 1 ? "" : "s"}`,
-        text: result.prior_generation
-          ? `The profile was updated atomically. Prior generation: ${result.prior_generation}. Restoring a prior version isn't available from this service yet.`
-          : "The profile was updated atomically. Comments and unknown fields were preserved.",
+        text: writeSuccessText(result),
       });
     } catch (failure) {
       const apiFailure = describeFailure(failure);
@@ -173,6 +186,8 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       setBusy(null);
     }
   };
+  const captureTrigger = () => { conflictTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; };
+  const openResetConfirm = () => { captureTrigger(); setConfirmReset(true); };
   const runReset = async (expected: string): Promise<void> => {
     setBusy("reset");
     try {
@@ -223,6 +238,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
   };
   const keepMyVersion = async () => {
     if (!conflict) return;
+    captureTrigger();
     setBusy("keep");
     try {
       const fresh = await api.providerConfig(target);
@@ -306,6 +322,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
   const changedKeys = conflict ? (conflict.reset ? view.managed_keys.map((entry) => entry.key) : conflict.pending.map((edit) => edit.key)) : [];
   const own = configOwnership ?? configOwnershipOf(view, isCodex);
   const readOnly = own.readOnly;
+  const resetBlockedReason = supported && !readOnly ? resetBlockedReasonOf(view) : null;
   const lockedList = own.lockedKeys.map((entry) => entry.key).join(", ");
   const facts = ownershipFacts(view, own, editing, lockedList, [
     ["Effective source", sourceSummary(view)],
@@ -326,7 +343,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       <SummaryStrip>
         <span>Effective source <b>{sourceSummary(view)}</b></span>
         <span>Profile path <b>{view.path ? shortenHome(view.path) : unsupported?.reopen_hint ?? "Not reported by the service"}</b></span>
-        <span>Config editing <b>{view.supported ? "Supported profile · preview and validate available" : "Unsupported · provider's own configuration"}</b></span>
+        <span>Config editing <b>{configEditingSummary(view.supported, own)}</b></span>
       </SummaryStrip>
       {config.error ? <p className="pw-error" role="alert" data-config-error="load">{config.error.message}</p> : null}
       {notice ? (
@@ -425,7 +442,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
           errors={validation}
           onDraft={(key, value) => { setDrafts({ ...drafts, [key]: value }); if (preview) clearPreview(); }}
           onPreview={() => void runPreview()}
-          onReset={() => setConfirmReset(true)}
+          onReset={openResetConfirm}
         />
       ) : null}
       {supported && configMcpOf(view) ? (
@@ -440,7 +457,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       ) : null}
       {conflict && !readOnly ? (
         <>
-          <Callout title={`${fileLabel} changed on disk`} tone="alert">
+          <Callout title={`${fileLabel} changed on disk`} tone="alert" role="alert">
             <p>
               Orbyn re-read the file before saving. Your preview is kept beside the disk version so you can compare them; comments and
               unknown fields stay untouched. {conflict.message}
@@ -465,7 +482,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
             <PreviousVersionBox previous={view.previous} title="Previous version · restore available after Re-read" showAction={false} busy={busy !== null} />
           ) : null}
           <div className="pw-controls">
-            <NativeButton size="sm" variant="primary" busy={busy === "keep"} disabled={busy !== null} onClick={() => void reReadAndCompare()}>Re-read and compare</NativeButton>
+            <NativeButton ref={conflictRecoveryRef} size="sm" variant="primary" busy={busy === "keep"} disabled={busy !== null} onClick={() => void reReadAndCompare()}>Re-read and compare</NativeButton>
             <NativeButton size="sm" busy={busy === "keep" || busy === "apply"} disabled={busy !== null} onClick={() => void keepMyVersion()}>Keep my version</NativeButton>
             {view.previous ? (
               <NativeButton size="sm" data-config-restore busy={busy === "restore"} disabled={busy !== null} onClick={() => setConfirmRestore(view.previous ?? null)}>Restore previous version</NativeButton>
@@ -491,12 +508,12 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
             <p>
               {preview.unchanged
                 ? "No change: the profile already has these values. Nothing would be written."
-                : `${[preview.changes.length > 0 ? `${preview.changes.length} managed key${preview.changes.length === 1 ? "" : "s"}` : null, (preview.mcp_changes?.length ?? 0) > 0 ? `${preview.mcp_changes?.length} MCP server change${preview.mcp_changes?.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ")} would change. Nothing is written yet.`}
+                : `${[preview.changes.length > 0 ? `${preview.changes.length} managed key${preview.changes.length === 1 ? "" : "s"}` : null, (preview.mcp_changes?.length ?? 0) > 0 ? `${preview.mcp_changes?.length} MCP server change${preview.mcp_changes?.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ")} ${preview.changes.length + (preview.mcp_changes?.length ?? 0) === 1 ? "is" : "are"} pending. Nothing is written yet.`}
             </p>
             {preview.mcp_changes && preview.mcp_changes.length > 0 ? <McpPreviewTable changes={preview.mcp_changes} /> : null}
             {preview.changes.length > 0 ? (
               <div className="pw-table-wrap">
-                <table className="pw-table" aria-label="Preview changes">
+                <table className="pw-table pw-preview-table" aria-label="Preview changes">
                   <thead>
                     <tr><th scope="col">Key</th><th scope="col">Profile before</th><th scope="col">Profile after</th><th scope="col">Effective before</th><th scope="col">Effective after</th></tr>
                   </thead>
@@ -504,10 +521,10 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
                     {preview.changes.map((change: ConfigChange) => (
                       <tr key={change.key}>
                         <th scope="row"><b>{view.managed_keys.find((entry) => entry.key === change.key)?.label ?? change.key}</b><small>{change.key}</small></th>
-                        <td>{changeText(change.before)}</td>
-                        <td><b>{changeText(change.after)}</b></td>
-                        <td>{changeText(change.effective_before)}</td>
-                        <td>{changeText(change.effective_after)}</td>
+                        <td data-label="Profile before">{changeText(change.before)}</td>
+                        <td data-label="Profile after"><b>{changeText(change.after)}</b></td>
+                        <td data-label="Effective before">{changeText(change.effective_before)}</td>
+                        <td data-label="Effective after">{changeText(change.effective_after)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -530,10 +547,13 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       ) : null}
 
       {!editing && supported && !readOnly ? (
-        <div className="pw-controls">
-          <NativeButton size="sm" variant="primary" data-config-edit onClick={() => changeOwnership("edit")}>Edit supported profile</NativeButton>
-          <NativeButton size="sm" data-config-reset disabled={!view.generation || busy !== null} onClick={() => setConfirmReset(true)}>Reset to Orbyn defaults</NativeButton>
-        </div>
+        <>
+          <div className="pw-controls">
+            <NativeButton size="sm" variant="primary" data-config-edit onClick={() => changeOwnership("edit")}>Edit supported profile</NativeButton>
+            <NativeButton size="sm" data-config-reset disabled={!view.generation || busy !== null || resetBlockedReason !== null} aria-describedby={resetBlockedReason ? "pw-config-reset-reason" : undefined} onClick={openResetConfirm}>Reset to Orbyn defaults</NativeButton>
+          </div>
+          {resetBlockedReason ? <p id="pw-config-reset-reason" className="pw-muted" data-config-reset-blocked>{resetBlockedReason}</p> : null}
+        </>
       ) : null}
 
       {supported && editing && !conflict && view.previous ? (
@@ -555,7 +575,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
         />
       ) : null}
 
-      {confirmReset && !readOnly ? (
+      {confirmReset && !readOnly && !resetBlockedReason ? (
         <ConfirmDialog
           title="Reset managed keys to Orbyn defaults?"
           confirmLabel="Reset managed keys"

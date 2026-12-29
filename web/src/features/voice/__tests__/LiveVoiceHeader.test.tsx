@@ -50,6 +50,25 @@ describe("LiveVoiceHeader", () => {
     expect(screen.getByTestId("live-voice-timer")).toHaveTextContent("0:04");
   });
 
+  it("does not turn an inactive microphone error into a call on focus", async () => {
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue({ voice: { enabled: true } } as never);
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const status = vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: true, listening: false, model_installed: true, engine: "os_native",
+    });
+    render(<><VoiceRuntime threadId="t-denied" /><LiveVoiceHeader /></>);
+    await act(async () => {});
+    status.mockResolvedValue({
+      ready: true, listening: false, model_installed: true, engine: "os_native", error: "Microphone denied",
+    });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(useVoiceStore.getState()).toMatchObject({ error: "Microphone denied", modelReady: true, voiceEnabled: true });
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+    expect(screen.queryByRole("button", { name: /End/ })).toBeNull();
+    act(() => useVoiceStore.setState({ phase: "listening", error: "Recording interrupted" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Recording interrupted");
+  });
+
   it("supports mic mute, speaker mute stopping and suppressing TTS, Send, collapse chevron, and red End button", async () => {
     const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
       stopped: true,
@@ -167,10 +186,12 @@ describe("LiveVoiceHeader", () => {
     expect(screen.queryByTestId("live-voice-header")).toBeNull();
   });
 
-  it("defers blur/focus auto-handoff solely to LivePillCoordinator and supports explicit pop-out", () => {
+  it("defers blur/focus auto-handoff solely to LivePillCoordinator and supports explicit pop-out", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     useLiveVoiceUiStore.getState().reset();
-    const invoke = vi.fn().mockResolvedValue(null);
+    const invoke = vi.fn(async (cmd: string) =>
+      cmd === "live_pill_show" ? { visible: true, mode: "voice", keyboard_focused: true } : null,
+    );
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
       invoke,
       transformCallback: () => 1,
@@ -191,7 +212,7 @@ describe("LiveVoiceHeader", () => {
     );
     expect(screen.getByTestId("live-voice-header")).toBeVisible();
 
-    // Window blur -> single auto-handoff via LivePillCoordinator (no duplicate live_pill_show)
+    // Window blur -> single auto-handoff via LivePillCoordinator (nonactivating, no focus: true)
     act(() => {
       window.dispatchEvent(new Event("blur"));
     });
@@ -207,11 +228,76 @@ describe("LiveVoiceHeader", () => {
     expect(screen.getByTestId("live-voice-header")).toBeVisible();
     expect(invoke).toHaveBeenCalledWith("live_pill_hide", undefined);
 
-    // Explicit pop-out -> hands off and stays popped out even on focus
-    fireEvent.click(screen.getByRole("button", { name: "Pop out to floating pill" }));
+    // Explicit pop-out -> requests keyboard focus, hands off on confirmation, and stays popped out on focus
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Pop out to floating pill" }));
+      await Promise.resolve();
+    });
+    expect(invoke).toHaveBeenCalledWith("live_pill_show", { options: { mode: "voice", focus: true } });
     expect(screen.queryByTestId("live-voice-header")).toBeNull();
     expect(useLiveVoiceUiStore.getState().handedOffToPill).toBe(true);
     expect(useLiveVoiceUiStore.getState().autoHandedOff).toBe(false);
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+  });
+
+  it("UX-489: keeps docked controls, alert, and focus on rejected/unavailable manual pop-out and handles duplicate, cancelled, and late replies", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    let mode: "reject" | "null" | "deferred" = "reject";
+    const resolvers: Array<(v: unknown) => void> = [];
+    const invoke = vi.fn((cmd: string) => cmd !== "live_pill_show" ? Promise.resolve(null) : mode === "reject" ? Promise.reject(new Error("native show failed")) : mode === "null" ? Promise.resolve(null) : new Promise((r) => { resolvers.push(r); }));
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1, unregisterCallback: () => undefined };
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true, autoDeliver: true, phase: "listening" });
+    render(<><LivePillCoordinator /><LiveVoiceHeader /></>);
+
+    const popBtn = screen.getByRole("button", { name: "Pop out to floating pill" });
+    popBtn.focus();
+    await act(async () => { fireEvent.click(popBtn); await Promise.resolve(); });
+    expect(invoke).toHaveBeenCalledWith("live_pill_show", { options: { mode: "voice", focus: true } });
+    expect(screen.getByRole("button", { name: "End live voice" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Mute microphone" })).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(/floating pill/i);
+    expect(popBtn).toHaveFocus();
+    act(() => { window.dispatchEvent(new Event("blur")); window.dispatchEvent(new Event("focus")); });
+    expect(screen.getByRole("button", { name: "End live voice" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Mute microphone" })).toBeVisible();
+
+    mode = "null";
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Pop out to floating pill" })); await Promise.resolve(); });
+    expect(screen.getByRole("alert")).toHaveTextContent(/floating pill/i);
+    expect(useLiveVoiceUiStore.getState().handedOffToPill).toBe(false);
+
+    mode = "deferred";
+    invoke.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Pop out to floating pill" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pop out to floating pill" }));
+    act(() => { window.dispatchEvent(new Event("blur")); });
+    expect(invoke.mock.calls.filter(([c]) => c === "live_pill_show")).toHaveLength(1);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await act(async () => { resolvers.shift()?.({ visible: true, mode: "voice", keyboard_focused: true }); await Promise.resolve(); });
+    expect(invoke).toHaveBeenCalledWith("live_pill_hide", undefined);
+    expect(useLiveVoiceUiStore.getState().handedOffToPill).toBe(false);
+
+    invoke.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Pop out to floating pill" }));
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    fireEvent.click(screen.getByRole("button", { name: "Pop out to floating pill" }));
+    const [resolveFirst, resolveSecond] = resolvers.splice(0, 2);
+    await act(async () => { resolveSecond?.({ visible: true, mode: "voice", keyboard_focused: true }); await Promise.resolve(); });
+    await act(async () => { resolveFirst?.({ visible: true, mode: "voice", keyboard_focused: true }); await Promise.resolve(); });
+    expect(invoke).not.toHaveBeenCalledWith("live_pill_hide", undefined);
+    expect(useLiveVoiceUiStore.getState().handedOffToPill).toBe(true);
+
+    act(() => { useLiveVoiceUiStore.getState().dockInApp(); });
+    invoke.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Pop out to floating pill" }));
+    fireEvent.click(screen.getByRole("button", { name: "End live voice" }));
+    await act(async () => { resolvers.shift()?.({ visible: true, mode: "voice", keyboard_focused: true }); await Promise.resolve(); });
+    expect(useLiveVoiceUiStore.getState().handedOffToPill).toBe(false);
+    expect(invoke.mock.calls.filter(([c]) => c === "live_pill_hide").length).toBeGreaterThanOrEqual(2);
   });
 
   it("never stacks while LiveVoiceCallOverlay or inline dictation is active, and clears stale errors on stopCall/stopDictation", async () => {

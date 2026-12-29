@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,10 +130,10 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     expect(within(errorRow).queryByRole("button", { name: "Verify provider sign-in guard" })).toBeNull();
 
     // Toggle inline log and copy it.
-    const viewLogBtn = within(blockedRow).getByRole("button", { name: "View log" });
+    const viewLogBtn = within(blockedRow).getByRole("button", { name: "View log: Fix redirect host check" });
     expect(viewLogBtn).toHaveAttribute("aria-expanded", "false");
     await user.click(viewLogBtn);
-    expect(within(blockedRow).getByRole("button", { name: "Hide log" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(blockedRow).getByRole("button", { name: "Hide log: Fix redirect host check" })).toHaveAttribute("aria-expanded", "true");
     const logPre = within(blockedRow).getByLabelText("Fix redirect host check log");
     expect(logPre).toHaveTextContent("FAIL auth/redirect.test.ts");
     expect(logPre).toHaveAttribute("tabindex", "0");
@@ -142,7 +144,7 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     expect(writeText).toHaveBeenCalledWith(sampleHistory.entries[0]!.log);
     await waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toBe("Log copied"));
 
-    await user.click(within(blockedRow).getByRole("button", { name: "Hide log" }));
+    await user.click(within(blockedRow).getByRole("button", { name: "Hide log: Fix redirect host check" }));
     expect(within(blockedRow).queryByLabelText("Fix redirect host check log")).toBeNull();
 
     // Navigate to thread from run title.
@@ -374,5 +376,43 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     view.unmount();
     expect(signals[2]!.aborted).toBe(true);
     resolveThird(null);
+  });
+
+  it("SA-PAN-13: wires roving tabIndex and keyboard navigation on gate-hist-tabs", async () => {
+    const user = userEvent.setup();
+    setGateApi({ read: async () => null, readHistory: async () => sampleHistory });
+    render(<GateHistoryPage embeddedInReviews />);
+    await screen.findByText("Fix redirect host check");
+    const pullsTab = screen.getByRole("tab", { name: "Pull requests" });
+    const gateTab = screen.getByRole("tab", { name: "Review gate" });
+    expect(pullsTab).toHaveAttribute("tabindex", "-1");
+    expect(gateTab).toHaveAttribute("tabindex", "0");
+    gateTab.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(pullsTab).toHaveFocus();
+    expect(window.location.hash).toBe("#/pulls");
+  });
+
+  it("UX-484: shares column tracks via subgrid and reserves the log column across all rows", async () => {
+    setGateApi({ read: async () => null, readHistory: async () => sampleHistory });
+    render(<GateHistoryPage />);
+    await screen.findByText("Fix redirect host check");
+
+    const table = screen.getByRole("table", { name: "Review gate history" });
+    const headers = within(table).getAllByRole("columnheader");
+    expect(headers.map((h) => h.textContent?.trim())).toEqual(["Run", "Branch", "When", "Outcome", "Log"]);
+    // Header Log cell stays in grid flow (sr-only is inside it, not on the columnheader itself).
+    expect(headers[4]).not.toHaveClass("sr-only");
+    expect(headers[4]!.querySelector(".sr-only")).toHaveTextContent("Log");
+
+    // Every data row (including run-3 without a log) keeps all 5 cells so Outcome never shifts.
+    const rows = within(table).getAllByRole("row").slice(1);
+    for (const row of rows) {
+      expect(within(row).getAllByRole("cell")).toHaveLength(5);
+    }
+
+    const css = readFileSync(join(process.cwd(), "src/features/panels/gate/gate.css"), "utf8");
+    expect(css).toMatch(/\.gate-hist-table\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:/s);
+    expect(css).toMatch(/\.gate-hist-row\s*\{[^}]*grid-template-columns:\s*subgrid;/s);
   });
 });

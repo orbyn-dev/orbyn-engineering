@@ -66,13 +66,14 @@ export function ExecutableNotice({ engine, view, loading, error, onLocate }: {
   return null;
 }
 
-export function LocateDialog({ engine, view, loading, onClose, onChanged, onRecheck }: {
+export function LocateDialog({ engine, view, loading, onClose, onChanged, onRecheck, fallbackFocus }: {
   engine: EngineStatus;
   view: ProviderExecutableView | null;
   loading: boolean;
   onClose(): void;
   onChanged(): void;
   onRecheck(): void;
+  fallbackFocus?: () => HTMLElement | null;
 }) {
   // An unsent path survives a readiness Recheck, Recheck all, model refresh or window refocus for this provider; a
   // successful save or clear commits it and clears the draft, and closing the dialog cancels the draft.
@@ -132,6 +133,7 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
       title="Locate executable"
       onClose={close}
       busy={busy !== null}
+      fallbackFocus={fallbackFocus}
       footer={<>
         <NativeButton data-dialog-focus onClick={close} disabled={busy !== null}>Close</NativeButton>
         {/* Recheck refreshes readiness without closing: the typed path stays as the unsent draft until Save or Close. */}

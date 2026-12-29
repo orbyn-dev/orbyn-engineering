@@ -13,7 +13,7 @@ import { startProject, type Service } from "./service";
  *
  * Covered here: Crew Home exposes Team, Activity and Inbox through the workspace sidebar without the retired 9-tab views; Activity
  * renders its real, empty state and Reviewer ledger from the real crew list read; legacy 9-tab hashes redirect cleanly
- * into `#/crew/team`, `#/crew/activity`, `#/crew/activity?filter=reviewer`, and `#/crew/inbox`; the Needs you inbox
+ * into `#/crew/team`, `#/crew/activity`, `#/crew/activity?filter=reviewer`, `#/crew/activity?filter=watches`, and `#/crew/inbox`; the Needs you inbox
  * renders from its real sources; the Review capacity and coverage screens read their real routes from the Preview hash;
  * and the bot animation preference is saved through Settings and read back from the service.
  *
@@ -76,7 +76,9 @@ test("Crew Home opens on Team with Activity and Inbox in the workspace sidebar",
   expect(((await listResponse.json()) as { crews: unknown[] }).crews).toEqual([]);
   await expect(page.getByRole("heading", { name: "Project Crew", level: 1 })).toBeVisible({ timeout: PAGE_READY });
   const nav = workspace(page);
-  await expect(nav.getByRole("link", { name: "Team", exact: true })).toHaveAttribute("aria-current", "page");
+  const crew = nav.getByRole("link", { name: "Crew", exact: true });
+  await expect(crew).toHaveAttribute("aria-current", "page");
+  await expect(crew).toHaveAttribute("href", /^#\/crew\/team(?:\?|$)/);
   await expect(nav.getByRole("link", { name: "Activity", exact: true })).toBeVisible();
   await expect(nav.getByRole("link", { name: /^Inbox/ })).toBeVisible();
   await expect(nav.getByRole("link", { name: /^(Flow|Board|Map|Approvals)$/ })).toHaveCount(0);
@@ -105,21 +107,23 @@ test("Activity renders the real, empty crew list and Reviewer ledger", async ({ 
 
 test("legacy Crew hashes redirect to the current workspace destinations", async ({ page }) => {
   await page.setViewportSize(WINDOW);
-  const cases: readonly { hash: string; expectedHash: RegExp; tab: RegExp; reviewerOnly?: boolean }[] = [
+  const cases: readonly { hash: string; expectedHash: RegExp; tab: RegExp; filter?: "Reviewer" | "Watches" }[] = [
     { hash: "#/crew/flow", expectedHash: /#\/crew\/activity$/, tab: /^Activity/ },
     { hash: "#/crew/approvals", expectedHash: /#\/crew\/inbox$/, tab: /^Inbox/ },
     { hash: "#/crew/board", expectedHash: /#\/crew\/activity$/, tab: /^Activity/ },
-    { hash: "#/crew/trust", expectedHash: /#\/crew\/team$/, tab: /^Team$/ },
+    { hash: "#/crew/trust", expectedHash: /#\/crew\/team$/, tab: /^Crew$/ },
     { hash: "#/crew/map", expectedHash: /#\/crew\/activity$/, tab: /^Activity/ },
-    { hash: "#/crew/review", expectedHash: /#\/crew\/activity\?filter=reviewer$/, tab: /^Activity/, reviewerOnly: true },
-    { hash: "#/crew/background", expectedHash: /#\/crew\/activity$/, tab: /^Activity/ },
+    { hash: "#/crew/review", expectedHash: /#\/crew\/activity\?filter=reviewer$/, tab: /^Activity/, filter: "Reviewer" },
+    { hash: "#/crew/background", expectedHash: /#\/crew\/activity\?filter=watches$/, tab: /^Activity/, filter: "Watches" },
   ];
   for (const entry of cases) {
     await page.goto(`${service.page}${entry.hash}`);
     await expect(page).toHaveURL(entry.expectedHash, { timeout: PAGE_READY });
     await expect(workspace(page).getByRole("link", { name: entry.tab })).toHaveAttribute("aria-current", "page");
-    if (entry.reviewerOnly) {
-      await expect(page.getByRole("group", { name: "Filter activity" }).getByRole("button", { name: "Reviewer" })).toHaveAttribute("aria-pressed", "true");
+    if (entry.filter) {
+      await expect(page.getByRole("group", { name: "Filter activity" }).getByRole("button", { name: entry.filter, exact: true })).toHaveAttribute("aria-pressed", "true");
+    }
+    if (entry.filter === "Reviewer") {
       await expect(page.getByText("No Reviewer runs yet", { exact: true })).toBeVisible();
     }
   }
@@ -165,8 +169,9 @@ test("Review capacity and coverage read their real routes", async ({ page }) => 
   const state = (await capacityResponse.json()) as CapacityState;
   expect(state.project).toBe(projectId);
   expect(state.settings_saved).toBe(false);
-  await expect(page.getByRole("heading", { name: /Crew › Review capacity/ })).toBeVisible({ timeout: PAGE_READY });
-  await expect(page.getByText("No limit is set.", { exact: true })).toBeVisible();
+  const unset = page.getByRole("status").filter({ hasText: "No limit is set." });
+  await expect(unset.getByRole("button", { name: "Set a limit", exact: true })).toBeVisible({ timeout: PAGE_READY });
+  await expect(unset.getByText("No limit is set.", { exact: true })).toBeVisible();
   await expect(page.getByText("How many changes you can review", { exact: true })).toBeVisible();
 
   const coverage = read(page, "/api/crew/capacity/coverage");

@@ -42,27 +42,9 @@ fn fresh_database_records_a_checksum_for_every_migration() {
 
 #[test]
 fn legacy_rows_without_checksums_open_and_new_migrations_get_checksums() {
-    let dir = TempDir::new();
-    let path = dir.path().join("legacy.sqlite3");
     let cutover = 140;
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-        )
-        .unwrap();
-        for (version, sql) in migrations::MIGRATIONS
-            .iter()
-            .filter(|(version, _)| *version <= cutover)
-        {
-            conn.execute_batch(sql).unwrap();
-            conn.execute(
-                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'legacy')",
-                [version],
-            )
-            .unwrap();
-        }
-    }
+    let (_dir, path, conn) = super::legacy_db_at("legacy.sqlite3", cutover, false);
+    drop(conn);
     let store = Store::open(&path, "epoch").unwrap();
     drop(store);
     let stored = stored_checksums(&path);

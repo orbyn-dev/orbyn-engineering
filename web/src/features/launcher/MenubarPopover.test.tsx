@@ -313,3 +313,54 @@ it("triggers Settings… action via callback or open_settings_quick_launcher com
     expect(invoke).toHaveBeenCalledWith("menubar_action", { action: { type: "open_settings_quick_launcher" } }),
   );
 });
+
+it("offers Point and Chat on macOS even without a registered shortcut", async () => {
+  const runAction = vi.fn().mockResolvedValue(undefined);
+  useQuickLauncher.setState({ runAction });
+  render(<MenubarPopover platform="macos" shortcutRegistered={false} usageText="Free" now={NOW} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Point and Chat" }));
+  expect(runAction).toHaveBeenCalledWith({ type: "point_and_chat" });
+});
+
+it("UX-491 & UX-492: preserves Retry focus across failure/recovery and matches 5-hour window copy", async () => {
+  const user = userEvent.setup();
+  let attempt = 0;
+  let releaseSecond!: () => void;
+  const loadLimits = vi.fn(async (): Promise<LimitsOverview> => {
+    attempt += 1;
+    if (attempt === 1) throw new Error("Synthetic limits failure");
+    if (attempt === 2) {
+      await new Promise<void>((resolve) => { releaseSecond = resolve; });
+      throw new Error("Still unavailable");
+    }
+    return {
+      pooled: [], unavailable: [],
+      engines: [{ engine: "codex", checked_at: minsAgo(1), limits: {}, plan: "Pro",
+        windows: [{ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: null }] }],
+    };
+  });
+
+  render(<MenubarPopover platform="macos" shortcutRegistered={true} loadLimits={loadLimits} now={NOW} />);
+  const status = await screen.findByRole("status");
+  expect(status).toHaveAttribute("aria-live", "polite");
+  expect(within(status).getByText("Plan usage unavailable")).toBeVisible();
+  expect(screen.queryByText("Free / local engines")).toBeNull();
+
+  // Retry -> repeated failure keeps focus on the Retry button during and after the request.
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  await user.click(retry);
+  expect(retry).toHaveFocus();
+  expect(retry).toHaveAttribute("aria-busy", "true");
+  expect(retry).toHaveAttribute("aria-disabled", "true");
+  releaseSecond();
+  await waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+  expect(retry).toHaveFocus();
+
+  // Retry -> recovery displays 5-hour window copy and moves focus off the unmounted Retry button.
+  await user.click(retry);
+  expect(await screen.findByText("Pro · 42% of 5-hour limit")).toBeVisible();
+  expect(screen.queryByText(/weekly limit/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: /Open Orbyn/ })).toHaveFocus());
+});

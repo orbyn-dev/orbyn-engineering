@@ -151,18 +151,25 @@ export interface VerificationCopy {
 }
 
 /** The five verification readings W5 exposes, plus the legacy defensive default. */
-export function verificationCopyOf(reading: string): VerificationCopy {
+export function verificationCopyOf(reading: string, taskState?: string): VerificationCopy {
+  const completed = taskState === undefined || taskState === "completed";
   switch (reading) {
     case "verified":
-      return { label: "Verified", tone: "good", detail: "Required checks passed for the current candidate." };
+      return completed
+        ? { label: "Verified", tone: "good", detail: "Required checks passed for the current candidate." }
+        : { label: "Verification pending", tone: "wait", detail: "Task is not complete; verification waits until completion." };
     case "pending":
-      return { label: "Checklist complete · Verification pending", tone: "wait", detail: "A required check has not arrived for the current candidate." };
+      return completed
+        ? { label: "Checklist complete · Verification pending", tone: "wait", detail: "A required check has not arrived for the current candidate." }
+        : { label: "Verification pending", tone: "wait", detail: "A required check has not arrived for the current candidate." };
     case "stale":
       return { label: "Verification stale", tone: "wait", detail: "A prior pass was superseded; evidence for the current candidate is missing." };
     case "failed":
       return { label: "Verification failed", tone: "bad", detail: "The latest required check failed." };
     case "unknown":
-      return { label: "Completed · Verification unknown", tone: "muted", detail: "The task is complete, with no recorded evidence for the current candidate." };
+      return completed
+        ? { label: "Completed · Verification unknown", tone: "muted", detail: "The task is complete, with no recorded evidence for the current candidate." }
+        : { label: "Verification unknown", tone: "muted", detail: "No verification evidence is recorded for the current candidate." };
     case "not_required":
       return { label: "Not required", tone: "muted", detail: "This task has no required check or review." };
     default:
@@ -197,7 +204,7 @@ export function buildTaskRows(tasks: readonly SessionTask[]): TaskRow[] {
     const blockedBy = blockedByLabels(task, tasks);
     const owner = task.owner_bot_name?.trim() || null;
     const latestAttempt = [...task.attempts].reverse().find((attempt) => !attempt.superseded) ?? task.attempts[task.attempts.length - 1] ?? null;
-    const verification = verificationCopyOf(task.verification);
+    const verification = verificationCopyOf(task.verification, task.state);
     switch (task.state) {
       case "completed": {
         const verifiedWithEvidence =

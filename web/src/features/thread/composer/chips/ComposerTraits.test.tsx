@@ -22,11 +22,11 @@ it("offers only the engine's modes and shows a missing saved mode as Supervised"
   expect(offeredModes(null)).toHaveLength(4);
 });
 
-function Menu({ modes }: { modes: PermissionMode[] }) {
+function Menu({ modes, model = null }: { modes: PermissionMode[]; model?: ModelInfo | null }) {
   const traits = useTraitsMenu({
-    model: null,
+    model,
     effort: null,
-    extras: {},
+    extras: model ? { "config:reasoning_effort": "low" } : {},
     access: "supervised",
     modes,
     onEffort: () => {},
@@ -48,18 +48,14 @@ it("lists only the offered modes in the permissions menu with visible text label
   fireEvent.click(screen.getByRole("button", { name: "open" }));
   const group = screen.getByRole("group", { name: "Permissions" });
   const buttons = [...group.querySelectorAll("button")];
-  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Supervised",
-    "Auto-accept edits",
-    "Auto",
-    "Full access",
-  ]);
+  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([null, null, null, null]);
   expect(buttons.map((button) => button.textContent?.trim())).toEqual([
     "Supervised",
     "Auto edits",
     "Auto",
     "Full access",
   ]);
+  expect(screen.getByRole("menuitemradio", { name: "Auto edits" })).toBeVisible();
   const css = readFileSync(join(process.cwd(), "src/styles/model-picker.css"), "utf8");
   expect(css).toMatch(/\.access-segment button\s*\{[^}]*min-height:\s*(?:3[6-9]|4\d)px;/s);
 });
@@ -127,8 +123,8 @@ describe("an engine that never asks before acting", () => {
     render(<Open />);
     fireEvent.click(screen.getByRole("button", { name: "open" }));
     const group = screen.getByRole("group", { name: "Permissions" });
-    const labels = [...group.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
-    expect(labels).toEqual(["Supervised", "Auto-accept edits", "Auto", "Full access"]);
+    const labels = [...group.querySelectorAll("button")].map((button) => button.textContent?.trim());
+    expect(labels).toEqual(["Supervised", "Auto edits", "Auto", "Full access"]);
     const supervised = screen.getByRole("menuitemradio", { name: "Supervised" });
     expect(supervised).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("menuitemradio", { name: "Auto" })).not.toHaveAttribute("aria-disabled");
@@ -214,4 +210,11 @@ it("keeps EffortTrigger and TraitsMenu in sync for config:reasoning_effort optio
 
   await user.click(screen.getByRole("button", { name: "Effort: High" }));
   expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveAttribute("aria-checked", "true");
+});
+
+it("checks the saved legacy effort when the model now reports a standard effort control", () => {
+  const model = withEffort([{ id: "low", label: "Low" }, { id: "high", label: "High", default: true }]);
+  render(<Menu model={model} modes={["supervised"]} />);
+  fireEvent.click(screen.getByRole("button", { name: "open" }));
+  expect(screen.getByRole("menuitemradio", { name: "Low" })).toHaveAttribute("aria-checked", "true");
 });

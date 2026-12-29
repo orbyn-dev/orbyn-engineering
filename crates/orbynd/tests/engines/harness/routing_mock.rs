@@ -91,6 +91,10 @@ impl LoopbackProviderServer {
         format!("http://127.0.0.1:{}{path}", self.addr.port())
     }
 
+    pub(super) fn request_count(&self) -> usize {
+        self.requests.lock().expect("requests lock").len()
+    }
+
     pub(super) fn post_requests(&self) -> Vec<RecordedReq> {
         self.requests
             .lock()

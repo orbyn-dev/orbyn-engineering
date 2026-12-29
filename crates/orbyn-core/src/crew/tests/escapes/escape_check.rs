@@ -741,7 +741,7 @@ async fn a_stale_view_an_invalid_transition_and_another_project_are_refused() {
     assert_eq!(r.tasks(), tasks);
     assert_eq!(r.check().state, EscapeCheckState::Proposed);
 
-    // A retry of a check that has not failed, and a propose over a live one, are refused in words.
+    // Retrying a proposed check is a no-op; proposing over a live one is refused in words.
     let retry = core.crew_escape_check_retry(&r.escape, &r.act(EscapeCheckState::Proposed));
     assert!(
         retry.is_ok(),

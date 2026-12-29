@@ -1,5 +1,5 @@
 import { AppWindow, Code2, Copy, Download, ExternalLink, Paperclip } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openThreadFileInBrowser, readThreadFile } from "../api";
 import type { FileContent } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -19,7 +19,8 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { FileComments } from "./FileComments";
 import { formatBytes } from "../../../lib/format";
 import { BinaryFile, LargeFile, OpenedInFull } from "./viewer/FileGuards";
-import { FileLoading, ReadOnlyCodeView } from "./viewer/ReadOnlyCodeView";
+import { ReviewableCodeView } from "./viewer/ReviewableCodeView";
+import { FileLoading } from "./viewer/ReadOnlyCodeView";
 
 /** Reads a rich previewable file (Markdown, Mermaid, CSV, SVG, HTML) with Preview and read-only Source modes. */
 export function FileBody({
@@ -118,7 +119,7 @@ export function Viewer({
   const media = mediaKind(path);
   const zip = isZipPath(path);
   const office = officeKind(path);
-  const fileOpVersion = useFileTabRefresh(path);
+  const fileOpVersion = useFileTabRefresh(path, { projectId, cwd, repoId, repoFolder });
   const readKey = `file:${JSON.stringify(foreign ? [threadId, cwd, path, repoId] : [threadId, cwd, media ? "" : path])}:${fileOpVersion}`;
   const read = useAsync(readKey, async (signal) => {
     const content = media && !foreign ? null : await readThreadFile(threadId, path, signal, repoId);
@@ -201,12 +202,17 @@ export function Viewer({
   const binaryPlain = plain && !!file.data && file.data.binary;
   const viewingCode = plain && !!file.data && !file.data.binary && !file.data.truncated;
   const bar = file.status !== "error" && !large && !binaryPlain && !(plain && file.status === "loading");
+  const previewOwner = useRef<symbol | null>(null);
+  useLayoutEffect(() => () => { previewOwner.current = null; }, [readKey, previewRepoId]);
   const openInBrowser = async () => {
+    const request = Symbol();
+    previewOwner.current = request;
+    const current = () => previewOwner.current === request && useUi.getState().layoutKey === threadId;
     try {
       await openThreadFileInBrowser(threadId, path, repoId ?? previewRepoId);
-      useUi.getState().showInBrowser("");
+      if (current()) useUi.getState().showInBrowser("");
     } catch (failure) {
-      pushToast(`Couldn't open it. ${toFailure(failure).message}`);
+      if (current()) pushToast(`Couldn't open it. ${toFailure(failure).message}`);
     }
   };
   return (
@@ -300,7 +306,9 @@ export function Viewer({
       ) : large ? (
         <LargeFile threadId={threadId} path={path} file={file.data} repoId={repoId} onOpened={(next) => setOpened({ key: readKey, whole: next })} />
       ) : viewingCode ? (
-        <ReadOnlyCodeView
+        <ReviewableCodeView
+          key={JSON.stringify([threadId, cwd, repoId, path, file.data.revision])}
+          target={attachable ? { threadId, cwd, path, revision: file.data.revision, repoId, repoName } : undefined}
           path={path}
           text={file.data.content}
           reveal={line}

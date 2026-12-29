@@ -48,7 +48,7 @@ it("keeps guide generation independent but sends a question about a stop to Chie
   render(<PullGuide projectId="p" number={7} />);
   await userEvent.click(await screen.findByRole("button", { name: "Rewrite guide" }));
   expect(server.lastCall("POST", guide)?.body).toEqual({ engine: "codex" });
-  await userEvent.click(screen.getByRole("button", { name: "Ask about Tests" }));
+  await userEvent.click(screen.getByRole("button", { name: "Ask about this stop: Tests" }));
   await waitFor(() => expect(server.lastCall("POST", guide + "/ask")?.body).toMatchObject({ engine: "claude" }));
 });
 

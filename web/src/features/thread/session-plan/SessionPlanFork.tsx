@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import { saveTextFile } from "../../../lib/download";
 import { useAsync } from "../../../lib/useAsync";
@@ -8,10 +8,16 @@ import { forkMarkdown, parseFork } from "./planForkFormat";
 
 // A plan write can guard only one revision. Keep the fork portable until a write
 // can also enforce source revision and project membership in the same transaction.
-export function SessionPlanFork({ threadId, plan, revision, onCancel }: {
-  threadId: string; plan: SessionPlan; revision: number; onCancel(): void;
+export function SessionPlanFork({ threadId, plan, revision, onCancel, onStatusChange }: {
+  threadId: string; plan: SessionPlan; revision: number; onCancel(): void; onStatusChange?: () => void;
 }) {
   const read = useAsync(`fork:${threadId}:${revision}`, (signal) => readSessionPlan(threadId, signal));
+  const prevStatus = useRef(read.status);
+  useLayoutEffect(() => {
+    if (prevStatus.current === read.status) return;
+    prevStatus.current = read.status;
+    onStatusChange?.();
+  }, [read.status, onStatusChange]);
   const [result, setResult] = useState<"failed" | "requested" | null>(null);
   const markdown = forkMarkdown(threadId, plan, revision);
   const tooLarge = new TextEncoder().encode(markdown).length > 65536;

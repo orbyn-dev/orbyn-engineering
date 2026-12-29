@@ -5,7 +5,6 @@ use crate::support;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use support::{FAKE, Options, Service, TempDir, run_git};
@@ -83,11 +82,8 @@ async fn start(dir: &TempDir, options: Options) -> Service {
 }
 
 fn launches(path: &Path, mode: &str) -> Vec<Value> {
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|entry| entry["mode"] == mode)
+    super::native_sessions::launches(path, mode)
+        .into_iter()
         // A model list check can land first, from a folder of its own.
         .filter(|entry| {
             !entry["cwd"]
@@ -254,7 +250,8 @@ async fn claude_starts_in_the_checkout_and_reaches_the_library_by_path() {
         !args.iter().any(|arg| *arg == repo.to_str().unwrap()),
         "the checkout is the cwd, not an added folder: {args:?}"
     );
-    let prompt = launches(&launch_file, "claude-prompt");
+    assert_eq!(launches(&launch_file, "claude-prompt")[0]["args"][0], "hi");
+    let prompt = launches(&launch_file, "claude-context");
     let prompt = prompt[0]["args"][0].as_str().unwrap();
     let head = std::process::Command::new("git")
         .args(["rev-parse", "HEAD"])
@@ -399,7 +396,8 @@ async fn a_non_git_folder_runs_without_git_features() {
     let thread = service.thread(id, "claude").await;
     service.admit(&thread, "hi").await;
     assert_eq!(service.finished(&thread).await, "completed");
-    let prompt = launches(&launch_file, "claude-prompt");
+    assert_eq!(launches(&launch_file, "claude-prompt")[0]["args"][0], "hi");
+    let prompt = launches(&launch_file, "claude-context");
     assert!(
         prompt[0]["args"][0]
             .as_str()
@@ -569,6 +567,5 @@ async fn a_scratch_folder_becomes_a_project_in_place_with_its_threads() {
         .send(&format!("/api/threads/{thread}/adopt"), json!({}))
         .await;
     assert_eq!(code, 400);
-    tokio::time::sleep(Duration::from_millis(1)).await;
     service.stop().await;
 }

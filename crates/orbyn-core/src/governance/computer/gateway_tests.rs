@@ -14,7 +14,6 @@ use orbyn_contracts::{
 use serde_json::{Value, json};
 
 use super::*;
-use crate::store::{Admission, NewThread};
 use crate::testing::TempDir;
 
 /// Records whether the audit row existed when the effect happened.
@@ -62,63 +61,20 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let dir = TempDir::new();
-    let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
-    let project = store
-        .add_project(crate::store::NewProject {
-            path: "/r",
-            name: "r",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    store.trust_project(&project.id, "t").unwrap();
-    let thread = store
-        .create_thread(NewThread {
-            project_id: project.id,
-            title: "t".into(),
-            engine: "fake".into(),
-            model: None,
-            cwd: "/r".into(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    let run = store
-        .admit_run(Admission {
-            thread_id: &thread.id,
-            prompt: "p",
-            actor: "t",
-        })
-        .unwrap();
-    store.mark_starting(&run.id).unwrap();
-    store.mark_running(&run.id).unwrap();
+    let parts = super::test_support::fixture_parts("/r", "r", "t");
     let backend = Arc::new(RecordingBackend {
-        store: store.clone(),
+        store: parts.store.clone(),
         performed: 0.into(),
         audited_first: 0.into(),
     });
-    let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
-    let gateway = ComputerGateway::new(store.clone(), gate.clone(), backend.clone());
+    let gateway = ComputerGateway::new(parts.store.clone(), parts.gate.clone(), backend.clone());
     Fixture {
-        _dir: dir,
-        store,
+        _dir: parts._dir,
+        store: parts.store,
         backend,
         gateway,
-        gate,
-        scope: RunScope {
-            run_id: run.id,
-            thread_id: thread.id,
-            project_id: thread.project_id,
-            engine: "fake".into(),
-            family: "fake".into(),
-            write_scope: None,
-            mode: orbyn_contracts::PermissionMode::Supervised,
-        },
+        gate: parts.gate,
+        scope: parts.scope,
     }
 }
 

@@ -114,7 +114,7 @@ it("starts ChatGPT browser sign-in, polls until succeeded, and supports cancel",
         );
       }
       if (method === "POST" && input === "/api/engines/codex/codex-auth/cancel") {
-        return json(authStatus({ phase: "cancelled", method: "chatgpt" }));
+        return json(authStatus({ phase: "cancelled", method: "chatgpt", message: "Cancelled." }));
       }
       return json({ code: "not_found", message: "missing" }, 404);
     }),
@@ -132,6 +132,8 @@ it("starts ChatGPT browser sign-in, polls until succeeded, and supports cancel",
   await waitFor(() => expect(screen.queryByRole("link", { name: "Open ChatGPT sign-in" })).toBeNull());
   expect(calls).toContainEqual({ method: "POST", path: "/api/engines/codex/codex-auth/cancel", body: undefined });
   expect(onChanged).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toHaveFocus());
+  expect(screen.getByRole("status")).toHaveTextContent("Sign-in cancelled.");
 
   // Now verify polling transitions to succeeded and triggers onChanged.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -152,6 +154,32 @@ it("starts ChatGPT browser sign-in, polls until succeeded, and supports cancel",
     await vi.advanceTimersByTimeAsync(1600);
   });
   expect(onChanged).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a new sign-in cancellable when the initial account check arrives late", async () => {
+  const user = userEvent.setup();
+  let finishCheck!: (value: Response) => void;
+  const initialCheck = new Promise<Response>((resolve) => {
+    finishCheck = resolve;
+  });
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    if (input.endsWith("/codex-auth")) return initialCheck;
+    if (input.endsWith("/tools")) return json({ groups: [] });
+    if (input.endsWith("/codex-auth/start")) {
+      return json(authStatus({ phase: "waiting", flow_id: "new-flow", method: "chatgpt" }));
+    }
+    if (input.endsWith("/codex-auth/cancel")) return json(authStatus({ phase: "cancelled" }));
+    return json({}, 404);
+  }));
+
+  render(<CodexCard engine={stubEngine()} />);
+  await user.click(screen.getByRole("button", { name: "Sign in with ChatGPT" }));
+  expect(await screen.findByRole("button", { name: "Cancel" })).toBeVisible();
+  await act(async () => {
+    finishCheck(json(authStatus({ phase: "idle" })));
+  });
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull());
 });
 
 it("renders device code challenge with copy action, verification link, and cancel", async () => {
@@ -328,13 +356,13 @@ it("signs out, displays shadow-home badge, handles MCP OAuth, and installs manag
   expect(screen.getByText("Signed in as work@acme.com · Pro")).toBeVisible();
 
   // MCP OAuth sign-in: github returns authorization_url, linear returns already_connected
-  const signInButtons = await screen.findAllByRole("button", { name: "Sign in" });
+  const signInButtons = await screen.findAllByRole("button", { name: /^Sign in to / });
   expect(signInButtons).toHaveLength(2);
-  await user.click(signInButtons[0]!);
-  const mcpLink = await screen.findByRole("link", { name: "Open MCP sign-in" });
+  await user.click(screen.getByRole("button", { name: "Sign in to github" }));
+  const mcpLink = await screen.findByRole("link", { name: "Open MCP sign-in for github" });
   expect(mcpLink).toHaveAttribute("href", "https://github.com/login/oauth/authorize");
 
-  await user.click(signInButtons[1]!);
+  await user.click(screen.getByRole("button", { name: "Sign in to linear" }));
   expect(await screen.findByText("Connected")).toBeVisible();
 
   // Managed Codex runtime install

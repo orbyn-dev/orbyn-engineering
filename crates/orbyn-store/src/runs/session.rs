@@ -206,7 +206,7 @@ impl Store {
             if changed != 1 {
                 return Err(CoreError::StaleOwner);
             }
-            Ok(())
+            Self::forget_active_session_watermark(tx, &guard.thread_id)
         })
     }
 
@@ -282,13 +282,30 @@ impl Store {
             .flatten())
     }
 
+    /// A fresh start must not find the rejected session again through the
+    /// transition policy. Keep other providers' history for engine switches.
+    pub(crate) fn forget_active_session_watermark(
+        tx: &rusqlite::Transaction<'_>,
+        thread_id: &str,
+    ) -> Result<()> {
+        tx.execute(
+            "DELETE FROM provider_thread_sessions
+             WHERE thread_id = ?1 AND engine = (SELECT engine FROM threads WHERE id = ?1)",
+            [thread_id],
+        )?;
+        Ok(())
+    }
+
     /// Clears a thread's saved engine session so its next turn starts a fresh provider session
     /// without replaying an unanswered failed prompt.
     pub fn clear_engine_session(&self, thread_id: &str) -> Result<()> {
-        self.writer().execute(
-            "UPDATE threads SET engine_session = NULL WHERE id = ?1",
-            [thread_id],
-        )?;
+        self.commit(|tx, _| {
+            tx.execute(
+                "UPDATE threads SET engine_session = NULL WHERE id = ?1",
+                [thread_id],
+            )?;
+            Self::forget_active_session_watermark(tx, thread_id)
+        })?;
         let _ = self.note_thread_event(
             thread_id,
             "engine.session_restarted",

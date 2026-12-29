@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use orbyn_contracts::{CreateThread, ScheduledTask, Thread, UpdateThread};
 use tokio_util::sync::CancellationToken;
 
+use crate::agents::selection::{HARNESS, explicit_model};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 
@@ -381,11 +382,25 @@ impl Core {
         let thread = match bound {
             Some(bound) => bound,
             None => {
+                // Only a new, inherited Harness job consults the schedule override.
+                // A bound thread keeps its own model, settings and session binding.
+                let model = if task.engine == HARNESS
+                    && explicit_model(task.model.as_deref()).is_none()
+                {
+                    self.harness_connections
+                        .scheduled_model(&task.project_id, &task.id)
+                        .map_err(|_| CoreError::Invalid(
+                            "Check the Harness connection and model selected for this scheduled task.".into(),
+                        ))?
+                        .or_else(|| task.model.clone())
+                } else {
+                    task.model.clone()
+                };
                 let created = self
                     .create_job_thread(CreateThread {
                         project_id: Some(task.project_id.clone()),
                         engine: task.engine.clone(),
-                        model: task.model.clone(),
+                        model,
                         title: Some(task.name.clone()),
                         worktree: None,
                         skill_profile: None,

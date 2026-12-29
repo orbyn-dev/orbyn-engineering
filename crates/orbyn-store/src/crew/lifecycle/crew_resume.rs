@@ -7,9 +7,10 @@
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
+use super::Store;
 use super::crew::{CrewTask, find_task};
+use super::crew_rerun::audit;
 use super::crew_runs::{CrewRun, find_run, step, step_with_detail};
-use super::{AuditRecord, Store, insert_audit};
 use crate::error::Result;
 use crate::util::primitives::WORKER_STOPPED_TWICE;
 
@@ -48,23 +49,6 @@ pub fn lane(member: &str) -> Lane {
     }
 }
 
-fn audit(tx: &Transaction<'_>, action: &str, task: &str, detail: serde_json::Value) -> Result<()> {
-    insert_audit(
-        tx,
-        &AuditRecord {
-            actor: "core".to_owned(),
-            action: action.to_owned(),
-            target: task.to_owned(),
-            decision: None,
-            source: "core".to_owned(),
-            thread_id: None,
-            run_id: None,
-            detail,
-        },
-    )?;
-    Ok(())
-}
-
 /// The newest time the task moved: its `updated_at`, or the newest audit row for it. Both are
 /// RFC 3339 and an unreadable one is ignored, never guessed.
 fn last_event(conn: &Connection, task_id: &str) -> Result<Option<i64>> {
@@ -99,6 +83,7 @@ fn last_event(conn: &Connection, task_id: &str) -> Result<Option<i64>> {
 fn stop(tx: &Transaction<'_>, task: CrewTask, why: &'static str) -> Result<CrewTask> {
     audit(
         tx,
+        "core",
         "crew.task.restart_stopped",
         &task.id,
         serde_json::json!({ "why": why }),
@@ -154,7 +139,7 @@ impl Store {
             if let Some(progress) = progress {
                 detail["last_progress"] = progress;
             }
-            audit(tx, "crew.task.resumed", task_id, detail)?;
+            audit(tx, "core", "crew.task.resumed", task_id, detail)?;
             // A report is taken only while `running`, so the one retry state goes back to it.
             let task = if task.state == "changed_approach" {
                 step(tx, &task, "running", None, &[])?
@@ -189,6 +174,7 @@ impl Store {
             // again measures from here and never credits the same off time twice.
             audit(
                 tx,
+                "core",
                 "crew.task.downtime_excused",
                 task_id,
                 serde_json::json!({ "secs": secs }),
@@ -245,6 +231,7 @@ impl Store {
                 .unwrap_or(u32::MAX);
             audit(
                 tx,
+                "core",
                 "crew.task.restart_stopped",
                 task_id,
                 serde_json::json!({

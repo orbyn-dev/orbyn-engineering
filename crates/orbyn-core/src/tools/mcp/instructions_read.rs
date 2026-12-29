@@ -188,12 +188,15 @@ async fn read(core: &Core, binding: &McpBinding, requested: Option<Vec<String>>)
             (scopes, paths, false)
         }
         None => {
-            let task = core
-                .store
-                .crew_task_for_worker(&thread.id)
-                .ok()
-                .flatten()
-                .map(|(task, _)| task);
+            let task = match core.store.crew_task_for_worker(&thread.id) {
+                Ok(found) => found.map(|(task, _)| task),
+                Err(error) => {
+                    tracing::warn!(%error, thread = %thread.id, "could not read crew worker task for instructions");
+                    return ReadOutcome::Refused(
+                        "Could not resolve project instruction scope.".into(),
+                    );
+                }
+            };
             let hints = core.scope_hints_for_run(&thread, task.as_ref(), &checkout);
             (hints, Vec::new(), true)
         }

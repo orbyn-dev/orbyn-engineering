@@ -132,11 +132,23 @@ pub struct FlowRunStep {
 }
 
 wire! {
+/// The original chat for a follow-up, verified against the task's project.
+pub struct FlowRunFollowUp {
+    pub thread_id: String,
+    pub project_id: String,
+}
+}
+
+wire! {
 /// One work task's run as its own page shows it. A read: no write, no process, no file. It is listed in
 /// `orbyn_core::crew::changes::READS`, so Autopilot's rule does not treat it as a change.
 pub struct FlowRunPage {
     pub task: String,
     pub crew: String,
+    /// Absent when the original chat cannot be verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub follow_up: Option<FlowRunFollowUp>,
     /// The task's stored state.
     pub state: String,
     /// The task has ended: `passed`, `stopped` or `cancelled`.

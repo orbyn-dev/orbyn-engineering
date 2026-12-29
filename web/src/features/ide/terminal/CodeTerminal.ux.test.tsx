@@ -385,7 +385,7 @@ describe("CodeTerminal theme, sizing, fonts, and full PTY UX", () => {
     expect(openWindow).toHaveBeenCalledWith("https://example.com/docs", "_blank", "noopener,noreferrer");
 
     act(() => FakeSocket.instances[0]!.emitMessage("Local: http://localhost:5173/app\r\n"));
-    const pill = await screen.findByRole("button", { name: "Open localhost:5173 in browser" });
+    const pill = await screen.findByRole("button", { name: "Open in browser: localhost:5173" });
     fireEvent.click(pill);
     expect(openWindow).toHaveBeenCalledWith("http://localhost:5173/app", "_blank", "noopener,noreferrer");
   });

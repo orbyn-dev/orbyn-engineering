@@ -92,7 +92,6 @@ async fn wait_cancel(cancel: &mut watch::Receiver<bool>) {
         }
         if cancel.changed().await.is_err() {
             std::future::pending::<()>().await;
-            return;
         }
     }
 }
@@ -209,9 +208,12 @@ impl FakeRunner {
             digest: "fake-runner-digest".into(),
         }
     }
+}
 
-    fn caps(&self) -> RunnerCapabilities {
-        RunnerCapabilities {
+#[async_trait]
+impl ScenarioRunner for FakeRunner {
+    async fn capabilities(&self) -> std::result::Result<RunnerCapabilities, RunnerFailure> {
+        Ok(RunnerCapabilities {
             name: "fake-counterexample-runner".into(),
             version: "1".into(),
             digest: "fake-runner-digest".into(),
@@ -223,14 +225,7 @@ impl FakeRunner {
             max_schedules: 8,
             budget_ms: 120_000,
             supports_variants: false,
-        }
-    }
-}
-
-#[async_trait]
-impl ScenarioRunner for FakeRunner {
-    async fn capabilities(&self) -> std::result::Result<RunnerCapabilities, RunnerFailure> {
-        Ok(self.caps())
+        })
     }
 
     async fn run(

@@ -257,7 +257,7 @@ fn old_logs_fill_the_search_table_with_the_migration() {
     say(&f.store, &run, "b", "assistant", &["other"]);
     let conn = rusqlite::Connection::open(&f.path).unwrap();
     conn.execute_batch("DROP TABLE thread_messages").unwrap();
-    let (_, migration) = super::migrations::MIGRATIONS
+    let (_, migration) = super::MIGRATIONS
         .iter()
         .find(|(version, _)| *version == 14)
         .unwrap();
@@ -453,8 +453,7 @@ fn only_an_upgraded_database_reports_its_upgrade() {
     )
     .unwrap();
     // Every migration but the newest, so this never goes stale as migrations are added.
-    let (applied, _) =
-        super::migrations::MIGRATIONS.split_at(super::migrations::MIGRATIONS.len() - 1);
+    let (applied, _) = super::MIGRATIONS.split_at(super::MIGRATIONS.len() - 1);
     let previous = applied.last().unwrap().0;
     for (version, sql) in applied {
         conn.execute_batch(sql).unwrap();
@@ -465,7 +464,7 @@ fn only_an_upgraded_database_reports_its_upgrade() {
         .unwrap();
     }
     drop(conn);
-    let latest = super::migrations::MIGRATIONS.last().unwrap().0;
+    let latest = super::MIGRATIONS.last().unwrap().0;
     let store = Store::open(&path, "b").unwrap();
     assert_eq!(
         store.upgrade(),
@@ -488,7 +487,7 @@ fn a_database_that_ran_27_without_the_run_links_gets_them_in_28() {
         "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
     )
     .unwrap();
-    for (version, sql) in super::migrations::MIGRATIONS
+    for (version, sql) in super::MIGRATIONS
         .iter()
         .filter(|(version, _)| *version <= 27)
     {
@@ -514,7 +513,7 @@ fn a_database_that_ran_27_without_the_run_links_gets_them_in_28() {
         store.upgrade(),
         Some(orbyn_contracts::DatabaseUpgrade {
             from: 27,
-            to: super::migrations::MIGRATIONS.last().unwrap().0,
+            to: super::MIGRATIONS.last().unwrap().0,
         })
     );
     drop(store);
@@ -565,7 +564,7 @@ fn a_native_revert_needs_the_runs_own_turn_in_the_threads_session() {
             .is_none()
     );
     f.store
-        .writer()
+        .writer_for_test()
         .execute(
             "UPDATE threads SET engine_session = 'session-2' WHERE id = ?1",
             [&f.thread],
@@ -666,7 +665,7 @@ fn a_project_issue_tracker_binding_is_one_row_with_cascade() {
         .set_project_issue_tracker(&bare.id, "gitlab", "team/app", now)
         .unwrap();
     f.store
-        .writer()
+        .writer_for_test()
         .execute("DELETE FROM projects WHERE id = ?1", [&bare.id])
         .unwrap();
     assert!(f.store.project_issue_tracker(&bare.id).unwrap().is_none());
@@ -742,13 +741,13 @@ fn record_rewind_session_move_updates_kept_runs_and_preserves_terminal_trigger()
     // Terminal state trigger still prevents modifying terminal fields like state or error.
     assert!(
         f.store
-            .writer()
+            .writer_for_test()
             .execute("UPDATE runs SET state = 'running' WHERE id = ?1", [&r1])
             .is_err()
     );
     assert!(
         f.store
-            .writer()
+            .writer_for_test()
             .execute("UPDATE runs SET error = 'changed' WHERE id = ?1", [&r1])
             .is_err()
     );

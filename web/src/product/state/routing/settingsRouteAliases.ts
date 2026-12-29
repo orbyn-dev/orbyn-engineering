@@ -34,7 +34,7 @@ const SIMPLE_ALIASES = new Map<string, SettingsSection>([
   ["privacy", "secrets"], ["vault", "secrets"], ["permissions", "safety"], ["permissions-safety", "safety"],
 ]);
 
-export const LEGACY_SETTINGS_HASH_RE = /^#\/settings\/(?:about|connections|diffs|worktrees|threads|appearance|chat|harness|shortcuts|git|source-control|privacy|vault|account|system|crew-bots|permissions|permissions-safety|general\/(?:poll-pull-requests|quick-launcher)|labs\/(?:multiline-rows|context-window-indicator))(?:\/|\?|$)/;
+export const LEGACY_SETTINGS_HASH_RE = /^#\/settings\/(?:about|connections|diffs|worktrees|threads|appearance|chat|harness|shortcuts|git|source-control|privacy|vault|account|system|crew-bots|permissions|permissions-safety|general\/(?:poll-pull-requests|quick-launcher)|maintenance\/quick-launcher|labs\/(?:multiline-rows|context-window-indicator))(?:\/|\?|$)/;
 
 export type LegacySettingsResolution =
   | { name: "archive" }
@@ -70,7 +70,7 @@ export function resolveLegacySettingsRoute(first: string | undefined, second: st
   }
   if (first === "source-control" || first === "git") return { name: "settings", section: "providers", tab: tab ?? "git-prs", ...(row ? { row } : {}), ...scope };
   if (first === "general" && second === "poll-pull-requests") return { name: "settings", section: "providers", row: "poll-pull-requests", ...scope };
-  if (first === "general" && second === "quick-launcher") return { name: "settings", section: "keybindings", row: "quick-launcher", ...scope };
+  if ((first === "general" || first === "maintenance") && second === "quick-launcher") return { name: "settings", section: "keybindings", row: "quick-launcher", ...scope };
   if (first === "threads") { const mapped = row && !DROPPED_THREAD_ROWS.has(row) ? (RETIRED_THREAD_ROWS.get(row) ?? row) : undefined; return { name: "settings", section: "general", ...(mapped ? { row: mapped } : {}), ...scope }; }
   if (first === "chat") {
     if (second === "warm-next-turn") return { name: "settings", section: "providers", ...scope };

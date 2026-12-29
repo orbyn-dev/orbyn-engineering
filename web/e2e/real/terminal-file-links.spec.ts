@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { send, settled, startProject, threadIdOf, type Service } from "./service";
 import { openTerminalDrawer as openTerminal, runInTerminal as run } from "./service/terminal";
 
-/** A workspace path in the terminal opens as a file preview, whatever the Chat setting says. */
+/** A workspace path in the terminal opens in Code, regardless of the link target for URLs. */
 
 let service: Service;
 let projectId = "";
@@ -41,7 +41,14 @@ async function clickLine(page: Page, line: Locator, offset: number) {
   await page.mouse.click(place.x + offset, y);
 }
 
-test("an absolute file path in the terminal opens a preview tab from a wrapped row", async ({ page }) => {
+async function expectCodeFile(page: Page, threadId: string, path: string, content: string) {
+  const editor = page.getByRole("region", { name: "Code workspace" }).getByRole("textbox", { name: path, exact: true });
+  await expect(editor).toBeVisible();
+  await expect(editor).toContainText(content);
+  expect(await service.api("GET", `/api/threads/${threadId}/previews`)).toEqual([]);
+}
+
+test("an absolute file path in the terminal opens in Code from a wrapped row", async ({ page }) => {
   await page.setViewportSize({ width: 2200, height: 900 });
   // A file link is always in-app, even when addresses go to the system browser.
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ linkTarget: "external" })));
@@ -50,7 +57,8 @@ test("an absolute file path in the terminal opens a preview tab from a wrapped r
   await settled(service, id);
   const thread = await service.api<{ cwd: string }>("GET", `/api/threads/${id}`);
   // Keep the link wider than the terminal pane even under a short temp root.
-  const folder = join(thread.cwd, "terminal-wrap-".repeat(4));
+  const folderName = "terminal-wrap-".repeat(4);
+  const folder = join(thread.cwd, folderName);
   mkdirSync(folder);
   const file = join(folder, "terminal-preview.html");
   writeFileSync(file, "<!doctype html><title>Terminal preview</title><p>from the terminal</p>\n");
@@ -67,13 +75,10 @@ test("an absolute file path in the terminal opens a preview tab from a wrapped r
   }, output.length)).toBe(output);
   expect((await line.innerText()).length).toBeLessThan(output.length);
   await clickLine(page, line.locator("xpath=following-sibling::div[1]"), 4);
-  await expect
-    .poll(async () => (await service.api<{ url: string }[]>("GET", `/api/threads/${id}/previews`)).map((tab) => tab.url))
-    .toContainEqual(expect.stringMatching(/^file:\/\/.*\/terminal-preview\.html$/));
-  await expect(page.getByRole("combobox", { name: "Search or enter URL" })).toHaveValue(/terminal-preview\.html$/);
+  await expectCodeFile(page, id, `${folderName}/terminal-preview.html`, "<p>from the terminal</p>");
 });
 
-test("a relative file path in the terminal opens a preview tab", async ({ page }) => {
+test("a relative file path in the terminal opens in Code", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ linkTarget: "external" })));
   await fresh(page);
   const id = threadIdOf(page);
@@ -83,10 +88,7 @@ test("a relative file path in the terminal opens a preview tab", async ({ page }
   await openTerminal(page);
   const line = await run(page, printLine("./index.html"), /^\.\/index\.html/);
   await clickLine(page, line, 4);
-  await expect
-    .poll(async () => (await service.api<{ url: string }[]>("GET", `/api/threads/${id}/previews`)).map((tab) => tab.url))
-    .toContainEqual(expect.stringMatching(/^file:\/\/.*\/index\.html$/));
-  await expect(page.getByRole("combobox", { name: "Search or enter URL" })).toHaveValue(/\/index\.html$/);
+  await expectCodeFile(page, id, "index.html", "<p>relative</p>");
 });
 
 test("a missing file path in the terminal says it could not open", async ({ page }) => {
@@ -96,6 +98,9 @@ test("a missing file path in the terminal says it could not open", async ({ page
   await openTerminal(page);
   const line = await run(page, printLine("./missing.html"), /^\.\/missing\.html/);
   await clickLine(page, line, 4);
-  await expect(page.getByText(/^Couldn't open it\./)).toBeVisible();
+  const toast = page.getByText("File unavailable in this checkout.", { exact: true });
+  await expect(toast).toBeVisible();
+  await page.locator(".toast").filter({ has: toast }).screenshot({ path: test.info().outputPath("toast.png"), animations: "disabled" });
+  await expect(page.getByRole("region", { name: "Code workspace" })).toHaveCount(0);
   expect(await service.api("GET", `/api/threads/${id}/previews`)).toEqual([]);
 });

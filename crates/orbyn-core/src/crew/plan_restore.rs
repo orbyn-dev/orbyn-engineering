@@ -131,9 +131,6 @@ fn snapshot_from_plan(content: &Value) -> Option<PlanSnapshot> {
         used += line_len;
         items.push(PlanItem { status, title });
     }
-    if items.is_empty() {
-        return None;
-    }
     let item_count = u32::try_from(items.len()).unwrap_or(u32::MAX);
     let any_status = items.iter().any(|item| item.status.is_some());
     let unfinished = any_status.then(|| {

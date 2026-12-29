@@ -13,16 +13,6 @@ import {
 } from "./fileOpsModel";
 import { insidePath, type Row } from "./model";
 
-/**
- * The private type a file-tree move carries. The mention drag's type is `application/x-orbyn-file`, which the composer
- * accepts as a file mention; this one is never read there, so a folder, or a file that can only be moved, is never added
- * to a message.
- */
-export const FILE_MOVE_TYPE = "application/x-orbyn-file-move";
-
-/** The drop ring's fade-in (Designer spec): it is instant under reduced motion. */
-export const DROP_RING_MS = 80;
-
 /** A folder as the move route names it: the checkout root has no trailing `/` (`repo/` is the root, not a child). */
 const opFolderOf = (place: FolderPlace) => place.opFolder.replace(/\/+$/, "");
 

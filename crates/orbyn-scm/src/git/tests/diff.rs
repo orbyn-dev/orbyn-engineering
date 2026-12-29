@@ -189,17 +189,18 @@ async fn untracked_patches_stay_identical_to_git_apart_from_the_index_line() {
     let repo = repo(dir.path()).await;
     // Read the files as raw bytes, which is what Git does without line-ending conversion.
     orbyn_util::testing::run_git(&repo, &["config", "core.autocrlf", "false"]);
-    for (path, content) in [
-        ("plain.txt", b"one\ntwo\n".to_vec()),
-        ("single.txt", b"only\n".to_vec()),
-        ("noeol.txt", b"alpha\nbeta".to_vec()),
-        ("empty.txt", Vec::new()),
-        ("blank-lines.txt", b"a\n\n\nb\n".to_vec()),
-        ("crlf.txt", b"one\r\ntwo\r\n".to_vec()),
-        ("space name.txt", b"space\n".to_vec()),
-        ("splitter.txt", b"x\ndiff --git a/fake b/fake\n".to_vec()),
-        ("plusplus.txt", b"++line\n".to_vec()),
-    ] {
+    let fixtures: [(&str, &[u8]); 9] = [
+        ("plain.txt", b"one\ntwo\n"),
+        ("single.txt", b"only\n"),
+        ("noeol.txt", b"alpha\nbeta"),
+        ("empty.txt", b""),
+        ("blank-lines.txt", b"a\n\n\nb\n"),
+        ("crlf.txt", b"one\r\ntwo\r\n"),
+        ("space name.txt", b"space\n"),
+        ("splitter.txt", b"x\ndiff --git a/fake b/fake\n"),
+        ("plusplus.txt", b"++line\n"),
+    ];
+    for &(path, content) in &fixtures {
         std::fs::write(repo.join(path), content).unwrap();
     }
     let files = diff(&repo, None).await.unwrap();
@@ -209,17 +210,7 @@ async fn untracked_patches_stay_identical_to_git_apart_from_the_index_line() {
     // command below has to pin the compared shape itself.
     orbyn_util::testing::run_git(&repo, &["config", "diff.noprefix", "true"]);
     orbyn_util::testing::run_git(&repo, &["config", "color.ui", "always"]);
-    for (path, content) in [
-        ("plain.txt", b"one\ntwo\n".to_vec()),
-        ("single.txt", b"only\n".to_vec()),
-        ("noeol.txt", b"alpha\nbeta".to_vec()),
-        ("empty.txt", Vec::new()),
-        ("blank-lines.txt", b"a\n\n\nb\n".to_vec()),
-        ("crlf.txt", b"one\r\ntwo\r\n".to_vec()),
-        ("space name.txt", b"space\n".to_vec()),
-        ("splitter.txt", b"x\ndiff --git a/fake b/fake\n".to_vec()),
-        ("plusplus.txt", b"++line\n".to_vec()),
-    ] {
+    for &(path, content) in &fixtures {
         let file = files.iter().find(|file| file.path == path).unwrap();
         let output = git_raw(
             &repo,
@@ -244,13 +235,7 @@ async fn untracked_patches_stay_identical_to_git_apart_from_the_index_line() {
             without_index_line(&output.stdout),
             "{path}"
         );
-        if path != "plusplus.txt" {
-            assert_eq!(
-                file.additions as usize,
-                count_file_lines(&content),
-                "{path}"
-            );
-        }
+        assert_eq!(file.additions as usize, count_file_lines(content), "{path}");
     }
 }
 

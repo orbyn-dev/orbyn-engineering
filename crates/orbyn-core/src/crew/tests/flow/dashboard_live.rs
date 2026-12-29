@@ -256,7 +256,7 @@ async fn a_fix_in_flight_reads_working_in_the_live_row() {
         .unwrap();
     let finding = format!("sha256:{}", "f".repeat(64));
     {
-        let conn = r.w.core.store.reader();
+        let conn = r.w.core.store.writer_for_test();
         conn.execute(
             "UPDATE crew_tasks SET state='passed' WHERE id = ?1",
             [parent.as_str()],
@@ -291,7 +291,7 @@ async fn a_fix_in_flight_reads_working_in_the_live_row() {
         .unwrap();
     r.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET state='running' WHERE id = ?1",
             [fix_brief.id.as_str()],
@@ -308,7 +308,7 @@ async fn a_fix_in_flight_reads_working_in_the_live_row() {
     // The fix ends: the same read counts no worker.
     r.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET state='passed' WHERE id = ?1",
             [fix_brief.id.as_str()],
@@ -581,10 +581,10 @@ async fn the_live_row_is_idle_only_after_work_that_has_finished_with_nothing_wai
         .await;
     // The rig leaves the worker running, so the repository is working, not idle.
     assert!(!r.read(Some(30), 0, NOW).live.idle, "a worker is at work");
-    // Finish it and acknowledge its merge's review: nothing works and nothing waits.
+    // Finish the task so nothing works and nothing waits.
     r.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET state = 'passed' WHERE id = ?1",
             [&merged],

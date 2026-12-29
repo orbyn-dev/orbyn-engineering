@@ -40,7 +40,7 @@ async function pickModel(
   provider: string,
   optionLabel = "Provider default",
 ) {
-  await user.click(screen.getByRole("button", { name: triggerLabel }));
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${triggerLabel}:`) }));
   const group = within(screen.getByRole("dialog", { name: triggerLabel })).getByRole("group", { name: provider });
   await user.click(within(group).getByRole("option", { name: optionLabel }));
 }
@@ -177,7 +177,7 @@ describe("CrewProjectSetup", () => {
     const probe = vi.spyOn(channel, "probeProjectCrewProfile");
     render(<CrewProjectSetup projectId="p-app" />);
     await screen.findByText(/Review unavailable providers/);
-    expect(screen.getByRole("button", { name: "Builder model" })).toHaveAttribute("data-provider", "custom engine");
+    expect(screen.getByRole("button", { name: /^Builder model:/ })).toHaveAttribute("data-provider", "custom engine");
     expect(screen.getByRole("button", { name: "Re-scan" })).toBeEnabled();
     expect(probe).not.toHaveBeenCalled();
     read.mockRestore();
@@ -197,7 +197,7 @@ describe("CrewProjectSetup", () => {
     await user.click(screen.getByRole("button", { name: "Add missing roles" }));
     expect(screen.getByLabelText("Role name for QA")).toHaveFocus();
     expect(screen.getByText("Added QA. Review the roles, then save team setup.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "QA model" })).toHaveAttribute("data-provider", "Codex");
+    expect(screen.getByRole("button", { name: /^QA model:/ })).toHaveAttribute("data-provider", "Codex");
     expect(screen.getByLabelText("Isolated worktree for QA")).not.toBeChecked();
     expect(screen.queryByLabelText("Role name for Builder 2")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add missing roles" })).toBeNull();
@@ -230,8 +230,8 @@ describe("CrewProjectSetup", () => {
     await user.click(screen.getByRole("button", { name: "Add missing roles" }));
     expect(screen.getByLabelText("Enable Builder")).not.toBeChecked();
     expect(screen.getByLabelText("Enable Builder 2")).toBeChecked();
-    expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveAttribute("data-provider", "Claude SDK");
-    expect(screen.getByRole("button", { name: "Reviewer 2 model" })).toHaveAttribute("data-provider", "Codex");
+    expect(screen.getByRole("button", { name: /^Reviewer model:/ })).toHaveAttribute("data-provider", "Claude SDK");
+    expect(screen.getByRole("button", { name: /^Reviewer 2 model:/ })).toHaveAttribute("data-provider", "Codex");
     expect(put).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Save team setup" }));
     await screen.findByRole("alert");
@@ -314,7 +314,7 @@ describe("CrewProjectSetup", () => {
     await user.keyboard("{Escape}");
     expect(researcherEffort).toHaveTextContent("Provider default");
 
-    const builderTrigger = screen.getByRole("button", { name: "Builder model" });
+    const builderTrigger = screen.getByRole("button", { name: /^Builder model:/ });
     expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "codex");
     await pickModel(user, "Builder model", "Antigravity");
     expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "antigravity");
@@ -397,7 +397,7 @@ describe("CrewProjectSetup", () => {
       ).length;
       expect(probeCountAfterClick).toBeGreaterThan(probeCountBeforeClick);
     });
-    expect(screen.getByRole("button", { name: "Builder model" })).toHaveAttribute("data-provider", "Claude SDK");
+    expect(screen.getByRole("button", { name: /^Builder model:/ })).toHaveAttribute("data-provider", "Claude SDK");
     expect(useCrewProfiles.getState().getProjectProfile("p-app").status).toBe("proposed");
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -445,7 +445,7 @@ describe("CrewProjectSetup", () => {
     render(<CrewProjectSetup projectId="p-app" />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
 
-    const chiefTrigger = screen.getByRole("button", { name: "Chief of Staff model" });
+    const chiefTrigger = screen.getByRole("button", { name: /^Chief of Staff model:/ });
     expect(chiefTrigger).toHaveAttribute("data-model", "legacy-fake-model");
     await user.click(chiefTrigger);
     const claudeGroup = within(screen.getByRole("dialog", { name: "Chief of Staff model" })).getByRole("group", { name: "Claude Code" });
@@ -455,8 +455,8 @@ describe("CrewProjectSetup", () => {
     await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("button", { name: "Re-scan" }));
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-model", "claude-sonnet-4-6");
-    expect(screen.getByRole("button", { name: "Builder model" })).toHaveAttribute("data-model", "default");
+    expect(screen.getByRole("button", { name: /^Chief of Staff model:/ })).toHaveAttribute("data-model", "claude-sonnet-4-6");
+    expect(screen.getByRole("button", { name: /^Builder model:/ })).toHaveAttribute("data-model", "default");
   });
 
   it("resets effort on incompatible provider switch, preserves persisted unsupported effort, and maps Codex xhigh to Extra high", async () => {
@@ -543,6 +543,7 @@ describe("CrewProjectSetup", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(7);
     await user.click(within(table).getByRole("button", { name: "Remove Custom" }));
     expect(within(table).getAllByRole("row")).toHaveLength(6);
+    expect(within(table).getByRole("button", { name: "Remove UI QA" })).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "Save team setup" }));
     const saved = useCrewProfiles.getState().getProjectProfile("p-app");
@@ -552,5 +553,36 @@ describe("CrewProjectSetup", () => {
       isolatedWorktree: false,
       enabled: true,
     });
+  });
+
+  it("restores focus when adding/removing checks and clearing thread or comms overrides", async () => {
+    const user = userEvent.setup();
+    render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
+
+    // Submit and Escape + Add check both restore focus to + Add check.
+    await user.click(screen.getByRole("button", { name: "+ Add check" }));
+    await user.type(screen.getByLabelText("New check command"), "npm run lint{Enter}");
+    expect(screen.getByRole("button", { name: "+ Add check" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "+ Add check" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "+ Add check" })).toHaveFocus();
+
+    // Removing a check pill restores focus to + Add check.
+    await user.click(screen.getByRole("button", { name: "Remove npm run lint" }));
+    expect(screen.getByRole("button", { name: "+ Add check" })).toHaveFocus();
+
+    // Clearing default thread mode override restores focus to the active radio.
+    const threadGroup = screen.getByRole("radiogroup", { name: "Default mode for new threads" });
+    await user.click(within(threadGroup).getByRole("radio", { name: "Solo" }));
+    await user.click(screen.getByRole("button", { name: "Use inherited value" }));
+    expect(within(threadGroup).getByRole("radio", { checked: true })).toHaveFocus();
+
+    // Clearing Chief comms override restores focus to the active radio.
+    const commsGroup = screen.getByRole("radiogroup", { name: "Chief communication" });
+    await user.click(within(commsGroup).getByRole("radio", { name: "Comms only" }));
+    await user.click(screen.getByRole("button", { name: /Inherit \(/ }));
+    expect(within(commsGroup).getByRole("radio", { checked: true })).toHaveFocus();
   });
 });

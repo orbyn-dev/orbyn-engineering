@@ -6,8 +6,9 @@
 
 #![allow(dead_code)]
 
+pub mod daemon_env;
 mod family;
-
+pub mod local_forge;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -108,64 +109,7 @@ pub fn canonical(path: impl AsRef<Path>) -> PathBuf {
 pub const FAKE: &str = env!("CARGO_BIN_EXE_orbyn-fake-engine");
 const ORBYND: &str = env!("CARGO_BIN_EXE_orbynd");
 
-/// A folder under the system temp folder, removed when this guard drops.
-///
-/// The same guard as `orbyn_core::testing::TempDir`, and for the same reason: a removal
-/// fails while a handle inside the folder is still open, which on Windows leaves the
-/// whole tree behind. The retries only cover a handle that is about to let go; a fixture
-/// that keeps a service, a child process or a store alive has to declare its `TempDir`
-/// **after** that field, because struct fields drop in declaration order.
-pub struct TempDir(PathBuf);
-
-/// How many times a removal is retried before the guard reports the folder as left
-/// behind. A process that has just exited can hold a file for a moment.
-const REMOVAL_ATTEMPTS: u32 = 5;
-
-/// The pause between removal attempts.
-const REMOVAL_PAUSE: Duration = Duration::from_millis(20);
-
-impl TempDir {
-    pub fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("orbynd-test-{}", orbyn_core::util::new_id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(canonical(path))
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let mut failure = None;
-        for attempt in 0..REMOVAL_ATTEMPTS {
-            match std::fs::remove_dir_all(&self.0) {
-                Ok(()) => return,
-                // Another owner of the same path removed it.
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-                Err(error) => {
-                    failure = Some(error);
-                    if attempt + 1 < REMOVAL_ATTEMPTS {
-                        std::thread::sleep(REMOVAL_PAUSE);
-                    }
-                }
-            }
-        }
-        // Never panic here: a panic while unwinding aborts the whole test binary. Say it
-        // instead, so a folder that outlives its test is a visible leak rather than silent
-        // growth in the temp folder; this guard threw its error away before, which is how
-        // the leak went unnoticed.
-        if let Some(error) = failure {
-            use std::io::Write as _;
-            let _ = writeln!(
-                std::io::stderr(),
-                "TempDir left {} behind: {error}",
-                self.0.display()
-            );
-        }
-    }
-}
+pub use orbyn_util::testing::TempDir;
 
 /// The newest schema this build knows: what a start upgrades an old database to.
 pub fn latest_schema() -> i64 {
@@ -217,6 +161,33 @@ pub struct Options {
     pub args: Vec<String>,
 }
 
+impl Options {
+    /// Service options isolating `HOME`, provider config homes, and fake-engine launches under `dir`.
+    pub fn isolated(dir: &TempDir) -> Self {
+        Self {
+            env: vec![
+                ("HOME".into(), dir.path().to_string_lossy().into_owned()),
+                (
+                    "CODEX_HOME".into(),
+                    dir.path().join("codex").to_string_lossy().into_owned(),
+                ),
+                (
+                    "CLAUDE_CONFIG_DIR".into(),
+                    dir.path().join("claude").to_string_lossy().into_owned(),
+                ),
+                (
+                    "ORBYN_FAKE_LAUNCH_FILE".into(),
+                    dir.path()
+                        .join("launch.ndjson")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            ],
+            ..Self::default()
+        }
+    }
+}
+
 /// A child a case spawned itself, with the environment it was given, so `Service::adopt` can check
 /// that the options a restart would pass on still describe that environment.
 pub struct Spawned {
@@ -237,7 +208,7 @@ impl Spawned {
         env: Vec<(String, String)>,
         defaults: &[(&str, &str)],
     ) -> Self {
-        let mut command = Command::new(binary.as_ref());
+        let mut command = local_forge::isolated_command(binary, data);
         command
             .args(["serve", "--data-dir"])
             .arg(data)
@@ -249,28 +220,7 @@ impl Spawned {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // Tests opt into a browser, agent settings or Git identity through explicit overrides below.
-        for name in [
-            "BROWSER",
-            "CLAUDECODE",
-            "ORBYN_CLAUDE_TASK_TOOLS",
-            "CLAUDE_CODE_ENABLE_TODO_TOOLS",
-            "GIT_AUTHOR_NAME",
-            "GIT_AUTHOR_EMAIL",
-            "GIT_COMMITTER_NAME",
-            "GIT_COMMITTER_EMAIL",
-        ] {
-            command.env_remove(name);
-        }
-        if !env.iter().any(|(key, _)| key == "ORBYN_TEST_FAST_SQLITE") {
-            command.env("ORBYN_TEST_FAST_SQLITE", "1");
-        }
-        for (key, value) in defaults {
-            command.env(key, value);
-        }
-        for (key, value) in &env {
-            command.env(key, value);
-        }
+        daemon_env::configure(&mut command, defaults, &env);
         let mut child = command.spawn().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         Self {

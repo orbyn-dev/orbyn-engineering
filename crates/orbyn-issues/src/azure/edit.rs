@@ -176,8 +176,7 @@ impl Azure {
             Method::PATCH,
             &format!("{base}/_apis/wit/workitems/{key}"),
             &[("api-version", "7.1".to_owned())],
-            Some(operations.to_string()),
-            "application/json-patch+json",
+            Some(("application/json-patch+json", operations.to_string())),
             "work item",
         )
         .await?;
@@ -192,7 +191,7 @@ impl Azure {
             return Err(unreadable());
         }
         let got = self
-            .fetch(
+            .send(
                 Method::GET,
                 &format!(
                     "{base}/_apis/wit/workitemtypes/{}/states",
@@ -233,7 +232,7 @@ impl Azure {
     /// the type alone, so a large description is not fetched to validate one state name.
     async fn states_of_work_item(&self, base: &str, key: &str) -> Result<Vec<IssueState>> {
         let got = self
-            .fetch(
+            .send(
                 Method::GET,
                 &format!("{base}/_apis/wit/workitems/{key}"),
                 &[
@@ -262,7 +261,7 @@ impl Azure {
     /// reads the stored work item first.
     async fn stored_clipped(&self, base: &str, key: &str) -> Result<StoredClipped> {
         let got = self
-            .fetch(
+            .send(
                 Method::GET,
                 &format!("{base}/_apis/wit/workitems/{key}"),
                 &[("api-version", "7.1".to_owned())],
@@ -476,7 +475,7 @@ impl Azure {
         let mut truncated = false;
         let mut labels: Vec<IssueCandidateLabel> = Vec::new();
         let got = self
-            .fetch(
+            .send(
                 Method::GET,
                 &format!("{base}/_apis/wit/tags"),
                 &[("api-version", "7.1".to_owned())],
@@ -511,7 +510,7 @@ impl Azure {
             encode_segment(&project)
         );
         let got = self
-            .fetch(
+            .send(
                 Method::GET,
                 &teams_path,
                 &[
@@ -541,7 +540,7 @@ impl Azure {
             for page in 1..=CANDIDATE_PAGES {
                 let skip = (page - 1) as usize * CANDIDATE_PAGE;
                 let got = self
-                    .fetch(
+                    .send(
                         Method::GET,
                         &format!("{teams_path}/{}/members", encode_segment(team_id)),
                         &[

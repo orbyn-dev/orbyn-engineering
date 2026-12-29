@@ -348,11 +348,28 @@ impl FrameRing {
         };
 
         let mut inner = self.lock();
+        let pos = if inner
+            .frames
+            .back()
+            .is_none_or(|back| back.seq <= assigned_seq)
+        {
+            inner.frames.len()
+        } else {
+            inner
+                .frames
+                .partition_point(|frame| frame.seq < assigned_seq)
+        };
         if inner.frames.len() >= inner.capacity {
-            inner.frames.pop_front();
-            inner.stats.frames_evicted = inner.stats.frames_evicted.saturating_add(1);
+            if pos == 0 {
+                inner.stats.frames_evicted = inner.stats.frames_evicted.saturating_add(1);
+            } else {
+                inner.frames.pop_front();
+                inner.stats.frames_evicted = inner.stats.frames_evicted.saturating_add(1);
+                inner.frames.insert(pos - 1, built.clone());
+            }
+        } else {
+            inner.frames.insert(pos, built.clone());
         }
-        inner.frames.push_back(built.clone());
         inner.stats.frames_accepted = inner.stats.frames_accepted.saturating_add(1);
         inner.stats.latest_seq = inner.stats.latest_seq.max(assigned_seq);
         inner.stats.buffered = inner.frames.len();

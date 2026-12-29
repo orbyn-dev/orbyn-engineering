@@ -134,7 +134,7 @@ it("renders separate Codex account instances without placing them in unsupported
   await user.click(within(other).getByText("Other providers"));
   expect(within(other).getByText("OpenCode")).toBeVisible();
 
-  await user.click(within(reported).getByRole("button", { name: "Try again" }));
+  await user.click(within(reported).getByRole("button", { name: "Try again for Codex · Personal" }));
   expect(onRetry).toHaveBeenCalledWith("codex-personal");
 });
 

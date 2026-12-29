@@ -1,84 +1,35 @@
-use std::sync::Arc;
-
-use orbyn_core::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::super::fixture::{self, TempDir};
+use super::super::fixture::{self, ProviderServed};
 
-const KEY: &str = "the-key";
-
-struct Served {
-    inner: fixture::Served,
+fn serve(name: &str, remote: bool) -> ProviderServed {
+    fixture::serve_provider(
+        &format!("orbynd-provider-executable-{name}"),
+        remote,
+        true,
+        false,
+    )
 }
 
-async fn serve(name: &str, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-provider-executable-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir, "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.engines.claude_program = folder
-        .path()
-        .join("no-claude")
-        .to_string_lossy()
-        .into_owned();
-    config.engines.codex_program = folder
-        .path()
-        .join("no-codex")
-        .to_string_lossy()
-        .into_owned();
-    let memory = Arc::new(MemoryBackend::default());
-    let core = Arc::new(
-        Core::open(config)
-            .unwrap()
-            .with_credentials(Credentials::new(memory, DEV_SERVICE)),
-    );
-    let inner =
-        fixture::serve_with_core(core, folder, fixture::person_access(KEY), remote, "token");
-    Served { inner }
+fn abs(s: &ProviderServed, name: &str) -> String {
+    s.inner.dir.join(name).to_string_lossy().into_owned()
 }
 
-impl Served {
-    async fn call(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-        person: bool,
-    ) -> (u16, Value, String) {
-        self.inner
-            .call_raw(
-                method,
-                path,
-                body,
-                Some("token"),
-                person.then_some(KEY),
-                None,
-            )
-            .await
-    }
-
-    fn abs(&self, name: &str) -> String {
-        self.inner.dir.join(name).to_string_lossy().into_owned()
-    }
-
-    async fn engine(&self, id: &str) -> Value {
-        let (code, list, raw) = self.call("GET", "/api/engines", None, false).await;
-        assert_eq!(code, 200, "{raw}");
-        list.as_array()
-            .expect("engine list")
-            .iter()
-            .find(|entry| entry["id"] == id)
-            .unwrap_or_else(|| panic!("no engine {id} in {list}"))
-            .clone()
-    }
+async fn engine(s: &ProviderServed, id: &str) -> Value {
+    let (code, list, raw) = s.call("GET", "/api/engines", None, false).await;
+    assert_eq!(code, 200, "{raw}");
+    list.as_array()
+        .expect("engine list")
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .unwrap_or_else(|| panic!("no engine {id} in {list}"))
+        .clone()
 }
 
 #[tokio::test]
 async fn an_override_is_saved_validated_and_explained_in_provider_status() {
-    let s = serve("missing", false).await;
-    let missing = s.abs("no-such-claude");
+    let s = serve("missing", false);
+    let missing = abs(&s, "no-such-claude");
 
     let (code, view, raw) = s
         .call(
@@ -97,7 +48,7 @@ async fn an_override_is_saved_validated_and_explained_in_provider_status() {
     assert!(view["explanation"].as_str().unwrap().contains(&missing));
 
     // The provider list says why the chosen program failed, naming the path.
-    let claude = s.engine("claude").await;
+    let claude = engine(&s, "claude").await;
     assert_eq!(claude["installed"], false);
     let problem = claude["problem"]
         .as_str()
@@ -105,7 +56,7 @@ async fn an_override_is_saved_validated_and_explained_in_provider_status() {
     assert!(problem.contains(&missing), "{problem}");
 
     // A changed override needs the path the caller read.
-    let other = s.abs("other-claude");
+    let other = abs(&s, "other-claude");
     let (code, body, raw) = s
         .call(
             "PUT",
@@ -123,7 +74,7 @@ async fn an_override_is_saved_validated_and_explained_in_provider_status() {
     assert_eq!(still["override_path"], missing);
 
     // A file that exists but is not a program is kept and reported, not ignored.
-    let plain = s.abs("not-a-program.txt");
+    let plain = abs(&s, "not-a-program.txt");
     std::fs::write(&plain, "not a program").unwrap();
     let (code, view, raw) = s
         .call(
@@ -159,7 +110,7 @@ async fn an_override_is_saved_validated_and_explained_in_provider_status() {
     assert_eq!(code, 200, "{raw}");
     assert!(cleared.get("override_path").is_none());
     assert_eq!(cleared["validation"], "missing");
-    let claude = s.engine("claude").await;
+    let claude = engine(&s, "claude").await;
     assert!(
         claude["problem"]
             .as_str()
@@ -171,7 +122,7 @@ async fn an_override_is_saved_validated_and_explained_in_provider_status() {
 
 #[tokio::test]
 async fn a_connection_override_wins_over_its_base_and_clearing_falls_back_to_it() {
-    let s = serve("precedence", false).await;
+    let s = serve("precedence", false);
     let (code, _, raw) = s
         .call(
             "PUT",
@@ -185,8 +136,8 @@ async fn a_connection_override_wins_over_its_base_and_clearing_falls_back_to_it(
         )
         .await;
     assert_eq!(code, 200, "{raw}");
-    let base = s.abs("base-claude");
-    let work = s.abs("work-claude");
+    let base = abs(&s, "base-claude");
+    let work = abs(&s, "work-claude");
 
     let (code, view, raw) = s
         .call(
@@ -225,7 +176,7 @@ async fn a_connection_override_wins_over_its_base_and_clearing_falls_back_to_it(
         view["override_path"], base,
         "the base override is unchanged"
     );
-    let instance = s.engine("claude-work").await;
+    let instance = engine(&s, "claude-work").await;
     assert!(
         instance["problem"]
             .as_str()
@@ -253,8 +204,8 @@ async fn a_connection_override_wins_over_its_base_and_clearing_falls_back_to_it(
 
 #[tokio::test]
 async fn deepseek_accepts_an_override_and_writes_are_local_person_only() {
-    let s = serve("guards", false).await;
-    let path = s.abs("some-dsh");
+    let s = serve("guards", false);
+    let path = abs(&s, "some-dsh");
     let (code, body, raw) = s
         .call(
             "PUT",
@@ -279,12 +230,12 @@ async fn deepseek_accepts_an_override_and_writes_are_local_person_only() {
     assert_eq!(code, 403, "{raw}");
     assert_eq!(body["code"], "person_required");
 
-    let remote = serve("remote", true).await;
+    let remote = serve("remote", true);
     let (code, body, raw) = remote
         .call(
             "PUT",
             "/api/engines/claude/executable",
-            Some(json!({ "path": remote.abs("x") })),
+            Some(json!({ "path": abs(&remote, "x") })),
             true,
         )
         .await;

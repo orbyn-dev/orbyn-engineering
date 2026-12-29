@@ -16,16 +16,12 @@ fn conservative_tokens(bytes: usize) -> usize {
     bytes.div_ceil(CONSERVATIVE_BYTES_PER_TOKEN)
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
-    text.chars().take(max).collect()
-}
-
 fn suggestion_value(skill: &DiscoverySkill, description_chars: Option<usize>) -> Value {
     let char_count = skill.description.chars().count();
     let truncated = description_chars.is_some_and(|max| max < char_count);
     let description = match description_chars {
         Some(max) if truncated => {
-            let mut text = truncate_chars(&skill.description, max);
+            let mut text: String = skill.description.chars().take(max).collect();
             text.push('\u{2026}');
             text
         }

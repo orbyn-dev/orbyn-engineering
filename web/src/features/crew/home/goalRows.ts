@@ -279,3 +279,109 @@ export function attemptBars(attempt: CrewGoalAttempt, window: NonNullable<Return
   if (start !== null) span(attempt.state, start, end);
   return bars;
 }
+
+function parseTimestampMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Concise duration text that distinguishes measured 0 sec from missing timestamps. */
+export function formatTimelineDuration(ms: number): string {
+  const clamped = Number.isFinite(ms) ? Math.max(0, ms) : 0;
+  if (clamped === 0) return "0 sec";
+  if (clamped < 1000) return "<1 sec";
+  const totalSeconds = Math.round(clamped / 1000);
+  if (totalSeconds < 60) return `${totalSeconds} sec`;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (totalMinutes < 60) return seconds === 0 ? `${totalMinutes} min` : `${totalMinutes} min ${seconds} sec`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return minutes === 0 ? `${hours} hr` : `${hours} hr ${minutes} min`;
+}
+
+export interface AttemptDurationReading {
+  queueMs: number | null;
+  workMs: number | null;
+  queueOngoing: boolean;
+  workOngoing: boolean;
+  workExpected: boolean;
+}
+
+export function attemptDurations(
+  attempt: CrewGoalAttempt,
+  windowEnd: number | null,
+  options?: { live?: boolean; isLatest?: boolean },
+): AttemptDurationReading {
+  const live = options?.live ?? true;
+  const isLatest = options?.isLatest ?? true;
+  const queued = parseTimestampMs(attempt.queued_at);
+  const start = parseTimestampMs(attempt.started_at);
+  const end = parseTimestampMs(attempt.ended_at);
+  const superseded = parseTimestampMs(attempt.superseded_at);
+  const canBeOngoing = live && isLatest && !attempt.superseded_at;
+  const queueOpen = start === null && end === null && attempt.state === "queued";
+  const queueOngoing = queueOpen && canBeOngoing;
+  const workOngoing = start !== null && end === null && canBeOngoing && (attempt.state === "running" || attempt.state === "recovering");
+  const queueEnd = start ?? end ?? (queueOpen ? (superseded ?? windowEnd) : null);
+  const queueMs = queued !== null && queueEnd !== null && queueEnd >= queued ? queueEnd - queued : null;
+  const workExpected = start !== null || !["queued", "cancelled"].includes(attempt.state);
+  const workEnd = end ?? (workOngoing ? windowEnd : null);
+  const workMs = start !== null && workEnd !== null && workEnd >= start ? workEnd - start : null;
+  return { queueMs, workMs, queueOngoing, workOngoing, workExpected };
+}
+
+function formatAttemptTimeline(
+  attempt: CrewGoalAttempt,
+  windowEnd: number | null,
+  multi: boolean,
+  options: { live: boolean; isLatest: boolean },
+): string {
+  const { queueMs, workMs, queueOngoing, workOngoing, workExpected } = attemptDurations(attempt, windowEnd, options);
+  const queueSuffix = queueOngoing ? " (ongoing)" : attempt.superseded_at && !workExpected ? " (Outdated)" : "";
+  const queueText = queueMs !== null
+    ? `Queued ${formatTimelineDuration(queueMs)}${queueSuffix}`
+    : null;
+  let workText: string | null = null;
+  if (workExpected) {
+    if (workMs !== null) {
+      const dur = formatTimelineDuration(workMs);
+      if (workOngoing) workText = `Running ${dur} (ongoing)`;
+      else if (attempt.state === "failed") workText = `Failed after ${dur}`;
+      else if (attempt.state === "interrupted") workText = `Interrupted after ${dur}`;
+      else if (attempt.state === "cancelled") workText = `Cancelled after ${dur}`;
+      else if (attempt.state === "succeeded" || attempt.state === "completed") {
+        workText = `Worked ${dur}${attempt.superseded_at ? " (Outdated)" : ""}`;
+      } else {
+        workText = `Elapsed ${dur}${attempt.superseded_at ? " (Outdated)" : ""}`;
+      }
+    } else if (queueText) {
+      const stateSuffix = attempt.state === "failed" ? " (Failed)"
+        : attempt.state === "interrupted" ? " (Interrupted)"
+        : attempt.state === "cancelled" ? " (Cancelled)"
+        : attempt.superseded_at ? " (Outdated)"
+        : "";
+      workText = `Work timing unavailable${stateSuffix}`;
+    }
+  } else if (attempt.state === "cancelled" && queueText) {
+    workText = "Cancelled";
+  }
+  if (!queueText && !workText) return "Timing unavailable";
+  const parts: string[] = [queueText ?? "Queue timing unavailable"];
+  if (workText) parts.push(workText);
+  return parts.join(multi ? ", " : " · ");
+}
+
+/** Accessible queue and work duration summary across every recorded attempt of a timeline row. */
+export function rowTimelineSummary(
+  attempts: readonly CrewGoalAttempt[],
+  windowEnd: number | null,
+  live = true,
+): string {
+  if (attempts.length === 0) return "";
+  if (attempts.length === 1) return formatAttemptTimeline(attempts[0]!, windowEnd, false, { live, isLatest: true });
+  return attempts
+    .map((attempt, index) => `Attempt ${index + 1}: ${formatAttemptTimeline(attempt, windowEnd, true, { live, isLatest: index === attempts.length - 1 })}`)
+    .join(" · ");
+}

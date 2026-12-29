@@ -283,15 +283,7 @@ fn nothing_found(out: &ScanOutcome, scanned: u32) {
     );
 }
 
-/// The one row a read returned, unpacked by pattern so a test never reads a place in the list. A read that returns
-/// none or several fails here with the rows attached.
-fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
-    match rows {
-        [row] => row,
-        [] => panic!("no {what}: {rows:?}"),
-        _ => panic!("{} {what}s where one is expected: {rows:?}", rows.len()),
-    }
-}
+use super::core::one;
 
 // Signal 1: a revert made outside the crew.
 
@@ -324,13 +316,13 @@ async fn a_revert_outside_the_crew_is_one_possible_escape() {
 #[tokio::test]
 async fn a_revert_that_was_reapplied_is_not_offered() {
     let mut s = scan_rig().await;
-    s.merge(3, 3).await;
-    let merge = s.repo.head();
+    let (_, merge) = s.merge(3, 3).await;
     s.repo.git(&["revert", "-m", "1", "--no-edit", &merge]);
     let revert = s.repo.head();
     s.repo.git(&["revert", "--no-edit", &revert]);
+    let before = s.counts().2;
     nothing_found(&s.scan().await, 1);
-    assert_eq!(s.counts(), (0, 0, s.counts().2));
+    assert_eq!(s.counts(), (0, 0, before));
 }
 
 #[tokio::test]
@@ -440,7 +432,7 @@ async fn a_fix_that_only_adds_lines_next_to_the_merges_lines_is_not_offered() {
 #[tokio::test]
 async fn a_commit_message_cannot_forge_or_split_log_entries() {
     let mut s = scan_rig().await;
-    let (_, merge) = s.merge(3, 3).await;
+    s.merge(3, 3).await;
     let forged = format!(
         "docs: tidy\x1e{}\x1f1\x1ffix: forged\n\nmore",
         "e".repeat(40)
@@ -455,7 +447,6 @@ async fn a_commit_message_cannot_forge_or_split_log_entries() {
     let detail = s.rig.w.core.crew_escape_detail(&row.id).unwrap();
     let event = one(&detail.events, "escape event");
     assert_eq!(event.cause, format!("follow_up_fix:{fix}"));
-    let _ = merge;
 }
 
 #[tokio::test]
@@ -762,7 +753,6 @@ async fn the_possible_list_holds_only_possible_escapes_newest_first_with_a_page(
 
 #[tokio::test]
 async fn the_flag_off_hides_the_scan_and_the_list() {
-    let s = scan_rig().await;
     let off = world(false, std::sync::Arc::new(|_, _| Turn::Hang)).await;
     assert!(off.core.crew_escape_scan(unix_now()).await.is_err());
     assert!(
@@ -770,7 +760,6 @@ async fn the_flag_off_hides_the_scan_and_the_list() {
             .crew_escape_possible("p", Page::new(None, None).unwrap())
             .is_err()
     );
-    let _ = s;
 }
 
 // Bounds.

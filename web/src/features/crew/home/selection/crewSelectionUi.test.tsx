@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BotSelectionView } from "../../../../generated/BotSelectionView";
@@ -8,9 +8,10 @@ import { useModelStore } from "../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import * as channel from "../crewChannelApi";
+import { rollbackSetupSelections } from "./crewSelectionActions";
 import { CrewProjectSetup } from "../CrewProjectSetup";
 import { CrewSetupRoleTable } from "../CrewSetupRoleTable";
-import { useCrewProfiles, useCrewProfileWrites, type CrewRoleConfig } from "../crewProfileStore";
+import { saveTeamSetup, useCrewProfiles, useCrewProfileWrites, type CrewRoleConfig } from "../crewProfileStore";
 import { makeEngineStatus } from "../tests/test-support";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 
@@ -250,6 +251,139 @@ describe("Crew setup selection save", () => {
     expect(window.location.hash).toContain("/crew/setup");
   });
 
+  it("restores the saved Chief wake ceiling in the profile cache after a selection refusal", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(channel, "getBotSelection").mockImplementation(async (_project, botId) =>
+      botId === "chief" ? ambiguousView : plainView("codex"),
+    );
+    const previous = await channel.getProjectCrewProfile("p-app");
+    await channel.putProjectCrewProfile("p-app", { ...previous, state: "ready", chief_wake_ceiling: 31 });
+    const putProfile = vi.spyOn(channel, "putProjectCrewProfile");
+    const putSelection = vi
+      .spyOn(channel, "putBotSelection")
+      .mockRejectedValueOnce(new Error("selection refused by service"));
+    useModelStore.setState({ byEngine: { claude: claudeModels }, loading: {}, errors: {} });
+    render(<CrewProjectSetup projectId="p-app" />);
+    const save = screen.getByRole("button", { name: "Save team setup" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await screen.findByText("Choose effort/model");
+    await waitFor(() => expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Choose effort"));
+    await user.click(screen.getByLabelText("Chief of Staff effort"));
+    await user.click(screen.getByRole("option", { name: "High" }));
+    await user.click(screen.getByRole("button", { name: "Increase Chief wake ceiling" }));
+    await user.click(save);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("selection refused by service");
+    expect(alert).toHaveTextContent("The previous Team setup profile was restored.");
+    expect(putProfile.mock.calls.map(([, profile]) => profile.chief_wake_ceiling)).toEqual([32, 31]);
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(31);
+    expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(31);
+    expect(screen.getByRole("group", { name: "Chief wake ceiling" })).toHaveTextContent("32");
+    expect(putSelection).toHaveBeenCalledOnce();
+    expect(window.location.hash).toContain("/crew/setup");
+  });
+
+  it.each(["before", "after"])("protects rollback when a profile read finishes %s restoration", async (order) => {
+    const base = await channel.getProjectCrewProfile("p-app");
+    const previous = await channel.putProjectCrewProfile("p-app", { ...base, state: "ready", chief_wake_ceiling: 31 });
+    const store = useCrewProfiles.getState();
+    const initial = await store.hydrateProject("p-app");
+    const saved = await saveTeamSetup({ ...initial, useGlobalDefaults: false, chiefWakeCeiling: 32 });
+    const snapshot = await channel.getProjectCrewProfile("p-app");
+    expect(snapshot.chief_wake_ceiling).toBe(32);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const get = vi.spyOn(channel, "getProjectCrewProfile").mockImplementationOnce(async () => {
+      await held;
+      return snapshot;
+    });
+    const read = store.hydrateProject("p-app");
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+    if (order === "before") {
+      release();
+      await read;
+    }
+    const result = await rollbackSetupSelections("p-app", [], {}, previous, saved!);
+    release();
+    await read;
+    expect(result.profileState).toContain("was restored");
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(31);
+    expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(31);
+  });
+
+  it("keeps a changed profile read instead of rolling it back as the previous setup", async () => {
+    const store = useCrewProfiles.getState();
+    const previous = await channel.getProjectCrewProfile("p-app");
+    const initial = await store.hydrateProject("p-app");
+    const saved = await saveTeamSetup({ ...initial, status: "ready", useGlobalDefaults: false, chiefWakeCeiling: 32 });
+    const latest = await channel.getProjectCrewProfile("p-app");
+    await channel.putProjectCrewProfile("p-app", { ...latest, chief_wake_ceiling: 44 });
+    const fresh = await store.hydrateProject("p-app");
+    expect(fresh.chiefWakeCeiling).toBe(44);
+    const result = await rollbackSetupSelections("p-app", [], {}, previous, saved!);
+    expect(result.profileState).not.toContain("was restored");
+    expect(useCrewProfiles.getState().projects["p-app"]).toBe(fresh);
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(44);
+  });
+
+  it.each(["ready", "unconfigured"] as const)("skips a delayed %s rollback after a newer setup was saved", async (state) => {
+    const previous = await channel.getProjectCrewProfile("p-app");
+    const saved = await useCrewProfiles.getState().hydrateProject("p-app");
+    await saveTeamSetup({ ...saved, status: "ready", chiefWakeCeiling: 44 });
+    const put = vi.spyOn(channel, "putProjectCrewProfile");
+    const remove = vi.spyOn(channel, "deleteProjectCrewProfile");
+    const clearSelection = vi.spyOn(channel, "deleteBotSelection");
+
+    const result = await rollbackSetupSelections("p-app", ["chief"], {}, { ...previous, state }, saved);
+
+    expect(put).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(clearSelection).not.toHaveBeenCalled();
+    expect(result.profileState).not.toContain("was restored");
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(44);
+    expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(44);
+  });
+
+  it("serializes a newer setup save behind an in-flight profile rollback", async () => {
+    const previous = await channel.getProjectCrewProfile("p-app");
+    const saved = await useCrewProfiles.getState().hydrateProject("p-app");
+    const write = channel.putProjectCrewProfile;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const put = vi.spyOn(channel, "putProjectCrewProfile").mockImplementationOnce(async (...args) => {
+      await held;
+      return write(...args);
+    });
+    const rollback = rollbackSetupSelections("p-app", [], {}, { ...previous, state: "ready", chief_wake_ceiling: 31 }, saved);
+    await waitFor(() => expect(put).toHaveBeenCalledOnce());
+    const newer = saveTeamSetup({ ...saved, status: "ready", chiefWakeCeiling: 44 });
+    await Promise.resolve();
+    release();
+    await Promise.all([rollback, newer]);
+
+    expect(put).toHaveBeenCalledTimes(2);
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(44);
+    expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(44);
+  });
+
+  it("does not replace a newer cached profile when a rollback response arrives late", async () => {
+    const previous = await channel.getProjectCrewProfile("p-app");
+    const saved = await useCrewProfiles.getState().hydrateProject("p-app");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const put = vi.spyOn(channel, "putProjectCrewProfile").mockImplementationOnce(async () => {
+      await held;
+      return previous;
+    });
+    const rollback = rollbackSetupSelections("p-app", [], {}, { ...previous, state: "ready" }, saved);
+    await waitFor(() => expect(put).toHaveBeenCalledOnce());
+    const newer = { ...saved, chiefWakeCeiling: 44 };
+    useCrewProfiles.setState({ projects: { "p-app": newer } });
+    release();
+    expect((await rollback).errors).toEqual([]);
+    expect(useCrewProfiles.getState().projects["p-app"]).toBe(newer);
+  });
+
   it("persists a safe legacy migration once on load and then edits with the live v2 ids", async () => {
     const user = userEvent.setup();
     useModelStore.setState({ byEngine: { claude: claudeModels }, loading: {}, errors: {} });
@@ -342,6 +476,24 @@ describe("Crew settings global default-roster selection", () => {
     vi.restoreAllMocks();
   });
 
+  it("reads seed bot selections only after the default roster is saved", async () => {
+    const previous = useCrewProfiles.getState();
+    const settings = await channel.getCrewSettings();
+    vi.spyOn(channel, "getCrewSettings").mockResolvedValue({ ...settings, default_roster: [] });
+    const read = vi.spyOn(channel, "getGlobalBotSelection").mockResolvedValue(plainView("claude"));
+    try {
+      useCrewProfiles.setState({ savedGlobalRoleIds: ["chief"] });
+      render(<CrewSettingsPage />);
+      await waitFor(() => expect(useCrewProfiles.getState().savedGlobalRoleIds).toEqual([]));
+      expect(read).not.toHaveBeenCalled();
+      act(() => useCrewProfiles.getState().setGlobal({}));
+      await waitFor(() => expect(read).toHaveBeenCalledWith("chief"));
+    } finally {
+      cleanup();
+      useCrewProfiles.setState(previous, true);
+    }
+  });
+
   it("only migrates a legacy global selection after leaving an unavailable project for All projects", async () => {
     const previous = useCrewProfiles.getState();
     const user = userEvent.setup();
@@ -349,6 +501,7 @@ describe("Crew settings global default-roster selection", () => {
     const legacy: CrewRoleConfig = { ...role, effort: "Medium" };
     useCrewProfiles.setState({
       global: { ...previous.global, roles: [legacy] },
+      savedGlobalRoleIds: ["chief"],
       hydrateGlobal: async () => {},
     });
     const read = vi.spyOn(channel, "getGlobalBotSelection").mockResolvedValue(plainView("claude"));
@@ -361,6 +514,7 @@ describe("Crew settings global default-roster selection", () => {
       await user.click(screen.getByRole("button", { name: "Open All projects" }));
       await waitFor(() => expect(write).toHaveBeenCalledWith("chief", expect.objectContaining({ provider: "claude", model: "sonnet-4.6" })));
     } finally {
+      cleanup();
       useCrewProfiles.setState(previous, true);
       read.mockRestore();
       write.mockRestore();

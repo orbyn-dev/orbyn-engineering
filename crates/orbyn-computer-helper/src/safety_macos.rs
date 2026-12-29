@@ -42,10 +42,14 @@ struct CGPoint {
     y: f64,
 }
 
-const K_CG_SESSION_EVENT_TAP: u32 = 1;
+const K_CG_ANNOTATED_SESSION_EVENT_TAP: u32 = 2;
 const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
 const K_CG_EVENT_TAP_OPTION_LISTEN_ONLY: u32 = 1;
 
+const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
+const K_CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
+const K_CG_EVENT_SCROLL_WHEEL: u32 = 22;
+const K_CG_EVENT_OTHER_MOUSE_DOWN: u32 = 25;
 const K_CG_EVENT_MOUSE_MOVED: u32 = 5;
 const K_CG_EVENT_LEFT_MOUSE_DRAGGED: u32 = 6;
 const K_CG_EVENT_RIGHT_MOUSE_DRAGGED: u32 = 7;
@@ -55,6 +59,7 @@ const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
 const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 const K_CG_KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
 const K_CG_KEYBOARD_EVENT_KEYCODE: u32 = 9;
+const K_CG_EVENT_TARGET_UNIX_PROCESS_ID: u32 = 40;
 const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
 const K_VK_ESCAPE: u16 = 53;
 
@@ -75,6 +80,7 @@ unsafe extern "C" {
         callback: CGEventTapCallBack,
         user_info: *mut c_void,
     ) -> CFMachPortRef;
+    fn CGEventTapIsEnabled(tap: CFMachPortRef) -> bool;
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
     fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
     fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
@@ -91,6 +97,7 @@ unsafe extern "C" {
         port: CFMachPortRef,
         order: CFIndex,
     ) -> CFRunLoopSourceRef;
+    fn CFMachPortIsValid(port: CFMachPortRef) -> Boolean;
     fn CFMachPortInvalidate(port: CFMachPortRef);
     fn CFRunLoopGetCurrent() -> CFRunLoopRef;
     fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFStringRef);
@@ -103,9 +110,28 @@ unsafe extern "C" {
     fn CFRunLoopStop(rl: CFRunLoopRef);
 }
 
-struct SendRunLoop(CFRunLoopRef);
-// SAFETY: `CFRunLoopStop` is documented thread-safe in Apple's CoreFoundation reference.
-unsafe impl Send for SendRunLoop {}
+struct Monitor {
+    run_loop: CFRunLoopRef,
+    tap: CFMachPortRef,
+}
+// SAFETY: both objects have dedicated +1 retains. Only cross-thread run-loop
+// stop and port status queries are made, serialized by the monitor mutex.
+unsafe impl Send for Monitor {}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        // SAFETY: the worker owns separate references until it detaches the tap.
+        unsafe {
+            CFRelease(self.tap.cast());
+            CFRelease(self.run_loop.cast());
+        }
+    }
+}
+
+fn tap_enabled(tap: CFMachPortRef) -> bool {
+    // SAFETY: both callers hold the tap alive through the entire query.
+    !tap.is_null() && unsafe { CFMachPortIsValid(tap) != 0 && CGEventTapIsEnabled(tap) }
+}
 
 struct RawBoxGuard<T>(*mut T);
 
@@ -121,7 +147,48 @@ impl<T> Drop for RawBoxGuard<T> {
     }
 }
 
+// LaunchServices starts the helper, so getppid() here would not identify Orbyn.
+// Resolve the service's direct parent once, away from the event callback.
+fn owning_shell_pid(service_pid: Option<u32>) -> Option<i32> {
+    let pid = i32::try_from(service_pid?).ok().filter(|pid| *pid > 0)?;
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    // SAFETY: the output buffer is correctly sized and read only on a full write.
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if got != size {
+        return None;
+    }
+    // SAFETY: proc_pidinfo filled the entire structure.
+    let parent = i32::try_from(unsafe { info.assume_init() }.pbi_ppid)
+        .ok()
+        .filter(|pid| *pid > 0)?;
+    let mut path = [0_u8; 4096];
+    // SAFETY: path is writable for the supplied length.
+    let len = unsafe { libc::proc_pidpath(parent, path.as_mut_ptr().cast(), path.len() as u32) };
+    let executable = path.get(..usize::try_from(len).ok()?)?;
+    executable
+        .ends_with(b"/orbyn-engineering")
+        .then_some(parent)
+}
+
+fn is_shell_pointer(event_type: u32, target: i64, shell: Option<i32>) -> bool {
+    matches!(
+        event_type,
+        K_CG_EVENT_LEFT_MOUSE_DOWN | K_CG_EVENT_MOUSE_MOVED
+    ) && target > 0
+        && shell.map(i64::from) == Some(target)
+}
+
 struct TapContext {
+    shell_pid: Option<i32>,
     state: Arc<Mutex<SafetyStateMachine>>,
     events_tx: Sender<Vec<HelperEvent>>,
     clock: Arc<Instant>,
@@ -157,6 +224,9 @@ unsafe extern "C" fn tap_callback(
             // SAFETY: re-enables our own tap if macOS disabled it due to timeout or user input.
             unsafe { CGEventTapEnable(ctx.tap_port, true) };
         }
+        if !tap_enabled(ctx.tap_port) {
+            ctx.stopped.store(true, Ordering::Release);
+        }
         return event;
     }
 
@@ -186,54 +256,73 @@ unsafe extern "C" fn tap_callback(
         return event;
     }
 
+    // Only primary clicks and movement in the owning approval UI are exempt.
+    // Other apps, unknown targets, drags, scrolls and keys still signal takeover.
+    // SAFETY: CoreGraphics supplied a non-null event for this callback.
+    let target = unsafe { CGEventGetIntegerValueField(event, K_CG_EVENT_TARGET_UNIX_PROCESS_ID) };
+    if is_shell_pointer(event_type, target, ctx.shell_pid) {
+        return event;
+    }
+
     let now_ms = ctx.clock.elapsed().as_millis() as u64;
-    let emitted = match event_type {
-        K_CG_EVENT_MOUSE_MOVED
-        | K_CG_EVENT_LEFT_MOUSE_DRAGGED
-        | K_CG_EVENT_RIGHT_MOUSE_DRAGGED
-        | K_CG_EVENT_OTHER_MOUSE_DRAGGED => {
-            // SAFETY: `event` is a valid CGEventRef passed by CoreGraphics.
-            let point = unsafe { CGEventGetLocation(event) };
-            ctx.state.lock().ok().map(|mut guard| {
-                let mut out = Vec::new();
-                if let Some(ev) = guard.on_pointer_move(
-                    PointerPos {
-                        x: point.x,
-                        y: point.y,
-                    },
-                    now_ms,
-                ) {
-                    out.push(ev);
-                    out.push(HelperEvent::SafetyStatusChanged(guard.status()));
-                }
-                out
-            })
-        }
-        K_CG_EVENT_KEY_DOWN => {
-            // SAFETY: `event` is a valid keyboard CGEventRef passed by CoreGraphics.
-            let is_repeat =
-                unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) } != 0;
-            if is_repeat {
-                return event;
+    let emitted =
+        match event_type {
+            K_CG_EVENT_LEFT_MOUSE_DOWN
+            | K_CG_EVENT_RIGHT_MOUSE_DOWN
+            | K_CG_EVENT_OTHER_MOUSE_DOWN
+            | K_CG_EVENT_SCROLL_WHEEL
+            | K_CG_EVENT_LEFT_MOUSE_DRAGGED
+            | K_CG_EVENT_RIGHT_MOUSE_DRAGGED
+            | K_CG_EVENT_OTHER_MOUSE_DRAGGED => ctx.state.lock().ok().map(|mut guard| match guard
+                .on_pointer_intent()
+            {
+                Some(event) => vec![event, HelperEvent::SafetyStatusChanged(guard.status())],
+                None => Vec::new(),
+            }),
+            K_CG_EVENT_MOUSE_MOVED => {
+                // SAFETY: `event` is a valid CGEventRef passed by CoreGraphics.
+                let point = unsafe { CGEventGetLocation(event) };
+                ctx.state.lock().ok().map(|mut guard| {
+                    let mut out = Vec::new();
+                    if let Some(ev) = guard.on_pointer_move(
+                        PointerPos {
+                            x: point.x,
+                            y: point.y,
+                        },
+                        now_ms,
+                    ) {
+                        out.push(ev);
+                        out.push(HelperEvent::SafetyStatusChanged(guard.status()));
+                    }
+                    out
+                })
             }
-            // SAFETY: `event` is a valid keyboard CGEventRef passed by CoreGraphics.
-            let raw_code =
-                unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
-            let Ok(key_code) = u16::try_from(raw_code) else {
-                return event;
-            };
-            let is_escape = key_code == K_VK_ESCAPE;
-            ctx.state.lock().ok().map(|mut guard| {
-                let mut out = Vec::new();
-                if let Some(ev) = guard.on_key_press(key_code, is_escape, now_ms) {
-                    out.push(ev);
-                    out.push(HelperEvent::SafetyStatusChanged(guard.status()));
+            K_CG_EVENT_KEY_DOWN => {
+                // SAFETY: `event` is a valid keyboard CGEventRef passed by CoreGraphics.
+                let is_repeat =
+                    unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) }
+                        != 0;
+                if is_repeat {
+                    return event;
                 }
-                out
-            })
-        }
-        _ => None,
-    };
+                // SAFETY: `event` is a valid keyboard CGEventRef passed by CoreGraphics.
+                let raw_code =
+                    unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
+                let Ok(key_code) = u16::try_from(raw_code) else {
+                    return event;
+                };
+                let is_escape = key_code == K_VK_ESCAPE;
+                ctx.state.lock().ok().map(|mut guard| {
+                    let mut out = Vec::new();
+                    if let Some(ev) = guard.on_key_press(key_code, is_escape, now_ms) {
+                        out.push(ev);
+                        out.push(HelperEvent::SafetyStatusChanged(guard.status()));
+                    }
+                    out
+                })
+            }
+            _ => None,
+        };
 
     if let Some(events) = emitted
         && !events.is_empty()
@@ -246,7 +335,7 @@ unsafe extern "C" fn tap_callback(
 /// Active macOS `CGEventTap` handle; automatically unhooks and joins threads on `Drop`.
 pub struct MacInputHook {
     stopped: Arc<AtomicBool>,
-    run_loop: Mutex<Option<SendRunLoop>>,
+    monitor: Mutex<Option<Monitor>>,
     hook_thread: Mutex<Option<JoinHandle<()>>>,
     dispatcher_thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -263,6 +352,7 @@ impl MacInputHook {
     pub fn start(
         state: Arc<Mutex<SafetyStateMachine>>,
         clock: Arc<Instant>,
+        service_pid: Option<u32>,
         on_event: Arc<dyn Fn(HelperEvent) + Send + Sync>,
     ) -> Result<Option<Self>, String> {
         // SAFETY: takes no arguments and only reads the Accessibility grant.
@@ -279,18 +369,23 @@ impl MacInputHook {
             }
         });
 
-        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<SendRunLoop, String>>(1);
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<Monitor, String>>(1);
         let stopped = Arc::new(AtomicBool::new(false));
         let stopped_worker = Arc::clone(&stopped);
 
         let hook_thread = std::thread::spawn(move || {
             let mask: u64 = (1_u64 << K_CG_EVENT_MOUSE_MOVED)
+                | (1_u64 << K_CG_EVENT_LEFT_MOUSE_DOWN)
+                | (1_u64 << K_CG_EVENT_RIGHT_MOUSE_DOWN)
+                | (1_u64 << K_CG_EVENT_OTHER_MOUSE_DOWN)
+                | (1_u64 << K_CG_EVENT_SCROLL_WHEEL)
                 | (1_u64 << K_CG_EVENT_LEFT_MOUSE_DRAGGED)
                 | (1_u64 << K_CG_EVENT_RIGHT_MOUSE_DRAGGED)
                 | (1_u64 << K_CG_EVENT_OTHER_MOUSE_DRAGGED)
                 | (1_u64 << K_CG_EVENT_KEY_DOWN);
 
             let ctx_guard = RawBoxGuard(Box::into_raw(Box::new(TapContext {
+                shell_pid: owning_shell_pid(service_pid),
                 state,
                 events_tx,
                 clock,
@@ -303,7 +398,7 @@ impl MacInputHook {
             // Rust references until `ctx_guard` drops after `CFMachPortInvalidate` + `CFRelease`.
             let tap = unsafe {
                 CGEventTapCreate(
-                    K_CG_SESSION_EVENT_TAP,
+                    K_CG_ANNOTATED_SESSION_EVENT_TAP,
                     K_CG_HEAD_INSERT_EVENT_TAP,
                     K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
                     mask,
@@ -332,20 +427,27 @@ impl MacInputHook {
                 return;
             }
 
-            // SAFETY: called on this dedicated thread; retaining `rl` gives `MacInputHook`
-            // its own +1 reference for thread-safe `CFRunLoopStop`.
+            // SAFETY: the worker owns both objects. Retain separate references
+            // for the monitor's cross-thread stop and status checks.
             let rl = unsafe { CFRunLoopGetCurrent() };
             unsafe {
                 CFRetain(rl.cast());
+                CFRetain(tap.cast());
                 CFRunLoopAddSource(rl, source, kCFRunLoopCommonModes);
                 CGEventTapEnable(tap, true);
             }
 
-            let _ = ready_tx.send(Ok(SendRunLoop(rl)));
+            if ready_tx.send(Ok(Monitor { run_loop: rl, tap })).is_err() {
+                stopped_worker.store(true, Ordering::Release);
+            }
 
             while !stopped_worker.load(Ordering::Acquire) {
                 // SAFETY: runs this thread's own runloop in bounded 50ms slices.
                 unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, 0) };
+                // SAFETY: the worker retains the port until cleanup below.
+                if unsafe { CFMachPortIsValid(tap) } == 0 {
+                    stopped_worker.store(true, Ordering::Release);
+                }
             }
 
             // SAFETY: disable, detach, invalidate, and release CoreFoundation objects in order
@@ -361,9 +463,9 @@ impl MacInputHook {
         });
 
         match ready_rx.recv() {
-            Ok(Ok(rl)) => Ok(Some(Self {
+            Ok(Ok(monitor)) => Ok(Some(Self {
                 stopped,
-                run_loop: Mutex::new(Some(rl)),
+                monitor: Mutex::new(Some(monitor)),
                 hook_thread: Mutex::new(Some(hook_thread)),
                 dispatcher_thread: Mutex::new(Some(dispatcher_thread)),
             })),
@@ -380,16 +482,22 @@ impl MacInputHook {
         }
     }
 
+    pub fn is_enabled(&self) -> bool {
+        self.monitor.lock().is_ok_and(|guard| {
+            guard
+                .as_ref()
+                .is_some_and(|monitor| tap_enabled(monitor.tap))
+                && !self.stopped.load(Ordering::Acquire)
+        })
+    }
+
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
-        if let Ok(mut guard) = self.run_loop.lock()
-            && let Some(rl) = guard.take()
+        if let Ok(mut guard) = self.monitor.lock()
+            && let Some(monitor) = guard.take()
         {
-            // SAFETY: `rl.0` holds our +1 retain from `CFRetain`; stop then release it.
-            unsafe {
-                CFRunLoopStop(rl.0);
-                CFRelease(rl.0.cast());
-            }
+            // SAFETY: Monitor owns a retained reference until the end of this block.
+            unsafe { CFRunLoopStop(monitor.run_loop) };
         }
         if let Ok(mut guard) = self.hook_thread.lock()
             && let Some(handle) = guard.take()
@@ -409,6 +517,25 @@ impl MacInputHook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_primary_clicks_and_movement_targeting_the_owning_shell_are_exempt() {
+        for kind in [K_CG_EVENT_LEFT_MOUSE_DOWN, K_CG_EVENT_MOUSE_MOVED] {
+            assert!(is_shell_pointer(kind, 51, Some(51)));
+            assert!(!is_shell_pointer(kind, 52, Some(51)));
+            assert!(!is_shell_pointer(kind, 51, None));
+            assert!(!is_shell_pointer(kind, 0, Some(0)));
+            assert!(!is_shell_pointer(kind, -1, Some(-1)));
+        }
+        for kind in [
+            K_CG_EVENT_KEY_DOWN,
+            K_CG_EVENT_SCROLL_WHEEL,
+            K_CG_EVENT_LEFT_MOUSE_DRAGGED,
+            K_CG_EVENT_RIGHT_MOUSE_DOWN,
+        ] {
+            assert!(!is_shell_pointer(kind, 51, Some(51)));
+        }
+    }
 
     #[test]
     fn reenables_tap_on_both_timeout_and_user_input_disable() {

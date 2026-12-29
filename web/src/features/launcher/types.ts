@@ -26,6 +26,7 @@ export type MenubarAction =
   | { type: "focus_thread"; thread_id: string }
   | { type: "open_orbyn" }
   | { type: "open_quick_launcher" }
+  | { type: "point_and_chat" }
   | { type: "open_settings_quick_launcher" }
   | { type: "new_thread"; project_id: string | null; draft: string | null }
   | { type: "quit" };

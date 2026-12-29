@@ -6,167 +6,29 @@ mod guards;
 mod matrix;
 mod runtime;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use async_trait::async_trait;
-use orbyn_contracts::{
-    AgUiEvent, AuthState, BotEffort, CrewGoal, EngineCapabilities, EngineTier, PermissionMode,
-    RunState,
-};
+use orbyn_contracts::{AgUiEvent, CrewGoal, PermissionMode, RunState};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
 
-use super::{NewProject, NewThread, TempDir, test_bot, test_profile, wait_until};
-use crate::CoreConfig;
-use crate::agents::driver::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, ModelCatalog,
-    RunHandle, RunSpec,
+use super::TempDir;
+use super::wake_observation::{
+    CountingDriver, add_project_thread, ci_wait_attempt as ci_attempt, core_with_driver,
+    wait_for_wake_runs as wait_wake,
 };
 use crate::app::Core;
 use crate::crew::channel_runner::wake_observation::{WakeEdge, WakeObservationSnapshot};
-use crate::error::Result as CoreResult;
 
-fn test_config(data_dir: PathBuf) -> CoreConfig {
-    let mut config = CoreConfig::new(data_dir, "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    config.engines.claude_program = "orbyn-test-no-such-claude".into();
-    config.engines.codex_program = "orbyn-test-no-such-codex".into();
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    config
-}
-fn descriptor() -> EngineDescriptor {
-    EngineDescriptor {
-        id: "alpha".into(),
-        name: "Alpha".into(),
-        tier: EngineTier::Acp,
-        capabilities: EngineCapabilities {
-            streaming: true,
-            approvals: true,
-            resume: true,
-            mcp: true,
-            sandbox: true,
-            managed: true,
-            skill_delivery: Vec::new(),
-            permission_modes: PermissionMode::ALL.to_vec(),
-            ..Default::default()
-        },
-    }
-}
-fn probe() -> EngineProbe {
-    EngineProbe {
-        path: std::env::current_exe().ok(),
-        version: Some("1.0.0".into()),
-        auth: Some(AuthState::NotApplicable),
-        ..EngineProbe::default()
-    }
-}
-/// Counts starts; completes immediately so a queued wake run settles without a model call.
-struct TestDriver {
-    starts: Arc<AtomicUsize>,
-}
-#[async_trait]
-impl EngineDriver for TestDriver {
-    fn descriptor(&self) -> EngineDescriptor {
-        descriptor()
-    }
-    async fn probe(&self) -> EngineProbe {
-        probe()
-    }
-    async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
-        Ok(Some(ModelCatalog::engine(Vec::new())))
-    }
-    async fn start_run(
-        &self,
-        _: RunSpec,
-        events: mpsc::Sender<EngineEvent>,
-    ) -> CoreResult<RunHandle> {
-        self.starts.fetch_add(1, Ordering::SeqCst);
-        let cancel = CancellationToken::new();
-        let task = tokio::spawn(async move {
-            let _ = events
-                .send(EngineEvent::Finished(EngineOutcome::Completed))
-                .await;
-        });
-        Ok(RunHandle {
-            cancel,
-            task,
-            input: None,
-            control: None,
-        })
-    }
-}
 fn core_with(dir: &TempDir, starts: Arc<AtomicUsize>) -> Arc<Core> {
-    let core = Arc::new(Core::open(test_config(dir.path().join("data"))).unwrap());
-    core.engines.register(Arc::new(TestDriver { starts }));
-    core.runs.ensure_crew_bound(&core);
-    core
+    core_with_driver(dir, Arc::new(CountingDriver { starts }))
 }
+
 async fn setup(core: &Arc<Core>, dir: &TempDir, checks: Vec<String>) -> (String, String) {
-    if core.workspace.root().is_err() {
-        let root = crate::testing::library(&dir.path().join("library"));
-        core.workspace
-            .setup(orbyn_contracts::WorkspaceSetup {
-                url: None,
-                adopt_path: Some(root.to_string_lossy().into_owned()),
-            })
-            .await
-            .unwrap();
-    }
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let mut profile = test_profile(&project.id, test_bot(BotEffort::Default));
-    profile.checks = checks;
-    core.crew_save_project_profile(&project.id, profile)
-        .await
-        .unwrap();
-    let thread = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    (project.id, thread.id)
+    add_project_thread(core, dir, "project", checks).await
 }
-fn ci_attempt() -> Value {
-    json!({
-        "task_id": "deliver-1",
-        "step_id": "deliver",
-        "bot_id": "chief",
-        "bot_name": "Lead",
-        "reason": "delivery",
-        "state": "running",
-        "queued_at": "2026-12-18T00:00:00Z",
-        "started_at": "2026-12-18T00:00:01Z",
-        "evidence": "Waiting for CI digest run1\nPending"
-    })
-}
+
 fn work_succeeded() -> Value {
     json!({
         "task_id": "work-1", "step_id": "work-1", "bot_id": "builder", "bot_name": "Builder",
@@ -253,18 +115,6 @@ async fn tick(seconds: u64) {
 async fn seed_ci_baseline(core: &Core, thread: &str) {
     let pending = core.observe_wake_before(thread, WakeEdge::CiRecheck);
     core.commit_wake_observation(pending, true);
-    settle(8).await;
-}
-async fn wait_wake(core: &Core, starts: &AtomicUsize, expected: usize, parent: &str) {
-    let settled = wait_until(2000, Duration::from_millis(10), || {
-        let thread = core.store.thread(parent).ok()?;
-        (starts.load(Ordering::SeqCst) >= expected
-            && thread.active_run.is_none()
-            && core.store.list_queue(parent).ok()?.is_empty())
-        .then_some(())
-    })
-    .await;
-    assert!(settled.is_some(), "wake run did not settle");
     settle(8).await;
 }
 fn ci_count(core: &Core, thread: &str) -> Option<usize> {

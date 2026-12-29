@@ -154,7 +154,7 @@ test.beforeAll(async () => {
     multiRepo: true,
     fakeEngines: true,
     forge: fixtures,
-    env: { ORBYN_CLAUDE_BIN: join(tmpdir(), "orbyn-e2e-missing-claude") },
+    env: { ORBYN_HARNESS_BETA: "0", ORBYN_CLAUDE_BIN: join(tmpdir(), "orbyn-e2e-missing-claude") },
   }));
   const run = dirname(service.dataDir);
   const secondRemote = join(run, "github.com/o/second.git");
@@ -289,7 +289,8 @@ test("second repository PR generates and renders its own review guide without mi
   await secondArticle.getByRole("button", { name: "Write a guide", exact: true }).click();
   const writeRes = await writeGuide;
   expect(writeRes.status()).toBe(201);
-  const created = (await writeRes.json()) as { id: string };
+  const created = (await writeRes.json()) as { id: string; engine: string };
+  expect(created.engine).toBe("codex");
   await expect(page).toHaveURL(new RegExp(`#/threads/${created.id}$`));
   await settled(service, created.id);
 
@@ -342,7 +343,7 @@ test("second repository PR generates and renders its own review guide without mi
       url.searchParams.get("repo_id") === secondRepoId
     );
   });
-  await guideSection.getByRole("button", { name: `Ask about ${GUIDE_STOP_TITLE}`, exact: true }).click();
+  await guideSection.getByRole("button", { name: `Ask about this stop: ${GUIDE_STOP_TITLE}`, exact: true }).click();
   const askRes = await askGuide;
   expect(askRes.status()).toBe(201);
   const asked = (await askRes.json()) as { thread: { id: string }; draft: string };

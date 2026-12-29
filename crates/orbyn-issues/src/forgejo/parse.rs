@@ -1,7 +1,7 @@
 use super::client::unreadable;
 use crate::MAX_SCOPE_BYTES;
 use crate::frame::cut;
-use crate::query::{IssueQuery, StateFilter};
+use crate::query::IssueQuery;
 use orbyn_contracts::{
     IssueActivity, IssueActivityKind, IssueActor, IssueComment, IssueLabel, IssueReaction,
     IssueReactionCount, IssueState, IssueStateCategory, IssueSummary, TrackerKind,
@@ -10,7 +10,6 @@ use orbyn_util::error::{CoreError, Result};
 use reqwest::Url;
 use reqwest::header::HeaderMap;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 pub(super) const MAX_PAGE: u32 = 1000;
 /// Forgejo's own default and maximum page size.
@@ -28,9 +27,6 @@ pub(super) const MAX_COMMENTS: usize = 50;
 pub(super) const LABEL_PAGE: usize = 50;
 pub(super) const MAX_LABEL_PAGES: u32 = 5;
 pub(super) const MAX_REACTION_PAGES: u32 = 2;
-/// The folders a repository keeps its issue templates in, in the order Forgejo itself looks: the new `.forgejo`
-/// custom folder first, then `.gitea`, `.github` and `docs`, each under either spelling of the folder name it documents
-/// (docs/issues.md, "As built (#1548)"). The first one that exists, which is the first whose listing answers, is the
 pub(super) const MAX_CANDIDATES: usize = 200;
 /// Forgejo's own maximum page size, and the pages one candidates read takes (four cover the 200).
 pub(super) const CANDIDATE_PAGE: usize = PAGE_LIMIT;
@@ -124,38 +120,8 @@ pub fn forgejo_path_of_remote(url: &str, host: &str) -> Option<String> {
 
 /// What binds a cursor to its scope and filters: a cursor made for other ones does not verify.
 pub(super) fn cursor_tag(scope: &str, query: &IssueQuery, page: u32) -> String {
-    let state = match query.state {
-        StateFilter::Open => "open",
-        StateFilter::Closed => "closed",
-        StateFilter::All => "all",
-    };
-    let labels = query.labels.join("\u{1f}");
-    let assignee = format!("{:?}", query.assignee);
-    let limit = query.limit.to_string();
     let page = page.to_string();
-    // The order is part of the filter: a cursor issued for one order is not accepted for another.
-    let sort = format!("{:?}", query.sort);
-    let parts: [&str; 9] = [
-        "forgejo-cursor",
-        scope,
-        state,
-        &labels,
-        &assignee,
-        &query.text,
-        &sort,
-        &limit,
-        &page,
-    ];
-    let mut hash = Sha256::new();
-    for part in parts {
-        hash.update(part.as_bytes());
-        hash.update([0]);
-    }
-    hash.finalize()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::shared::cursor_tag("forgejo-cursor", scope, query, Some(&page))
 }
 
 pub(super) fn cursor_for(scope: &str, query: &IssueQuery, page: u32) -> String {
@@ -462,25 +428,7 @@ pub(super) fn content_word(reaction: IssueReaction) -> &'static str {
 /// The reactions in these rows, grouped by Forgejo's own content word as counts. Only the people who reacted are
 /// listed, so a word with nobody behind it is never reported.
 pub(super) fn reaction_counts(rows: &[Value]) -> Option<Vec<IssueReactionCount>> {
-    let mut counts: Vec<IssueReactionCount> = Vec::new();
-    for row in rows {
-        let Some(word) = row
-            .get("content")
-            .and_then(Value::as_str)
-            .filter(|word| !word.is_empty())
-        else {
-            continue;
-        };
-        if let Some(count) = counts.iter_mut().find(|count| count.content == word) {
-            count.count = count.count.saturating_add(1);
-        } else {
-            counts.push(IssueReactionCount {
-                content: word.to_owned(),
-                count: 1,
-            });
-        }
-    }
-    Some(counts)
+    Some(crate::shared::group_reaction_counts(rows, "content"))
 }
 
 /// A Forgejo comment id: a 64-bit numeric id, up to 19 digits, because that number is what its reaction path

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::{candidates, compaction, fixture};
 use crate::crew::tests::support::harness::World;
-use crate::store::NewApproval;
+use crate::store::{Admission, NewApproval};
 
 /// One decided (or pending) approval recorded on `thread`; raw `detail` and target canaries prove
 /// candidate collection never reads them.
@@ -118,38 +118,19 @@ async fn approval_and_verification_recorded_facts_are_candidates_metadata_only()
     let pending = record_approval(w, worker, "Pending action NOT_RECORDED_FACT");
     assert_eq!(pending.state, ApprovalState::Pending);
     // A different thread's approval never leaks into the worker's candidates.
-    let other = w.core.store.thread(&w.lead).unwrap();
-    let lead_run = other.active_run.as_ref().map(|run| run.id.clone());
-    let foreign = match lead_run {
-        Some(run) => {
-            let id = format!("appr-foreign-{}", crate::util::new_id());
-            w.core
-                .store
-                .create_approval(NewApproval {
-                    id: id.clone(),
-                    run_id: run,
-                    engine: "alpha".into(),
-                    kind: ActionKind::Command,
-                    target: "TARGET_CANARY".into(),
-                    summary: "FOREIGN_APPROVAL_CANARY".into(),
-                    detail: json!({}),
-                    decision: PolicyDecision {
-                        effect: PolicyEffect::Ask,
-                        rule_id: None,
-                        source: "default".into(),
-                        reason: "test".into(),
-                    },
-                    via: None,
-                })
-                .unwrap();
-            w.core
-                .store
-                .decide_approval(&id, true, false, "person")
-                .unwrap();
-            Some(id)
-        }
-        None => None,
-    };
+    w.core
+        .store
+        .admit_run(Admission {
+            thread_id: &w.lead,
+            prompt: "lead",
+            actor: "user",
+        })
+        .unwrap();
+    let foreign = record_approval(w, &w.lead, "FOREIGN_APPROVAL_CANARY");
+    w.core
+        .store
+        .decide_approval(&foreign.id, true, false, "person")
+        .unwrap();
     // Verification evidence for the worker's own task: one normal pass, one secret excerpt to omit,
     // and one over-cap excerpt that stays listed as too_large and is never trimmed.
     let keyboard = record_evidence(
@@ -244,7 +225,10 @@ async fn approval_and_verification_recorded_facts_are_candidates_metadata_only()
     assert!(!text.contains("ghp_"));
     assert!(!text.contains("NOT_RECORDED_FACT"));
     assert!(!text.contains("FOREIGN_APPROVAL_CANARY"));
+    assert!(
+        !list.candidates.iter().any(|c| c.id.contains(&foreign.id)),
+        "foreign approval must not be listed"
+    );
     assert!(!text.contains("Keyboard tests passed."));
     assert!(!text.contains(&"z".repeat(100)));
-    let _ = foreign;
 }

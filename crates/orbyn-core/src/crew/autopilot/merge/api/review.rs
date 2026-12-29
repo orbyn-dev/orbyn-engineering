@@ -29,7 +29,7 @@ impl Core {
         self.crew_preview_only()?;
         valid_id(task_id)?;
         let mut scrubs = Scrubs::new(self)?;
-        let scrub = scrubs.of(task_id);
+        let scrub = scrubs.of(task_id)?;
         let not_measured = vec!["test coverage of the touched code".to_owned()];
         if let Some(entry) = self.store.merge_entry(task_id)? {
             let ceiling = Mode::parse(&entry.mode).unwrap_or_default();
@@ -109,7 +109,7 @@ impl Core {
         let background_runs = slice(&all.background, page)
             .into_iter()
             .map(|item| {
-                let scrub = scrubs.of(&item.run_id);
+                let scrub = scrubs.of(&item.run_id)?;
                 Ok(wire::AutopilotBackgroundReviewItem {
                     run_id: item.run_id,
                     crew_id: item.crew_id,
@@ -147,9 +147,9 @@ impl Core {
             .crew_autopilot_events_of_tasks(&task_ids, &["person_told"])?;
         let items = merges
             .into_iter()
-            .map(|item| {
-                let scrub = scrubs.of(&item.task_id);
-                let record = self.store.crew_merge(&item.task_id).ok().flatten();
+            .map(|item| -> Result<wire::AutopilotReviewItem> {
+                let scrub = scrubs.of(&item.task_id)?;
+                let record = self.store.crew_merge(&item.task_id)?;
                 let watch = record
                     .as_ref()
                     .map_or_else(|| "unknown".to_owned(), |m| m.watch.clone());
@@ -230,14 +230,12 @@ impl Core {
                 // A forge revert goes through a corrective task; a local revert has the commit alone.
                 let revert_task_id = if reverted {
                     self.store
-                        .crew_forge_correction(&item.task_id)
-                        .ok()
-                        .flatten()
+                        .crew_forge_correction(&item.task_id)?
                         .map(|correction| correction.task_id)
                 } else {
                     None
                 };
-                wire::AutopilotReviewItem {
+                Ok(wire::AutopilotReviewItem {
                     review_state: if reverted { "reverted" } else { "pending" }.to_owned(),
                     reverted_by,
                     reverted_reason: item.reverted_reason.as_deref().map(|r| scrub.text(r)),
@@ -264,9 +262,9 @@ impl Core {
                     model,
                     certain_run,
                     task_id: item.task_id,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         Ok(wire::AutopilotReviewQueue {
             items,
             total: to_u32(total),
@@ -435,7 +433,7 @@ impl Core {
                             "A reason is 1 to {REVERT_REASON_MAX} characters."
                         )));
                     }
-                    let needles = Scrubs::for_storing(self).of(task_id).needles.clone();
+                    let needles = Scrubs::for_storing(self).of(task_id)?.needles.clone();
                     reason = Some(withhold(&redact(text), &needles));
                 }
                 ReviewAnswer::Revert(reason.clone())
@@ -502,7 +500,7 @@ impl Core {
                 "A comment is 1 to {COMMENT_MAX} characters."
             )));
         }
-        let needles = Scrubs::for_storing(self).of(task_id).needles.clone();
+        let needles = Scrubs::for_storing(self).of(task_id)?.needles.clone();
         Ok(withhold(&redact(text), &needles))
     }
 
@@ -544,7 +542,7 @@ impl Core {
             .ok_or_else(|| CoreError::NotFound("original brief".into()))?;
         let brief = super::super::comment::comment_fix_draft(&original, task_id, &comment);
         // The same mask every other field of the Review read goes through.
-        let brief = Scrubs::new(self)?.of(task_id).json(&brief);
+        let brief = Scrubs::new(self)?.of(task_id)?.json(&brief);
         Ok(wire::AutopilotCommentPreview { brief })
     }
 }

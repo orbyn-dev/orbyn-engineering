@@ -11,7 +11,7 @@ test.describe.configure({ mode: "serial" });
 test.setTimeout(120_000);
 
 /**
- * F67: the token flows of Settings › Source control › Issue trackers, driven in a browser against a real `orbynd` with
+ * F67: the token flows of Settings › Source control › Forges & Accounts › Issue trackers, driven in a browser against a real `orbynd` with
  * `ORBYN_ISSUES=1`. The Forgejo and GitLab trackers are stand-in servers behind the debug-only
  * `ORBYN_E2E_TRACKER_ORIGIN_<X>` override, tokens are kept in memory (`ORBYN_E2E_MEMORY_CREDENTIALS=1`, no keychain), and `gh`
  * is the stand-in on PATH. Everything the page draws is the service's own answer; no route is mocked.
@@ -202,9 +202,9 @@ const trackerRow = (page: Page, name: string) =>
 
 async function openSettings(page: Page, service: Service, projectId: string) {
   await page.setViewportSize(WINDOW);
-  await page.goto(
-    await projectSettingsUrl(service, projectId, "source-control"),
-  );
+  const settings = await projectSettingsUrl(service, projectId, "source-control");
+  await page.goto(`${settings}&tab=forges`);
+  await expect(page.getByRole("tab", { name: "Forges & Accounts" })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
   await expect(table(page)).toBeVisible({ timeout: 30_000 });
 }
 
@@ -319,7 +319,7 @@ test.describe("Forgejo token flows in Settings", () => {
     const repository = page.locator('.trk-repo[data-tracker="forgejo"]');
     await expect(repository).toContainText("None chosen");
     await repository
-      .getByRole("button", { name: "Choose…", exact: true })
+      .getByRole("button", { name: /^Choose…/ })
       .click();
     await repository.getByRole("radio", { name: SCOPE, exact: true }).check();
     const bound = answered(page, "POST", bindingPath(projectId));

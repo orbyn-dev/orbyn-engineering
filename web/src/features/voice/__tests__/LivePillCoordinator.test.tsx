@@ -93,6 +93,28 @@ describe("LivePillCoordinator", () => {
     vi.restoreAllMocks();
   });
 
+  it("ignores stale pill capture actions while the composer owns the microphone", async () => {
+    const { invoke, listeners } = installMockMainBridge();
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
+    render(<LivePillCoordinator threadId="t-pill" />);
+    await act(async () => {
+      await useVoiceStore.getState().startListening(null, { manualStop: true, autoDeliver: false });
+    });
+    const action = listeners.get("live-pill://action")!;
+    invoke.mockClear();
+    await act(async () => {
+      action({ payload: { kind: "voice_start" } });
+      action({ payload: { kind: "voice_toggle_mute", muted: true } });
+      action({ payload: { kind: "voice_toggle_mute", muted: false } });
+      action({ payload: { kind: "voice_end" } });
+    });
+    expect(invoke.mock.calls.map(([command]) => command).filter(command => command.startsWith("voice_"))).toEqual([]);
+    expect(useVoiceStore.getState()).toMatchObject({
+      autoDeliver: false, activeSessionId: "vs-coord-1", phase: "listening", activeThreadId: null,
+    });
+  });
+
   it("handles voice_start, voice_toggle_mute, dismiss, and voice_end actions in main", async () => {
     const { invoke, listeners } = installMockMainBridge();
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);

@@ -1,17 +1,9 @@
 //! The two honesty limits of GitLab's reaction reads: a list the reader cannot see whole answers no counts,
 //! and a removal whose award lookup ran out pages is an error, never a quiet success.
 
+use super::writes::written_requests;
 use super::*;
-use crate::fake_http::Seen;
 use orbyn_contracts::IssueReaction;
-
-/// The method and address of every write the server saw, without the HTTP version.
-fn written_requests(seen: &[Seen]) -> Vec<String> {
-    seen.iter()
-        .filter(|req| req.line.starts_with("POST ") || req.line.starts_with("DELETE "))
-        .map(|req| req.line.split(' ').take(2).collect::<Vec<_>>().join(" "))
-        .collect()
-}
 
 #[tokio::test]
 async fn a_full_award_page_answers_no_counts() {

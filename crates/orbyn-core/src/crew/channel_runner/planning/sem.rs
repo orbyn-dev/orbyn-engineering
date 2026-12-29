@@ -7,10 +7,7 @@ impl Core {
     /// Async turn-context builder that enriches deterministic decision resolution with
     /// `sem_impact` affected symbols when `sem` is available on the checkout (0 LLM calls,
     /// graceful fallback when `sem` is unavailable).
-    #[allow(
-        dead_code,
-        reason = "used by unit/phase1b tests with default mode resolution"
-    )]
+    #[cfg(test)]
     pub(crate) async fn crew_turn_context_with_sem(
         &self,
         thread: &Thread,

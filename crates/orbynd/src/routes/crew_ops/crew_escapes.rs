@@ -1,10 +1,9 @@
-//! The escape log (Crew Preview, slice 4k) over HTTP. PR 1: three reads, `GET /api/crew/escapes?project=`, `/escapes/{id}` and
-//! `/escapes/thresholds`, listed in `orbyn_core::crew::changes::READS` (class Local), so Autopilot's N1 marker does not treat them
-//! as changes; nothing read here feeds a gate. PR 2: four writes, [`writes`], a person's alone: `POST /escapes/mark`,
-//! `/escapes/{id}/confirm`, `/dismiss` and `/gap`. They are `Person` and enforced (the desktop shell's key; browser mode and the
-//! CLI get `403 desktop_required`), behind `local_only`, in `STATE_CHANGING` (an agent's request is refused by path), and no tool,
-//! CLI command or scheduler reaches them. Merged into `crew::routes` before its Preview layer, so with the flag off they answer as
-//! a route that is not there. A damaged log is `500 unreadable`, never a partial answer; a choice on an escape that changed is
+//! The escape log (Crew Preview) over HTTP: six read routes (`GET /api/crew/escapes`, `/thresholds`,
+//! `/possible`, `/counts`, `/report`, `/{id}`) listed in `orbyn_core::crew::changes::READS`, and nine
+//! person-only write routes ([`writes`]) behind `local_only` and `Person` enforcement in `STATE_CHANGING`
+//! (an agent's request is refused by path, and browser mode / CLI get `403 desktop_required`). Merged into
+//! `crew::routes` before its Preview layer, so with the flag off they answer as a route that is not there.
+//! A damaged log is `500 unreadable`, never a partial answer; a choice on an escape that changed is
 //! `409 stale`. Transport only: `orbyn_core::crew::escapes` builds every view and holds the rules.
 
 use axum::Json;

@@ -5,6 +5,7 @@
 use orbyn_contracts::GateStage;
 use serde_json::json;
 
+use super::core::{finding_row, lane_row, one_lane};
 use super::support::{
     arc, built, commit_all, crew, finding, fixed, fixed_file, repro_for, reviewed,
 };
@@ -15,27 +16,6 @@ fn failing(id: &str, path: &str) -> serde_json::Value {
         "params": { "run": format!("git grep --no-index -q NEVERHERE -- {path}") }, "proves": "It holds." })
 }
 
-/// The review task of the one lane a test asks for. A review answer lists its lanes in start order, not in a
-/// fixture's order, and a lane a repo rule adds must not become the lane the test waits on.
-fn one_lane(mut lanes: Vec<String>) -> String {
-    assert_eq!(
-        lanes.len(),
-        1,
-        "the test asks for one lane, and no rule adds another: {lanes:?}"
-    );
-    lanes.pop().expect("the lane's review task")
-}
-
-/// The review status row of the finding with this id, found by id so a reordered findings list cannot stand in for it.
-fn finding_row<'a>(status: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
-    status["findings"]
-        .as_array()
-        .expect("the review status lists its findings")
-        .iter()
-        .find(|row| row["id"].as_str() == Some(id))
-        .unwrap_or_else(|| panic!("the review status has the finding {id}"))
-}
-
 /// The review status row of the finding filed for this path, found by path so the row does not depend on its place.
 fn finding_at<'a>(status: &'a serde_json::Value, path: &str) -> &'a serde_json::Value {
     status["findings"]
@@ -44,16 +24,6 @@ fn finding_at<'a>(status: &'a serde_json::Value, path: &str) -> &'a serde_json::
         .iter()
         .find(|row| row["path"].as_str() == Some(path))
         .unwrap_or_else(|| panic!("the review status has the finding for {path}"))
-}
-
-/// The lane row called `lane` in a review answer or status, found by name so a rule-added lane cannot stand in for it.
-fn lane_row<'a>(answer: &'a serde_json::Value, lane: &str) -> &'a serde_json::Value {
-    answer["lanes"]
-        .as_array()
-        .expect("the answer lists its lanes")
-        .iter()
-        .find(|row| row["lane"].as_str() == Some(lane))
-        .unwrap_or_else(|| panic!("the answer has the {lane} lane"))
 }
 
 /// The one fix brief a subject has: one confirmed finding starts one fix, so a second brief is a bug in the product.

@@ -3,100 +3,56 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use orbyn_core::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::super::fixture::{self, TempDir};
+use super::super::fixture::{self, ProviderServed};
 
-const KEY: &str = "the-key";
 const TOKEN: &str = "sk-router-very-secret-0123456789";
 
-struct Served {
-    inner: fixture::Served,
+fn serve(name: &str, remote: bool) -> ProviderServed {
+    fixture::serve_provider(
+        &format!("orbynd-provider-connections-{name}"),
+        remote,
+        true,
+        false,
+    )
 }
 
-async fn serve(name: &str, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-provider-connections-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir, "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.engines.claude_program = folder
-        .path()
-        .join("no-claude")
-        .to_string_lossy()
-        .into_owned();
-    config.engines.codex_program = folder
-        .path()
-        .join("no-codex")
-        .to_string_lossy()
-        .into_owned();
-    let memory = Arc::new(MemoryBackend::default());
-    let core = Arc::new(
-        Core::open(config)
-            .unwrap()
-            .with_credentials(Credentials::new(memory, DEV_SERVICE)),
-    );
-    let inner =
-        fixture::serve_with_core(core, folder, fixture::person_access(KEY), remote, "token");
-    Served { inner }
+async fn set_instances(s: &ProviderServed, instances: Value) -> (u16, Value, String) {
+    s.call(
+        "PUT",
+        "/api/preferences",
+        Some(json!({ "values": { "provider_instances": instances } })),
+        true,
+    )
+    .await
 }
 
-impl Served {
-    async fn call(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-        person: bool,
-    ) -> (u16, Value, String) {
-        self.inner
-            .call_raw(
-                method,
-                path,
-                body,
-                Some("token"),
-                person.then_some(KEY),
-                None,
-            )
-            .await
-    }
-
-    async fn set_instances(&self, instances: Value) -> (u16, Value, String) {
-        self.call(
-            "PUT",
-            "/api/preferences",
-            Some(json!({ "values": { "provider_instances": instances } })),
-            true,
-        )
-        .await
-    }
-
-    async fn instance_endpoint(&self, id: &str) -> Option<Value> {
-        let (_, prefs, _) = self.call("GET", "/api/preferences", None, false).await;
-        prefs
-            .as_array()?
-            .iter()
-            .find(|view| view["key"] == "provider_instances")?
-            .get("value")?
-            .as_array()?
-            .iter()
-            .find(|instance| instance["id"] == id)
-            .cloned()
-    }
+async fn instance_endpoint(s: &ProviderServed, id: &str) -> Option<Value> {
+    let (_, prefs, _) = s.call("GET", "/api/preferences", None, false).await;
+    prefs
+        .as_array()?
+        .iter()
+        .find(|view| view["key"] == "provider_instances")?
+        .get("value")?
+        .as_array()?
+        .iter()
+        .find(|instance| instance["id"] == id)
+        .cloned()
 }
 
 #[tokio::test]
 async fn endpoint_change_needs_explicit_rebind_and_stale_preference_write_is_withheld() {
-    let s = serve("binding", false).await;
-    let (code, _, raw) = s
-        .set_instances(json!([{
+    let s = serve("binding", false);
+    let (code, _, raw) = set_instances(
+        &s,
+        json!([{
             "id": "claude-work",
             "driver": "claude",
             "base_url": "http://127.0.0.1:1",
-        }]))
-        .await;
+        }]),
+    )
+    .await;
     assert_eq!(code, 200, "{raw}");
 
     let (code, binding, raw) = s
@@ -163,7 +119,7 @@ async fn endpoint_change_needs_explicit_rebind_and_stale_preference_write_is_wit
         body["detail"]["required_aliases"],
         json!(["ANTHROPIC_AUTH_TOKEN"])
     );
-    let instance = s.instance_endpoint("claude-work").await.unwrap();
+    let instance = instance_endpoint(&s, "claude-work").await.unwrap();
     assert_eq!(
         instance["base_url"], "http://127.0.0.1:1",
         "the endpoint did not move"
@@ -205,13 +161,15 @@ async fn endpoint_change_needs_explicit_rebind_and_stale_preference_write_is_wit
 
     // A direct preferences write can move the endpoint, but it cannot move the binding:
     // the credential is withheld and a test reports the required rebind.
-    let (code, _, raw) = s
-        .set_instances(json!([{
+    let (code, _, raw) = set_instances(
+        &s,
+        json!([{
             "id": "claude-work",
             "driver": "claude",
             "base_url": "http://127.0.0.1:3",
-        }]))
-        .await;
+        }]),
+    )
+    .await;
     assert_eq!(code, 200, "{raw}");
     let (code, binding, raw) = s
         .call(
@@ -310,14 +268,16 @@ async fn connection_test_checks_the_endpoint_without_a_credential_and_sends_no_p
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         }
     });
-    let s = serve("test", false).await;
-    let (code, _, raw) = s
-        .set_instances(json!([{
+    let s = serve("test", false);
+    let (code, _, raw) = set_instances(
+        &s,
+        json!([{
             "id": "claude-work",
             "driver": "claude",
             "base_url": format!("http://127.0.0.1:{port}"),
-        }]))
-        .await;
+        }]),
+    )
+    .await;
     assert_eq!(code, 200, "{raw}");
     let (code, _, raw) = s
         .call(
@@ -357,14 +317,16 @@ async fn connection_test_checks_the_endpoint_without_a_credential_and_sends_no_p
 
 #[tokio::test]
 async fn secret_writes_bind_to_the_endpoint_and_refuse_while_the_binding_is_stale() {
-    let s = serve("secrets", false).await;
-    let (code, _, raw) = s
-        .set_instances(json!([{
+    let s = serve("secrets", false);
+    let (code, _, raw) = set_instances(
+        &s,
+        json!([{
             "id": "work",
             "driver": "opencode",
             "server_url": "https://api.example.com",
-        }]))
-        .await;
+        }]),
+    )
+    .await;
     assert_eq!(code, 200, "{raw}");
     let (code, status, raw) = s
         .call(
@@ -394,13 +356,15 @@ async fn secret_writes_bind_to_the_endpoint_and_refuse_while_the_binding_is_stal
 
     // A direct preference edit moves server_url; saving another secret must not silently
     // rebind the first credential.
-    let (code, _, raw) = s
-        .set_instances(json!([{
+    let (code, _, raw) = set_instances(
+        &s,
+        json!([{
             "id": "work",
             "driver": "opencode",
             "server_url": "https://other.example.com",
-        }]))
-        .await;
+        }]),
+    )
+    .await;
     assert_eq!(code, 200, "{raw}");
     let (code, body, raw) = s
         .call(
@@ -478,7 +442,7 @@ async fn secret_writes_bind_to_the_endpoint_and_refuse_while_the_binding_is_stal
 
 #[tokio::test]
 async fn writes_are_local_and_person_only_and_bad_endpoints_explain_themselves() {
-    let remote = serve("remote", true).await;
+    let remote = serve("remote", true);
     let (code, body, raw) = remote
         .call(
             "PUT",
@@ -500,16 +464,18 @@ async fn writes_are_local_and_person_only_and_bad_endpoints_explain_themselves()
     assert_eq!(code, 403, "{raw}");
     assert_eq!(body["code"], "local_only");
 
-    let s = serve("guards", false).await;
-    let (code, _, raw) = s
-        .set_instances(json!([{
+    let s = serve("guards", false);
+    let (code, _, raw) = set_instances(
+        &s,
+        json!([{
             "id": "claude-work",
             "driver": "claude",
         }, {
             "id": "work",
             "driver": "opencode",
-        }]))
-        .await;
+        }]),
+    )
+    .await;
     assert_eq!(code, 200, "{raw}");
     let (code, body, raw) = s
         .call(

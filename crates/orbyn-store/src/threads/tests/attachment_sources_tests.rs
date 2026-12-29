@@ -133,6 +133,62 @@ fn a_queued_message_marks_its_attachments_as_sent() {
         )
         .unwrap();
     assert!(store.attachment_is_sent(&image.id, &thread).unwrap());
+    assert!(matches!(
+        store.remove_attachment(&image.id),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(store.attachment(&image.id).is_ok());
+}
+
+#[test]
+fn a_promoted_message_owns_its_input_before_the_run_logs_it() {
+    let (_dir, store, thread) = fixture();
+    let image = attachment(&store, &thread, "shot.png", "image/png");
+    store
+        .enqueue(
+            &thread,
+            "later",
+            std::slice::from_ref(&image.id),
+            &ModelSelection::default(),
+        )
+        .unwrap();
+    assert!(store.admit_next(&thread, "system:queue").unwrap().is_some());
+    assert!(store.list_queue(&thread).unwrap().is_empty());
+    assert!(matches!(
+        store.remove_attachment(&image.id),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.set_attachment_source(&image.id, &snap_shot("App", "Title", None)),
+        Err(CoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn cleanup_winning_the_writer_prevents_both_kinds_of_admission() {
+    let (_dir, store, thread) = fixture();
+    let image = attachment(&store, &thread, "shot.png", "image/png");
+    store.remove_attachment(&image.id).unwrap();
+    let ids = [image.id];
+    assert!(
+        store
+            .enqueue(&thread, "later", &ids, &ModelSelection::default())
+            .is_err()
+    );
+    assert!(
+        store
+            .admit_prepared_run(
+                Admission {
+                    thread_id: &thread,
+                    prompt: "now",
+                    actor: "user"
+                },
+                &ids,
+                None
+            )
+            .is_err()
+    );
+    assert!(store.thread(&thread).unwrap().active_run.is_none());
 }
 
 #[test]
@@ -150,6 +206,11 @@ fn a_run_input_event_marks_its_attachments_as_sent() {
         )
         .unwrap();
     assert!(store.attachment_is_sent(&image.id, &thread).unwrap());
+    assert!(matches!(
+        store.remove_attachment(&image.id),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(store.attachment(&image.id).is_ok());
 }
 
 #[test]

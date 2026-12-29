@@ -1,3 +1,4 @@
+import { isAzureWiqlRead } from "./service/azureRequests";
 import { expect, test } from "@playwright/test";
 import { startProject, type Service } from "./service";
 import { AZURE_STANDIN_TOKEN, startAzureStandIn, type AzureStandIn } from "./tracker-standin";
@@ -101,8 +102,8 @@ const react = (key: string, commentId: string | undefined, reaction: string, on:
 const readItem = (key: string) =>
   service.api<Detail>("GET", `/api/issues/item?tracker=azure_devops&scope=${encodeURIComponent(SCOPE)}&key=${encodeURIComponent(key)}`);
 const held = (key: string) => azure.state.issues.find((issue) => issue.id === Number(key));
-const requestsSince = (count: number) => azure.requests.slice(count);
-const bodiesSince = (count: number) => azure.bodies.slice(count);
+const requestsSince = (count: number) => azure.requests.slice(count).filter((request) => !isAzureWiqlRead(SCOPE, request));
+const bodiesSince = (count: number) => azure.bodies.slice(count).filter((sent) => !isAzureWiqlRead(SCOPE, sent));
 
 /** A work item of this test's own, made through the service, with no comment on it. */
 async function ownItem(title: string): Promise<string> {
@@ -284,10 +285,10 @@ test("a refused comment sends nothing and leaves the comments as they were", asy
 
   // A work item the tracker does not have is its answer, not ours: one POST is sent and nothing is stored.
   const missingKey = String(Math.max(...azure.state.issues.map((issue) => issue.id)) + 1000);
-  const writesBefore = azure.requests.filter((request) => request.method === "POST").length;
+  const writesBefore = requestsSince(0).filter((request) => request.method === "POST").length;
   const missing = await failure("POST", "/api/issues/item/comment", { tracker: "azure_devops", scope: SCOPE, key: missingKey, body: "Anyone there?" });
   expect(missing).toContain("404");
-  expect(azure.requests.filter((request) => request.method === "POST")).toHaveLength(writesBefore + 1);
+  expect(requestsSince(0).filter((request) => request.method === "POST")).toHaveLength(writesBefore + 1);
   expect(held(missingKey)).toBeUndefined();
 });
 

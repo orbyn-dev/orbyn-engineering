@@ -1,11 +1,10 @@
 import { ChevronLeft, Search } from "lucide-react";
 import { settingsLabel } from "../../settingsSearch";
-import { Fragment, useRef, useState } from "react";
-import { api, readTriagePlaybook } from "../../api";
+import { Fragment, useState } from "react";
+import { readTriagePlaybook } from "../../api";
 import type { ServerInfo } from "../../../../generated/ServerInfo";
 import { toFailure } from "../../../../lib/useAsync";
 import { useUi, type ThemeChoice } from "../../../../product/state/ui";
-import { noUpdateChannel, useWorkspace } from "../../../../product/state/workspace";
 import { Button, LinkButton } from "../../../../ui/controls";
 import licenses from "../../licenses.json";
 import { Segmented } from "../../../../ui/Segmented";
@@ -147,36 +146,6 @@ export interface DownloadedUpdate {
   disabled: boolean;
   later(): void;
   restart(): void;
-}
-
-/** The app update, once downloaded: the card says so and offers a restart. Later hides it until the page opens again. */
-export function useDownloadedUpdate(): DownloadedUpdate | null {
-  const updates = useWorkspace((state) => state.updates.data);
-  const unsupported = useWorkspace((state) => state.updatesUnsupported);
-  const noChannel = unsupported || noUpdateChannel(updates);
-  const app = updates?.app;
-  const [later, setLater] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const submitting = useRef(false);
-  const latest = app?.latest ?? null;
-  const done = !noChannel && latest !== null && (app?.phase === "ready" || app?.phase === "installing");
-  if (!done || !app || latest === null || later) return null;
-  return {
-    latest,
-    error,
-    disabled: pending || app.phase === "installing" || !app.can_apply,
-    later: () => setLater(true),
-    restart: () => {
-      if (submitting.current || !app.release_id || !app.can_apply || app.phase !== "ready") return;
-      submitting.current = true;
-      setPending(true);
-      setError(null);
-      void api.applyAppUpdate({ release_id: app.release_id, operation: app.operation ?? 0 })
-        .catch((problem: unknown) => setError(toFailure(problem).message))
-        .finally(() => { submitting.current = false; setPending(false); });
-    },
-  };
 }
 
 /** Version & platform identity card at the top of System & About, with conditional downloaded-update actions. */

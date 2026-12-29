@@ -1,5 +1,4 @@
-//! Regression source saved before repair1; replay with reviewed production bodies
-//! under a future authorized runtime lease to establish genuine failing-before evidence.
+//! Regression tests for review publication repair and stop-fence handling.
 use crate::crew::tests::autopilot::support::{Scripted, approvers};
 use crate::crew::tests::review::publication_support::{args, fake, keys, setup};
 use crate::source_control::forge::{Forge, with_crew_input_fixture};

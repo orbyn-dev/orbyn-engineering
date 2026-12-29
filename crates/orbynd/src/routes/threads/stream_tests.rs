@@ -151,3 +151,85 @@ async fn thread_events_emits_resync_when_cursor_is_ahead_of_newest() {
     assert!(text.contains("event: resync"), "resync: {text}");
     assert!(text.contains("cursor_ahead"), "cursor_ahead: {text}");
 }
+
+fn pending_approval_snapshot(thread_id: &str) -> ThreadEvent {
+    ThreadEvent {
+        seq: 1,
+        thread_id: thread_id.to_owned(),
+        run_id: Some("r".to_owned()),
+        ts: String::new(),
+        event: AgUiEvent::ActivitySnapshot {
+            message_id: "m1".to_owned(),
+            activity_type: "approval".to_owned(),
+            content: json!({ "state": ApprovalState::Pending }),
+            replace: None,
+        },
+    }
+}
+
+#[tokio::test]
+async fn pending_approval_projection_emits_run_error_on_store_failure() {
+    let folder = super::super::fixture::TempDir::new("orbynd-stream-approval-err");
+    let data = folder.path().join("data");
+    let core = Arc::new(
+        Core::open(orbyn_core::CoreConfig::new(
+            data.clone(),
+            "http://127.0.0.1:1".into(),
+        ))
+        .unwrap(),
+    );
+    let db = rusqlite::Connection::open(data.join("orbyn.sqlite3")).unwrap();
+    db.execute_batch("DROP TABLE approvals;").unwrap();
+
+    let mut projection = Projection {
+        log: follower(&core, "t", 0),
+        run_id: "r".into(),
+        outgoing: VecDeque::new(),
+        own_words: std::collections::HashSet::new(),
+        finished: false,
+    };
+    projection.project(&pending_approval_snapshot("t"));
+
+    assert!(projection.finished, "store failure must fail closed");
+    assert_eq!(projection.outgoing.len(), 1, "{:?}", projection.outgoing);
+    let frame = &projection.outgoing[0];
+    assert_eq!(frame["type"], "RUN_ERROR", "{frame}");
+    assert!(
+        frame["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()),
+        "{frame}"
+    );
+    assert!(
+        frame["code"].as_str().is_some_and(|code| !code.is_empty()),
+        "{frame}"
+    );
+}
+
+#[tokio::test]
+async fn pending_approval_projection_forwards_snapshot_when_no_approvals_are_open() {
+    let folder = super::super::fixture::TempDir::new("orbynd-stream-approval-empty");
+    let core = Arc::new(
+        Core::open(orbyn_core::CoreConfig::new(
+            folder.path().join("data"),
+            "http://127.0.0.1:1".into(),
+        ))
+        .unwrap(),
+    );
+    let mut projection = Projection {
+        log: follower(&core, "t", 0),
+        run_id: "r".into(),
+        outgoing: VecDeque::new(),
+        own_words: std::collections::HashSet::new(),
+        finished: false,
+    };
+    projection.project(&pending_approval_snapshot("t"));
+
+    assert!(!projection.finished, "empty pending list keeps stream open");
+    assert_eq!(projection.outgoing.len(), 1, "{:?}", projection.outgoing);
+    assert_eq!(
+        projection.outgoing[0]["type"], "ACTIVITY_SNAPSHOT",
+        "{:?}",
+        projection.outgoing[0]
+    );
+}

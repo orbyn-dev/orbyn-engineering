@@ -1,8 +1,9 @@
 import { FileText, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Thread } from "../../../../api/types";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
+import { useLayoutWidth } from "../../../../lib/useLayout";
 import { useNow } from "../../../../lib/useNow";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { botTabId, useUi } from "../../../../product/state/ui";
@@ -46,7 +47,7 @@ import { TaskSection } from "./TaskSection";
 import { todoStateOf } from "../todos/ToDoDock";
 import { sessionStatsOf, sessionStatsStateOf } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
-import { usePendingTaskFocus, useThreadSessionView } from "./useThreadSessionView";
+import { usePendingTaskFocus, useRevealTaskFocus, useThreadSessionView } from "./useThreadSessionView";
 import {
   formatOverlapDuration,
   summarizeSessionParallelism,
@@ -151,6 +152,11 @@ export function SessionPanel({
   goalActive?: boolean;
 }) {
   const { view, status, error, lastUpdatedAt, refreshing, refresh } = useThreadSessionView(thread.id, refreshToken);
+  const layout = useLayoutWidth();
+  const stopAllCopy =
+    layout === "phone"
+      ? "Close this sheet to use Stop all in the thread · open a worker to stop one."
+      : "Use Stop all in the thread · open a worker to stop one.";
   // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
   const monitoringRecords = sessionMonitoringOf(view?.monitoring);
   const wakeSuppressed = sessionWakeSuppressedOf(view?.wake_suppressed);
@@ -160,6 +166,10 @@ export function SessionPanel({
   const [expandedSections, setExpandedSections] = useState<ReadonlySet<SectionKey>>(() => new Set());
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const noticesJumpRef = useRef<HTMLButtonElement>(null);
+  const recordJumpRef = useRef<HTMLButtonElement>(null);
+  const jumpTo = (target: HTMLButtonElement | null) => { target?.scrollIntoView?.({ block: "nearest" }); target?.focus({ preventScroll: true }); };
 
   useEffect(() => {
     // Switching threads clears the old selection before showing new data.
@@ -204,19 +214,7 @@ export function SessionPanel({
     }
     return map;
   }, [view]);
-  const openQuestionTask = useCallback((taskId: string) => {
-    setExpandedTaskId(taskId);
-    setExpandedSections((previous) => {
-      if (previous.has("tasks")) return previous;
-      const next = new Set(previous);
-      next.add("tasks");
-      return next;
-    });
-    requestAnimationFrame(() => {
-      const target = document.querySelector<HTMLElement>('[data-task-id="' + CSS.escape(taskId) + '"]');
-      if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
-    });
-  }, []);
+  const openQuestionTask = useRevealTaskFocus(panelRef, thread.id, expandedTaskId, expandedSections, view, setExpandedTaskId, setExpandedSections);
   usePendingTaskFocus(thread.id, view, taskIds, refreshing, refresh, openQuestionTask);
   const contextRecord = view?.context ?? null;
   const sessionStats = sessionStatsOf(view?.stats);
@@ -263,7 +261,7 @@ export function SessionPanel({
   const showSessionStats = sessionStatsState === "recorded" || sessionStatsState === "measured_zero";
   const questionRows = questionOutline.rows.length;
   return (
-    <section className="crew-session-panel">
+    <section ref={panelRef} className="crew-session-panel">
       <div className="crew-sp-bar">
         {!solo || planSteps.length === 0 ? (
           <button
@@ -441,7 +439,7 @@ export function SessionPanel({
                 ) : null}
                 {parallelSummary.activeExecutingCount > 0 ? (
                   <small className="crew-sp-stop-scope" data-stop-scope="explicit">
-                    Stop all below · open a worker to stop one.
+                    {stopAllCopy}
                   </small>
                 ) : null}
               </div>
@@ -517,8 +515,16 @@ export function SessionPanel({
             ) : null}
 
             {noticeCopies.length > 0 ? (
-              <SpSection label="Monitoring notices" count={String(noticeCopies.length)}>
+              <SpSection label="Monitoring notices" count={String(noticeCopies.length)}
+                action={monitoringRecords.length > 0 ? <button ref={noticesJumpRef} type="button" className="crew-sp-edit" onClick={() => jumpTo(recordJumpRef.current)}>View record</button> : undefined}>
                 <NoticeSection notices={noticeCopies} onOpenBot={openBot} />
+              </SpSection>
+            ) : null}
+
+            {monitoringRecords.length > 0 ? (
+              <SpSection label="Monitoring record" count={String(monitoringRecords.length)}
+                action={noticeCopies.length > 0 ? <button ref={recordJumpRef} type="button" className="crew-sp-edit" onClick={() => jumpTo(noticesJumpRef.current)}>Back to notices</button> : undefined}>
+                <MonitoringRecordSection records={monitoringRecords} />
               </SpSection>
             ) : null}
 
@@ -557,12 +563,6 @@ export function SessionPanel({
             {threadContext ? (
               <SpSection label="Context" count={(threadContext.sourceCount + " source" + (threadContext.sourceCount === 1 ? "" : "s"))}>
                 <ContextEvidenceView context={threadContext} trusted={contextTrusted} compact />
-              </SpSection>
-            ) : null}
-
-            {monitoringRecords.length > 0 ? (
-              <SpSection label="Monitoring record" count={String(monitoringRecords.length)}>
-                <MonitoringRecordSection records={monitoringRecords} />
               </SpSection>
             ) : null}
 

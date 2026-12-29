@@ -214,10 +214,7 @@ pub fn evaluate_paired_comparison(
         };
         let o_v = grade_trial(task, &orbyn.observation);
         let b_v = grade_trial(task, &base.observation);
-        let valid_spend = |s: Option<f64>| s.filter(|v| v.is_finite() && *v >= 0.0);
-        let (Some(o_spend), Some(b_spend)) =
-            (valid_spend(o_v.spend_usd), valid_spend(b_v.spend_usd))
-        else {
+        let (Some(o_spend), Some(b_spend)) = (o_v.spend_usd, b_v.spend_usd) else {
             any_unknown_spend = true;
             continue;
         };

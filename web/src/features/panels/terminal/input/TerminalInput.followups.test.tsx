@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
+import { api } from "../../../../api/client";
 import type { WireThreadEvent } from "../../../../api/types";
 import { useConnection } from "../../../../product/state/connection";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
@@ -66,6 +67,58 @@ afterEach(() => {
 });
 
 describe("Undo after the engine started", () => {
+  it("stops the run without replacing a new draft", async () => {
+    const { field, user } = setup();
+    await user.type(field, "why is it slow?{Enter}");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await user.type(field, "echo next-draft");
+    await user.click(undo);
+    await waitFor(() => expect(toasts()).toContain("Stopped the run that started."));
+    expect(cancels()).toHaveLength(1);
+    expect(field.value).toBe("echo next-draft");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("preserves typing while a queued Undo is in flight", async () => {
+    const { field, user } = setup({ active: true });
+    await user.type(field, "why is it slow?{Enter}");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    const slow = holdFetch("DELETE", /^\/api\/queue\//);
+    await user.click(undo);
+    await waitFor(() => expect(removals()).toHaveLength(1));
+    await user.type(field, "echo next");
+    slow.release();
+    await waitFor(() => expect(toasts()).toContain("Took it out of the queue."));
+    expect(field.value).toBe("echo next");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("does not combine a held paste with the sent prompt on Ctrl+Z or button Undo", async () => {
+    const { field, user } = setup();
+    await user.type(field, "why is it slow?{Enter}");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    fireEvent.paste(field, { clipboardData: { getData: () => "a\nb\nc\nd\ne\nf" } });
+    fireEvent.keyDown(field, { key: "z", ctrlKey: true });
+    expect(undo).toBeInTheDocument();
+    await user.click(undo);
+    await waitFor(() => expect(toasts()).toContain("Stopped the run that started."));
+    expect(screen.getByText(/Pasted 6 lines/)).toBeVisible();
+    expect(field.value).toBe("");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer draft when the previous send is acknowledged", async () => {
+    const { field, user } = setup();
+    const slow = holdFetch("POST", `/api/threads/${THREAD}/runs`);
+    await user.type(field, "why is it slow?{Enter}");
+    await waitFor(() => expect(prompts()).toHaveLength(1));
+    fireEvent.change(field, { target: { value: "echo next" } });
+    slow.release();
+    await screen.findByRole("button", { name: "Undo" });
+    expect(field.value).toBe("echo next");
+    expect(prompts()[0]?.body).toMatchObject({ prompt: "why is it slow?" });
+  });
+
   it("english-undo: says it stops the run, really cancels it and tells the person it did", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Enter}");
@@ -83,6 +136,22 @@ describe("Undo after the engine started", () => {
     await user.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(removals()).toHaveLength(1));
     await waitFor(() => expect(toasts()).toContain("Took it out of the queue. Your text is back in the line."));
+  });
+  it("guards queued Undo with the original prompt after another window edits it", async () => {
+    const { field, user } = setup({ active: true });
+    await user.type(field, "why is it slow?{Enter}");
+    await screen.findByText(/Undo takes it out of the queue/);
+    const [original] = await api.queue(THREAD);
+    const edited = await api.editQueued(original!.id, "Check the new trace");
+    // The mock stores edits but needs the service's stale response supplied explicitly.
+    mock.fail("/api/queue/", 1, 409, "stale", "That queued message changed.");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(toasts()).toContain("Couldn't take it out of the queue. That queued message changed."));
+    expect(removals().map((call) => call.path)).toEqual([
+      `/api/queue/${edited.id}?expected_prompt_sha256=3fe6e0c5cd3c96a72257aea3cb2191c19c31598c1b59c40a55f5ae62094dc4c9`,
+    ]);
+    expect(await api.queue(THREAD)).toEqual([edited]);
+    expect(field.value).toBe("");
   });
   it("does not claim the run stopped when stopping failed", async () => {
     const { field, user } = setup();
@@ -342,5 +411,54 @@ describe("history across the project", () => {
     expect(screen.queryByText("secret project cmd")).toBeNull();
     await user.click(screen.getByRole("button", { name: /This project/ }));
     expect(screen.queryByText("npm test")).toBeNull();
+  });
+});
+
+describe("SA-PAN-12: TerminalInput restores focus to textarea on transient button unmount", () => {
+  it("focuses the field after Remove pasted text, ProposalCard Run/Cancel, and Run in the shell instead, without stealing external focus", async () => {
+    const outside = document.createElement("button");
+    outside.textContent = "Outside";
+    document.body.append(outside);
+    try {
+      const { field, user } = setup();
+      // 1. Remove the pasted text
+      fireEvent.paste(field, { clipboardData: { getData: () => "a\nb\nc\nd\ne" } });
+      await user.click(screen.getByRole("button", { name: "Remove the pasted text" }));
+      expect(field).toHaveFocus();
+
+      // External focus guard on Remove the pasted text
+      fireEvent.paste(field, { clipboardData: { getData: () => "a\nb\nc\nd\ne" } });
+      outside.focus();
+      fireEvent.click(screen.getByRole("button", { name: "Remove the pasted text" }));
+      expect(outside).toHaveFocus();
+
+      // 2. ProposalCard Cancel
+      await user.type(field, "why is it slow?{Enter}");
+      await screen.findByText(/Undo stops the run that started/);
+      const run1 = startedRun();
+      act(() => offerProposal(THREAD, run1, { command: "git status" }));
+      await user.click(await screen.findByRole("button", { name: "Cancel" }));
+      expect(field).toHaveFocus();
+
+      // 3. ProposalCard Run
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+      await user.type(field, "{Enter}");
+      await screen.findByText(/Undo stops the run that started/);
+      const run2 = startedRun();
+      act(() => offerProposal(THREAD, run2, { command: "git diff" }));
+      await user.click(await screen.findByRole("button", { name: "Run" }));
+      expect(field).toHaveFocus();
+
+      // 4. Run in the shell instead (blocked engine)
+      useWorkspace.setState({
+        engines: { data: [{ id: "claude", name: "Claude", installed: true, auth: "logged_out", sign_in_command: "claude login" }] },
+      } as never);
+      await user.type(field, "why is it slow?");
+      await user.click(await screen.findByRole("button", { name: "Run in the shell instead" }));
+      expect(field).toHaveFocus();
+    } finally {
+      outside.remove();
+    }
   });
 });

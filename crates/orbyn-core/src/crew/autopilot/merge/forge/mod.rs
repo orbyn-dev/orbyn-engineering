@@ -75,6 +75,19 @@ impl Core {
         self.queue_forge_intent(task_id, target, now, None).await
     }
 
+    async fn review_correction_task(self: &Arc<Self>, task_id: &str) -> Result<()> {
+        let lead_thread_id = self
+            .store
+            .crew_run(task_id)?
+            .ok_or_else(|| CoreError::NotFound("corrective run".into()))?
+            .lead_thread_id;
+        let thread = self.store.thread(&lead_thread_id)?;
+        self.correction_review_thread(&thread, task_id)
+            .await
+            .map_err(|error| CoreError::Invalid(error.message))?;
+        Ok(())
+    }
+
     pub(in crate::crew) async fn queue_forge_intent(
         self: &Arc<Self>,
         task_id: &str,
@@ -137,18 +150,7 @@ impl Core {
                         .into(),
                 ));
             }
-            self.correction_review_thread(
-                &self.store.thread(
-                    &self
-                        .store
-                        .crew_run(task_id)?
-                        .ok_or_else(|| CoreError::NotFound("corrective run".into()))?
-                        .lead_thread_id,
-                )?,
-                task_id,
-            )
-            .await
-            .map_err(|error| CoreError::Invalid(error.message))?;
+            self.review_correction_task(task_id).await?;
             return self.crew_queue_merge(task_id, target, now).await;
         }
         let remote = text(&git(&target.repo, &["remote", "get-url", "origin"]).await?);
@@ -164,18 +166,7 @@ impl Core {
                     "the corrective target moved; a person must reconcile the pinned task".into(),
                 ));
             }
-            self.correction_review_thread(
-                &self.store.thread(
-                    &self
-                        .store
-                        .crew_run(task_id)?
-                        .ok_or_else(|| CoreError::NotFound("corrective run".into()))?
-                        .lead_thread_id,
-                )?,
-                task_id,
-            )
-            .await
-            .map_err(|error| CoreError::Invalid(error.message))?;
+            self.review_correction_task(task_id).await?;
         }
         let result = self
             .store

@@ -12,13 +12,13 @@ const ROOT = "/w/tree";
 const level = (...names: [string, "file" | "directory"][]) => ({ data: { entries: names.map(([name, kind]) => ({ name, kind })) }, loading: false, error: null });
 const loadLevel = vi.fn((_projectId: string, _worktreeId: string, _dir: string) => Promise.resolve());
 
-const setup = (key: string) => {
+const setup = (key: string, root = ROOT) => {
   useWorkspace.setState({
     threads: { th: { id: "th", project_id: "p", engine: "claude", model: "Sonnet", active_run: null } },
     engines: { data: [{ id: "claude", name: "Claude", installed: true, auth: "logged_in" }] },
   } as never);
   useExplorer.setState({
-    worktrees: { p: { data: { project_id: "p", git: true, worktrees: [{ id: "w1", path: ROOT, threads: [{ id: "th" }] }] }, loading: false, error: null } },
+    worktrees: { p: { data: { project_id: "p", git: true, worktrees: [{ id: "w1", path: root, threads: [{ id: "th" }] }] }, loading: false, error: null } },
     levels: {
       [levelKey("p", "w1", "")]: level(["README.md", "file"], ["src", "directory"]),
       [levelKey("p", "w1", "src")]: level(["main.tsx", "file"], ["lib", "directory"]),
@@ -65,6 +65,43 @@ describe("path completion follows the shell's folder", () => {
     act(() => setShellFolder("th:main", `${ROOT}/src`));
     await user.type(field, "cat lib/");
     expect(shown()).toEqual(["util.ts"]);
+  });
+
+  it("completes native Windows folders and files without changing the typed separators", async () => {
+    const { field, user } = setup("th:main", "D:\\tree");
+    await user.type(field, "cat .\\src\\li");
+    expect(shown()).toEqual(["lib\\"]);
+    await user.keyboard("{ArrowDown}{Tab}");
+    expect(field.value).toBe("cat .\\src\\lib\\");
+    await user.keyboard("u{ArrowDown}{Tab}");
+    expect(field.value).toBe("cat .\\src\\lib\\util.ts ");
+  });
+
+  it("keeps new typing ahead of a delayed folder completion frame", async () => {
+    const { field, user } = setup("th:main");
+    await user.type(field, "cat src/li");
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      await user.keyboard("{ArrowDown}{Tab}u");
+      expect(field.value).toBe("cat src/lib/u");
+      act(() => vi.advanceTimersToNextFrame());
+      expect(field.selectionStart).toBe(field.value.length);
+      await user.keyboard("{ArrowDown}{Tab}");
+      expect(field.value).toBe("cat src/lib/util.ts ");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("only asks the explorer for relative Windows folders inside the worktree", async () => {
+    const { field, user } = setup("th:main", "D:\\tree");
+    await user.type(field, "cat ..\\outside\\");
+    await user.clear(field);
+    await user.type(field, "cat C:/elsewhere/");
+    expect(loadLevel).not.toHaveBeenCalled();
+    await user.clear(field);
+    await user.type(field, "cat src\\new\\");
+    expect(loadLevel).toHaveBeenCalledWith("p", "w1", "src/new", { quiet: true });
   });
 
   it("ignores a folder outside the worktree: nothing outside is listed, the start folder is used", async () => {

@@ -1,3 +1,4 @@
+import { mockSmartDraft } from "../voice/__tests__/smart/smartFixture";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ApiFailure, api } from "../../api/client";
@@ -11,6 +12,7 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { useDictationStore, useLiveVoiceCallStore, useVoiceStore } from "../voice";
+import { useSnapshot } from "../snapshot";
 import { DraftView } from "./DraftView";
 import { useDraftModelDefaults } from "./useDraftModelDefaults";
 
@@ -46,6 +48,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const id of ["a", "Beta"]) localStorage.removeItem("orbyn.voice.smart.v1." + id);
   vi.restoreAllMocks();
 });
 
@@ -109,7 +112,7 @@ it("shows the visible Unmanaged word on the draft's engine chip and in place of 
     managed: { data: null, loading: false, error: null },
   });
   render(<DraftView projectId="a" />);
-  expect(screen.getByRole("button", { name: "Kiro" })).toHaveTextContent("Unmanaged");
+  expect(screen.getByRole("button", { name: "Kiro Unmanaged" })).toHaveTextContent("Unmanaged");
   expect(screen.getAllByText("Unmanaged").length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText("Orbyn cannot ask before Kiro acts.")).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
@@ -286,6 +289,30 @@ it("scopes flex-column box layout and padded textarea sizing to .draft-stage so 
   expect(draftCss).toMatch(/\.draft-stage\s+\.composer\s+\.composer-box\s+textarea\s*\{[^}]*min-height:\s*64px;[^}]*padding:\s*14px\s+16px\s+8px;/s);
 });
 
+it("wraps the draft composer bar on narrow containers without shrinking Reply scope under the model picker", () => {
+  const draftCss = readFileSync(join(process.cwd(), "src/features/onboarding/styles/draftView.css"), "utf8");
+  const start = draftCss.indexOf("@container (max-width: 640px)");
+  expect(start).toBeGreaterThan(-1);
+  const openBrace = draftCss.indexOf("{", start);
+  let depth = 0;
+  let end = -1;
+  for (let i = openBrace; i < draftCss.length; i++) {
+    if (draftCss[i] === "{") depth++;
+    else if (draftCss[i] === "}") {
+      depth--;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  expect(end).toBeGreaterThan(openBrace);
+  const narrowBlock = draftCss.slice(openBrace + 1, end);
+  expect(narrowBlock).toMatch(/\.draft-stage\s+\.composer-bar\s*\{[^}]*flex-wrap:\s*wrap;/s);
+  expect(narrowBlock).toMatch(/\.draft-stage\s+\.composer-left\s*\{[^}]*flex:\s*1\s+0\s+auto;/s);
+  expect(narrowBlock).toMatch(/\.draft-stage\s+\.draft-composer-actions\s*\{[^}]*margin-left:\s*auto;/s);
+});
+
 const voiceCodex = { id: "codex", name: "Codex", installed: true, capabilities: { managed: true, permission_modes: ["supervised", "full_access"], approvals: true, skill_delivery: [] } } as unknown as EngineStatus;
 const makeVoiceThread = (id = "t-voice-1", projectId = "a"): Thread => ({
   id, project_id: projectId, title: "Voice chat", engine: "codex", model: "gpt-5", cwd: `/fixture/${projectId}`,
@@ -296,6 +323,56 @@ const setupVoiceDraft = (project: Project = { id: "a", name: "Fixture", trusted:
   vi.mocked(useDraftModelDefaults).mockReturnValue(withEngine ? { ...noDefaults, installed: [voiceCodex], engine: voiceCodex, model: "gpt-5" } : noDefaults);
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null }, engines: { data: withEngine ? [voiceCodex] : [], loading: false, error: null }, threads: {}, managed: { data: null, loading: false, error: null } });
 };
+
+it("drops failed recognition from the previous project before another draft can refine it", async () => {
+  const user = userEvent.setup();
+  setupVoiceDraft();
+  const projects = ["Alpha", "Beta"].map(name => ({ id: name, name, trusted: true, path: "/" + name, is_git: true } as Project));
+  useWorkspace.setState({ projects: { data: projects, loading: false, error: null } });
+  const refine = mockSmartDraft("Beta");
+  const send = vi.spyOn(api, "startRun");
+  render(<DraftView projectId="Alpha" />);
+  act(() => useDictationStore.setState({
+    threadId: DRAFT_KEY, active: false, error: "Recognition failed", interimText: "private Alpha words",
+  }));
+  const staleInsert = screen.getByRole("button", { name: "Done, insert dictation" });
+  await user.click(screen.getByRole("button", { name: "Alpha" }));
+  await user.click(await screen.findByRole("option", { name: /Beta/ }));
+  expect(screen.getByRole("button", { name: "Beta" })).toBeVisible();
+  expect(staleInsert).not.toBeInTheDocument();
+  await user.click(staleInsert);
+  expect(useDictationStore.getState().interimText).toBe("");
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  expect(refine).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("refines new-chat speech without creating a thread", async () => {
+  const user = userEvent.setup();
+  setupVoiceDraft();
+  let finish!: () => void;
+  const refine = mockSmartDraft("a").mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ outcome: "refined", text: "Check login.", elapsed_ms: 1 });
+  }));
+  const create = vi.spyOn(api, "createThread");
+  render(<DraftView projectId="a" />);
+  act(() => useDictationStore.setState({ threadId: DRAFT_KEY, active: true }));
+  act(() => useDictationStore.setState({
+    threadId: DRAFT_KEY, active: false, error: "Recognition failed", interimText: "um check login",
+  }));
+  await user.click(screen.getByRole("button", { name: "Done, insert dictation" }));
+  await waitFor(() => expect(refine).toHaveBeenCalledOnce());
+  const project = screen.getByRole("button", { name: "Fixture" });
+  project.focus();
+  await act(async () => finish());
+  expect(project).toHaveFocus();
+  expect(await screen.findByText("Compare")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Check login.");
+  await user.click(screen.getByText("Discard"));
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  expect(refine).toHaveBeenCalledOnce();
+  expect(create).not.toHaveBeenCalled();
+});
 
 it("renders dual Dictate + empty-input Start voice chat waveform on DraftView, creates a bound thread on click, morphs to Send on text or file, and opens LiveVoiceCallOverlay without stacking", async () => {
   const user = userEvent.setup();
@@ -333,10 +410,24 @@ it("renders dual Dictate + empty-input Start voice chat waveform on DraftView, c
   act(() => useDraftStore.getState().setFiles([]));
   expect(screen.getByRole("button", { name: "Start voice chat" })).toBeVisible();
 
-  act(() => { useDictationStore.getState().startDictation(DRAFT_KEY, "toggle"); useDictationStore.getState().setInterimText("Draft via dictation"); });
+  vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+  vi.spyOn(api, "voiceStart").mockResolvedValue({
+    session_id: "new-draft", listening: true, ready: true, engine: "os_native",
+  });
+  vi.spyOn(api, "voiceStop").mockResolvedValue({
+    stopped: true, session_id: "new-draft", last_transcript: "Draft via dictation",
+  });
+  const send = vi.spyOn(api, "startRun");
+  await act(async () => { useDictationStore.getState().startDictation(DRAFT_KEY, "toggle"); });
+  act(() => useVoiceStore.getState().handleTranscriptEvent({
+    session_id: "new-draft", utterance_seq: 1, text: "Draft via dictation",
+    is_final: true, vad_active: false, source: "native",
+  }));
   expect(screen.getByTestId("composer-dictation-bar")).toHaveTextContent("Draft via dictation");
-  await user.click(screen.getByRole("button", { name: "Insert dictation" }));
-  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft via dictation");
+  await user.click(screen.getByRole("button", { name: "Done, insert dictation" }));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft via dictation"));
+  expect(send).not.toHaveBeenCalled();
+  expect(createSpy).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
 });
 
@@ -429,4 +520,54 @@ it("patches non-default permission_mode on draft voice threads, deletes on patch
   expect(useWorkspace.getState().threads["t-abandoned"]).toBeUndefined();
   expect(window.location.hash).toBe("#/new");
   expect(useDraftStore.getState().launch).toBeNull();
+});
+
+it("returns focus to the composer textarea when dismissing DraftFallbackBanner or PointAndChatTip", async () => {
+  const user = userEvent.setup();
+  const codex = {
+    id: "codex",
+    name: "Codex",
+    installed: true,
+    capabilities: { managed: true, permission_modes: ["supervised", "full_access"], approvals: true, skill_delivery: [] },
+  } as unknown as EngineStatus;
+  vi.mocked(useDraftModelDefaults).mockReturnValue({
+    ...noDefaults,
+    installed: [codex],
+    engine: codex,
+    fallback: {
+      fromEngineName: "Claude",
+      resetsAt: null,
+      defaultSelection: { engine: "claude", model: null, effort: null },
+    },
+  });
+  const prevUi = useUi.getState();
+  const prevTipDismissed = prevUi.pointAndChatTipDismissed;
+  const prevSnapshotEnabled = prevUi.snapshotEnabled;
+  useUi.setState({ pointAndChatTipDismissed: false, snapshotEnabled: true } as never);
+  useSnapshot.setState({
+    status: "ready",
+    state: { supported: true, enabled: true, platform: "macos" } as never,
+    target: { kind: "draft" } as never,
+  });
+  useWorkspace.setState({
+    projects: { data: [{ id: "a", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null },
+    engines: { data: [codex], loading: false, error: null },
+    threads: {},
+    managed: { data: null, loading: false, error: null },
+  });
+  try {
+    render(<DraftView projectId="a" />);
+    const dismissFallback = screen.getByRole("button", { name: "Dismiss" });
+    dismissFallback.focus();
+    await user.click(dismissFallback);
+    expect(screen.getByLabelText("Message")).toHaveFocus();
+
+    const dismissTip = screen.getByRole("button", { name: "Dismiss Point and Chat tip" });
+    dismissTip.focus();
+    await user.click(dismissTip);
+    expect(screen.getByLabelText("Message")).toHaveFocus();
+  } finally {
+    useUi.setState({ pointAndChatTipDismissed: prevTipDismissed, snapshotEnabled: prevSnapshotEnabled } as never);
+    useSnapshot.setState({ status: "idle", state: null, target: null });
+  }
 });

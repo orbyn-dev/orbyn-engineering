@@ -61,16 +61,9 @@ impl Core {
                 self.apply_computer_use_runtime(&saved);
             }
             STREAMING_VOICE_ID => {
-                let next = apply_voice_toggle(voice, req)?;
-                let saved = self.store.save_voice_config(&next)?;
-                target.enabled = saved.enabled;
-                if !saved.enabled {
-                    let _ = self.voice.cancel();
-                    self.voice.deactivate_live_now();
-                    self.voice.stop_tts();
-                } else if !saved.tts_replies {
-                    self.voice.stop_tts();
-                }
+                target.enabled = self
+                    .update_voice_config(|current| apply_voice_toggle(current, req))?
+                    .enabled;
             }
             _ => {
                 let existing = self
@@ -84,7 +77,6 @@ impl Core {
                     .enabled;
             }
         }
-        target.always_enableable = true;
         discovery::invalidate_cache();
         Ok(target)
     }
@@ -246,16 +238,7 @@ impl Core {
 
     /// Validates and persists the Streaming Voice configuration without touching Computer Use state.
     pub fn set_voice_config(&self, config: VoiceConfig) -> Result<VoiceConfig> {
-        let config = voice::sanitize_voice_config(config)?;
-        let saved = self.store.save_voice_config(&config)?;
-        if !saved.enabled {
-            let _ = self.voice.cancel();
-            self.voice.deactivate_live_now();
-            self.voice.stop_tts();
-        } else if !saved.tts_replies {
-            self.voice.stop_tts();
-        }
-        Ok(saved)
+        self.update_voice_config(|_| voice::sanitize_voice_config(config))
     }
 
     /// Reports the current Streaming Voice readiness and model status.
@@ -363,8 +346,8 @@ fn builtin_and_beta_plugins(
         ),
         (
             "snap_shot",
-            "Snap Shot",
-            "Instant region & window screenshot capture into chat.",
+            "Point and Chat",
+            "Click a window or drag around an area. Your selection goes into a draft.",
             PluginGroup::Builtin,
             true,
             "#/plugins/snap_shot",

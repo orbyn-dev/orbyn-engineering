@@ -53,7 +53,7 @@ impl Store {
         for row in rows {
             let (tracker, host, scopes) = row?;
             if let Some(tracker) = tracker_of(&tracker) {
-                let scopes = serde_json::from_str(&scopes).unwrap_or_default();
+                let scopes = serde_json::from_str(&scopes)?;
                 out.push(TrackerConnection {
                     tracker,
                     host,
@@ -133,9 +133,8 @@ impl Store {
         let mut out: BTreeMap<String, Vec<IssueRef>> = BTreeMap::new();
         for row in rows {
             let (thread, snapshot) = row?;
-            if let Ok(issue) = serde_json::from_str::<IssueRef>(&snapshot) {
-                out.entry(thread).or_default().push(issue);
-            }
+            let issue = serde_json::from_str::<IssueRef>(&snapshot)?;
+            out.entry(thread).or_default().push(issue);
         }
         Ok(out)
     }

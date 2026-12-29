@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.spyOn(api, "diff").mockResolvedValue([]);
   vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
   useConnection.setState({ offline: false, serviceDown: false, crewPreview: false });
-  useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: [...RIGHT_TAB_IDS], panelTabsClosed: ["terminal", "tools", "devices"] });
+  useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: [...RIGHT_TAB_IDS], panelTabsClosed: ["terminal", "tools", "side-chat", "devices"] });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -50,7 +50,7 @@ it("keeps only Close in the phone sheet strip and returns to the next tab when t
   expect(useUi.getState().panelTab).toBe("terminal");
   expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
   docked.unmount();
-  useUi.setState({ panelTab: null, panelTabsClosed: ["terminal", "tools", "devices"] });
+  useUi.setState({ panelTab: null, panelTabsClosed: ["terminal", "tools", "side-chat", "devices"] });
   host("sheet", onReturn);
   expect(screen.queryByRole("button", { name: "Back to thread" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Tab menu" })).not.toBeInTheDocument();
@@ -69,7 +69,7 @@ it("shows the Open a tab heading with built-in tabs, omitting retired Crew and u
   const menu = await screen.findByRole("menu", { name: "Open a tab" });
   expect(within(menu).getByText("Open a tab")).toBeInTheDocument();
   const labels = within(menu).getAllByRole("menuitem").map((item) => item.getAttribute("data-label"));
-  expect(labels).toEqual(["Changes", "Terminal", "Browser", "Review", "Activity", "Tools", "Session", "Open file…"]);
+  expect(labels).toEqual(["Changes", "Terminal", "Browser", "Review", "Activity", "Tools", "Side chat", "Session", "Open file…"]);
 });
 
 it("keeps plusAttention false when .ctx-tabs has clientWidth > 0 and scrollWidth <= clientWidth", () => {

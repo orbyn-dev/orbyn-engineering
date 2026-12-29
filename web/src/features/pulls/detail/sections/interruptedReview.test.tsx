@@ -1,5 +1,5 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PullDetail } from "../PullDetail";
 import { createPullsServer, githubForge, makePullDetail, signedOutForge } from "../support/fakePullsServer";
 
@@ -177,3 +177,85 @@ it.each(["match", "approved", "other-viewer", "signed-out", "failed", "gitlab", 
     }
   },
 );
+
+describe("UX-191: shared pending review guard", () => {
+  const openReviewable = async () => {
+    vi.useFakeTimers();
+    const server = createPullsServer();
+    server.detail = makePullDetail({ number: 142, review_state: "review_required" }, { reviewers: ["me"] });
+    server.details = { details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "me", kind: "user" }], comment_count: 2 }], paused: [] };
+    const flush = async () => {
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    };
+    render(<PullDetail layout="page" projectId="p" number={142} />);
+    await flush();
+    return { server, flush };
+  };
+
+  it("disables Approve and duplicate review actions while request_changes is in flight and recovers on rejection or stale head", async () => {
+    const { server, flush } = await openReviewable();
+    const pendingReview = server.defer("POST", "/api/projects/p/pulls/142/review", { once: true });
+    fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    const card = within(screen.getByRole("region", { name: "Request changes" }));
+    fireEvent.change(card.getByRole("textbox", { name: "What needs to change?" }), { target: { value: "Needs tests" } });
+    fireEvent.click(card.getByRole("button", { name: "Request changes" }));
+    await flush();
+
+    const approveBtn = screen.getByRole("button", { name: "Approve" });
+    expect(approveBtn).toBeDisabled();
+    expect(within(document.querySelector(".pulls-banner") as HTMLElement).getByRole("button", { name: "Request changes" })).toBeDisabled();
+    expect(card.getByRole("button", { name: "Requesting…" })).toBeDisabled();
+    expect(card.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(card.getByRole("textbox", { name: "What needs to change?" })).toBeDisabled();
+    fireEvent.click(approveBtn);
+    fireEvent.keyDown(card.getByRole("textbox", { name: "What needs to change?" }), { key: "Escape" });
+    expect(server.calls("POST", "/api/projects/p/pulls/142/review")).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "Request changes" })).toBeInTheDocument();
+
+    await act(async () => pendingReview.fail(409, "git_failed", "Rejected"));
+    await flush();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    expect(card.getByRole("button", { name: "Try again" })).toBeEnabled();
+
+    const stalePending = server.defer("POST", "/api/projects/p/pulls/142/review", { once: true });
+    fireEvent.click(card.getByRole("button", { name: "Try again" }));
+    await flush();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    server.detail = { ...makePullDetail({ number: 142, review_state: "review_required" }, { reviewers: ["me"] }), head_sha: "def98765" };
+    await act(async () => stalePending.fail(409, "pull_head_changed", "Head moved"));
+    await flush();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(card.getByRole("button", { name: "Request changes" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "I reviewed def98765" }));
+    await flush();
+    fireEvent.click(card.getByRole("button", { name: "Request changes" }));
+    await flush();
+    expect(server.calls("POST", "/api/projects/p/pulls/142/review")[2]?.body).toEqual({
+      event: "request_changes", body: "Needs tests", comments: [], expected_head: "def98765",
+    });
+  });
+
+  it("disables Request changes card and banner actions while Approve is in flight", async () => {
+    const { server, flush } = await openReviewable();
+    const pendingApprove = server.defer("POST", "/api/projects/p/pulls/142/review", { once: true });
+    fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    const card = within(screen.getByRole("region", { name: "Request changes" }));
+    fireEvent.change(card.getByRole("textbox", { name: "What needs to change?" }), { target: { value: "Draft note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await flush();
+
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(within(document.querySelector(".pulls-banner") as HTMLElement).getByRole("button", { name: "Request changes" })).toBeDisabled();
+    expect(card.getByRole("button", { name: "Request changes" })).toBeDisabled();
+    expect(card.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(card.getByRole("textbox", { name: "What needs to change?" })).toBeDisabled();
+    fireEvent.click(card.getByRole("button", { name: "Request changes" }));
+    expect(server.calls("POST", "/api/projects/p/pulls/142/review")).toHaveLength(1);
+
+    await act(async () => pendingApprove.fail(500, "internal", "Try again"));
+    await flush();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    expect(card.getByRole("button", { name: "Request changes" })).toBeEnabled();
+  });
+});

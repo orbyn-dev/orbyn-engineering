@@ -5,6 +5,7 @@ use super::{
 };
 use orbyn_contracts::PullCheck;
 use std::collections::BTreeMap;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 fn link(row: &Value) -> Option<String> {
     optional(row, "targetUrl").filter(|s| {
@@ -14,45 +15,73 @@ fn link(row: &Value) -> Option<String> {
     })
 }
 
+fn latest_status<'a>(rows: &[(Option<OffsetDateTime>, &'a Value)]) -> Result<&'a Value> {
+    let &(latest_time, latest) = rows
+        .iter()
+        .max_by_key(|(time, row)| (*time, row["id"].as_u64()))
+        .ok_or_else(|| invalid("status history"))?;
+    for &(time, row) in rows {
+        // A missing timestamp cannot be ordered against a dated update. For
+        // ties (including undated histories), require a decisive ID or a repeat.
+        if time.is_some() != latest_time.is_some()
+            || (time == latest_time
+                && row != latest
+                && (row["id"].as_u64().is_none() || row["id"] == latest["id"]))
+        {
+            return Err(invalid("status history"));
+        }
+    }
+    Ok(latest)
+}
+
 pub(super) fn statuses(rows: &[Value], iteration: u64) -> Result<Vec<PullCheck>> {
-    let mut latest = BTreeMap::new();
+    let mut histories = BTreeMap::<_, Vec<_>>::new();
     for row in rows {
-        let id = row["iterationId"].as_u64().unwrap_or_default();
+        // An omitted iteration is PR-wide. Never widen a malformed scope.
+        let id = match &row["iterationId"] {
+            Value::Null => 0,
+            value => value.as_u64().ok_or_else(|| invalid("status iteration"))?,
+        };
         if id != 0 && id != iteration {
             continue;
         }
         let name = optional(&row["context"], "name").ok_or_else(|| invalid("status context"))?;
         let genre = optional(&row["context"], "genre");
-        let key = (genre.clone(), name.clone(), id);
-        let stamp = (field(row, "updatedDate"), row["id"].as_u64());
-        if latest.get(&key).is_some_and(|(prev, _)| *prev >= stamp) {
-            continue;
-        }
+        let key = (genre, name, id);
+        // Fractional seconds and offsets make lexical order unreliable.
+        let updated = match &row["updatedDate"] {
+            Value::Null => None,
+            value => Some(
+                value
+                    .as_str()
+                    .and_then(|text| OffsetDateTime::parse(text, &Rfc3339).ok())
+                    .ok_or_else(|| invalid("status update time"))?,
+            ),
+        };
+        histories.entry(key).or_default().push((updated, row));
+    }
+    let mut checks = Vec::with_capacity(histories.len());
+    for ((genre, name, _), history) in histories {
+        let row = latest_status(&history)?;
         let state = match field(row, "state") {
             "succeeded" => "pass",
             "failed" | "error" => "fail",
             "notApplicable" => "skipped",
             _ => "pending",
         };
-        latest.insert(
-            key,
-            (
-                stamp,
-                PullCheck {
-                    blocking: None,
-                    action_selector: None,
-                    can_view_log: None,
-                    can_rerun: None,
-                    name,
-                    state: state.into(),
-                    url: link(row),
-                    workflow: genre,
-                    description: optional(row, "description"),
-                },
-            ),
-        );
+        checks.push(PullCheck {
+            blocking: None,
+            action_selector: None,
+            can_view_log: None,
+            can_rerun: None,
+            name,
+            state: state.into(),
+            url: link(row),
+            workflow: genre,
+            description: optional(row, "description"),
+        });
     }
-    Ok(latest.into_values().map(|(_, row)| row).collect())
+    Ok(checks)
 }
 
 pub(super) fn policy(row: &Value) -> Result<PullCheck> {
@@ -231,6 +260,72 @@ fn build_check(
         can_view_log: Some(false),
         can_rerun: Some(false),
     })
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::statuses;
+    use serde_json::json;
+
+    #[test]
+    fn newest_status_uses_the_instant_then_the_id() {
+        for (old_date, new_date, old_id, new_id) in [
+            ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.5Z", 8, 7),
+            ("2026-01-01T03:00:00+03:00", "2026-01-01T00:00:00Z", 7, 8),
+        ] {
+            let mut rows = [
+                json!({"id":old_id,"updatedDate":old_date,"context":{"name":"CI"},"state":"succeeded"}),
+                json!({"id":new_id,"updatedDate":new_date,"context":{"name":"CI"},"state":"failed"}),
+            ];
+            for _ in 0..2 {
+                let checks = statuses(&rows, 3).unwrap();
+                assert_eq!(checks.len(), 1);
+                assert_eq!(checks[0].state, "fail");
+                rows.reverse();
+            }
+        }
+    }
+
+    #[test]
+    fn undated_pr_wide_status_uses_id_and_preserves_unknown_state_as_pending() {
+        let checks = statuses(
+            &[
+                json!({"id":8,"iterationId":0,"context":{"name":"CI"},"state":"unrecognized"}),
+                json!({"id":7,"context":{"name":"CI"},"state":"succeeded"}),
+            ],
+            3,
+        )
+        .unwrap();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].state, "pending");
+    }
+
+    #[test]
+    fn ambiguous_status_histories_cannot_contribute_a_pass_in_either_order() {
+        let pass = json!({"id":7,"updatedDate":"2026-01-01T00:00:00Z","context":{"name":"CI"},"state":"succeeded"});
+        for failure in [
+            json!({"id":8,"context":{"name":"CI"},"state":"failed"}),
+            json!({"id":7,"updatedDate":"2026-01-01T00:00:00Z","context":{"name":"CI"},"state":"failed"}),
+            json!({"updatedDate":"2026-01-01T00:00:00Z","context":{"name":"CI"},"state":"failed"}),
+        ] {
+            let mut rows = [pass.clone(), failure];
+            assert!(statuses(&rows, 3).is_err());
+            rows.reverse();
+            assert!(statuses(&rows, 3).is_err());
+        }
+        assert_eq!(statuses(&[pass.clone(), pass], 3).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn malformed_scope_or_timestamp_cannot_contribute_a_pass() {
+        for row in [
+            json!({"iterationId":"2","context":{"name":"CI"},"state":"succeeded"}),
+            json!({"iterationId":-1,"context":{"name":"CI"},"state":"succeeded"}),
+            json!({"updatedDate":"invalid","context":{"name":"CI"},"state":"succeeded"}),
+        ] {
+            assert!(statuses(&[row], 3).is_err());
+        }
+    }
 }
 
 #[cfg(test)]

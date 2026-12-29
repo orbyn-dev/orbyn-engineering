@@ -120,3 +120,22 @@ it("opens the platform table from the drawer", async () => {
   expect(screen.getByRole("heading", { name: "Device tools by platform" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Back to tools" })).toBeVisible();
 });
+
+it("restores focus to the Device tools trigger on Close tools and moves focus across the platforms toggle", async () => {
+  openPanel();
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "Device tools" });
+  await user.click(trigger);
+  const drawer = await screen.findByRole("region", { name: "Device tools" });
+
+  await user.click(within(drawer).getByRole("button", { name: "What each platform can do" }));
+  const back = within(drawer).getByRole("button", { name: "Back to tools" });
+  expect(back).toHaveFocus();
+
+  await user.click(back);
+  expect(within(drawer).getByRole("button", { name: "What each platform can do" })).toHaveFocus();
+
+  await user.click(within(drawer).getByRole("button", { name: "Close tools" }));
+  expect(screen.queryByRole("region", { name: "Device tools" })).toBeNull();
+  expect(trigger).toHaveFocus();
+});

@@ -3,32 +3,13 @@
 use orbyn_contracts::{AgUiEvent, RunState};
 use serde_json::json;
 
-use super::{fixture, running, thread_in};
+use super::{fixture, legacy_db_at, running, thread_in};
 use crate::error::CoreError;
-use crate::migrations;
-use crate::testing::TempDir;
 use crate::*;
 
 #[test]
 fn migration_105_adds_runs_usage_and_keeps_terminal_usage_immutable() {
-    let dir = TempDir::new();
-    let path = dir.path().join("before-105.db");
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS
-        .iter()
-        .filter(|(version, _)| *version < 105)
-    {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations VALUES (?1, 'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
+    let (_dir, path, conn) = legacy_db_at("before-105.db", 104, false);
     conn.execute(
         "INSERT INTO projects (id, name, path, trusted, is_git, created_at) VALUES ('p1', 'p', '/p', 1, 1, 'now')",
         [],

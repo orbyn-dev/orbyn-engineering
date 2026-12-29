@@ -26,13 +26,13 @@ use crate::support::{Options, Service, TempDir, run_git, text_of};
 fn pj(s: &str) -> Value {
     serde_json::from_str(s).expect("json")
 }
-fn rd(r: &Path, f: &str) -> String {
+pub(super) fn rd(r: &Path, f: &str) -> String {
     std::fs::read_to_string(r.join(f)).expect("read")
 }
 fn call(id: &str, tool: &str, args: &str) -> MockReply {
     openai_call_tool(id, id, tool, pj(args))
 }
-fn has_all(hay: &str, ns: &[&str]) {
+pub(super) fn has_all(hay: &str, ns: &[&str]) {
     for n in ns {
         assert!(hay.contains(n), "missing {n}");
     }
@@ -45,7 +45,7 @@ fn crew_opts(url: &str, profiles: &str) -> Options {
     opts
 }
 
-fn task_id_of(req: &RecordedReq) -> Option<String> {
+pub(super) fn task_id_of(req: &RecordedReq) -> Option<String> {
     let msgs = req.body["messages"].as_array()?;
     let sys = msgs.iter().find(|m| m["role"] == "system")?["content"].as_str()?;
     Some(
@@ -57,7 +57,7 @@ fn task_id_of(req: &RecordedReq) -> Option<String> {
     )
 }
 
-async fn supervised_thread(svc: &Service, proj: &str) -> String {
+pub(super) async fn supervised_thread(svc: &Service, proj: &str) -> String {
     let tid = svc.thread(proj, HARNESS_ENGINE).await;
     let body = pj(r#"{"permission_mode":"supervised"}"#);
     assert_eq!(svc.patch(&tid, body).await.0, 200);
@@ -83,14 +83,15 @@ async fn start_svc(
     (dir, data, repo, svc, proj, thread)
 }
 
-async fn approve(svc: &Service, kind: &str) {
+pub(super) async fn approve(svc: &Service, kind: &str) -> Value {
     let req = svc.pending().await;
     assert_eq!(req["kind"], kind, "unexpected approval: {req}");
     let id = req["id"].as_str().expect("id");
     assert_eq!(svc.decide(id, true).await.0, 200);
+    req
 }
 
-fn assert_no_workers(data: &Path) {
+pub(super) fn assert_no_workers(data: &Path) {
     let Ok(entries) = std::fs::read_dir(data.join("runs")) else {
         return;
     };
@@ -106,7 +107,13 @@ fn assert_no_workers(data: &Path) {
     }
 }
 
-fn edit_step(path: &str, old: &str, new: &str, t: &[String], b: Option<Arc<Barrier>>) -> MockReply {
+pub(super) fn edit_step(
+    path: &str,
+    old: &str,
+    new: &str,
+    t: &[String],
+    b: Option<Arc<Barrier>>,
+) -> MockReply {
     match t.len() {
         0 => {
             let args = json!({"path": path}).to_string();
@@ -167,6 +174,21 @@ async fn parallel_isolated_edits_with_barrier_and_dependent_verification_reconci
     let run_id = svc
         .admit(&thread, "Delegate alpha and beta concurrently then verify.")
         .await;
+    if cfg!(windows) {
+        super::verification::assert_batch_refused(
+            svc,
+            &thread,
+            &run_id,
+            &data,
+            &server,
+            0,
+            "crew-parallel-done",
+        )
+        .await;
+        assert_eq!(rd(&repo, "alpha.txt"), "alpha-old\n");
+        assert_eq!(rd(&repo, "beta.txt"), "beta-old\n");
+        return;
+    }
     approve(&svc, "file_change").await;
     approve(&svc, "file_change").await;
     approve(&svc, "command").await;
@@ -263,7 +285,22 @@ async fn conflicting_writes_serialize_and_worker_failure_surfaces() {
     );
 
     let t2 = supervised_thread(&svc, &proj).await;
-    let _ = svc.admit(&t2, "Delegate failing verification.").await;
+    let prior = server.post_requests().len();
+    let run = svc.admit(&t2, "Delegate failing verification.").await;
+    if cfg!(windows) {
+        super::verification::assert_batch_refused(
+            svc,
+            &t2,
+            &run,
+            &data,
+            &server,
+            prior,
+            "observed-worker-failure",
+        )
+        .await;
+        assert_eq!(rd(&repo, "shared.txt"), "v2\n");
+        return;
+    }
     approve(&svc, "command").await;
     assert_eq!(svc.finished(&t2).await, "completed");
     let ev2 = text_of(&svc.all_events(&t2).await);

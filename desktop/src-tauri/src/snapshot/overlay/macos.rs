@@ -4,6 +4,10 @@
 
 #![cfg(target_os = "macos")]
 
+mod accessibility;
+mod precision;
+use precision::Preview;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -29,10 +33,11 @@ use super::macos_windows::{
     all_screens_for_overlay, clamp_rect, draw_pill_clamped, frontmost_other_app, ns_rect, rgba,
     snapshot_window_candidates,
 };
+use super::region::Drag;
 use super::{
     Point, Rect, SelectionOutcome, WindowCandidate, appkit_point_to_cg, cg_rect_to_view_local,
-    format_dimensions_badge, format_hover_pill, normalize_marquee, pick_hovered_window,
-    recv_outcome_with_stop, view_local_rect_to_cg,
+    format_dimensions_badge, format_hover_pill, pick_hovered_window, recv_outcome_with_stop,
+    view_local_rect_to_cg,
 };
 
 pub const OVERLAY_WINDOW_LEVEL: isize = crate::desktop_coord::window_levels::POINT_AND_CHAT;
@@ -49,6 +54,9 @@ struct SessionShared {
     candidates: Vec<WindowCandidate>,
     active_screen: Cell<usize>,
     hovered: RefCell<Option<WindowCandidate>>,
+    keyboard_point: Cell<Option<Point>>,
+    preview: Cell<Preview>,
+    await_option_release: Cell<bool>,
     sender: RefCell<Option<mpsc::Sender<SelectionOutcome>>>,
 }
 
@@ -118,7 +126,7 @@ struct SelectionIvars {
     screen_frame: Rect,
     monitor_scale: f64,
     shared: Rc<SessionShared>,
-    drag: RefCell<Option<(Point, Point)>>,
+    drag: Cell<Option<Drag>>,
 }
 
 define_class!(
@@ -160,6 +168,15 @@ define_class!(
         fn right_mouse_down(&self, _: &NSEvent) {
             finish_session(&self.ivars().shared, SelectionOutcome::Cancelled);
         }
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, _: &NSEvent) {
+            // VoiceOver uses Control+Option. Changing modifiers alone must not
+            // replace a keyboard choice with the window under a stationary pointer.
+            // Mouse movement or a new click explicitly returns to pointer targeting.
+            if self.ivars().shared.keyboard_point.get().is_none() {
+                self.refresh_modifiers();
+            }
+        }
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, ev: &NSEvent) {
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
@@ -169,30 +186,43 @@ define_class!(
         fn mouse_down(&self, ev: &NSEvent) {
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
             let pt = Point::new(p.x, p.y);
+            let before = self.ivars().shared.preview.get();
             self.update_hover(pt);
-            *self.ivars().drag.borrow_mut() = Some((pt, pt));
+            if before != self.ivars().shared.preview.get() {
+                self.ivars().shared.preview.set(Preview::Element(None));
+            }
+            self.ivars().drag.set(Some(Drag::new(pt)));
             self.setNeedsDisplay(true);
         }
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, ev: &NSEvent) {
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
             let cur = Point::new(p.x, p.y);
-            let mut drag = self.ivars().drag.borrow_mut();
-            *drag = Some((drag.map_or(cur, |(s, _)| s), cur));
-            drop(drag);
+            let drag = &self.ivars().drag;
+            drag.set(drag.get().map(|d| d.moved(cur)));
             self.setNeedsDisplay(true);
         }
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, ev: &NSEvent) {
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
             let end = Point::new(p.x, p.y);
-            let start = self.ivars().drag.borrow_mut().take().map_or(end, |(s, _)| s);
+            let Some(drag) = self.ivars().drag.take() else { return };
+            let drag = drag.moved(end);
             let shared = &self.ivars().shared;
-            if let Some(vr) = normalize_marquee(start, end) {
+            if let Some(vr) = drag.marquee() {
                 let cg = view_local_rect_to_cg(vr, self.ivars().screen_frame, shared.primary_height);
+                if let Some(blocked) = super::protected_overlap(cg, &shared.candidates, shared.self_pid, &shared.excluded_apps) {
+                    return finish_session(shared, blocked);
+                }
+                let pinned = match super::region::pin(cg, &precision::inventory(shared), shared.self_pid,
+                    &|id, name| orbyn_contracts::is_protected_app(id, name, &shared.excluded_apps)) {
+                    Ok(pinned) => pinned,
+                    Err(blocked) => return finish_session(shared, blocked.into()),
+                };
                 finish_session(
                     shared,
                     SelectionOutcome::Region {
+                        pinned,
                         display_x: cg.x,
                         display_y: cg.y,
                         width: cg.width,
@@ -202,19 +232,8 @@ define_class!(
                 );
                 return;
             }
-            self.update_hover(end);
-            let chosen = shared.hovered.borrow().clone();
-            if let Some(w) = chosen {
-                finish_session(
-                    shared,
-                    SelectionOutcome::Window {
-                        window_id: w.window_id,
-                        app_id: w.app_id,
-                        app_name: w.app_name,
-                        title: w.title,
-                        rect: w.bounds,
-                    },
-                );
+            if drag.is_click() {
+                self.commit_click(end, ev);
             } else {
                 self.setNeedsDisplay(true);
             }
@@ -251,6 +270,7 @@ impl OrbynSelectionView {
 
     fn update_hover(&self, local: Point) {
         let shared = &self.ivars().shared;
+        shared.keyboard_point.set(None);
         let prev_screen = shared.active_screen.replace(self.ivars().screen_index);
         if prev_screen != self.ivars().screen_index
             && let Some(window) = self.window()
@@ -269,7 +289,12 @@ impl OrbynSelectionView {
             &shared.excluded_apps,
         )
         .cloned();
-        let changed = prev_screen != self.ivars().screen_index
+        let preview = self.preview(
+            appkit_point_to_cg(global, shared.primary_height),
+            next.as_ref(),
+        );
+        let changed = shared.preview.replace(preview) != preview
+            || prev_screen != self.ivars().screen_index
             || shared.hovered.borrow().as_ref().map(|w| w.window_id)
                 != next.as_ref().map(|w| w.window_id);
         *shared.hovered.borrow_mut() = next;
@@ -283,22 +308,19 @@ impl OrbynSelectionView {
         let vr = Rect::new(0.0, 0.0, bounds.size.width, bounds.size.height);
         let shared = &self.ivars().shared;
         let is_active_screen = shared.active_screen.get() == self.ivars().screen_index;
-        let marquee = self
-            .ivars()
-            .drag
-            .borrow()
-            .and_then(|(s, c)| normalize_marquee(s, c));
+        let drag = self.ivars().drag.get();
+        let marquee = drag.and_then(Drag::marquee);
         let highlight = marquee.map(|r| (r, true)).or_else(|| {
-            if !is_active_screen {
+            if !is_active_screen || drag.is_some_and(|d| !d.is_click()) {
                 return None;
             }
-            shared.hovered.borrow().as_ref().map(|w| {
+            shared.hovered.borrow().as_ref().and_then(|w| {
                 let local = cg_rect_to_view_local(
-                    w.bounds,
+                    shared.preview.get().bounds(w.bounds)?,
                     self.ivars().screen_frame,
                     shared.primary_height,
                 );
-                (clamp_rect(local, vr), false)
+                Some((clamp_rect(local, vr), false))
             })
         });
 
@@ -340,7 +362,12 @@ impl OrbynSelectionView {
         }
         if is_active_screen {
             let app_name = shared.hovered.borrow().as_ref().map(|w| w.app_name.clone());
-            draw_pill_clamped(&format_hover_pill(app_name.as_deref()), 12.5, None, vr);
+            draw_pill_clamped(
+                &shared.preview.get().hint(app_name.as_deref()),
+                12.5,
+                None,
+                vr,
+            );
         }
     }
 }
@@ -359,7 +386,12 @@ fn finish_session(shared: &Rc<SessionShared>, outcome: SelectionOutcome) {
     let Some(tx) = shared.sender.borrow_mut().take() else {
         return;
     };
-    let restore_prev = matches!(outcome, SelectionOutcome::Cancelled);
+    let restore_prev = matches!(
+        outcome,
+        SelectionOutcome::Cancelled
+            | SelectionOutcome::UnverifiedRegion
+            | SelectionOutcome::Excluded { .. }
+    );
     // Keep `_entry` alive on stack until after `finish_session` returns so calling views stay valid.
     let _entry = LIVE_OVERLAYS.with(|m| m.borrow_mut().remove(&shared.session_id));
     if let Some(ref entry) = _entry {
@@ -435,6 +467,9 @@ pub fn run_selection(
             candidates,
             active_screen: Cell::new(active_idx),
             hovered: RefCell::new(initial_hover),
+            keyboard_point: Cell::new(None),
+            preview: Cell::new(Preview::Window),
+            await_option_release: Cell::new(precision::option_down()),
             sender: RefCell::new(Some(tx)),
         });
 
@@ -464,35 +499,24 @@ pub fn run_selection(
                     screen_frame: screen.frame,
                     monitor_scale: screen.scale,
                     shared: Rc::clone(&shared),
-                    drag: RefCell::new(None),
+                    drag: Cell::new(None),
                 },
             );
+            accessibility::configure(&panel, &view);
             panel.setContentView(Some(&view));
             panel.orderFrontRegardless();
             panels.push((panel, view));
         }
 
-        let shared_for_key = Rc::clone(&shared);
-        let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-            // SAFETY: AppKit passes a valid `NSEvent` reference to local monitors on main thread.
-            if unsafe { event.as_ref() }.keyCode() == ESC_KEY_CODE {
-                finish_session(&shared_for_key, SelectionOutcome::Cancelled);
-                return std::ptr::null_mut();
-            }
-            event.as_ptr()
-        });
-        // SAFETY: Called on the macOS main thread while `NSApplication` is running.
-        let key_monitor = unsafe {
-            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
-        };
-
+        let key_monitor = accessibility::monitor(&shared);
         if let Some((active_panel, active_view)) = panels.get(active_idx) {
             active_panel.makeKeyAndOrderFront(None);
+            active_view.refresh_modifiers();
             let _ = active_panel.makeFirstResponder(Some(active_view));
         }
         NSApplication::sharedApplication(mtm).activate();
         NSCursor::crosshairCursor().set();
-
+        let focused = panels.get(active_idx).map(|(_, view)| view.clone());
         LIVE_OVERLAYS.with(|m| {
             m.borrow_mut().insert(
                 session_id,
@@ -504,6 +528,7 @@ pub fn run_selection(
                 },
             )
         });
+        accessibility::announce_start(focused);
     });
 
     if let Err(err) = dispatch {

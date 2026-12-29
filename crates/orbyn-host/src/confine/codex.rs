@@ -24,6 +24,7 @@ const AUTH_MAX_BYTES: u64 = 1024 * 1024;
 
 /// What the real `auth.json` says the sign-in is, read from `auth_mode` and the presence of
 /// the API-key field only. Nothing else in the document is kept or logged.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthKind {
     ApiKey,
@@ -45,16 +46,22 @@ struct AuthDocument {
 /// API-key mode can still hold the person's ChatGPT `tokens` from an earlier sign-in; none of
 /// that is copied.
 pub fn worker_auth(document: &[u8]) -> Result<Vec<u8>> {
-    check_auth(document)?;
     let parsed: AuthDocument = serde_json::from_slice(document)
-        .map_err(|_| CoreError::EngineUnavailable(AUTH_UNREADABLE.to_owned()))?;
+        .map_err(|_| CoreError::EngineUnavailable(AUTH_REFUSED.to_owned()))?;
+    let api_key = match parsed.auth_mode.as_deref() {
+        Some("apikey") if parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()) => {
+            parsed.api_key
+        }
+        _ => return Err(CoreError::EngineUnavailable(AUTH_REFUSED.to_owned())),
+    };
     serde_json::to_vec(&serde_json::json!({
         "auth_mode": "apikey",
-        "OPENAI_API_KEY": parsed.api_key,
+        "OPENAI_API_KEY": api_key,
     }))
     .map_err(|_| CoreError::EngineUnavailable(AUTH_UNREADABLE.to_owned()))
 }
 
+#[cfg(test)]
 pub fn auth_kind(document: &[u8]) -> AuthKind {
     let Ok(document) = serde_json::from_slice::<AuthDocument>(document) else {
         return AuthKind::Unknown;
@@ -73,6 +80,7 @@ pub fn auth_kind(document: &[u8]) -> AuthKind {
     }
 }
 
+#[cfg(test)]
 pub fn check_auth(document: &[u8]) -> Result<()> {
     match auth_kind(document) {
         AuthKind::ApiKey => Ok(()),
@@ -88,7 +96,7 @@ pub fn real_codex_home() -> Result<PathBuf> {
     let named = match std::env::var_os("CODEX_HOME") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => orbyn_util::util::home_dir()
-            .or_else(account_home)
+            .or_else(orbyn_util::util::account_home)
             .ok_or_else(|| CoreError::EngineUnavailable(AUTH_MISSING.to_owned()))?
             .join(".codex"),
     };
@@ -109,7 +117,10 @@ pub fn real_codex_home() -> Result<PathBuf> {
 pub fn real_codex_homes() -> Result<(PathBuf, Vec<PathBuf>)> {
     let effective = real_codex_home()?;
     let mut others = Vec::new();
-    for home in [orbyn_util::util::home_dir(), account_home()] {
+    for home in [
+        orbyn_util::util::home_dir(),
+        orbyn_util::util::account_home(),
+    ] {
         let Some(home) = home else {
             continue;
         };
@@ -122,16 +133,6 @@ pub fn real_codex_homes() -> Result<(PathBuf, Vec<PathBuf>)> {
         }
     }
     Ok((effective, others))
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn account_home() -> Option<PathBuf> {
-    orbyn_util::util::account_home()
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn account_home() -> Option<PathBuf> {
-    orbyn_util::util::home_dir()
 }
 
 /// The task id as one folder name. On macOS and Linux the id itself is a legal name; Windows
@@ -217,18 +218,6 @@ pub fn prepare_home(data: &Path, task: &str, real_home: &Path) -> Result<PathBuf
     make_private(&data.join("crew").join("codex-homes"))?;
     make_private(&home)?;
     write_auth(&home.join("auth.json"), &document)?;
-    let real = std::fs::canonicalize(&home).map_err(|error| {
-        CoreError::EngineUnavailable(format!(
-            "A crew worker could not be restricted: {} did not resolve ({error}).",
-            home.display()
-        ))
-    })?;
-    if real != home {
-        return Err(CoreError::EngineUnavailable(format!(
-            "A crew worker could not be restricted: {} goes through a link.",
-            home.display()
-        )));
-    }
     check_private_home(&data, &home, &[])?;
     Ok(home)
 }

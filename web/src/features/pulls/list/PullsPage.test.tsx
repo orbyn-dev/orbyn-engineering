@@ -286,3 +286,74 @@ it("navigates to Review gate directly from Pulls Table view", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Review gate" }));
   expect(window.location.hash).toBe("#/pulls?tab=gate");
 });
+
+describe("UX-518 view-switch focus", () => {
+  for (const [label, width, backLabel] of [["desktop", 1280, "Back to Reviews"], ["tablet", 900, "Back to Reviews"], ["phone", 390, "Reviews"]] as const) {
+    it(`moves focus between Reviews and Table view on ${label} while loading and keeps it settled`, async () => {
+      setViewportWidth(width);
+      forgetKept();
+      render(<PullsPage />);
+      const more = screen.getByRole("button", { name: "More review options" });
+      more.focus();
+      fireEvent.click(more);
+      const tableItem = screen.getByRole("menuitem", { name: "Table view" });
+      expect(tableItem).toHaveFocus();
+      fireEvent.click(tableItem);
+      const back = screen.getByRole("button", { name: backLabel });
+      expect(back).toHaveFocus();
+      const search = screen.getByRole("textbox", { name: "Search pull requests" });
+      search.focus();
+      await act(async () => finish({ pulls: [entry(142)], failed: [] }));
+      expect(search).toHaveFocus();
+      back.focus();
+      fireEvent.click(back);
+      expect(screen.getByRole("button", { name: "More review options" })).toHaveFocus();
+    });
+  }
+
+  it("clears a saved desktop rail row bookmark so useQueueReturn does not steal focus from Back to Reviews", async () => {
+    setViewportWidth(1280);
+    forgetKept();
+    vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(142)], failed: [] });
+    vi.spyOn(pullsApi, "detail").mockResolvedValue({ pull: entry(142).pull, body: "", checks: [], comments: [], mergeable: "mergeable", reviewers: [], head_sha: "abc", base_sha: "def", additions: 0, deletions: 0, changed_files: 0, maintainer_can_modify: null, auto_merge: false } as never);
+    render(<PullsPage />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    fireEvent.click(screen.getByRole("option", { name: /Pull 142/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    fireEvent.click(screen.getByRole("button", { name: "More review options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Table view" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(50)));
+    expect(screen.getByRole("button", { name: "Back to Reviews" })).toHaveFocus();
+  });
+});
+
+it("UX-522: withholds zero on failure/unreachable, keeps 0 on empty and stale counts on refresh error, and recovers on retry", async () => {
+  setViewportWidth(1280);
+  forgetKept();
+  const flush = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  const list = vi.spyOn(pullsApi, "list").mockRejectedValueOnce(new Error("down"));
+  render(<PullsPage />);
+  await flush();
+  expect(screen.getByRole("button", { name: "Open, count unavailable" })).toHaveTextContent("Open—");
+  expect(screen.getByRole("button", { name: "Drafts, count unavailable" })).toHaveTextContent("Drafts—");
+  list.mockResolvedValueOnce({ pulls: [], failed: [{ project_id: "p", message: "no route" }] } as never);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await flush();
+  expect(screen.getByRole("button", { name: "Open, count unavailable" })).toBeInTheDocument();
+  list.mockResolvedValueOnce({ pulls: [], failed: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await flush();
+  expect(screen.getByRole("button", { name: /^Open/ })).toHaveTextContent("Open0");
+  expect(screen.getByRole("button", { name: /^Drafts/ })).toHaveTextContent("Drafts0");
+  const draft = entry(2);
+  list.mockResolvedValueOnce({ pulls: [entry(1), { ...draft, pull: { ...draft.pull, draft: true } }], failed: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh reviews" }));
+  await flush();
+  expect(screen.getByRole("button", { name: /^Open/ })).toHaveTextContent("Open2");
+  expect(screen.getByRole("button", { name: /^Drafts/ })).toHaveTextContent("Drafts1");
+  list.mockRejectedValueOnce(new Error("transient"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh reviews" }));
+  await flush();
+  expect(screen.getByRole("button", { name: /^Open/ })).toHaveTextContent("Open2");
+  expect(screen.getByRole("button", { name: /^Drafts/ })).toHaveTextContent("Drafts1");
+});

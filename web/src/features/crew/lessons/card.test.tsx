@@ -401,14 +401,9 @@ describe("a lesson's card on the real route", () => {
     answers.detail = { status: 200, body: detail({ lesson: lesson({ hidden_by_cap: true, in_next_brief: false }) }) };
     answers.write = ({ method, url, body }) =>
       method === "PATCH" && url === "/api/crew/lessons/les-1"
-        ? {
-            status: 200,
+        ? { status: 200,
             body: lesson({
-              text: String(body?.text),
-              edited_by_person: true,
-              hidden_by_cap: true,
-              in_next_brief: false,
-              rev: 2,
+              text: String(body?.text), edited_by_person: true, hidden_by_cap: true, in_next_brief: false, rev: 2,
             }),
           }
         : notFound;
@@ -421,6 +416,7 @@ describe("a lesson's card on the real route", () => {
     await user.type(field, "Ask before changing a test’s expected value.");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveFocus();
     expect(screen.getByText(/It is not in the next brief; the card says why\./)).toBeInTheDocument();
     expect(screen.queryByText(/Briefs that start from now on get this text\./)).toBeNull();
   });
@@ -440,8 +436,12 @@ describe("a lesson's card on the real route", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     const refusal = await screen.findByRole("alert");
     expect(refusal).toHaveTextContent("Not saved: this looks like it holds a secret. Edit it and save again.");
-    expect(screen.getByRole("textbox", { name: "Lesson text" })).toHaveValue("The token is sk-live-xxxx.");
+    const invalidField = screen.getByRole("textbox", { name: "Lesson text" });
+    expect(invalidField).toHaveValue("The token is sk-live-xxxx.");
+    expect(invalidField).toHaveAttribute("aria-invalid", "true");
     expect(screen.queryByText("Saved.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
   });
 
   it("keeps the typed text when the save failed, and Try again sends it again", async () => {
@@ -635,13 +635,19 @@ describe("a lesson's card on the real route", () => {
     expect(screen.getByText(/Check that the Orbyn service is running\./)).toBeInTheDocument();
   });
 
-  it("draws nothing for an id the route lacks or the service would refuse, even while the project list is still being read", async () => {
+  it("UX-257: shows Lesson unavailable with a return link and reads no lesson when the id is missing or invalid", () => {
     answers.projects = "never";
     useWorkspace.setState({ projects: { data: null, loading: true, error: null } });
-    for (const id of [undefined, "les 1/.."]) {
-      const { container, unmount } = render(<LessonCardPage id={id} repo="p-app" />);
-      await waitFor(() => expect(calls.some(({ url }) => url.startsWith("/api/projects"))).toBe(true));
-      expect(container).toBeEmptyDOMElement();
+    for (const [id, repo, href] of [
+      [undefined, "p-app", "#/settings/crew/lessons?repo=p-app"],
+      ["les 1/..", "p-app", "#/settings/crew/lessons?repo=p-app"],
+      ["les 1/..", undefined, "#/settings/crew/lessons"],
+    ] as const) {
+      const { unmount } = render(<LessonCardPage id={id} repo={repo} />);
+      expect(screen.getByText("Lesson unavailable")).toBeInTheDocument();
+      expect(screen.getByText(/missing a valid lesson ID/)).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Back to Lessons" })).toHaveAttribute("href", href);
+      expect(calls.some(({ url }) => url.includes("/api/crew/lessons"))).toBe(false);
       unmount();
     }
   });
@@ -656,12 +662,6 @@ describe("a lesson's card on the real route", () => {
     render(<LessonCardPage id="les-1" />);
     await loaded();
     expect(calls.some(({ url }) => url.includes("/api/crew/lessons/les-1") && url.includes("repo=p-app"))).toBe(true);
-  });
-
-  it("draws nothing and reads no lesson when the id is not one the service accepts", async () => {
-    const { container } = render(<LessonCardPage id="les 1/.." repo="p-app" />);
-    expect(container).toBeEmptyDOMElement();
-    expect(calls.some(({ url }) => url.includes("/api/crew/lessons"))).toBe(false);
   });
 
   it("fails in one red banner that changes nothing, and Try again reads the card again", async () => {

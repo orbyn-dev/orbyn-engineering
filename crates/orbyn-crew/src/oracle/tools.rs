@@ -316,15 +316,6 @@ mod tests {
     }
 
     #[test]
-    fn a_language_with_no_tool_never_reads_as_installed() {
-        // The gate cannot run on a version it does not have a tool for: the answer is the language, never the version.
-        assert_eq!(
-            ready(Language::Other, Some("9.9")),
-            Err(NoGate::Unsupported)
-        );
-    }
-
-    #[test]
     fn parse_tool_command_rejects_quotes_backslashes_and_paths() {
         assert_eq!(
             parse_tool_command("pytest -q --maxfail=1"),

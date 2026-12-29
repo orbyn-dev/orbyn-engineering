@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::governance::computer::cdp::BrowserSession;
-use crate::store::AuditRecord;
 use crate::util::new_id;
 
 /// One chosen file, the same bound as a message attachment.
@@ -253,27 +252,6 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn audit(
-    core: &Core,
-    actor: &str,
-    thread_id: &str,
-    action: &str,
-    target: &str,
-    detail: Value,
-) -> Result<()> {
-    core.store.append_audit(&AuditRecord {
-        actor: actor.to_owned(),
-        action: action.to_owned(),
-        target: target.to_owned(),
-        decision: None,
-        source: "user".into(),
-        thread_id: Some(thread_id.to_owned()),
-        run_id: None,
-        detail,
-    })?;
-    Ok(())
-}
-
 impl Core {
     /// The text a person selected in the page they hold, for their own clipboard.
     pub async fn copy_from_preview(&self, thread_id: &str, id: &str) -> Result<String> {
@@ -366,12 +344,11 @@ impl Core {
             .map(|name| name.to_string_lossy().into_owned())
             .collect();
         let url = lock(&tab.info).url.clone();
-        audit(
-            self,
+        self.record_user_audit(
             actor,
-            thread_id,
             "preview.files",
             &url,
+            thread_id,
             json!({ "files": names }),
         )?;
         let listed: Vec<String> = paths
@@ -408,12 +385,11 @@ impl Core {
             return Err(CoreError::NotFound("download".into()));
         }
         let url = lock(&tab.info).url.clone();
-        audit(
-            self,
+        self.record_user_audit(
             actor,
-            thread_id,
             "preview.download",
             &url,
+            thread_id,
             json!({ "file": name }),
         )?;
         Ok((path, name))

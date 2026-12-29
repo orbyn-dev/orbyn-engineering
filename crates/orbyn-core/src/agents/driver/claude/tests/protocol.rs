@@ -556,13 +556,17 @@ async fn steer_backgrounds_a_foreground_tool_after_three_seconds_and_retries() {
         .unwrap();
     let steer = read_json_line(&mut h.reader).await;
     assert_eq!(steer["type"], "user");
-    tokio::time::advance(Duration::from_secs(2)).await;
-    tokio::task::yield_now().await;
+    let mut premature = String::new();
     assert!(
-        h.reader.buffer().is_empty(),
-        "no backgrounding before three seconds"
+        tokio::time::timeout(
+            Duration::from_millis(2999),
+            h.reader.read_line(&mut premature),
+        )
+        .await
+        .is_err(),
+        "no backgrounding before three seconds, got: {premature:?}"
     );
-    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::time::advance(Duration::from_millis(1)).await;
     let first = read_json_line(&mut h.reader).await;
     assert_eq!(first["request"]["subtype"], "background_tasks");
     assert_eq!(first["request"]["tool_use_id"], "tu-fg");

@@ -5,7 +5,6 @@ use orbyn_contracts::{
 };
 use serde_json::json;
 
-use super::codex_claude::CodexProviderAdapter;
 use super::*;
 use crate::agents::engines::{EngineConfig, EngineManager};
 use crate::agents::providers::{capabilities, readiness};
@@ -23,9 +22,24 @@ pub(super) fn mk(id: &str, tier: &str, instance_of: Option<&str>) -> EngineStatu
 
 #[test]
 fn builder_uniqueness() {
+    struct DuplicateAdapter;
+    impl ProviderAdapter for DuplicateAdapter {
+        fn id(&self) -> &'static str {
+            "orbyn.provider.codex"
+        }
+        fn family(&self) -> &'static str {
+            "codex"
+        }
+        fn capabilities(&self, _status: &EngineStatus) -> ProviderControlDeclaration {
+            capabilities::declaration("codex")
+        }
+        fn readiness_runtime_source(&self, _status: &EngineStatus) -> RuntimeSource {
+            RuntimeSource::External
+        }
+    }
     let mut b = ProviderAdapterBuilder::new();
-    b.register(Arc::new(CodexProviderAdapter)).unwrap();
-    assert!(b.register(Arc::new(CodexProviderAdapter)).is_err());
+    b.register(Arc::new(DuplicateAdapter)).unwrap();
+    assert!(b.register(Arc::new(DuplicateAdapter)).is_err());
 }
 
 #[test]

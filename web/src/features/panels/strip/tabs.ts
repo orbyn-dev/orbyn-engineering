@@ -7,6 +7,7 @@ import {
   GitBranch,
   Globe,
   ListChecks,
+  MessageSquare,
   MessageSquareText,
   Plug,
   Smartphone,
@@ -19,7 +20,7 @@ import { fileIconComponent } from "../../content";
 
 /** Tabs whose body fills `.tabpanel` edge-to-edge with its own internal padding. */
 export const FLUSH_TABS: ReadonlySet<RightTab> = new Set([
-  "terminal", "browser", "crew", "diff",
+  "terminal", "browser", "crew", "diff", "side-chat",
 ]);
 
 /** Primary tabs shown in the strip before secondary tabs. */
@@ -35,6 +36,7 @@ export const RIGHT_TABS: { id: BuiltinTab; label: string; icon: LucideIcon }[] =
   { id: "review", label: "Review", icon: MessageSquareText },
   { id: "activity", label: "Activity", icon: Activity },
   { id: "tools", label: "Tools", icon: Plug },
+  { id: "side-chat", label: "Side chat", icon: MessageSquare },
   // Drawn only while Crew Preview is on (docs/crew.md); the strip, the "+" and the row leave it out otherwise.
   { id: "crew", label: "Crew", icon: Workflow },
   // Drawn only when the service reports devices (docs/devices.md); the strip and the "+" leave it out otherwise.
@@ -54,6 +56,7 @@ export const WAITING_LINE: Partial<Record<BuiltinTab, string>> = {
   activity: "Activity shows again as soon as it is back.",
   crew: "Crew shows again as soon as it is back.",
   tools: "The tools list comes back when the service does.",
+  "side-chat": "Side chats return when the service does.",
   devices: "Devices show again as soon as it is back.",
   review: "Your comments are kept here and show again when it is back.",
 };

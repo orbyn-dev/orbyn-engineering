@@ -1,72 +1,21 @@
 //! HTTP transport tests for Always-On Crew (`/api/crew/projects/{id}/always-on`).
 
-use std::sync::Arc;
-
 use orbyn_contracts::{
     AcquireRunnerLeaseRequest, AlwaysOnObservationKind, RecordObservationRequest,
 };
 use orbyn_core::crew::fixtures;
-use orbyn_core::{Core, CoreConfig};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::http::AppState;
-use crate::http::access::Access;
-use crate::routes::fixture::{Server, TempDir};
-use crate::routes::router;
-
-struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: std::path::PathBuf,
-    _served: Server,
-}
-
-async fn serve() -> Served {
-    let folder = TempDir::new("orbynd-crew-always-on");
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        claude_auth: Arc::new(
-            orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
-        ),
-        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some("person-key"))),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
-}
-
-impl Served {
-    async fn call(&self, method: &str, path: &str, person: bool) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut req = reqwest::Client::new()
-            .request(method.parse().unwrap(), url)
-            .bearer_auth("token");
-        if person {
-            req = req.header("x-orbyn-person", "person-key");
-        }
-        let resp = req.send().await.unwrap();
-        let status = resp.status().as_u16();
-        let text = resp.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-}
+use crate::routes::fixture;
 
 #[tokio::test]
 async fn always_on_http_trust_gate_person_gate_and_dismissal() {
-    let served = serve().await;
+    let served = fixture::serve_crew_with(
+        "orbynd-crew-always-on",
+        true,
+        false,
+        fixture::person_access("person-key"),
+    );
     let project = fixtures::project(
         &served.core,
         &served.dir.to_string_lossy(),
@@ -76,7 +25,7 @@ async fn always_on_http_trust_gate_person_gate_and_dismissal() {
     let base = format!("/api/crew/projects/{}/always-on", project.id);
 
     // Untrusted project refused even with person key.
-    assert_eq!(served.call("GET", &base, true).await.0, 403);
+    assert_eq!(served.call_person("GET", &base, None, true).await.0, 403);
 
     served
         .core
@@ -85,7 +34,7 @@ async fn always_on_http_trust_gate_person_gate_and_dismissal() {
         .unwrap();
 
     // Local GET works once trusted.
-    let (status, empty) = served.call("GET", &base, false).await;
+    let (status, empty) = served.call_person("GET", &base, None, false).await;
     assert_eq!(status, 200, "{empty}");
     assert_eq!(empty["observations"], json!([]));
     assert_eq!(empty["runnerLeases"], json!([]));
@@ -111,10 +60,16 @@ async fn always_on_http_trust_gate_person_gate_and_dismissal() {
     let dismiss_path = format!("{base}/observations/{}/dismiss", obs.id);
 
     // Non-person dismissal is refused (403 person_required).
-    assert_eq!(served.call("POST", &dismiss_path, false).await.0, 403);
+    assert_eq!(
+        served
+            .call_person("POST", &dismiss_path, None, false)
+            .await
+            .0,
+        403
+    );
 
     // Person dismissal succeeds.
-    let (status, dismissed) = served.call("POST", &dismiss_path, true).await;
+    let (status, dismissed) = served.call_person("POST", &dismiss_path, None, true).await;
     assert_eq!(status, 200, "{dismissed}");
     assert_eq!(dismissed["status"], json!("dismissed"));
 
@@ -133,7 +88,7 @@ async fn always_on_http_trust_gate_person_gate_and_dismissal() {
         )
         .unwrap()
         .expect("lease acquired");
-    let (status, snapshot) = served.call("GET", &base, false).await;
+    let (status, snapshot) = served.call_person("GET", &base, None, false).await;
     assert_eq!(status, 200, "{snapshot}");
     assert_eq!(
         snapshot["runnerLeases"][0]["ownerHost"],

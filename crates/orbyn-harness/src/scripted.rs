@@ -65,18 +65,11 @@ impl ModelTransport for ScriptedModel {
                         break;
                     }
                 }
-                ScriptStep::Delay(duration) => {
+                ScriptStep::Delay(duration) | ScriptStep::WaitCancelled(duration) => {
                     tokio::select! {
                         biased;
                         _ = cancel.cancelled() => {}
                         _ = tokio::time::sleep(duration) => {}
-                    }
-                }
-                ScriptStep::WaitCancelled(timeout) => {
-                    tokio::select! {
-                        biased;
-                        _ = cancel.cancelled() => {}
-                        _ = tokio::time::sleep(timeout) => {}
                     }
                 }
             }
@@ -191,6 +184,14 @@ fn steps_for_prompt(prompt: &str) -> Vec<ScriptStep> {
             ScriptStep::Chunk(ModelChunk::Complete),
             ScriptStep::Chunk(ModelChunk::Complete),
             ScriptStep::Chunk(ModelChunk::TextDelta("LATE_AFTER_COMPLETE".into())),
+            ScriptStep::Chunk(ModelChunk::Complete),
+        ];
+    }
+    if prompt.contains("[harness:reconnect]") {
+        // Force a flush before the suffix without relying on timer scheduling.
+        return vec![
+            ScriptStep::Chunk(ModelChunk::TextDelta("a".repeat(8 * 1024))),
+            ScriptStep::Chunk(ModelChunk::TextDelta(" final delta".into())),
             ScriptStep::Chunk(ModelChunk::Complete),
         ];
     }

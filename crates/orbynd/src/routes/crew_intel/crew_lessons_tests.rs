@@ -17,7 +17,7 @@ const SECRET_REFUSAL: &str =
     "Not saved: this looks like it holds a secret. Edit it and save again.";
 
 /// One project row for the list, detail and settings routes.
-fn project(app: &Served, name: &str) -> String {
+pub(super) fn project(app: &Served, name: &str) -> String {
     fixtures::add_project(
         &app.core,
         app.core.config.data_dir.join(name).to_str().unwrap(),

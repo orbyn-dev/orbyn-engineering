@@ -297,3 +297,40 @@ pub fn to_thread_usage(usage: &NormalizedUsage) -> ThreadUsage {
         raw: Value::Object(raw),
     }
 }
+
+/// Repeated prompts count towards billing on every tool continuation, but
+/// occupy only the latest request's context.
+#[derive(Default)]
+pub(super) struct TurnMeter {
+    pub totals: Option<NormalizedUsage>,
+    last_step: Option<u64>,
+}
+
+impl TurnMeter {
+    pub fn record(
+        &mut self,
+        step: Option<(
+            orbyn_harness::UsageDelta,
+            orbyn_harness::CacheInputAccounting,
+        )>,
+    ) {
+        self.last_step = None;
+        if let Some((delta, accounting)) = step
+            && !delta.is_empty()
+        {
+            let mut current = NormalizedUsage::default();
+            current.merge_turn_usage_with_accounting(&delta, accounting);
+            self.last_step = current.total_tokens;
+            self.totals
+                .get_or_insert_with(NormalizedUsage::default)
+                .merge_turn_usage_with_accounting(&delta, accounting);
+        }
+    }
+
+    pub fn finish(self, window: Option<u64>) -> ThreadUsage {
+        let mut usage = to_thread_usage(&self.totals.unwrap_or_default());
+        usage.context_window = window;
+        usage.raw["context_used_tokens"] = json!(self.last_step);
+        usage
+    }
+}

@@ -1,18 +1,18 @@
 use super::parse::*;
-use crate::host::tracker_origin_override;
+use crate::host::{
+    build_client as build_http_client, shared_client as shared_http_client, tracker_origin_override,
+};
 use orbyn_contracts::{IssueActivity, IssueReactionCount};
 use orbyn_util::error::{CoreError, Result};
 use reqwest::header::{HeaderMap, HeaderValue};
-use reqwest::{Client, StatusCode, Url, redirect};
+use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
-use std::sync::OnceLock;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
 pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 /// The most one answer may hold. A longer one is refused, not cut.
 pub(super) const MAX_RESPONSE: usize = 2 * 1024 * 1024;
-const MAX_REDIRECTS: usize = 3;
 pub struct Linear {
     /// `https://api.linear.app`, validated, no trailing slash.
     host: String,
@@ -41,46 +41,15 @@ pub(super) fn too_big() -> CoreError {
     CoreError::TrackerUnavailable("Linear answered more than we read.".into())
 }
 
-pub(super) fn same_origin(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme()
-        && a.host_str() == b.host_str()
-        && a.port_or_known_default() == b.port_or_known_default()
-}
-
-/// No proxy, no referer and no redirect to another origin: the token header would follow it.
 pub(super) fn build_client(https_only: bool) -> Result<Client> {
-    Client::builder()
-        .https_only(https_only)
-        .no_proxy()
-        .referer(false)
-        .redirect(redirect::Policy::custom(|attempt| {
-            let same = attempt
-                .previous()
-                .first()
-                .is_some_and(|first| same_origin(first, attempt.url()));
-            if same && attempt.previous().len() <= MAX_REDIRECTS {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
-        .build()
-        .map_err(|_| unavailable())
+    build_http_client(https_only, unavailable)
 }
 
 pub(super) fn shared_client() -> Result<Client> {
-    static CLIENT: OnceLock<Client> = OnceLock::new();
-    if let Some(client) = CLIENT.get() {
-        return Ok(client.clone());
-    }
-    let client = build_client(true)?;
-    Ok(CLIENT.get_or_init(|| client).clone())
+    shared_http_client(unavailable)
 }
 
-pub(super) struct Fetched {
-    pub(super) headers: HeaderMap,
-    pub(super) body: Vec<u8>,
-}
+pub(super) use crate::shared::{Fetched, wait_words};
 
 /// A failed status in the service's own words. The tracker's body is never passed on.
 pub(super) fn rate_limited(headers: &HeaderMap) -> CoreError {
@@ -121,15 +90,6 @@ pub(super) fn wait_seconds(headers: &HeaderMap) -> Option<u64> {
         .ok()?;
     let millis = reset.saturating_sub(orbyn_util::util::unix_now_ms()).max(0);
     Some(u64::try_from(millis / 1000).unwrap_or(u64::MAX))
-}
-
-pub(super) fn wait_words(seconds: Option<u64>) -> String {
-    match seconds.map(|s| s.min(24 * 60 * 60)) {
-        None => "in a minute".to_owned(),
-        Some(0 | 1) => "in a second".to_owned(),
-        Some(s) if s < 120 => format!("in {s} seconds"),
-        Some(s) => format!("in {} minutes", s.div_ceil(60)),
-    }
 }
 
 /// Case, spaces, underscores and hyphens do not change an error kind: `AUTHENTICATION_ERROR`,

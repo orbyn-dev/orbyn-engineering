@@ -10,7 +10,12 @@ import { startProject, type Service } from "./service";
 
 const searchPath = "/api/settings/projects/image-search";
 const changePath = "/api/settings/projects/image";
-const chooser = (page: Page) => page.getByRole("button", { name: "Choose a project icon file", exact: true });
+const chooser = (page: Page) => page.getByRole("button", { name: "Change icon…", exact: true });
+const iconMenu = (page: Page) => page.getByRole("menu", { name: "Change project icon", exact: true });
+async function openImagePicker(page: Page) {
+  await chooser(page).click();
+  await iconMenu(page).getByRole("menuitem", { name: "Image from project…", exact: true }).click();
+}
 const picker = (page: Page) => page.getByRole("dialog", { name: "Choose project icon", exact: true });
 const search = (page: Page) => picker(page).getByRole("combobox", { name: "Search image files", exact: true });
 const candidate = (page: Page, path: string) => picker(page).getByRole("option").filter({ has: page.getByText(path, { exact: true }) });
@@ -54,11 +59,11 @@ async function ignoreSearchAbort(page: Page) {
 test("image search supports empty queries, keyboard selection and cancellation without writes", async ({ page }, info) => {
   const { service, members: [one], group, url } = await fixture(); const requests = writes(page);
   try {
-    await page.goto(url); await chooser(page).click();
+    await page.goto(url); await openImagePicker(page);
     await expect(search(page)).toBeFocused(); await expect(picker(page).getByRole("status")).toHaveText("No image files found.");
     await page.keyboard.press("Escape"); await expect(picker(page)).toHaveCount(0); await expect(chooser(page)).toBeFocused(); expect(requests).toEqual([]);
     file(one!, "assets/first.svg"); file(one!, "assets/second.svg");
-    await chooser(page).click(); await expect(picker(page).getByRole("option")).toHaveCount(2);
+    await openImagePicker(page); await expect(picker(page).getByRole("option")).toHaveCount(2);
     await expect(picker(page).getByRole("group", { name: group.label, exact: true })).toBeVisible();
     await search(page).fill("no-such-image"); await expect(picker(page).getByRole("status")).toHaveText("No matching image files.");
     await expect(picker(page).getByRole("option")).toHaveCount(0); await search(page).fill(""); await expect(picker(page).getByRole("option")).toHaveCount(2);
@@ -66,7 +71,7 @@ test("image search supports empty queries, keyboard selection and cancellation w
     await expect(picker(page)).toBeVisible(); expect(requests).toEqual([]);
     await page.screenshot({ path: info.outputPath("image-search.png") });
     await page.mouse.click(8, 8); await expect(picker(page)).toHaveCount(0); expect(requests).toEqual([]);
-    await chooser(page).click(); await expect(picker(page).getByRole("option")).toHaveCount(2); await search(page).press("ArrowDown");
+    await openImagePicker(page); await expect(picker(page).getByRole("option")).toHaveCount(2); await search(page).press("ArrowDown");
     const selected = await picker(page).getByRole("option", { selected: true }).locator(".project-image-entry > span + span").innerText();
     await search(page).press("Enter"); await expect(picker(page)).toHaveCount(0);
     await expect.poll(async () => (await projects(service)).find((row) => row.id === one!.id)?.favicon_path).toBe(selected);
@@ -83,7 +88,7 @@ test("relative image choices fan out while missing peer files fall back and rese
     const catalog = await service.api<ProjectScopeCatalog>("POST", "/api/settings/project-scopes", { selection: { kind: "project_group", group_key: group.key } });
     await service.api("POST", "/api/settings/projects/icon", { scope: { selection: { kind: "project_group", group_key: group.key } }, membership_version: catalog.version,
       expected_revisions: Object.fromEntries(catalog.groups.find((entry) => entry.key === group.key)!.members.map((member) => [member.project_id, member.metadata_revision])), icon: { kind: "lucide", name: "rocket", color: "blue" } });
-    await page.goto(url); await chooser(page).click(); await search(page).fill("shared"); await candidate(page, "assets/shared.svg").click(); await expect(picker(page)).toHaveCount(0);
+    await page.goto(url); await openImagePicker(page); await search(page).fill("shared"); await candidate(page, "assets/shared.svg").click(); await expect(picker(page)).toHaveCount(0);
     await expect.poll(async () => (await projects(service)).filter((row) => [one!.id, two!.id].includes(row.id)).map((row) => ({ path: row.favicon_path, icon: row.project_icon })))
       .toEqual([{ path: "assets/shared.svg", icon: null }, { path: "assets/shared.svg", icon: null }]);
     expect((await resource(service, one!.id)).image).toMatchObject({ source: "saved_image", relative_path: "assets/shared.svg" });
@@ -91,7 +96,8 @@ test("relative image choices fan out while missing peer files fall back and rese
     expect((await projects(service)).find((row) => row.id === unrelatedId)?.favicon_path ?? null).toBeNull();
     await expect(page.getByRole("button", { name: "Reset project icon", exact: true })).toBeEnabled(); await page.getByRole("button", { name: "Reset project icon", exact: true }).click();
     await expect.poll(async () => (await projects(service)).filter((row) => [one!.id, two!.id].includes(row.id)).every((row) => !row.project_icon && !row.favicon_path)).toBe(true);
-    await expect(chooser(page)).toBeEnabled(); await page.getByRole("button", { name: "Choose a project icon", exact: true }).click();
+    await expect(chooser(page)).toBeEnabled(); await chooser(page).click();
+    await iconMenu(page).getByRole("menuitem", { name: "Icon, emoji, or monogram…", exact: true }).click();
     await picker(page).getByRole("button", { name: "Emoji", exact: true }).click(); await picker(page).getByRole("button", { name: "Robot", exact: true }).click(); await picker(page).getByRole("button", { name: "Save icon", exact: true }).click();
     await expect.poll(async () => (await projects(service)).filter((row) => [one!.id, two!.id].includes(row.id)).every((row) => row.project_icon?.kind === "emoji" && !row.favicon_path)).toBe(true);
     for (const [path, hash] of before) expect(digest(path)).toBe(hash);
@@ -116,7 +122,7 @@ test("pending image queries hide old entries and late replies cannot replace the
     await route.continue();
   });
   try {
-    await page.goto(url); await chooser(page).click(); await expect(picker(page).getByRole("option")).toHaveCount(2);
+    await page.goto(url); await openImagePicker(page); await expect(picker(page).getByRole("option")).toHaveCount(2);
     await search(page).fill("slow"); await slowReady; await expect(picker(page).getByRole("option")).toHaveCount(0); await expect(picker(page).getByRole("status")).toHaveText("Searching project files…");
     await search(page).fill("fast"); await expect(candidate(page, "fast.svg")).toBeVisible(); releaseSlow(); await slowFinished;
     await expect(search(page)).toHaveValue("fast"); await expect(candidate(page, "slow.svg")).toHaveCount(0); await expect(picker(page).getByRole("option")).toHaveCount(1);
@@ -132,8 +138,8 @@ test("late image search from a prior scope cannot change a new picker", async ({
   await ignoreSearchAbort(page); let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; }); let ready!: () => void; const captured = new Promise<void>((resolve) => { ready = resolve; }); let finished!: () => void; const done = new Promise<void>((resolve) => { finished = resolve; }); let first = true;
   await page.route(`**${searchPath}`, async (route) => { if (!first) { await route.continue(); return; } first = false; const response = await route.fetch(); ready(); await held; await route.fulfill({ response }); finished(); });
   try {
-    await page.goto(url); await chooser(page).click(); await captured;
-    await page.goto(`${service.page}#/settings/projects?project=${encodeURIComponent(unrelated.key)}`); await chooser(page).click(); await expect(candidate(page, "other.svg")).toBeVisible();
+    await page.goto(url); await openImagePicker(page); await captured;
+    await page.goto(`${service.page}#/settings/projects?project=${encodeURIComponent(unrelated.key)}`); await openImagePicker(page); await expect(candidate(page, "other.svg")).toBeVisible();
     release(); await done; await expect(candidate(page, "old.svg")).toHaveCount(0); await expect(picker(page).getByRole("group", { name: unrelated.label, exact: true })).toBeVisible();
     await page.keyboard.press("Escape"); expect(requests).toEqual([]);
   } finally { release(); await service.stop(); }
@@ -141,7 +147,7 @@ test("late image search from a prior scope cannot change a new picker", async ({
 
 test("stale image revisions or membership close without replay and a reopen observes fresh targets", async ({ page }) => {
   const { service, members: [one, two], group, url } = await fixture(); file(one!, "shared.svg"); const requests = writes(page);
-  const choose = async () => { await expect(chooser(page)).toBeEnabled(); await chooser(page).click(); await search(page).fill("shared"); await expect(candidate(page, "shared.svg")).toBeVisible(); };
+  const choose = async () => { await expect(chooser(page)).toBeEnabled(); await openImagePicker(page); await search(page).fill("shared"); await expect(candidate(page, "shared.svg")).toBeVisible(); };
   const reject = async () => {
     const response = page.waitForResponse((response) => new URL(response.url()).pathname === changePath && response.request().method() === "POST");
     const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/settings/project-scopes" && response.request().method() === "POST");
@@ -167,13 +173,13 @@ function bitmap(shade: number) {
 test("a valid image over one MiB streams in place and reselecting its path refreshes bytes", async ({ page }) => {
   const { service, members: [one], url } = await fixture(); const large = file(one!, "assets/large.bmp", bitmap(80)); const original = digest(large);
   try {
-    await page.goto(`${url}&checkout=${encodeURIComponent(one!.id)}`); await chooser(page).click(); await search(page).fill("large");
+    await page.goto(`${url}&checkout=${encodeURIComponent(one!.id)}`); await openImagePicker(page); await search(page).fill("large");
     const thumbnail = candidate(page, "assets/large.bmp").locator("img"); await expect(thumbnail).toHaveJSProperty("naturalWidth", 900);
     await candidate(page, "assets/large.bmp").click(); await expect(picker(page)).toHaveCount(0);
     await expect(iconRow(page).locator("img")).toHaveJSProperty("complete", true); await expect.poll(async () => (await resource(service, one!.id)).image?.size ?? 0).toBeGreaterThan(1024 * 1024);
     const first = (await resource(service, one!.id)).image!; const previous = await iconRow(page).locator("img").getAttribute("src"); expect(digest(large)).toBe(original);
     writeFileSync(large, bitmap(180)); const changed = digest(large); expect(changed).not.toBe(original);
-    await expect(chooser(page)).toBeEnabled(); await chooser(page).click(); await search(page).fill("large"); await candidate(page, "assets/large.bmp").click();
+    await expect(chooser(page)).toBeEnabled(); await openImagePicker(page); await search(page).fill("large"); await candidate(page, "assets/large.bmp").click();
     await expect.poll(async () => (await resource(service, one!.id)).image?.revision).not.toBe(first.revision);
     await expect.poll(async () => iconRow(page).locator("img").getAttribute("src")).not.toBe(previous);
     expect(digest(large)).toBe(changed);
@@ -187,7 +193,7 @@ test("candidate previews stay lazy, bounded and inert for SVG with decode fallba
   file(one!, "001-inert.svg", unsafe); for (let index = 0; index < 210; index++) file(one!, `assets/image-${String(index).padStart(3, "0")}.svg`);
   page.on("request", (request) => requests.push(request.url()));
   try {
-    await page.goto(url); await chooser(page).click(); await expect(picker(page).getByRole("option")).toHaveCount(200);
+    await page.goto(url); await openImagePicker(page); await expect(picker(page).getByRole("option")).toHaveCount(200);
     await expect(candidate(page, "001-inert.svg").locator("img")).toHaveJSProperty("naturalWidth", 32);
     await expect(candidate(page, "000-broken.png").locator(".lucide-file")).toBeVisible(); await expect(candidate(page, "000-broken.png").locator("img")).toHaveCount(0);
     const last = picker(page).getByRole("option").last(); await expect(last.locator("img")).toHaveCount(0);
@@ -218,7 +224,7 @@ test("a late committed image response cannot replace a newer project name", asyn
     captured(); await held; await route.fulfill({ response }); fulfilled();
   });
   try {
-    await page.goto(url); await chooser(page).click(); await search(page).fill("shared"); await expect(candidate(page, "shared.svg")).toBeVisible();
+    await page.goto(url); await openImagePicker(page); await search(page).fill("shared"); await expect(candidate(page, "shared.svg")).toBeVisible();
     const polled = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/projects" && response.request().method() === "GET");
     // The poll sets a timer of its own once the jump has run its tick, so the clock moves on only after that.
     await page.clock.pauseAt(new Date("2026-11-02T09:00:00Z")); await page.waitForTimeout(500); await page.clock.runFor(5000); await (await polled).finished(); await page.clock.runFor(50);
@@ -274,7 +280,7 @@ test("a late image reply cannot replace a newer known icon when catalog refresh 
     captured(); await held; await route.fulfill({ response }); fulfilled();
   });
   try {
-    await page.goto(url); await chooser(page).click(); await search(page).fill("shared"); await expect(candidate(page, "shared.svg")).toBeVisible();
+    await page.goto(url); await openImagePicker(page); await search(page).fill("shared"); await expect(candidate(page, "shared.svg")).toBeVisible();
     const initialPoll = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/projects" && response.request().method() === "GET");
     await page.clock.pauseAt(new Date("2026-11-02T09:00:00Z")); await page.waitForTimeout(500); await page.clock.runFor(5000); await (await initialPoll).finished(); await page.clock.runFor(50);
     await candidate(page, "shared.svg").click(); await expect(picker(page)).toHaveCount(0); await committed;

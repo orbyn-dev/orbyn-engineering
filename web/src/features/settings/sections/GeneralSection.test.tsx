@@ -1,9 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { render, screen, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { EngineStatus, Project } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { preferenceWrites } from "../rows/preferenceWrites.test-support";
 import { GeneralSection } from "./GeneralSection";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
 
@@ -59,4 +61,27 @@ it("renders only the actionable Welcome steps row without a Finished steps row w
   expect(screen.getByText("Welcome steps")).toBeVisible();
   expect(screen.getByRole("button", { name: "Continue where I left off" })).toBeVisible();
   expect(screen.queryByText("Finished steps")).toBeNull();
+});
+
+it("limits a project group to thread preferences while App & power still edits the device", async () => {
+  const mock = installMockFetch();
+  mock.groupProjects(["p-app", "p-site"]);
+  const group = "mock:group:p-app+p-site";
+  const previous = window.location.hash;
+  window.location.hash = `#/settings/general?project=${encodeURIComponent(group)}`;
+  const user = userEvent.setup();
+  const view = render(<GeneralSection />);
+  try {
+    await user.click(await screen.findByRole("switch", { name: "Name new threads automatically" }));
+    await waitFor(() => expect(preferenceWrites()[0]).toMatchObject({
+      scope: { selection: { kind: "project_group", group_key: group } },
+      edits: { auto_thread_titles: { op: "set", value: false } },
+    }));
+    await user.click(await screen.findByRole("switch", { name: "Keep the computer awake during runs" }));
+    await waitFor(() => expect(preferenceWrites()[1]?.edits).toHaveProperty("keep_awake_during_runs"));
+    expect(preferenceWrites()[1]?.scope).toEqual({});
+  } finally {
+    view.unmount();
+    window.location.hash = previous;
+  }
 });

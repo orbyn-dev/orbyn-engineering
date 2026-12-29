@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { useComposerChips } from "../../../product/state/composerChipStore";
@@ -8,6 +8,8 @@ import { useExplorer } from "../../workspace";
 import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
 import { api } from "../../../api/client";
 import { installMockFetch, setViewportWidth } from "../../../test-support";
+// Load the thread screen before the Exit Focus test starts timing composer readiness.
+import "../../thread";
 import { App } from "../../../app/App";
 import { WithFilePanel } from "../FilePanel";
 import { PanelHost } from "../PanelHost";
@@ -229,8 +231,9 @@ it("puts a visible Exit Focus control in the title bar and returns focus to the 
   const user = userEvent.setup();
   render(<App />);
   await screen.findByRole("textbox", { name: /^Message/ }, { timeout: 8000 });
-  await user.click(await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 }));
-  await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
+  await user.click(await screen.findByRole("button", { name: "Quick jump, search chats" }, { timeout: 8000 }));
+  const palette = await screen.findByRole("dialog", { name: "Search chats" }, { timeout: 8000 });
+  await user.click(within(palette).getByRole("option", { name: /^Focus view/ }));
   expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
   expect(screen.getByRole("button", { name: "Exit Focus" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Exit Focus" }));

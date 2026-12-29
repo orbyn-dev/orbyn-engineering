@@ -8,11 +8,9 @@ type Group = { label: string; icon: LucideIcon; sections: SettingsSection[] };
 
 /** Top-level Settings sections in order. */
 export const groups: Group[] = [
-  {
-    label: "Settings",
-    icon: SlidersHorizontal,
-    sections: ["general", "crew", "providers", "projects", "keybindings", "safety", "secrets", "maintenance"],
-  },
+  { label: "Preferences", icon: SlidersHorizontal, sections: ["general", "keybindings"] },
+  { label: "Workspace", icon: FolderKanban, sections: ["crew", "providers", "projects"] },
+  { label: "Access & system", icon: ShieldCheck, sections: ["safety", "secrets", "maintenance"] },
 ];
 
 /** Each page's icon in the side panel: one family, one stroke, no icon twice. */

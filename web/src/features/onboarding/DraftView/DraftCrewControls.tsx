@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { readPreferences } from "../api";
+import { useDraftStore } from "../../../product/state/draftStore";
+import { routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import {
@@ -52,9 +54,9 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
   const chief = crewState?.chief ?? null;
   const status = crewState?.status ?? "unconfigured";
   const teamAvailable = Boolean(chief);
-  const mode: CrewThreadMode = teamAvailable
-    ? ((modeOverride?.scope === scope ? modeOverride.mode : null) ?? chief!.mode)
-    : "solo";
+  const keepSolo = useDraftStore((draft) => projectId !== null && draft.soloSetupProject === projectId);
+  const mode: CrewThreadMode = !chief || keepSolo ? "solo"
+    : modeOverride?.scope === scope ? modeOverride.mode : chief.mode;
   const loading = crewEnabled && !current;
   const reason = loading ? "Checking Chief of Staff…" : current?.error ?? null;
   const preflightCheck = async (_text: string, _attachments: boolean, selectedEngine?: string) => {
@@ -139,7 +141,10 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
                   ? "Configure Chief of Staff for this project to use Team mode"
                   : "Set up Crew for this project to use Team mode"
             }
-            onChange={(next) => setModeOverride({ scope, mode: next })}
+            onChange={(next) => {
+              if (keepSolo && next === "team") useDraftStore.setState({ soloSetupProject: null });
+              setModeOverride({ scope, mode: next });
+            }}
           />
         ) : null}
       </>
@@ -149,11 +154,15 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
         <span>{reason}</span>
         {current?.error ? <Button small onClick={() => setAttempt((value) => value + 1)}>Retry</Button> : null}
       </div>
+    ) : crewEnabled && !busy && !teamAvailable ? (
+      <a className="btn btn-quiet btn-small" href={routeHref({ name: "crew", tab: "setup", repo: projectId })}
+        onClick={() => useDraftStore.setState({ soloSetupProject: projectId })}>Team setup</a>
     ) : null,
     isBlockedFor: (_text: string) => !!reason,
     preflightCheck,
     rememberForThread: (threadId: string) => {
       if (crewEnabled) rememberInitialThreadMode(threadId, mode);
+      if (keepSolo) useDraftStore.setState({ soloSetupProject: null });
     },
     routeChannelPost,
   };

@@ -45,8 +45,16 @@ impl EngineManager {
     /// `OPENAI_BASE_URL`), so it is not added here. Empty for the base engine or another
     /// provider's id; never logged.
     pub fn codex_auxiliary_env(&self, engine_id: &str) -> Vec<(String, String)> {
-        let Ok(instances) = self.instances() else {
-            return Vec::new();
+        let instances = match self.instances() {
+            Ok(instances) => instances,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    engine_id,
+                    "failed to load provider instances for Codex auxiliary environment"
+                );
+                return Vec::new();
+            }
         };
         let Some(instance) = instances
             .into_iter()
@@ -66,17 +74,19 @@ impl EngineManager {
         launch_env: &mut Vec<(String, String)>,
         extra_secrets: &mut Vec<(String, String)>,
         creds: &crate::credentials::Credentials,
-    ) {
+    ) -> crate::error::Result<()> {
         crate::agents::deepseek::auth::strip_managed_env(launch_env, extra_secrets);
         if engine.id == "deepseek"
-            && let Ok(Some(secret)) =
+            && let Some(secret) =
                 crate::credentials::engine_spawn_secret_from(&self.store, creds, "deepseek")
+                    .map_err(|err| crate::error::CoreError::EngineUnavailable(err.to_string()))?
         {
             crate::agents::agent_access::merge_env(
                 extra_secrets,
                 vec![(secret.env.to_owned(), secret.expose().to_owned())],
             );
         }
+        Ok(())
     }
 }
 
@@ -125,7 +135,9 @@ mod tests {
             target: "dsh".into(),
             args: vec!["--profile".into(), "acp".into()],
         };
-        manager.apply_deepseek_env(&engine, &mut plain, &mut secrets, &creds);
+        manager
+            .apply_deepseek_env(&engine, &mut plain, &mut secrets, &creds)
+            .unwrap();
         assert!(
             plain
                 .iter()
@@ -154,12 +166,14 @@ mod tests {
             target: "dsh".into(),
             args: Vec::new(),
         };
-        manager.apply_deepseek_env(
-            &instance,
-            &mut instance_plain,
-            &mut instance_secrets,
-            &creds,
-        );
+        manager
+            .apply_deepseek_env(
+                &instance,
+                &mut instance_plain,
+                &mut instance_secrets,
+                &creds,
+            )
+            .unwrap();
         assert_eq!(
             instance_plain,
             vec![("PLAIN_SETTING".to_owned(), "instance".to_owned())]
@@ -259,6 +273,159 @@ mod tests {
                 );
                 assert!(probe.path.is_some(), "{id} resolves its program");
             }
+        }
+    }
+
+    struct BrokenKeychain;
+
+    impl crate::credentials::SecretBackend for BrokenKeychain {
+        fn get(
+            &self,
+            _service: &str,
+            _account: &str,
+        ) -> std::result::Result<Option<zeroize::Zeroizing<Vec<u8>>>, crate::credentials::Failure>
+        {
+            Err(crate::credentials::Failure::Unusable)
+        }
+
+        fn set(
+            &self,
+            _service: &str,
+            _account: &str,
+            _bytes: &[u8],
+        ) -> std::result::Result<(), crate::credentials::Failure> {
+            Err(crate::credentials::Failure::Unusable)
+        }
+
+        fn delete(
+            &self,
+            _service: &str,
+            _account: &str,
+        ) -> std::result::Result<(), crate::credentials::Failure> {
+            Err(crate::credentials::Failure::Unusable)
+        }
+    }
+
+    #[test]
+    fn apply_deepseek_env_propagates_keychain_error_when_opted_in() {
+        let dir = TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("s.sqlite3"), "test").unwrap());
+        store
+            .set_setting("engine_credentials.deepseek", "1")
+            .unwrap();
+        let creds = Credentials::new(Arc::new(BrokenKeychain), DEV_SERVICE);
+        let manager = EngineManager::new(
+            store,
+            Arc::new(TerminalManager::default()),
+            reqwest::Client::new(),
+            EngineConfig::default(),
+        )
+        .with_credentials(creds.clone());
+
+        let engine = CustomEngine {
+            id: "deepseek".into(),
+            name: "DeepSeek".into(),
+            tier: EngineTier::Acp,
+            target: "dsh".into(),
+            args: vec!["--profile".into(), "acp".into()],
+        };
+        let mut plain = Vec::new();
+        let mut secrets = Vec::new();
+        let err = manager
+            .apply_deepseek_env(&engine, &mut plain, &mut secrets, &creds)
+            .expect_err("opted-in DeepSeek keychain failure must propagate");
+        assert!(
+            matches!(err, crate::error::CoreError::EngineUnavailable(_)),
+            "expected EngineUnavailable, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn deepseek_keychain_failure_isolates_listing_and_fails_direct_driver_lookup() {
+        for sel in [
+            KernelDriverSelector::Legacy,
+            KernelDriverSelector::RegisteredAll,
+        ] {
+            let dir = TempDir::new();
+            let store = Arc::new(Store::open(&dir.path().join("s.sqlite3"), "test").unwrap());
+            store
+                .set_setting("engine_credentials.deepseek", "1")
+                .unwrap();
+            let program = std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let overrides = serde_json::json!({ "deepseek": program }).to_string();
+            store
+                .change_settings(|_| {
+                    Ok((
+                        (),
+                        vec![crate::store::scoped_settings::SettingWrite::Global {
+                            key: format!(
+                                "pref:{}",
+                                crate::settings::preferences::EXECUTABLE_OVERRIDES
+                            ),
+                            value: Some(overrides.clone()),
+                        }],
+                    ))
+                })
+                .unwrap();
+            let creds = Credentials::new(Arc::new(BrokenKeychain), DEV_SERVICE);
+            let manager = EngineManager::new(
+                store,
+                Arc::new(TerminalManager::default()),
+                reqwest::Client::new(),
+                EngineConfig {
+                    lookup_latest: false,
+                    known_engine_ids: Some(vec!["deepseek".into()]),
+                    kernel_drivers: sel.clone(),
+                    ..EngineConfig::default()
+                },
+            )
+            .with_credentials(creds);
+
+            // Seed a builtin (registered = false) slot for deepseek so the builtin override
+            // rebuild path in all_drivers_with also isolates the failing driver instead of
+            // falling back to a stale un-overridden builtin or breaking other engines.
+            let known = crate::agents::engines::known::known_engine("deepseek").unwrap();
+            let builtin: Arc<dyn crate::agents::driver::EngineDriver> = Arc::new(
+                crate::agents::driver::acp::AcpDriver::known(known.as_custom(), known),
+            );
+            super::lock(&manager.drivers).push(crate::agents::engines::DriverSlot {
+                legacy: Some(Arc::clone(&builtin)),
+                current: builtin,
+                registered: false,
+            });
+
+            // Direct driver lookup for DeepSeek must still fail loudly with EngineUnavailable.
+            let err = manager
+                .driver("deepseek")
+                .err()
+                .expect("direct DeepSeek driver lookup must surface keychain error");
+            assert!(
+                matches!(err, crate::error::CoreError::EngineUnavailable(_)),
+                "expected EngineUnavailable for {sel:?}, got {err:?}"
+            );
+
+            // Engine listing and status reads must isolate the DeepSeek failure and still
+            // return healthy engines (Claude/Codex) without falling back to a stale DeepSeek slot.
+            let drivers = manager
+                .all_drivers_with(|engine| engine.id == "deepseek")
+                .expect("all_drivers_with must isolate DeepSeek keychain failure");
+            let ids: Vec<String> = drivers.into_iter().map(|d| d.descriptor().id).collect();
+            assert!(ids.iter().any(|id| id == "claude"), "{sel:?}: {ids:?}");
+            assert!(ids.iter().any(|id| id == "codex"), "{sel:?}: {ids:?}");
+            assert!(
+                !ids.iter().any(|id| id == "deepseek"),
+                "broken DeepSeek driver must not fall back to stale builtin ({sel:?}): {ids:?}"
+            );
+
+            let statuses = manager
+                .statuses(true)
+                .await
+                .expect("statuses(true) must remain available for healthy engines");
+            assert!(statuses.iter().any(|s| s.id == "claude"), "{sel:?}");
+            assert!(statuses.iter().any(|s| s.id == "codex"), "{sel:?}");
         }
     }
 }

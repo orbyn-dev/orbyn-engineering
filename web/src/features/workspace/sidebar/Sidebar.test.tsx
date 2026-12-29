@@ -66,21 +66,25 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
     const actions = row.querySelector(".row-actions")!;
     expect(rest.querySelector("time")).not.toBeNull();
     expect(rest.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(row).getByRole("button", { name: "Snooze chat" })).toHaveAttribute("title", "Snooze");
-    expect(within(row).getByRole("button", { name: "Settle chat" })).toHaveAttribute("title", "Settle");
+    expect(within(row).getByRole("button", { name: /^Snooze chat:/ })).toHaveAttribute("title", "Snooze");
+    expect(within(row).getByRole("button", { name: /^Settle chat:/ })).toHaveAttribute("title", "Settle");
   }
 });
 
 it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New chat in project plus, and Quick jump", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
   await flushMicrotasks();
-  const searchTrigger = screen.getByRole("button", { name: /^Search chats$/ });
+  const searchTrigger = screen.getByRole("button", { name: /^Quick jump, search chats$/ });
   expect(searchTrigger).toBeVisible();
   expect(searchTrigger).toHaveTextContent(/Quick jump/);
+  expect(searchTrigger.getAttribute("aria-label")?.startsWith("Quick jump")).toBe(true);
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
-  const tools = screen.getByRole("button", { name: "Filter chats by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
+  const projectsFilter = screen.getByRole("button", { name: "Projects, filter chats by project" });
+  expect(projectsFilter).toHaveTextContent("Projects");
+  expect(projectsFilter.getAttribute("aria-label")?.startsWith("Projects")).toBe(true);
+  const tools = projectsFilter.closest<HTMLElement>(".sidebar-proj-hd")!;
   expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Filter chats by project", "Active chats only", "Sidebar display options", "Add project",
+    "Projects, filter chats by project", "Active chats only", "Sidebar display options", "Add project",
   ]);
   const projCtrls = tools.querySelector<HTMLElement>(".sidebar-proj-ctrls")!;
   expect(within(projCtrls).getAllByRole("button").every((button) => button.classList.contains("native-btn") && button.classList.contains("icon-btn"))).toBe(true);
@@ -358,7 +362,7 @@ it("keeps search keyboard-accessible while the expanded tree is inert", async ()
   tree.scrollTop = 80;
   view.rerender(<Sidebar route={{ name: "tasks" }} inert />);
   const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
-  const search = within(rail).getByRole("button", { name: "Search chats" });
+  const search = within(rail).getByRole("button", { name: "Quick jump, search chats" });
   fireEvent.click(search);
   expect(useUi.getState().palette).toBe("root");
   act(() => useUi.getState().setPalette(null));

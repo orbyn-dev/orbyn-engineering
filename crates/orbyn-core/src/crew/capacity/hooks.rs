@@ -94,7 +94,14 @@ pub(crate) async fn record_provenance(
     let person = person_commits(store, merge);
     let (stage, error) = match record_at_merge(store, merge, &agent, &person, now).await {
         Ok(recorded) => match recorded.note {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                tracing::debug!(
+                    task = %merge.task_id,
+                    hunks = recorded.hunks,
+                    "recorded merge provenance"
+                );
+                return Ok(());
+            }
             Err(error) => ("note", error),
         },
         Err(error) => ("hunks", error),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AGENT, answer, ask, boot, notification, open, promptLine, replayAcp, reply, request, runs, scripted, sessionHead, START } from "./replayAcp.mjs";
+import { AGENT, answer, ask, boot, incoming, notification, open, promptLine, replayAcp, reply, request, runs, scripted, sessionHead, START } from "./replayAcp.mjs";
 import { handshake, settle } from "../support/harness.mjs";
 
 const fixture = (name) => fileURLToPath(new URL(`../fixtures/acp/${name}.ndjson`, import.meta.url));
@@ -219,6 +219,77 @@ test("mcpServers convert to ACP servers, and transport the agent does not suppor
   ]);
   const skipped = h.all.find((frame) => frame.type === "log" && frame.event.type === "mcpServerSkipped");
   assert.deepEqual(skipped.event, { type: "mcpServerSkipped", name: "acp-only", transport: "acp", sessionId: "s" });
+});
+
+const readStart = { sessionUpdate: "tool_call", toolCallId: "a", name: "read", title: "read", kind: "read", status: "pending" };
+test("OpenCode binds a path-titled permission to the matching live read only", async () => {
+  const absolute = "/work/ARCHITECTURE.md";
+  for (const [agent, patch, expected, path = absolute] of [
+    ["opencode", {}, "read"],
+    ["opencode", {}, "read", "ARCHITECTURE.md"],
+    ["opencode", { locations: [{ path: "/work/other" }] }, absolute],
+    ["opencode", { toolCallId: "other" }, absolute],
+    ["opencode", { kind: "execute" }, absolute],
+    ["opencode", { name: "edit" }, absolute],
+    ["opencode", { name: undefined }, absolute],
+    ["opencode", { rawInput: { path: "/work/other" } }, absolute],
+    ["opencode", { rawInput: { path: absolute, command: "rm file" } }, absolute],
+    ["default", {}, absolute],
+  ]) {
+    const { replay, h } = synthetic([
+      ...sessionHead(), promptLine(),
+      incoming("start", "session/update", { sessionId: "s1", update: readStart }),
+      incoming("args", "session/update", { sessionId: "s1", update: {
+        sessionUpdate: "tool_call_update", toolCallId: "a", locations: [{ path: absolute }], rawInput: { path },
+      } }),
+      ask("permission", "session/request_permission", {
+        sessionId: "s1", toolCall: { toolCallId: "a", name: "read", title: path, kind: "read",
+          status: "pending", locations: [{ path: absolute }], rawInput: { path }, ...patch },
+        options: [{ optionId: "reject", name: "No", kind: "reject_once" }],
+      }),
+      answer("permission.response", "session/request_permission", { outcome: { outcome: "selected", optionId: "reject" } }),
+      reply("done", "session/prompt", { stopReason: "end_turn" }),
+    ]);
+    await handshake(h);
+    assert.equal((await open(h, { options: { agent: { ...AGENT, id: agent } } })).ok, true);
+    h.send({ id: 3, type: "send", sessionId: "s", message: "hi" });
+    const frame = await h.next((item) => item.type === "permission");
+    assert.equal(frame.tool, expected);
+    assert.equal(frame.input.toolCall.title, expected);
+    if (expected === "read") assert.deepEqual(frame.input.toolCall.rawInput, { path });
+    h.send({ id: 4, type: "respond", requestId: frame.requestId, decision: { behavior: "deny" } });
+    await h.next((item) => item.type === "runDone");
+    replay.done();
+  }
+});
+
+test("OpenCode cannot reuse the previous turn's read arguments when a tool ID repeats", async () => {
+  const path = "/work/ARCHITECTURE.md";
+  const args = { locations: [{ path }], rawInput: { path } };
+  const { replay, h } = synthetic([
+    ...sessionHead(), promptLine(),
+    incoming("first", "session/update", { sessionId: "s1", update: { ...readStart, ...args } }),
+    reply("first.done", "session/prompt", { stopReason: "end_turn" }),
+    promptLine("again"),
+    incoming("second", "session/update", { sessionId: "s1", update: readStart }),
+    ask("permission", "session/request_permission", {
+      sessionId: "s1", toolCall: { toolCallId: "a", name: "read", title: path, kind: "read", status: "pending", ...args },
+      options: [{ optionId: "reject", name: "No", kind: "reject_once" }],
+    }),
+    answer("permission.response", "session/request_permission", { outcome: { outcome: "selected", optionId: "reject" } }),
+    reply("second.done", "session/prompt", { stopReason: "end_turn" }),
+  ]);
+  await handshake(h);
+  assert.equal((await open(h, { options: { agent: { ...AGENT, id: "opencode" } } })).ok, true);
+  h.send({ id: 3, type: "send", sessionId: "s", message: "hi" });
+  await h.next((item) => item.type === "runDone" && item.sendId === 3);
+  h.send({ id: 4, type: "send", sessionId: "s", message: "again" });
+  const frame = await h.next((item) => item.type === "permission");
+  assert.equal(frame.tool, path);
+  assert.equal(frame.input.toolCall.title, path);
+  h.send({ id: 5, type: "respond", requestId: frame.requestId, decision: { behavior: "deny" } });
+  await h.next((item) => item.type === "runDone" && item.sendId === 4);
+  replay.done();
 });
 
 test("permission answers: allow is allow_once, deny is reject_once, and always-only allow is denied", async () => {

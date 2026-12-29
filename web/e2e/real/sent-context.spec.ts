@@ -37,7 +37,10 @@ test("sent files and typed paths stay as chips that still open", async ({ page }
 
   await chips.getByRole("button", { name: "Open notes.txt" }).click();
   const preview = page.getByRole("tabpanel", { name: "notes.txt" });
-  await expect(preview.getByRole("textbox", { name: "Read notes.txt" })).toHaveValue("sent context\n");
+  const reader = preview.getByRole("region", { name: "Read notes.txt", exact: true });
+  await expect(reader).toBeVisible();
+  // Exclude the gutter and preserve the trailing newline in the rendered text.
+  await expect.poll(async () => (await reader.locator(".fv-txt").allTextContents()).join("")).toBe("sent context\n");
   await page.getByRole("button", { name: "Close notes.txt" }).click();
   await expect(preview).toBeHidden();
 

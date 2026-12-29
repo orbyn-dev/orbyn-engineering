@@ -53,6 +53,9 @@ export interface ProviderPageProps {
   onGone(): void;
 }
 
+const isUsableFocusTarget = (element: HTMLElement | null | undefined): element is HTMLElement =>
+  Boolean(element && element.isConnected && !element.matches(":disabled") && !element.closest("[inert], [hidden]"));
+
 export function ProviderPage(props: ProviderPageProps) {
   const {
     engines, engine, instances, store, offline, tab, signInToken, initialDialog, onTab, onBack, headingRef,
@@ -78,9 +81,15 @@ export function ProviderPage(props: ProviderPageProps) {
   const title = `${displayName}${AREA_TITLE[activeTab] ? ` · ${AREA_TITLE[activeTab]}` : ""}`;
   const [dialog, setDialog] = useState<"locate" | null>(initialDialog ?? null);
   const [localSignIn, setLocalSignIn] = useState(0);
+  const [rechecking, setRechecking] = useState(false);
   const signInFocus = signInToken + localSignIn;
   useEffect(() => { if (activeTab !== "Account & Connection") setLocalSignIn(0); }, [activeTab]);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const backBtnRef = useRef<HTMLButtonElement | null>(null);
+  const locateBtnRef = useRef<HTMLButtonElement | null>(null);
+  const recheckBtnRef = useRef<HTMLButtonElement | null>(null);
+  const recheckOriginRef = useRef<HTMLElement | null>(null);
+  const wasRecheckBusyRef = useRef(false);
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
   const lastEngineSync = useRef("");
   // Recheck can observe an installation or sign-in finished elsewhere; read the engine list again so the header and actions match.
@@ -94,11 +103,31 @@ export function ProviderPage(props: ProviderPageProps) {
   const modelLoading = useModelStore((state) => state.loading[engine.id] ?? false);
   const acts = displayedActions(record, engine, limited);
   const canModels = engine.installed && engine.auth !== "logged_out" && engine.start_issue?.kind !== "signed_out";
+  const recheckBusy = checking || rechecking;
 
-  const recheck = async () => {
-    await refreshEngines();
-    refresh();
-    void useModelStore.getState().revalidate(engine.id).catch(() => undefined);
+  useEffect(() => {
+    const done = wasRecheckBusyRef.current && !recheckBusy;
+    wasRecheckBusyRef.current = recheckBusy;
+    const origin = done ? recheckOriginRef.current : null;
+    if (!origin) return;
+    recheckOriginRef.current = null;
+    const active = document.activeElement;
+    if (document.querySelector("dialog[open]") || (active && active !== document.body && active !== document.documentElement && active !== origin)) return;
+    (isUsableFocusTarget(origin) ? origin : [recheckBtnRef.current, backBtnRef.current, headingRef.current].find(isUsableFocusTarget))?.focus();
+  }, [recheckBusy, headingRef]);
+
+  const locateFallbackFocus = () =>
+    [locateBtnRef.current, recheckBtnRef.current, tabRefs.current[activeTab], backBtnRef.current, headingRef.current].find(isUsableFocusTarget) ?? null;
+
+  const recheck = async (userInitiated = false) => {
+    const active = userInitiated ? document.activeElement : null;
+    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement && !active.closest("dialog[open]")) recheckOriginRef.current = active;
+    setRechecking(true);
+    try {
+      await refreshEngines();
+      refresh();
+      void useModelStore.getState().revalidate(engine.id).catch(() => undefined);
+    } finally { setRechecking(false); }
   };
   const refreshModels = async (accountId = engine.id) => {
     await useModelStore.getState().reload(accountId);
@@ -121,7 +150,7 @@ export function ProviderPage(props: ProviderPageProps) {
     if (next) moveTab(next);
   };
 
-  const runtimeKind = family === "opencode" ? "External server" : "External CLI";
+  const runtimeKind = family === "opencode" ? "Local CLI or external server" : "External CLI";
   const version = engine.version ?? record?.runtime.version;
   const path = record?.runtime.path ?? engine.path;
   let subtitle: string;
@@ -139,12 +168,12 @@ export function ProviderPage(props: ProviderPageProps) {
     </a>,
   ];
   if (acts.includes("locate_executable")) {
-    headerActions.push(<NativeButton key="locate" size="sm" onClick={() => setDialog("locate")}>Locate executable</NativeButton>);
+    headerActions.push(<NativeButton key="locate" ref={locateBtnRef} size="sm" onClick={() => setDialog("locate")}>Locate executable</NativeButton>);
   }
   if (!limited && canModels && (activeTab === "Models" || activeTab === "Advanced")) {
     headerActions.push(<NativeButton key="refresh" size="sm" busy={modelLoading} onClick={() => void refreshModels()}>Refresh models</NativeButton>);
   }
-  headerActions.push(<NativeButton key="recheck" size="sm" busy={checking} onClick={() => void recheck()}>Recheck</NativeButton>);
+  headerActions.push(<NativeButton key="recheck" ref={recheckBtnRef} size="sm" busy={recheckBusy} onClick={() => void recheck(true)}>Recheck</NativeButton>);
   if (acts.includes("sign_in")) {
     headerActions.push(<NativeButton key="sign-in" size="sm" variant="primary" onClick={signIn}>Sign in</NativeButton>);
   }
@@ -152,7 +181,7 @@ export function ProviderPage(props: ProviderPageProps) {
   return (
     <div className="pw-provider" data-provider-detail={engine.id}>
       <div className="pw-back-bar">
-        <button type="button" className="pw-back-btn" onClick={onBack}>
+        <button ref={backBtnRef} type="button" className="pw-back-btn" onClick={onBack}>
           <ArrowLeft size={14} strokeWidth={1.75} aria-hidden />
           <span>All providers</span>
         </button>
@@ -222,12 +251,12 @@ export function ProviderPage(props: ProviderPageProps) {
               record={record}
               models={models}
               matrix={entry}
-              checking={checking}
+              checking={recheckBusy}
               error={readinessError}
               offline={offline}
               limited={limited}
               status={status}
-              onRecheck={() => void recheck()}
+              onRecheck={() => void recheck(true)}
               onRefreshModels={() => void refreshModels()}
               onSignIn={signIn}
               onLocate={() => setDialog("locate")}
@@ -262,6 +291,7 @@ export function ProviderPage(props: ProviderPageProps) {
           onClose={() => setDialog(null)}
           onChanged={executableChanged}
           onRecheck={() => void recheck()}
+          fallbackFocus={locateFallbackFocus}
         />
       ) : null}
     </div>

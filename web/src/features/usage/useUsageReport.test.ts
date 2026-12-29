@@ -1,11 +1,60 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import type { UsageReport } from "../../api/types";
+import type { UsageReport, UsageRequestPage } from "../../api/types";
 import { forgetKept } from "../../lib/keptData";
 import type { UsageDays } from "./usageModel";
 import { useUsageReport } from "./useUsageReport";
 import { useUsageRequests } from "./useUsageRequests";
+
+const page = (next_before: number | null): UsageRequestPage => ({ requests: [], coverage: [], total: 5, next_before });
+
+it("never reuses a request cursor after switching periods, revisiting or closing Usage", async () => {
+  const req = vi.spyOn(api, "usageRequests")
+    .mockResolvedValueOnce(page(50))
+    .mockResolvedValueOnce(page(40))
+    .mockResolvedValueOnce(page(30))
+    .mockResolvedValue(page(null));
+  try {
+    const hook = renderHook(({ days }: { days: UsageDays }) => useUsageRequests(true, days, false), {
+      initialProps: { days: 7 as UsageDays },
+    });
+    await waitFor(() => expect(hook.result.current.data?.next_before).toBe(50));
+    const old = hook.result.current.loadMore;
+    hook.rerender({ days: 30 });
+    await waitFor(() => expect(hook.result.current.data?.next_before).toBe(40));
+    hook.rerender({ days: 7 });
+    await waitFor(() => expect(hook.result.current.data?.next_before).toBe(30));
+    await act(old);
+    expect(hook.result.current.data?.next_before).toBe(30);
+    const current = hook.result.current.loadMore;
+    hook.unmount();
+    await current();
+    expect(req).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it("retries a failed request page once and clears its error after success", async () => {
+  const req = vi.spyOn(api, "usageRequests")
+    .mockResolvedValueOnce(page(50))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(page(null));
+  try {
+    const hook = renderHook(() => useUsageRequests(true, 30, false));
+    await waitFor(() => expect(hook.result.current.data?.next_before).toBe(50));
+    await act(hook.result.current.loadMore);
+    expect(hook.result.current.error).not.toBeNull();
+    const retry = hook.result.current.loadMore;
+    await act(async () => { await Promise.all([retry(), retry()]); });
+    expect(req.mock.calls.map(([, before]) => before)).toEqual([undefined, 50, 50]);
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.data?.next_before).toBeNull();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
 
 it("refuses callbacks retained by an old period or a closed page", async () => {
   const report: UsageReport = { host_id: "local", scanned_at: "now", engines: [] };

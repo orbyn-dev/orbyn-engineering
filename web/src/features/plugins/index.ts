@@ -15,6 +15,7 @@ export { SemStatusPanel, type SemStatusPanelProps } from "./surfaces/SemStatusPa
 export { listBrowserProfiles } from "../../api/endpoints/plugins";
 export {
   ApiFailure,
+  NETWORK_ERROR,
   api,
   clearBrowserProfile,
   createBrowserProfile,

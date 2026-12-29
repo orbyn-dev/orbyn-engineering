@@ -4,12 +4,13 @@
 use std::path::Path;
 
 use orbyn_contracts::{
-    BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewGoalPlan, CrewGoalStep,
-    CrewThreadMode, CrewWorkMode, PresentDeliverableRequest, ProjectCrewProfile,
+    CrewBotConfig, CrewBotRole, CrewGoalPlan, CrewGoalStep, PresentDeliverableRequest,
     ProjectCrewProfileState, RemoveDeliverableRequest,
 };
 use serde_json::json;
 
+use super::checkpoint::start;
+use super::direct;
 use super::replay::{HEAD, arc, lighthouse};
 use super::review::support::lead_binding;
 use super::support::fake::stamper;
@@ -24,47 +25,23 @@ const ORIGINAL: &str = "export const focusOrder = ['first', 'then'];\n";
 const CHANGED: &str = "export const focusOrder = ['second'];\n";
 
 fn bot(id: &str, name: &str, role: CrewBotRole, provider: &str) -> CrewBotConfig {
-    CrewBotConfig {
-        skill_profile: None,
-        face_style: Default::default(),
-        id: id.into(),
-        name: name.into(),
-        role,
-        face_shape: BotFaceShape::Squircle,
-        face_color: "#4F8EF7".into(),
-        provider: provider.into(),
-        model: "default".into(),
-        effort: BotEffort::Default,
-        worktree_isolated: false,
-        enabled: true,
-    }
+    let mut cfg = direct::bot(id, name, role, true);
+    cfg.provider = provider.into();
+    cfg
 }
 
 fn save_profile(w: &World) {
     let project = w.core.store.thread(&w.lead).unwrap().project_id;
-    let profile = ProjectCrewProfile {
-        project_id: project.clone(),
-        state: ProjectCrewProfileState::Ready,
-        stale_reasons: Vec::new(),
-        default_thread_mode: Some(CrewThreadMode::Team),
-        chief_comms_mode: None,
-        work_mode: CrewWorkMode::Isolated,
-        max_parallel_bots: 4,
-        turn_budget: 20,
-        chief_wake_ceiling: None,
-        execution_policy: None,
-        cleanup_worktrees: true,
-        max_depth: 1,
-        checks: vec!["echo configured-check".into()],
-        detected_stack: Vec::new(),
-        roster: vec![
+    let mut profile = direct::profile(
+        &project,
+        ProjectCrewProfileState::Ready,
+        vec![
             bot("builder", "Builder", CrewBotRole::Builder, "alpha"),
             bot("tester", "Tester", CrewBotRole::Tester, "codex"),
             bot("reviewer", "Reviewer", CrewBotRole::Reviewer, "codex"),
         ],
-        updated_at: None,
-        bot_sunglasses: Default::default(),
-    };
+    );
+    profile.checks = vec!["echo configured-check".into()];
     ProjectCrewStore::new(w.core.store.clone())
         .save_profile(&project, profile, None, "test")
         .unwrap();
@@ -169,19 +146,6 @@ fn claim(w: &World, goal: &str, step: &str, task: &str, bot: &str) {
     w.core
         .store
         .claim_crew_goal_step(&w.lead, goal, step, task, bot, bot, "Owns the step.")
-        .unwrap();
-}
-
-fn start(w: &World, task: &str) {
-    w.core
-        .store
-        .start_crew_goal_bot(
-            &w.lead,
-            task,
-            Some("Started."),
-            "alpha",
-            &Default::default(),
-        )
         .unwrap();
 }
 
@@ -406,6 +370,62 @@ async fn deliverables_are_scoped_gated_by_evidence_and_flag_changed_missing_move
         row.last_seen_at.as_deref(),
         Some(controls.selected_at.as_str())
     );
+}
+
+#[tokio::test]
+async fn deliverables_remain_readable_after_the_worker_thread_is_deleted() {
+    let w = lighthouse(arc(|_, _| Turn::Silent)).await;
+    save_profile(&w);
+    let (task, worker, run) = attempt_task(&w, "builder-step", "src/**");
+    let store = &w.core.store;
+    store
+        .present_crew_deliverable(crate::store::NewCrewDeliverable {
+            parent_thread_id: &w.lead,
+            task_id: &task,
+            attempt_id: &task,
+            path: "src/missing.ts",
+            producing_bot_id: "builder",
+            revision: HEAD,
+            digest: &crate::util::sha256_hex(ORIGINAL.as_bytes()),
+            size: ORIGINAL.len() as u64,
+            selected_by: "person",
+        })
+        .unwrap();
+    store
+        .finish_run(&run, orbyn_contracts::RunState::Completed, None)
+        .unwrap();
+    store.delete_thread(&worker, "person").unwrap();
+    assert_eq!(
+        store.crew_run(&task).unwrap().unwrap().worker_thread_id,
+        Some(worker)
+    );
+
+    let view = w.core.crew_thread_session(&w.lead).await.unwrap();
+    assert_eq!(view.deliverables.len(), 1);
+    assert_eq!(view.deliverables[0].state, "missing");
+}
+
+#[tokio::test]
+async fn deliverables_list_failure_does_not_return_an_empty_session() {
+    let w = lighthouse(arc(|_, _| Turn::Silent)).await;
+    save_profile(&w);
+    assert!(
+        w.core
+            .crew_thread_session(&w.lead)
+            .await
+            .unwrap()
+            .deliverables
+            .is_empty()
+    );
+    w.core
+        .store
+        .writer_for_test()
+        .execute_batch("DROP TABLE crew_deliverables")
+        .unwrap();
+    assert!(matches!(
+        w.core.crew_thread_session(&w.lead).await,
+        Err(CoreError::Store(_))
+    ));
 }
 
 #[tokio::test]

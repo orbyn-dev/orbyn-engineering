@@ -92,7 +92,7 @@ describe("org billing controller", () => {
 });
 
 describe("organization billing request ownership", () => {
-  it.each(["success", "not_connected", "key_binding_mismatch", "org_billing_rate_limited"])(
+  it.each(["success", "org_billing_connection_changed", "not_connected", "key_binding_mismatch", "org_billing_rate_limited"])(
     "ignores a late %s and keeps the replacement request pending after reconnect",
     async (outcome) => {
       const old = deferredResponse<OrgBillingReconciliationReport>();
@@ -164,6 +164,37 @@ describe("organization billing request ownership", () => {
     await act(async () => { pending.resolve(report()); });
   });
 
+  it.each([
+    ["not_connected", "disconnected"],
+    ["keychain_blocked", "keychain_blocked"],
+  ])("keeps a newer %s result when another provider refreshes the overview", async (code, status) => {
+    const other = connected({ provider: "anthropic" });
+    server.setOrgBilling(overview([connected(), { ...other, status: "keychain_blocked" }]));
+    server.onOrgBillingReconcile((provider) => ({ ...report(), provider }));
+    const { result } = renderHook(() => useOrgBilling());
+    await waitFor(() => expect(result.current.reports.openai).toBeDefined());
+
+    const old = deferredResponse<OrgBillingOverview>();
+    server.onOrgBilling(() => old.promise);
+    let refresh!: Promise<void>;
+    act(() => { refresh = result.current.load(); });
+    server.onOrgBillingReconcile(() => apiError(code, "connection unavailable", 409));
+    await act(async () => { await result.current.reconcile("openai"); });
+    expect(result.current.connections[0]?.status).toBe(status);
+
+    server.onOrgBillingReconcile((provider) => ({ ...report(), provider }));
+    await act(async () => { old.resolve(overview([connected(), other])); await refresh; });
+    await waitFor(() => expect(result.current.reports.anthropic).toBeDefined());
+    expect(result.current.connections[0]?.status).toBe(status);
+    expect(result.current.reports.openai).toBeUndefined();
+    expect(server.orgReconcileCalls).toHaveLength(3);
+
+    server.onOrgBilling(() => overview([connected(), other]));
+    await act(async () => { await result.current.load(); });
+    await waitFor(() => expect(result.current.reports.openai).toBeDefined());
+    expect(server.orgReconcileCalls).toHaveLength(4);
+  });
+
   it("does not restore an old overview after updating the key on the same account", async () => {
     const old = deferredResponse<OrgBillingOverview>();
     const updated = connected({ connected_at: "2026-12-19T12:00:00Z" });
@@ -212,4 +243,45 @@ it("accepts a reported organization when the connection omits its optional ID", 
   server.onOrgBillingReconcile(() => ({ ...report(), org_id: "org-atlas" }));
   const { result } = renderHook(() => useOrgBilling());
   await waitFor(() => expect(result.current.reports.openai?.org_id).toBe("org-atlas"));
+});
+
+it.each(["rotated", "disconnected"])("discards old totals and refreshes the %s connection before retrying", async (change) => {
+  const current = connected({ connected_at: "2026-12-01T00:00:00Z" });
+  server.setOrgBilling(overview([current]));
+  server.onOrgBillingReconcile(() => report());
+  const { result } = renderHook(() => useOrgBilling());
+  await waitFor(() => expect(result.current.reports.openai).toBeDefined());
+  server.onOrgBillingReconcile(() => apiError("org_billing_connection_changed", "Connection changed", 409));
+  await act(async () => { await result.current.reconcile("openai"); });
+  expect(result.current.reports.openai).toBeUndefined();
+  expect(result.current.reconcileErrors.openai?.code).toBe("org_billing_connection_changed");
+  expect(server.orgReconcileCalls).toHaveLength(2);
+
+  server.setOrgBilling(apiError("store_error", "Unavailable", 500));
+  await act(async () => { await result.current.reconcile("openai"); });
+  expect(result.current.failure?.code).toBe("store_error");
+  expect(result.current.reports.openai).toBeUndefined();
+  expect(result.current.reconcileErrors.openai?.code).toBe("org_billing_connection_changed");
+  expect(server.orgReconcileCalls).toHaveLength(2);
+
+  // Key rotation can leave every public field, including connected_at, unchanged.
+  const replacement = change === "rotated" ? current : { provider: "openai", status: "disconnected" };
+  server.setOrgBilling(overview([replacement]));
+  server.onOrgBillingReconcile(() => {
+    const fresh = report();
+    fresh.org_statement.tokens = big(250);
+    return fresh;
+  });
+  await act(async () => { await result.current.reconcile("openai"); });
+  expect(server.orgBillingCalls).toHaveLength(3);
+  expect(result.current.failure).toBeNull();
+  expect(result.current.connections).toEqual([replacement]);
+  expect(result.current.reconcileErrors.openai).toBeUndefined();
+  if (change === "rotated") {
+    await waitFor(() => expect(result.current.reports.openai?.org_statement.tokens).toBe(big(250)));
+    expect(server.orgReconcileCalls).toHaveLength(3);
+  } else {
+    expect(result.current.reports.openai).toBeUndefined();
+    expect(server.orgReconcileCalls).toHaveLength(2);
+  }
 });

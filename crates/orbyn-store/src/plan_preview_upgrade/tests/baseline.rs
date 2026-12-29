@@ -4,6 +4,14 @@ use rusqlite::{Connection, params};
 
 use crate::migrations::MIGRATIONS;
 
+// Use the same on-disk WAL and NORMAL synchronization as the application.
+// Reapply the connection-local settings after the rollback and reopen.
+pub(super) fn open_writer(path: &std::path::Path) -> Connection {
+    let conn = Connection::open(path).unwrap();
+    crate::db::pragmas::configure_writer(&conn, false).unwrap();
+    conn
+}
+
 pub(super) fn at_118(conn: &Connection) {
     // Build the historical baseline in one commit. On disk, autocommitting each
     // setup statement spends hundreds of syncs before the upgrade even starts.

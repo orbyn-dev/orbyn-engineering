@@ -86,36 +86,6 @@ pub fn classify(working: &str, cached: &str) -> Vec<HunkStaging> {
         .collect()
 }
 
-/// Extracts the path from a standard unquoted `diff --git` header (`a/<p> b/<p>`, `<c>/<p> <w>/<p>`,
-/// or `<p> <p>`). Quoted or non-standard headers return `None` and fall back to `names`.
-fn extract_chunk_path(chunk: &[u8]) -> Option<&[u8]> {
-    let header = chunk.split(|b| *b == b'\n').next()?;
-    let rest = header.strip_prefix(b"diff --git ")?;
-    if rest.first() == Some(&b'"') || rest.len() < 3 || (rest.len() & 1) == 0 {
-        return None;
-    }
-    let mid = rest.len() / 2;
-    if rest[mid] != b' ' {
-        return None;
-    }
-    let (src, dst) = (&rest[..mid], &rest[mid + 1..]);
-    if src == dst {
-        return Some(src);
-    }
-    if src.len() >= 3
-        && dst.len() >= 3
-        && src[0].is_ascii_alphanumeric()
-        && src[1] == b'/'
-        && dst[0].is_ascii_alphanumeric()
-        && dst[1] == b'/'
-        && src[0] != dst[0]
-        && src[2..] == dst[2..]
-    {
-        return Some(&src[2..]);
-    }
-    None
-}
-
 /// Fills `hunk_staging` of each file from the index's combined patch. A file the index patch does not name (nothing of it
 /// is staged) gets `None` for every hunk; a rename or copy, whose header names two paths, is left empty.
 pub fn mark(
@@ -125,10 +95,10 @@ pub fn mark(
     names: fn(&[u8], &str) -> bool,
 ) {
     let chunks = split(cached);
-    let mut by_path: HashMap<&[u8], Vec<(usize, &[u8])>> = HashMap::with_capacity(chunks.len());
+    let mut by_path = HashMap::<_, Vec<_>>::with_capacity(chunks.len());
     let mut fallback: Vec<(usize, &[u8])> = Vec::new();
     for (idx, chunk) in chunks.into_iter().enumerate() {
-        match extract_chunk_path(chunk) {
+        match crate::git::patch_chunk_path(chunk) {
             Some(path) => by_path.entry(path).or_default().push((idx, chunk)),
             None => fallback.push((idx, chunk)),
         }
@@ -167,6 +137,65 @@ mod mark_tests {
             patch: patch.into(),
             hunk_staging: Vec::new(),
             repo_id: None,
+        }
+    }
+
+    #[test]
+    fn quoted_paths_need_at_most_one_name_check_per_file() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CHECKS: AtomicUsize = AtomicUsize::new(0);
+        let patch = "@@ -1 +1 @@\n-old\n+new\n";
+        let mut cached = String::new();
+        let mut files = Vec::new();
+        for i in 0..32 {
+            cached.push_str(&format!(
+                "diff --git \"a/caf\\303\\251-{i}\" \"b/caf\\303\\251-{i}\"\n{patch}"
+            ));
+            files.push(file(&format!("café-{i}"), "modified", patch));
+        }
+        files.reverse();
+        mark(
+            &mut files,
+            cached.as_bytes(),
+            split_git_patch,
+            |chunk, path| {
+                CHECKS.fetch_add(1, Ordering::Relaxed);
+                patch_chunk_is_for(chunk, path)
+            },
+        );
+        assert!(
+            files
+                .iter()
+                .all(|f| f.hunk_staging == [HunkStaging::Staged])
+        );
+        let checks = CHECKS.load(Ordering::Relaxed);
+        assert!(
+            checks <= files.len(),
+            "{checks} checks for {} files",
+            files.len()
+        );
+    }
+
+    #[test]
+    fn mixed_quoting_preserves_first_match_and_full_paths() {
+        let patch = "@@ -1 +1 @@\n-old\n+new\n";
+        let other = "@@ -1 +1 @@\n-old\n+other\n";
+        let quoted = r#"diff --git "c/caf\303\251 b/x" "w/caf\303\251 b/x""#;
+        let plain = "diff --git café b/x café b/x";
+        for (first, second) in [(quoted, plain), (plain, quoted)] {
+            let cached = format!("{first}\n{patch}{second}\n{other}");
+            let mut files = [
+                file("café b/x", "modified", patch),
+                file("x", "modified", patch),
+            ];
+            mark(
+                &mut files,
+                cached.as_bytes(),
+                split_git_patch,
+                patch_chunk_is_for,
+            );
+            assert_eq!(files[0].hunk_staging, [HunkStaging::Staged]);
+            assert_eq!(files[1].hunk_staging, [HunkStaging::None]);
         }
     }
 

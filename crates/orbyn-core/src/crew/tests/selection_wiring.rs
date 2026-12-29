@@ -6,72 +6,27 @@
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
-    AgUiEvent, BotEffort, BotFaceShape, BotSessionState, CrewBotConfig, CrewBotRole,
-    CrewThreadMode, CrewWorkMode, DirectBotAction, DirectBotMessageRequest, DirectBotMessageStatus,
-    ProjectCrewProfile, ProjectCrewProfileState, SELECTION_RECORD_VERSION, SelectionRecord,
+    AgUiEvent, BotSessionState, CrewBotConfig, CrewBotRole, DirectBotAction,
+    DirectBotMessageStatus, ProjectCrewProfileState, SELECTION_RECORD_VERSION, SelectionRecord,
 };
 use serde_json::Value;
 
+use super::direct::{self, request, wait_delivered, wait_turn_ended};
 use super::replay::{arc, lighthouse};
 use super::support::harness::{Turn, World};
 
 fn builder(model: &str) -> CrewBotConfig {
-    CrewBotConfig {
-        skill_profile: None,
-        face_style: Default::default(),
-        id: "builder".into(),
-        name: "Builder".into(),
-        role: CrewBotRole::Builder,
-        face_shape: BotFaceShape::Squircle,
-        face_color: "#4F8EF7".into(),
-        provider: "alpha".into(),
-        model: model.into(),
-        effort: BotEffort::Default,
-        worktree_isolated: false,
-        enabled: true,
-    }
+    let mut cfg = direct::bot("builder", "Builder", CrewBotRole::Builder, true);
+    cfg.model = model.into();
+    cfg
 }
 
 fn save_profile(w: &World, project: &str, bot: CrewBotConfig) {
-    let profile = ProjectCrewProfile {
-        project_id: project.to_owned(),
-        state: ProjectCrewProfileState::Ready,
-        stale_reasons: Vec::new(),
-        default_thread_mode: Some(CrewThreadMode::Team),
-        chief_comms_mode: None,
-        work_mode: CrewWorkMode::Isolated,
-        max_parallel_bots: 4,
-        turn_budget: 20,
-        chief_wake_ceiling: None,
-        execution_policy: None,
-        cleanup_worktrees: true,
-        max_depth: 1,
-        checks: Vec::new(),
-        detected_stack: Vec::new(),
-        roster: vec![bot],
-        updated_at: None,
-        bot_sunglasses: Default::default(),
-    };
+    let profile = direct::profile(project, ProjectCrewProfileState::Ready, vec![bot]);
     w.core
         .store
         .save_project_crew_profile(&profile, "test")
         .unwrap();
-}
-
-fn request(
-    project: &str,
-    client: &str,
-    text: &str,
-    action: DirectBotAction,
-) -> DirectBotMessageRequest {
-    DirectBotMessageRequest {
-        project_id: project.to_owned(),
-        client_message_id: client.to_owned(),
-        text: text.to_owned(),
-        action,
-        reply_to_task_id: None,
-        attachment_ids: Vec::new(),
-    }
 }
 
 fn record(model: &str, options: &[(&str, &str)]) -> SelectionRecord {
@@ -105,25 +60,6 @@ fn engine_selections(w: &World, worker: &str) -> Vec<Value> {
 async fn wait_selections(w: &World, worker: &str, count: usize) {
     w.until("the engine selection was recorded", |w| {
         engine_selections(w, worker).len() >= count
-    })
-    .await;
-}
-
-async fn wait_delivered(w: &World, id: &str) {
-    w.until("the direct message is delivered", |w| {
-        w.core
-            .store
-            .direct_bot_message(id)
-            .unwrap()
-            .is_some_and(|message| message.status == DirectBotMessageStatus::Delivered)
-    })
-    .await;
-}
-
-async fn wait_turn_ended(w: &World, worker: &str) {
-    w.until("the bot turn ends", |w| {
-        let thread = w.core.store.thread(worker).unwrap();
-        thread.active_run.is_none() && thread.last_run_state.is_some()
     })
     .await;
 }

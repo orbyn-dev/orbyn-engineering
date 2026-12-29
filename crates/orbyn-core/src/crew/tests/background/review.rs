@@ -43,7 +43,7 @@ fn good() -> Script {
 }
 
 /// A worker whose change is outside what it may write, so verification fails each turn.
-fn outside() -> Script {
+pub(super) fn outside() -> Script {
     Arc::new(|_, root| {
         std::fs::write(root.join("outside.txt"), "no\n").unwrap();
         Turn::Say(report("done"))
@@ -52,14 +52,18 @@ fn outside() -> Script {
 
 /// The crew's one run: each test starts that crew's run once before reading it, so the count says the row is the one
 /// they mean and the read's position never picks another.
-fn run_of(w: &World, crew: &str) -> wire::BackgroundRun {
+pub(super) fn run_of(w: &World, crew: &str) -> wire::BackgroundRun {
     let page = Page::new(None, None).unwrap();
     let mut runs = w.core.background_runs(crew, page).unwrap().runs;
     assert_eq!(runs.len(), 1, "the crew has one run: {runs:?}");
     runs.pop().expect("the crew's run")
 }
 
-async fn until_run(w: &World, crew: &str, state: wire::BackgroundRunState) -> wire::BackgroundRun {
+pub(super) async fn until_run(
+    w: &World,
+    crew: &str,
+    state: wire::BackgroundRunState,
+) -> wire::BackgroundRun {
     w.until("the run reaches its state", |w| {
         run_of(w, crew).state == state
     })

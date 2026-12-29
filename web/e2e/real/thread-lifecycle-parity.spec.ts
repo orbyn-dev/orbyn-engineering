@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SCRIPTED_ENGINE } from "./engine-scripts";
 import { desktopPerson } from "./desktop-person";
+import { serviceBinaries } from "./service/binaries";
 import { firstLine, stopChild as stop } from "./service/helpers";
 
 const web = resolve(import.meta.dirname, "../..");
@@ -17,8 +18,7 @@ test("selected routes follow lifecycle sections and limit recovery keeps snooze 
   const children: ChildProcess[] = [];
   let failure: unknown;
   try {
-    const binary = process.env.ORBYN_BIN ?? resolve(web, "../target/debug/orbynd");
-    const fake = resolve(binary, "../orbyn-fake-engine");
+    const { bin: binary, fake } = serviceBinaries(web, process.env.ORBYN_BIN);
     const library = join(profile, "library");
     mkdirSync(join(library, "skills/how"), { recursive: true });
     writeFileSync(join(library, "AGENTS.md"), "# Test library\n");

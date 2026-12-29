@@ -39,6 +39,37 @@ async function layoutSnapshot(page: Page) {
   }));
 }
 
+test("idle eyes glance independently of blinking and rest between looks", async ({ page }) => {
+  await openPreview(page);
+  const groups = page.locator('.bfp-hero-row [data-state="idle"] .bb-eyes > .bb-eyes-open');
+  const eyes = groups.first();
+  await eyes.scrollIntoViewIfNeeded();
+  await expect(eyes).toHaveCSS("animation-play-state", "running");
+  await expect(eyes.locator(".bb-eye").first()).toHaveCSS("animation-name", "bb-eye-blink");
+  const delays = await groups.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).animationDelay));
+  expect(new Set(delays).size).toBeGreaterThan(1);
+
+  const positions = await eyes.evaluate((node) => {
+    const gaze = node.getAnimations().find((a) => a instanceof CSSAnimation && a.animationName === "bb-idle-gaze");
+    if (!gaze?.effect) throw new Error("No idle gaze on the open eyes");
+    const { delay = 0, duration } = gaze.effect.getComputedTiming();
+    gaze.pause();
+    // Seek through one full cycle, accounting for each bot's seeded start offset.
+    return Array.from({ length: 21 }, (_, step) => {
+      gaze.currentTime = delay + Number(duration) * (1 + step / 20);
+      return new DOMMatrixReadOnly(getComputedStyle(node).transform).e;
+    });
+  });
+  expect(Math.max(...positions)).toBeGreaterThan(0);
+  expect(Math.min(...positions)).toBeLessThan(0);
+  expect(positions.filter((x) => Math.abs(x) < 0.01).length).toBeGreaterThan(10);
+  expect(positions.at(-1)).toBeCloseTo(0);
+
+  await page.getByRole("radio", { name: "Off", exact: true }).check();
+  await expect(eyes).toHaveCSS("animation-name", "none");
+  await expect(eyes.locator(".bb-eye").first()).toHaveCSS("animation-name", "none");
+});
+
 test("20 simultaneous faces react once with transform and opacity only and zero layout shift", async ({ page }) => {
   await openPreview(page);
   const load = page.locator(".bfp-load");
@@ -105,7 +136,7 @@ test("20 simultaneous faces react once with transform and opacity only and zero 
   expect(measured.motion?.samples).toBeGreaterThan(10);
   expect(measured.motion?.maxRunning).toBeGreaterThanOrEqual(20);
   expect(Object.keys(measured.motion?.props ?? {}).sort()).toEqual(["opacity", "transform"]);
-  for (const name of ["bf-rx-assigned", "bf-rx-reading", "bf-rx-building", "bf-rx-waiting", "bf-rx-verified", "bf-rx-failure"]) {
+  for (const name of ["bf-rx-assigned", "bf-rx-reading", "bf-rx-building", "bf-rx-waiting", "bb-celebrate", "bf-rx-verified-eyes", "bf-rx-failure"]) {
     expect(measured.motion?.names[name], name).toBe(true);
   }
   await expect(page.locator(".bfp-mini [data-reaction], .bfp-mini [data-reaction-static]")).toHaveCount(0);
@@ -211,13 +242,17 @@ test("reduced motion keeps every face still and uses the static alternatives", a
     staticLoad: document.querySelectorAll("[data-bot-load-face] [data-reaction-static]").length,
     staticAssigned: document.querySelectorAll('[data-reaction-static="assigned"]').length,
     staticVerified: document.querySelectorAll('[data-reaction-static="verified"]').length,
-    smallIcons: document.querySelectorAll(".bfp-mini [data-reaction], .bfp-mini [data-reaction-static]").length,
   }));
   expect(reduced.stageRunning).toBe(0);
   expect(reduced.reactions).toBe(0);
   expect(reduced.staticLoad).toBe(20);
   expect(reduced.staticAssigned).toBeGreaterThan(0);
   expect(reduced.staticVerified).toBeGreaterThan(0);
-  expect(reduced.smallIcons).toBe(0);
+  for (const size of [16, 24]) {
+    await expect(page.locator(`.bfp-mini [data-size="${size}"][data-animated="false"][data-reaction-static="assigned"]`)).toHaveCount(4);
+  }
+  const verified = page.locator('[data-bot-load-face] [data-reaction-static="verified"]').first();
+  await expect(verified.locator(".bb-eyes-happy")).toHaveCSS("opacity", "1");
+  await expect(verified.locator(".bb-eyes-open")).toHaveCSS("opacity", "0");
   await expect(page.locator(".bfp-stage [data-reaction]")).toHaveCount(0);
 });

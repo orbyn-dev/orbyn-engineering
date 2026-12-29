@@ -172,6 +172,33 @@ const nonEmpty = (value: unknown): string | null => (typeof value === "string" &
 export const stripBackticks = (value: string): string => value.replace(/`/g, "");
 const plain = (value: string | null): string | null => (value === null ? null : stripBackticks(value));
 
+/** Codex structured values are preserved untouched by Reset, so they do not block a scalar reset. */
+export const isStructuredConfigValue = (value: ConfigValue | undefined): boolean =>
+  value?.locked_by === "Codex config.toml" && value?.locked_value === "Structured value";
+
+/** Returns a user-facing reason when scalar managed-key locks prevent a full reset, or null if reset is allowed. */
+export function resetBlockedReasonOf(view: ProviderConfigView): string | null {
+  if (view.locks_unknown) {
+    return "Reset is unavailable while managed policy locks cannot be read.";
+  }
+  const blocked = view.managed_keys.flatMap((entry) => {
+    const value = view.values.find((candidate) => candidate.key === entry.key);
+    if (isStructuredConfigValue(value)) return [];
+    const locked = !entry.editable || value?.locked_value !== undefined || value?.locked_by !== undefined;
+    if (!locked) return [];
+    const source = nonEmpty(value?.locked_by);
+    return [{ key: entry.key, lockedBy: source ? stripBackticks(source) : null }];
+  });
+  if (blocked.length === 0) return null;
+  const blockedKeys = new Set(blocked.map((entry) => entry.key));
+  const source = blocked.find((entry) => entry.lockedBy)?.lockedBy ?? "Managed key locks";
+  const keys = blocked.map((entry) => entry.key).join(", ");
+  const hasEditable = view.managed_keys.some((entry) => entry.editable && !blockedKeys.has(entry.key));
+  return hasEditable
+    ? `Reset is unavailable because ${source} lock ${keys}. Edit unlocked keys individually instead.`
+    : `Reset is unavailable because ${source} lock ${keys}; no managed keys can be edited here.`;
+}
+
 /** Honest Codex ownership state from W10 fields; older payloads without B2 fields keep the existing editor unchanged. */
 export function configOwnershipOf(view: ProviderConfigView, isCodex: boolean): ConfigOwnershipCopy {
   const raw = view as ConfigOwnershipView;

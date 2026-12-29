@@ -18,16 +18,22 @@ const ISSUE_CREWS_MAX: usize = 64;
 const LABEL_PAGES_MAX: usize = 10;
 
 impl Core {
+    /// The issue-label listener: an enabled `issue_label` crew fires on an open issue in its project's tracker scope
+    /// that carries the crew's stored `label` and that it has not seen before. GitHub answers a label event feed, so
+    /// each new event (a label removed and added again included) is its own claim; every other tracker answers
+    /// [`LabelFeed::Cannot`] and keeps the label-set proxy. On the proxy's first pass for a stored label
+    /// (no `issue_label:<crew>:baseline:<hash of label>` claim yet) it claims every matching issue on every page it reads
+    /// (up to ten pages of 100) and starts nothing, so the labels already there are never replayed; it then keeps the
+    /// baseline claim, but only when every page was read, so a listing cut short baselines again next pass. Re-enabling a
     /// crew does not baseline again, so labels added while it was off fire once per pass unless the issue's label set
     /// was already claimed. A later pass fires only on an issue whose claim it does not have. The proxy claim keeps
     /// a hash of the issue's whole label set, because those readers give no per-label event time: an edit that leaves the
     /// labels alone is inert, adding the label or changing the set while it is present is a new event, and a label
     /// removed and added again that returns the issue to a set already claimed does not fire. The event feed has its
     /// own baseline marker: its first pass claims every event and starts nothing, and a later unclaimed event fires once.
-    /// Only a
-    /// project with a reader is read at all (see [`Core::project_issue_reader`]); a tracker that cannot answer spends
-    /// no event. The newest unseen issue wins, so one pass attempts at most one start per crew and the rest wait for a
-    /// later pass. The issue's key only selects: the claim keeps it, the shorter start key keeps hashes, and the
+    /// Only a project with a reader is read at all (see [`Core::project_issue_reader`]); a tracker that cannot answer
+    /// spends no event. The newest unseen issue wins, so one pass attempts at most one start per crew and the rest wait
+    /// for a later pass. The issue's key only selects: the claim keeps it, the shorter start key keeps hashes, and the
     /// issue's title, body and comments are never read (decision 6).
     pub(super) async fn crew_background_issue_label_tick(
         self: &Arc<Self>,

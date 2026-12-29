@@ -136,32 +136,32 @@ pub(crate) fn validate_deliverable_path(raw: &str) -> Result<String> {
 }
 
 /// Changed files recorded for the task's engine run, deduplicated and sorted. Sources, in order:
-/// the last reporting engine run, the worker thread's active/latest run, and the task's own run id
-/// (a fixture/legacy fallback that is empty when no changes were kept there).
-pub(crate) fn observed_paths(core: &Core, task_id: &str) -> Vec<String> {
+/// the last reporting engine run and the worker thread's active/latest run.
+pub(crate) fn observed_paths(core: &Core, task_id: &str) -> Result<Vec<String>> {
     let mut runs: Vec<String> = Vec::new();
-    if let Ok(Some(run)) = core.store.crew_run(task_id) {
+    if let Some(run) = core.store.crew_run(task_id)? {
         if let Some(reported) = run.last_report_run {
             runs.push(reported);
         }
         if let Some(worker) = run.worker_thread_id {
-            if let Ok(thread) = core.store.thread(&worker)
-                && let Some(active) = thread.active_run
-            {
-                runs.push(active.id);
+            match core.store.thread(&worker) {
+                Ok(thread) => {
+                    if let Some(active) = thread.active_run {
+                        runs.push(active.id);
+                    }
+                }
+                Err(CoreError::NotFound(_)) => {}
+                Err(error) => return Err(error),
             }
-            if let Ok(Some(latest)) = core.store.latest_run(&worker) {
+            if let Some(latest) = core.store.latest_run(&worker)? {
                 runs.push(latest.id);
             }
         }
     }
-    if let Ok(Some(task)) = core.store.crew_task(task_id) {
-        runs.push(task.run_id);
-    }
     let mut seen = BTreeSet::new();
     let mut paths = Vec::new();
     for run in runs {
-        for change in core.store.kept_changes(&run).unwrap_or_default() {
+        for change in core.store.kept_changes(&run)? {
             let changed = matches!(
                 change.status(),
                 ChangeStatus::Added | ChangeStatus::Modified | ChangeStatus::Unknown
@@ -172,18 +172,18 @@ pub(crate) fn observed_paths(core: &Core, task_id: &str) -> Vec<String> {
         }
     }
     paths.sort();
-    paths
+    Ok(paths)
 }
 
 /// The task's declared write scope: brief write paths plus granted/transferred write leases.
-pub(crate) fn write_scope_patterns(core: &Core, task_id: &str) -> Vec<String> {
+pub(crate) fn write_scope_patterns(core: &Core, task_id: &str) -> Result<Vec<String>> {
     let mut patterns = Vec::new();
-    if let Ok(Some(brief)) = core.store.crew_brief(task_id) {
+    if let Some(brief) = core.store.crew_brief(task_id)? {
         for pattern in brief.write_paths() {
             patterns.push(pattern.as_str().to_owned());
         }
     }
-    for lease in core.store.crew_leases(task_id).unwrap_or_default() {
+    for lease in core.store.crew_leases(task_id)? {
         if lease.mode == LeaseMode::Write
             && matches!(lease.state, LeaseState::Granted | LeaseState::Transferred)
         {
@@ -194,7 +194,7 @@ pub(crate) fn write_scope_patterns(core: &Core, task_id: &str) -> Vec<String> {
     }
     patterns.sort();
     patterns.dedup();
-    patterns
+    Ok(patterns)
 }
 
 /// The producing attempt, bot and candidate revision of one deliverable task.
@@ -227,25 +227,25 @@ fn clipped_label(value: &str) -> String {
         .to_owned()
 }
 
-fn non_goal_candidate(core: &Core, task_id: &str) -> Option<String> {
-    let reports = core.store.crew_reports(task_id).unwrap_or_default();
+fn non_goal_candidate(core: &Core, task_id: &str) -> Result<Option<String>> {
+    let reports = core.store.crew_reports(task_id)?;
     if let Some(commit) = reports
         .iter()
         .rev()
         .filter_map(|report| report.commit.as_ref().map(|commit| commit.as_str().trim()))
         .find(|commit| is_commit(commit))
     {
-        return Some(commit.to_owned());
+        return Ok(Some(commit.to_owned()));
     }
-    core.store
-        .crew_evidence(task_id)
-        .unwrap_or_default()
+    Ok(core
+        .store
+        .crew_evidence(task_id)?
         .into_iter()
         .rev()
         .find(|evidence| {
             evidence.outcome == CheckOutcome::Pass && is_commit(evidence.commit.as_str().trim())
         })
-        .map(|evidence| evidence.commit.as_str().trim().to_owned())
+        .map(|evidence| evidence.commit.as_str().trim().to_owned()))
 }
 
 fn goal_attempt<'a>(goal: &'a CrewGoal, task_id: &str) -> Option<&'a CrewGoalAttempt> {
@@ -335,7 +335,7 @@ pub(crate) fn producing_facts(
             "Only a finished task's final files can be presented.".into(),
         ));
     }
-    let revision = non_goal_candidate(core, task_id).ok_or_else(|| {
+    let revision = non_goal_candidate(core, task_id)?.ok_or_else(|| {
         CoreError::Invalid(
             "This task has no recorded candidate revision, so its files cannot be presented."
                 .into(),
@@ -347,7 +347,7 @@ pub(crate) fn producing_facts(
             "That task has no recorded producing bot.".into(),
         ));
     }
-    let producing_bot_name = bot_name(core, thread, goal, task_id, &producing_bot_id);
+    let producing_bot_name = bot_name(core, thread, goal, task_id, &producing_bot_id)?;
     Ok(ProducingFacts {
         task_id: task_id.to_owned(),
         attempt_id: task_id.to_owned(),
@@ -365,20 +365,19 @@ pub(crate) fn bot_name(
     goal: Option<&CrewGoal>,
     task_id: &str,
     bot_id: &str,
-) -> Option<String> {
+) -> Result<Option<String>> {
     if let Some(attempt) = goal.and_then(|goal| goal_attempt(goal, task_id))
         && !attempt.bot_name.trim().is_empty()
     {
-        return Some(attempt.bot_name.clone());
+        return Ok(Some(attempt.bot_name.clone()));
     }
     let roster = ProjectCrewStore::new(core.store.clone())
-        .profile(&thread.project_id)
-        .ok()?
+        .profile(&thread.project_id)?
         .roster;
-    roster
+    Ok(roster
         .into_iter()
         .find(|bot| bot.id.eq_ignore_ascii_case(bot_id) || bot.name.eq_ignore_ascii_case(bot_id))
-        .map(|bot| bot.name)
+        .map(|bot| bot.name))
 }
 
 /// Positive verification labels recorded for `task_id` at exactly `revision`.
@@ -392,7 +391,7 @@ pub(crate) fn verification_labels(
     goal: Option<&CrewGoal>,
     task_id: &str,
     revision: &str,
-) -> Vec<String> {
+) -> Result<Vec<String>> {
     if let Some(goal) = goal
         && let Some(attempt) = goal_attempt(goal, task_id)
     {
@@ -402,7 +401,7 @@ pub(crate) fn verification_labels(
             .iter()
             .find(|step| step.id == attempt.step_id)
         else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let descendants = affected(&goal.plan, &step.id);
         let mut labels: Vec<String> = Vec::new();
@@ -426,17 +425,17 @@ pub(crate) fn verification_labels(
                         .is_some_and(|head| head.eq_ignore_ascii_case(revision))
             });
             if !passed {
-                return Vec::new();
+                return Ok(Vec::new());
             }
             let label = clipped_label(&candidate.title);
             if !label.is_empty() && !labels.contains(&label) {
                 labels.push(label);
             }
         }
-        return if required > 0 { labels } else { Vec::new() };
+        return Ok(if required > 0 { labels } else { Vec::new() });
     }
     let mut labels: Vec<String> = Vec::new();
-    for evidence in core.store.crew_evidence(task_id).unwrap_or_default() {
+    for evidence in core.store.crew_evidence(task_id)? {
         if evidence.outcome != CheckOutcome::Pass
             || !evidence
                 .commit
@@ -459,5 +458,53 @@ pub(crate) fn verification_labels(
             break;
         }
     }
-    labels
+    Ok(labels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::testing::TempDir;
+
+    fn drop_tables(core: &Core, tables: &[&str]) {
+        for table in tables {
+            core.store
+                .writer_for_test()
+                .execute_batch(&format!("DROP TABLE {table}"))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn deliverable_facts_surface_store_errors_instead_of_empty_defaults() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        drop_tables(&core, &["crew_briefs", "crew_reports"]);
+        assert!(matches!(
+            write_scope_patterns(&core, "task"),
+            Err(CoreError::Store(_))
+        ));
+        assert!(matches!(
+            non_goal_candidate(&core, "task"),
+            Err(CoreError::Store(_))
+        ));
+    }
+
+    #[test]
+    fn deliverable_facts_surface_store_errors_after_an_earlier_read_succeeds() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        drop_tables(&core, &["crew_tasks", "crew_evidence"]);
+        // With no crew run, observed paths must not query the task table.
+        assert!(observed_paths(&core, "task").unwrap().is_empty());
+        assert!(matches!(
+            non_goal_candidate(&core, "task"),
+            Err(CoreError::Store(_))
+        ));
+    }
 }

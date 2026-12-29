@@ -82,10 +82,10 @@ fn one_audit(w: &World, task: &str, action: &str) -> AuditEvent {
     rows.pop().expect("the task's one audit row")
 }
 
-fn set_times(w: &World, task: &str, created: i64, updated: i64) {
+pub(super) fn set_times(w: &World, task: &str, created: i64, updated: i64) {
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET created_at = ?2, updated_at = ?3 WHERE id = ?1",
             params![
@@ -341,7 +341,7 @@ async fn a_failed_resume_recheck_writes_nothing() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
     let (id, _, _) = dead_task(&w, "worker-recheck", 30).await;
     {
-        let conn = w.core.store.reader();
+        let conn = w.core.store.writer_for_test();
         conn.execute(
             "UPDATE crew_runs SET resume_count = 1 WHERE task_id = ?1",
             params![id],
@@ -365,7 +365,7 @@ async fn a_resume_brief_that_cannot_be_sent_stops_send_failed() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
     let (id, _, _) = dead_task(&w, "worker-gone", 30).await;
     {
-        let conn = w.core.store.reader();
+        let conn = w.core.store.writer_for_test();
         conn.execute(
             "UPDATE crew_runs SET worker_thread_id = 'thread-that-does-not-exist' WHERE task_id = ?1",
             params![id],
@@ -415,7 +415,7 @@ async fn a_restart_on_the_exact_budget_boundary_stops_without_a_resume() {
     assert_eq!(
         (run.resume_count, run.attempts),
         (0, 0),
-        "one resume then a turn were counted"
+        "no resume or turn was counted"
     );
     assert!(run.resumed_at.is_none());
     assert!(audits(&w, &id, "crew.task.resumed").is_empty());

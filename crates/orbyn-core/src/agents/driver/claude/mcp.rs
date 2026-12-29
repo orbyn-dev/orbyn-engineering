@@ -210,7 +210,7 @@ pub(super) static SERVERS_LEARNED: std::sync::atomic::AtomicBool =
 pub(super) async fn learn_servers(program: &str) {
     // Tried once per service life whatever comes of it, so a CLI that cannot list
     // does not make every run wait.
-    let _tried = scopeguard_flag();
+    let _tried = Tried;
     let Some(command) = crate::host::process::resolve(program) else {
         return;
     };
@@ -241,10 +241,6 @@ impl Drop for Tried {
     fn drop(&mut self) {
         SERVERS_LEARNED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-}
-
-fn scopeguard_flag() -> Tried {
-    Tried
 }
 
 /// What the init frame says this run has: server names with their state, plugin names

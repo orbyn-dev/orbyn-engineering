@@ -5,6 +5,7 @@ import type { MockApi } from "../../../../../mock/api";
 import type { Project } from "../../../../generated/Project";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
+import { FLOW_REFRESH_MS } from "../../flow/live/useFlow";
 import { BackgroundTab } from "./Background";
 import { useRunFocus } from "./runFocus";
 import { useWatchFocus } from "./watchFocus";
@@ -116,7 +117,7 @@ describe("a background run's own page", () => {
     expect(within(panel).queryByRole("button", { name: "Open the run" })).toBeNull();
   });
 
-  it("draws a dash for the end of a run that is still going and links to Flow when task_id is present", async () => {
+  it("draws a dash for the end of a run that is still going and links to Activity when task_id is present", async () => {
     const { user } = await openWatch("crew-background-watch-template");
     await user.click(screen.getByRole("button", { name: "Open the run" }));
     const run = await screen.findByRole("region", { name: "Main build run" });
@@ -124,7 +125,8 @@ describe("a background run's own page", () => {
     expect(facts["Ended"]).toBe("—");
     expect(facts["State"]).toBe("Running");
     expect(facts["Review waiting"]).toBe("No");
-    expect(within(run).getByRole("link", { name: "Open in Flow" })).toHaveAttribute("href", "#/crew/activity?task=task-main-1");
+    expect(within(run).getByRole("link", { name: "Open in Activity" })).toHaveAttribute("href", "#/crew/activity?task=task-main-1");
+    expect(within(run).queryByRole("link", { name: "Open in Flow" })).toBeNull();
   });
 
   it("draws nothing of a run the read does not have, and the list stays", async () => {
@@ -142,6 +144,88 @@ describe("a background run's own page", () => {
     expect(screen.queryByRole("region", { name: "Background run" })).toBeNull();
     await waitFor(() => expect(screen.getByRole("table", { name: "Recent runs" })).toBeVisible());
     expect(screen.getByRole("table", { name: "Recent runs" })).toHaveTextContent("40 of 40 turns · 31 of 60 min");
+  });
+
+  it("restores keyboard focus to the opener watch button when returning from a run via Recent runs", async () => {
+    mock.reset("crew-background-run-detail");
+    const user = userEvent.setup();
+    render(<BackgroundTab />);
+    await screen.findByRole("table", { name: "Background crews" });
+    const opener = screen.getByRole("button", { name: "Open the Main build watch" });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("region", { name: "Main build watch" });
+    const openRun = screen.getByRole("button", { name: "Open the run" });
+    openRun.focus();
+    await user.keyboard("{Enter}");
+    const run = await screen.findByRole("region", { name: "Main build run" });
+    const back = within(run).getByRole("button", { name: "Recent runs" });
+    back.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("table", { name: "Background crews" });
+    expect(screen.getByRole("button", { name: "Open the Main build watch" })).toHaveFocus();
+  });
+
+  it("falls back safely to the Background crews region when the opener row is removed before returning from a run", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user } = await openWatch("crew-background-run-detail");
+      await user.click(screen.getByRole("button", { name: "Open the run" }));
+      const run = await screen.findByRole("region", { name: "Main build run" });
+
+      // Remove all crews on refresh while viewing the run detail page.
+      const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.startsWith("/api/crew/background?")) {
+          return new Response(JSON.stringify({ crews: [], total: 0, next_offset: null }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return baseFetch(input, init);
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(FLOW_REFRESH_MS); });
+      await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith("/api/crew/background?")).length).toBeGreaterThanOrEqual(2));
+
+      const back = within(run).getByRole("button", { name: "Recent runs" });
+      back.focus();
+      await user.keyboard("{Enter}");
+      const page = await screen.findByRole("region", { name: "Background crews" });
+      expect(page).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not steal focus from an external control when a missing run (404) returns to the list", async () => {
+    mock.reset("crew-background-run-detail");
+    let resolve404!: () => void;
+    const gate = new Promise<void>((resolve) => { resolve404 = resolve; });
+    const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/crew/background/runs/r-main-1")) {
+        await gate;
+        return new Response(JSON.stringify({ code: "not_found", message: "No such background run." }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      return baseFetch(input, init);
+    });
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Outside control</button>
+        <BackgroundTab />
+      </>,
+    );
+    await screen.findByRole("table", { name: "Background crews" });
+    await user.click(screen.getByRole("button", { name: "Open the Main build watch" }));
+    await screen.findByRole("region", { name: "Main build watch" });
+    await user.click(screen.getByRole("button", { name: "Open the run" }));
+
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    resolve404();
+    await screen.findByRole("table", { name: "Background crews" });
+    expect(outside).toHaveFocus();
   });
 });
 

@@ -56,6 +56,10 @@ describe("Plugin detail pages", () => {
 
   it("configures Streaming Voice engine, validates shortcut, and updates toggles", async () => {
     const user = userEvent.setup();
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: false, engine: "builtin_sherpa", model_installed: false, listening: false,
+      model_name: "sherpa-onnx-streaming-zipformer-en", capabilities: ["tts_replies"],
+    });
     render(<PluginsPage plugin="streaming_voice" />);
 
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
@@ -84,7 +88,7 @@ describe("Plugin detail pages", () => {
 
     await user.click(screen.getByRole("switch", { name: "Floating Voice Pill" }));
     await waitFor(() => expect(usePluginsStore.getState().overview?.voice.floating_pill).toBe(false));
-    await user.click(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" }));
+    await user.click(screen.getByRole("switch", { name: "Spoken replies" }));
     await waitFor(() => expect(usePluginsStore.getState().overview?.voice.tts_replies).toBe(true));
     await user.click(screen.getByRole("switch", { name: "Include active window by default" }));
     await waitFor(() => expect(usePluginsStore.getState().overview?.voice.include_active_window_default).toBe(true));
@@ -187,7 +191,8 @@ describe("Plugin detail pages", () => {
       ).toBe("deny"),
     );
 
-    await user.click(screen.getByRole("button", { name: "Revoke Safari" }));
+    const consentSection = screen.getByRole("region", { name: "Per-app consent" });
+    await user.click(within(consentSection).getByRole("button", { name: "Revoke Safari" }));
     await waitFor(() =>
       expect(
         usePluginsStore.getState().grants.find((g) => g.app_id === "com.apple.Safari"),
@@ -277,9 +282,10 @@ describe("Plugin detail pages", () => {
     expect(within(historySection).getByText("Figma · Export button")).toBeVisible();
     expect(within(historySection).queryByText("Notes · Draft")).toBeNull();
 
-    // Clear filter restores all rows and reloads history.
+    // Clear filter restores all rows, reloads history, and moves focus to the filter input.
     await user.click(within(historySection).getByRole("button", { name: "Clear" }));
     expect(within(historySection).getByText("Notes · Draft")).toBeVisible();
+    expect(within(historySection).getByLabelText("Filter by thread ID")).toHaveFocus();
 
     // Thread filter calls loadComputerDetails({ thread_id, limit: 100 }).
     await user.type(within(historySection).getByLabelText("Filter by thread ID"), "t-approval");
@@ -288,13 +294,14 @@ describe("Plugin detail pages", () => {
       expect(historySpy).toHaveBeenCalledWith({ thread_id: "t-approval", limit: 100 }),
     );
 
-    // One-click Revoke right from the Figma history row.
-    const figmaRevokeBtn = within(historySection).getByRole("button", { name: "Revoke" });
+    // One-click Revoke right from the Figma history row moves focus to the section heading when no revocable rows remain.
+    const figmaRevokeBtn = within(historySection).getByRole("button", { name: "Revoke Figma" });
     await user.click(figmaRevokeBtn);
     await waitFor(() => expect(deleteGrantSpy).toHaveBeenCalledWith("figma"));
     await waitFor(() =>
-      expect(within(historySection).queryByRole("button", { name: "Revoke" })).toBeNull(),
+      expect(within(historySection).queryByRole("button", { name: "Revoke Figma" })).toBeNull(),
     );
+    expect(within(historySection).getByRole("heading", { name: "Computer History (computer.act)" })).toHaveFocus();
   });
 
   it("renders browser-safe fallback notice on Computer Use when desktop shell is absent", async () => {
@@ -342,7 +349,7 @@ describe("Plugin detail pages", () => {
         <PluginsPage plugin="snap_shot" />
       </>,
     );
-    expect(await screen.findByRole("heading", { name: "Snap Shot" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Point and Chat" })).toBeVisible();
     await waitForOverviewSettled();
     expect(await screen.findByText(/requires the Orbyn desktop app/i)).toBeVisible();
     view.unmount();

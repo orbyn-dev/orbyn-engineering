@@ -28,9 +28,11 @@ use crate::agents::driver::harness::receipts::redact_and_bound_result;
 
 /// Direct HTTP/SSE `ModelTransport` for native Anthropic Messages endpoints.
 pub struct AnthropicMessagesTransport {
+    pub(crate) budget: crate::agents::driver::harness::request_budget::RequestBudget,
     plan: AdmittedProviderPlan,
     credentials: Arc<dyn HarnessCredentialResolver>,
     tools: Vec<ToolDefinition>,
+    pub(crate) effort: Option<String>,
     request_options: AnthropicRequestOptions,
     deepseek_options: Option<DeepSeekMessagesOptions>,
     client: Client,
@@ -69,9 +71,11 @@ impl AnthropicMessagesTransport {
             .map_err(|e| TransportError::ClientInit(redact_and_bound_result(&e.to_string())))?;
 
         Ok(Self {
+            budget: Default::default(),
             plan,
             credentials,
             tools,
+            effort: None,
             request_options: AnthropicRequestOptions::default(),
             deepseek_options: None,
             client,
@@ -156,7 +160,7 @@ impl AnthropicMessagesTransport {
             return Err(TransportError::Cancelled);
         }
 
-        let (payload, anthropic_version) = if let Some(ds_opts) = &self.deepseek_options {
+        let (mut payload, anthropic_version) = if let Some(ds_opts) = &self.deepseek_options {
             let mut effective_ds = ds_opts.clone();
             let anthropic_version = self.prepare_request_options(&mut effective_ds.base, input);
             let payload =
@@ -164,10 +168,16 @@ impl AnthropicMessagesTransport {
             (payload, anthropic_version)
         } else {
             let mut effective_opts = self.request_options.clone();
+            self.budget
+                .messages
+                .configure(self.effort.as_deref(), &mut effective_opts);
             let anthropic_version = self.prepare_request_options(&mut effective_opts, input);
             let payload = build_anthropic_request(&self.plan, input, &self.tools, &effective_opts)?;
             (payload, anthropic_version)
         };
+        self.budget
+            .apply(&mut payload, "max_tokens", &input.images)
+            .map_err(TransportError::RequestFailed)?;
         let secret = self.credentials.resolve(&self.plan)?;
 
         let mut req = self

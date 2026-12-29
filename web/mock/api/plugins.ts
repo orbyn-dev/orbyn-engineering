@@ -88,7 +88,7 @@ function defaultHistory(): ComputerHistoryEntry[] {
 
 const BUILTIN_PLUGINS: readonly [id: string, name: string, description: string, fallback: boolean][] = [
   ["streaming_voice", "Streaming Voice", "Speech-to-Chief-of-Staff capture from built-in or OS-native engines.", true],
-  ["snap_shot", "Snap Shot", "Instant region & window screenshot capture into chat.", true],
+  ["snap_shot", "Point and Chat", "Click a window or drag around an area. Your selection goes into a draft.", true],
   ["browser", "Browser & Page Checks", "Governed browser profiles, CDP inspection, and page checks.", true],
   ["sem", "Semantic Code (sem)", "Structural code entity search, semantic diffs, and impact analysis.", true],
   ["code_mode", "Code Mode (PTC)", "Programmatic tool calling script execution sandbox.", false],
@@ -457,7 +457,7 @@ export function createPluginsMock() {
       return err(400, "invalid_input", "Invalid Streaming Voice live_provider.");
     }
     const routingMode =
-      body.routing_mode === "fast_companion" || body.routing_mode === "direct_thread"
+      body.routing_mode === "chief_chat" || body.routing_mode === "fast_companion" || body.routing_mode === "direct_thread"
         ? body.routing_mode
         : body.routing_mode === undefined ? undefined : null;
     if (routingMode === null) return err(400, "invalid_input", "Invalid Streaming Voice routing_mode.");
@@ -565,6 +565,7 @@ export function createPluginsMock() {
     }
 
     if (seg[1] === "voice") {
+      if (method === "PUT" && seg[2] === "config" && seg[3] === "chief") return handleVoiceConfigPut(body);
       if (seg[2] === "config" && seg.length === 3) {
         if (method === "GET") return { status: 200, body: structuredClone(voice) };
         if (method === "PUT") return handleVoiceConfigPut(body);

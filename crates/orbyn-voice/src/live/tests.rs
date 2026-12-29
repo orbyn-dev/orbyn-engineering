@@ -12,9 +12,8 @@ use crate::live::gemini::{self, GeminiLiveBackend};
 use crate::live::local_hybrid::LocalHybridBackend;
 use crate::live::openai::{self, OpenAiRealtimeBackend};
 use crate::live::{
-    FakeLiveTalkerBackend, LiveFrameSession, LiveFrameTransport, LiveTalkerBackend,
-    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveToolSpec, SecretApiKey,
-    is_stop_phrase, redact_secret,
+    LiveFrameSession, LiveFrameTransport, LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent,
+    LiveTalkerProvider, LiveToolSpec, SecretApiKey, is_stop_phrase, redact_secret,
 };
 use crate::tts::FakeTtsEngine;
 
@@ -111,14 +110,7 @@ impl LiveFrameTransport for MockTransport {
     }
 }
 
-fn samples_to_pcm16_le(samples: &[f32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(samples.len() * 2);
-    for &sample in samples {
-        let clamped = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
-        out.extend_from_slice(&clamped.to_le_bytes());
-    }
-    out
-}
+use crate::playback::f32_to_pcm16_le;
 
 fn sample_tools() -> Vec<LiveToolSpec> {
     vec![LiveToolSpec {
@@ -198,7 +190,7 @@ async fn local_hybrid_speaks_barges_in_and_cuts_off_on_stop_phrase() {
     );
 
     // Strong user speech PCM16 triggers automatic barge-in and stops TTS.
-    let loud_speech = samples_to_pcm16_le(&FakeAudioSource::sine_wave_ms(500.0, 0.45, 160));
+    let loud_speech = f32_to_pcm16_le(&FakeAudioSource::sine_wave_ms(500.0, 0.45, 160));
     backend
         .send_audio_pcm16(&loud_speech, 16_000)
         .await
@@ -237,7 +229,7 @@ async fn local_hybrid_speaks_barges_in_and_cuts_off_on_stop_phrase() {
     backend.expire_speaking_for_test();
     assert!(!backend.is_assistant_speaking());
     let floor_before = backend.noise_floor_rms();
-    let hiss = samples_to_pcm16_le(&FakeAudioSource::sine_wave_ms(6500.0, 0.25, 160));
+    let hiss = f32_to_pcm16_le(&FakeAudioSource::sine_wave_ms(6500.0, 0.25, 160));
     for _ in 0..4 {
         backend
             .send_audio_pcm16(&hiss, 16_000)
@@ -554,29 +546,4 @@ async fn openai_realtime_framing_headers_events_and_zero_leak_redaction() {
         .expect_err("must fail");
     assert!(!err.to_string().contains(raw_key));
     assert!(err.to_string().contains("[REDACTED]"));
-}
-
-#[tokio::test]
-async fn fake_live_talker_records_calls_and_enforces_screen_frame_gate() {
-    let (mut backend, handle) = FakeLiveTalkerBackend::new(LiveTalkerProvider::LocalHybrid);
-    let mut rx = backend
-        .connect(LiveTalkerConfig::default())
-        .await
-        .expect("connect");
-
-    assert_eq!(rx.recv().await.unwrap(), LiveTalkerEvent::Listening);
-    assert!(backend.send_screen_frame_jpeg(&[1, 2, 3]).await.is_err());
-
-    backend.send_text("hello").await.expect("send text");
-    backend.interrupt_playback().await.expect("interrupt");
-    backend
-        .send_tool_result("c1", "task_status", json!({ "active": 0 }))
-        .await
-        .expect("tool result");
-    backend.close().await.expect("close");
-
-    assert_eq!(handle.sent_texts(), vec!["hello"]);
-    assert_eq!(handle.interrupt_count(), 1);
-    assert_eq!(handle.tool_results().len(), 1);
-    assert!(handle.is_closed());
 }

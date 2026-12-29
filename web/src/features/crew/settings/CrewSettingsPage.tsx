@@ -89,8 +89,8 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
 
   const storedProjectProfile = isProjectScope ? projects[selectedProject.id] : undefined;
   const hasProjectOverride = Boolean(storedProjectProfile && !storedProjectProfile.useGlobalDefaults);
-  const globalRoleIdsKey = useMemo(() => global.roles.map((role) => role.id).join(","), [global.roles]);
-  const selection = useCrewSelection("global", globalRoleIdsKey, (id) =>
+  const savedRoleIds = useCrewProfiles((state) => state.savedGlobalRoleIds);
+  const selection = useCrewSelection("global", reads.globalReady ? savedRoleIds.join(",") : "", (id) =>
     loadBotSelection("global", id),
   );
   useLegacySelectionMigration(
@@ -198,7 +198,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   return (
     <div className="crew-settings">
       <header className="crew-settings-head">
-        <p className="crew-settings-subtitle">Configure team roles and safety limits globally or per project.</p>
+        <p className="crew-settings-subtitle">Set team roles and safety limits. Projects with custom teams keep their own settings.</p>
       </header>
 
       <section className="crew-scope-bar" role="region" aria-label="Settings scope">
@@ -230,7 +230,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
               Reset to global defaults
             </NativeButton>
           ) : (
-            <span className="crew-scope-helper">{isProjectScope ? `Saved for ${selectedProject.name} only` : "Choose a specific project to edit a per-project override"}</span>
+            <span className="crew-scope-helper">{isProjectScope ? `Changes apply only to ${selectedProject.name}.` : "Choose a project to customize its team."}</span>
           )}
         </div>
         {reads.globalReady && !isProjectScope && <CrewSaveFeedback projectId={null} label="All projects" />}

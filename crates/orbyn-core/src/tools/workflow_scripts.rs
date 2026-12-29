@@ -133,13 +133,9 @@ mod tests {
     use super::*;
     use crate::testing::TempDir;
 
-    fn dir() -> TempDir {
-        TempDir::new()
-    }
-
     #[test]
     fn reads_a_script_inside_a_root() {
-        let root = dir();
+        let root = TempDir::new();
         let script = root.path().join("flow.js");
         std::fs::write(&script, "export const meta = {}\n").unwrap();
         let roots = vec![canonicalize(root.path()).unwrap()];
@@ -150,8 +146,8 @@ mod tests {
 
     #[test]
     fn refuses_other_files_and_folders() {
-        let root = dir();
-        let outside = dir();
+        let root = TempDir::new();
+        let outside = TempDir::new();
         let roots = vec![canonicalize(root.path()).unwrap()];
         let elsewhere = outside.path().join("flow.js");
         std::fs::write(&elsewhere, "x").unwrap();
@@ -168,8 +164,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn refuses_a_link_that_leaves_the_root() {
-        let root = dir();
-        let outside = dir();
+        let root = TempDir::new();
+        let outside = TempDir::new();
         let target = outside.path().join("secret.js");
         std::fs::write(&target, "x").unwrap();
         let link = root.path().join("flow.js");
@@ -180,7 +176,7 @@ mod tests {
 
     #[test]
     fn cuts_a_long_script() {
-        let root = dir();
+        let root = TempDir::new();
         let script = root.path().join("long.js");
         std::fs::write(&script, "é".repeat(MAX_SCRIPT_BYTES)).unwrap();
         let roots = vec![canonicalize(root.path()).unwrap()];

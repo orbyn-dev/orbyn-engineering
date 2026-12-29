@@ -13,10 +13,42 @@ function normalizeStatus(raw: string | null): BotResultStatus {
   return "Done";
 }
 
+export const unknownWorkerFailure: NonNullable<BotResultItem["failure"]> = {
+  cause: "The worker couldn’t finish this task.",
+};
+
+// The service appends outcomes at thread scope. Old engine rows cannot establish a
+// denial. A fork can retain historical details, which never confer permission to act.
+function workerFailure(error: string | null, toolDenied: boolean): NonNullable<BotResultItem["failure"]> {
+  if (toolDenied) return { cause: "A tool request was denied.", detail: "Open the session to check which action was blocked." };
+  if (error === "We couldn’t confirm whether the task stopped. Check the task’s state before trying again." ||
+      error === "The change hasn’t been confirmed.") return { cause: "The change hasn’t been confirmed." };
+  if (error === "Couldn’t refresh the worker’s status.") return { cause: error };
+  const spent = "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced.";
+  if (error === "The crew has spent its turn budget, so no new task can start." || error === spent) {
+    return { cause: spent };
+  }
+  return unknownWorkerFailure;
+}
+
+// The review gate may append a provider error to its unverified notice.
+function failedReviewWarning(note: string | null): string | null {
+  switch (note) {
+    case null:
+    case "No independent reviewer available. Work remains unverified.":
+    case "IndependentReviewGate: unverified. The checkout verification timed out.":
+    case "Unverified. A parallel builder failed. Review the surviving work separately and resolve the failed task.":
+      return note;
+    default:
+      return "No verified review decision was recorded.";
+  }
+}
+
 /** Defensively parses a `crew.bot_result` custom event payload into a `BotResultItem`. */
 export function readBotResult(
   value: JsonValue | undefined,
   base: { seq: number; ts: string; runId: string | null },
+  threadId: string | null,
 ): BotResultItem | null {
   const body = record(value);
   if (!body) return null;
@@ -28,6 +60,14 @@ export function readBotResult(
   const taskId = str("taskId");
   if (!botId || !taskId) return null;
   const rawStatus = str("status");
+  const status = normalizeStatus(rawStatus);
+  const workerThreadId = str("workerThreadId");
+  const failure = status !== "Failed" ? null : base.runId === null && threadId
+    ? workerFailure(str("error"), !!workerThreadId && body.parentThreadId === threadId && body.recovery === "tool_denied")
+    : unknownWorkerFailure;
+  const warning = str("reviewWarning");
+  const unverified = status === "Failed" && str("role") === "reviewer" &&
+    body.reviewRequired !== true && str("summary")?.trimStart().startsWith("{");
   const normalizedRaw = (rawStatus ?? "").trim().toLowerCase();
   const needsPerson =
     body.needsPerson === true
@@ -42,15 +82,19 @@ export function readBotResult(
     botName: str("botName") ?? botId,
     role: str("role") ?? "custom",
     taskId,
-    workerThreadId: str("workerThreadId"),
+    workerThreadId,
     worktree: str("worktree"),
-    status: normalizeStatus(rawStatus),
-    summary: str("summary"),
-    error: str("error"),
+    status,
+    // The same record also feeds Activity and work-log search. Keep raw provider
+    // text out of every projection of a failed result.
+    summary: status === "Failed" ? null : str("summary"),
+    error: failure?.cause ?? str("error"),
+    ...(failure ? { failure } : {}),
     fallbackMessageId: str("messageId"),
     reviewRequired: body.reviewRequired === true,
-    reviewerBotId: str("reviewerBotId"),
-    reviewWarning: str("reviewWarning"),
+    reviewerBotId: status === "Failed" ? null : str("reviewerBotId"),
+    reviewWarning: status === "Failed" ? failedReviewWarning(warning) ??
+      (unverified ? "No verified review decision was recorded." : null) : warning,
     // Legacy status normalization defaults to Done. Never infer review success from it.
     reviewDecision: normalizedRaw === "done" ? str("reviewDecision") : null,
     ...(str("callerRunId") ? { callerRunId: str("callerRunId") } : {}),

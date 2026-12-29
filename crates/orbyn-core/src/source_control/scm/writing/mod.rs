@@ -176,29 +176,12 @@ impl Core {
         actor: &str,
     ) -> Result<()> {
         let mut action = prepared.action.clone();
-        let global_models = self.preference("text_generation_models", None)?;
-        let project_views = self.preferences(Some(&thread.project_id))?;
-        let per_engine =
-            crate::util::text_models::effective_text_model_map(global_models, &project_views);
-        let legacy_val = self.preference("text_generation_model", Some(&thread.project_id))?;
-        let legacy = legacy_val.as_str().unwrap_or_default();
-        let models = self
-            .engines
-            .models(&thread.engine, false)
-            .await
-            .map(|catalog| catalog.models)
-            .unwrap_or_default();
-        let model = crate::util::text_models::choose(
-            &thread.engine,
-            &per_engine,
-            legacy,
-            &models,
-            thread.model.as_deref(),
-        )
-        .ok_or_else(|| {
-            invalid("Choose a text generation or thread model, or enter text manually.")
-        })?
-        .model;
+        let model = self
+            .resolve_writing_text_model(&thread.engine, &thread.project_id, thread.model.as_deref())
+            .await?
+            .ok_or_else(|| {
+                invalid("Choose a text generation or thread model, or enter text manually.")
+            })?;
         self.engines.check_selection(
             &thread.engine,
             &ModelSelection {

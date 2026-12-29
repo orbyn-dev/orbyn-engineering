@@ -453,7 +453,6 @@ async fn what_is_kept_for_an_approval_is_dropped_once_it_ends() {
     // The device is trusted now: the next look at the list sweeps its entries.
     approver.account.approval_requests().await.unwrap();
     assert!(approver.account.time_left(NEWCOMER).is_none());
-    approver.account.hook_at(0, |_| {});
 }
 
 #[tokio::test]

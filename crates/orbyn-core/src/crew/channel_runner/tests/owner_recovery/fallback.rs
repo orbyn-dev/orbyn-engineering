@@ -5,37 +5,10 @@ use super::*;
 use crate::util::sha256_hex;
 
 use orbyn_contracts::{
-    BotEffort, BotQueueItem, CheckpointStatus, FallbackPolicyMode, FallbackTarget, ModelInfo,
+    BotEffort, BotQueueItem, CheckpointStatus, FallbackPolicyMode, FallbackTarget,
     ProviderHoldReason, ReplaySafetyClass, SaveCheckpointRequest, SetFallbackPolicyRequest,
     SwitchEngine,
 };
-
-fn recover_events(core: &Core, thread: &str) -> Vec<serde_json::Value> {
-    core.store
-        .events_after(thread, 0, 500)
-        .unwrap()
-        .into_iter()
-        .filter_map(|record| match record.event {
-            AgUiEvent::Custom { name, value } if name == "context.recovery" => Some(value),
-            _ => None,
-        })
-        .collect()
-}
-
-fn model(name: &str) -> ModelInfo {
-    ModelInfo {
-        id: name.into(),
-        label: name.into(),
-        description: None,
-        is_default: true,
-        custom: false,
-        options: Vec::new(),
-        input_modalities: vec!["text".into()],
-        context_window: None,
-        supports_tools: None,
-        upgrade: None,
-    }
-}
 
 fn fallback_item(parent: &str, project: &str, bot: &str) -> BotQueueItem {
     BotQueueItem {

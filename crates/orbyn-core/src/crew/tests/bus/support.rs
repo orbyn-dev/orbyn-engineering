@@ -20,13 +20,33 @@ pub struct Duo {
     pub tb: String,
 }
 
-fn is_running(w: &World, thread: &str) -> bool {
+pub(super) fn is_running(w: &World, thread: &str) -> bool {
     w.core
         .store
         .thread(thread)
         .unwrap()
         .active_run
         .is_some_and(|run| run.state == orbyn_contracts::RunState::Running)
+}
+
+pub(super) fn queued(w: &World, thread: &str) -> Vec<String> {
+    w.core
+        .store
+        .list_queue(thread)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.prompt)
+        .collect()
+}
+
+pub(super) fn steered_to(w: &World, thread: &str) -> Vec<String> {
+    w.steered
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(to, _)| to == thread)
+        .map(|(_, text)| text.clone())
+        .collect()
 }
 
 fn engine(id: &str) -> Value {
@@ -78,13 +98,9 @@ pub async fn duo() -> Duo {
 }
 
 impl Duo {
-    pub async fn call(&self, token: &str, tool: &str, args: Value) -> (Value, bool) {
-        self.w.call(token, tool, args).await
-    }
-
     /// The code of a refusal; panics when the call was not refused.
     pub async fn refused(&self, token: &str, tool: &str, args: Value) -> String {
-        let (answer, error) = self.call(token, tool, args).await;
+        let (answer, error) = self.w.call(token, tool, args).await;
         assert!(error, "expected a refusal, got {answer}");
         answer["code"].as_str().unwrap_or("?").to_owned()
     }
@@ -95,14 +111,7 @@ impl Duo {
     }
 
     pub fn queued(&self, thread: &str) -> Vec<String> {
-        self.w
-            .core
-            .store
-            .list_queue(thread)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.prompt)
-            .collect()
+        queued(&self.w, thread)
     }
 
     /// What the core told the lead and the lead has not read: held, since the bus starts no turn.
@@ -130,13 +139,31 @@ impl Duo {
     }
 
     pub fn steered_to(&self, thread: &str) -> Vec<String> {
-        self.w
-            .steered
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(to, _)| to == thread)
-            .map(|(_, text)| text.clone())
-            .collect()
+        steered_to(&self.w, thread)
     }
+}
+
+/// The one row a read returned, unpacked by pattern so a test never reads a place in the list.
+pub(super) fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
+    match rows {
+        [row] => row,
+        [] => panic!("no {what}: {rows:?}"),
+        _ => panic!("{} {what}s where one is expected: {rows:?}", rows.len()),
+    }
+}
+
+/// The delivery row a post to one member answers with, found by the recipient it names.
+pub(super) fn delivered_to<'a>(sent: &'a Value, to: &str) -> &'a Value {
+    let delivered = sent["delivered"]
+        .as_array()
+        .expect("a post answers with its delivery rows");
+    assert_eq!(
+        delivered.len(),
+        1,
+        "one post to one member answers one delivery row: {sent}"
+    );
+    delivered
+        .iter()
+        .find(|row| row["to"].as_str() == Some(to))
+        .unwrap_or_else(|| panic!("no delivery to {to}: {sent}"))
 }

@@ -525,7 +525,7 @@ async fn a_person_keeps_the_ceiling_and_the_trail_names_the_audit_row() {
     let before = r.row("src/a", NOW);
     assert_eq!(before.now, wire::AutopilotMode::On);
     let seen = seen(5, 1, Some(NOW));
-    let mut body = choose(&r.project, "src/a", "keep_ceiling", seen.clone());
+    let mut body = choose(&r.project, "src/a", "keep_ceiling", seen);
     body.reason = Some("The revert was one bad deploy.".into());
     let row =
         r.w.core
@@ -702,10 +702,7 @@ async fn a_new_trip_ends_keep_ceiling_and_follow_returns_the_area_to_the_record(
         .record;
     let current = seen(record.merges, record.reverts, Some(NOW));
     r.w.core
-        .autopilot_area_override(
-            &choose(&r.project, "src/a", "off", current.clone()),
-            NOW + DAY,
-        )
+        .autopilot_area_override(&choose(&r.project, "src/a", "off", current), NOW + DAY)
         .await
         .unwrap();
     let again = r.merge(&["src/a"], NOW + 2 * DAY).await;
@@ -773,12 +770,11 @@ async fn the_risk_report_the_review_queue_and_the_digest_carry_the_areas() {
     }));
     let digest = r.w.core.autopilot_digest(NOW + 1, Some(24)).unwrap();
     assert!(!digest.areas_changed.is_empty());
-    let changed = digest
+    digest
         .areas_changed
         .iter()
         .find(|changed| changed.area == "src/a" && changed.kind == "demoted")
         .expect("the area's demoted change row");
-    assert_eq!(changed.kind, "demoted");
     assert!(!digest.quiet);
     let quiet = rig().await;
     let digest = quiet.w.core.autopilot_digest(NOW, Some(24)).unwrap();

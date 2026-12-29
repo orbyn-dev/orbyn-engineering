@@ -81,7 +81,6 @@ pub struct Core {
     /// Pull request and forge reads answered from the last known value, refreshed in the
     /// background: asking a forge costs a process and a round trip.
     pub(crate) scm_reads: Arc<crate::source_control::scm::read_cache::ScmReads>,
-    /// The last lists of tools and connectors each engine reported.
     /// What each engine's tools check last said, served at once while it is asked again.
     pub(crate) health_reads: crate::util::swr::Swr<orbyn_contracts::DependencyHealth>,
     /// The project scope catalog's observations, shared by the settings reads that

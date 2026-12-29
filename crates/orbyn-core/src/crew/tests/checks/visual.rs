@@ -10,9 +10,8 @@ use async_trait::async_trait;
 use image::{ImageFormat, Rgba, RgbaImage};
 use orbyn_contracts::{AnswerKey, CheckOutcome, CrewCheck};
 use serde_json::json;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 
+use super::budget::serve_once;
 use crate::crew::browser::{BrowserHost, HostFailure, PageHost, PageReport, PageRequest};
 use crate::crew::checks::{Ran, Site, run_check_with};
 use crate::testing::TempDir;
@@ -49,21 +48,6 @@ fn png(width: u32, height: u32, paint: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> 
 }
 
 const WHITE: [u8; 4] = [255, 255, 255, 255];
-
-async fn serve_once() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        if let Ok((mut stream, _)) = listener.accept().await {
-            let mut chunk = [0_u8; 512];
-            let _ = stream.read(&mut chunk).await;
-            let _ = stream
-                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
-                .await;
-        }
-    });
-    url
-}
 
 /// Compares `captured` with `baseline` (None: no baseline file). Returns the result and the evidence folder.
 async fn run(

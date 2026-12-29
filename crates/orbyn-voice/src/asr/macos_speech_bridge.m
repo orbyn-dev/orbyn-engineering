@@ -216,10 +216,6 @@ int32_t orbyn_macos_speech_availability(const char *locale_utf8, char *err_buf, 
             return 4;
         }
 
-        if (@available(macOS 10.15, *)) {
-            (void)recognizer.supportsOnDeviceRecognition;
-        }
-
         orbyn_write_err(err_buf, err_len, @"");
         return 0;
     }

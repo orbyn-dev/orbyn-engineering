@@ -53,81 +53,14 @@ pub(super) fn list_decisions_conn(
          WHERE d.project_id = ?1 AND d.deleted_at IS NULL
          ORDER BY v.decision_id ASC, v.version_num ASC",
     )?;
-    let version_rows: Vec<_> = versions_stmt
-        .query_map([project_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, String>(7)?,
-                row.get::<_, String>(8)?,
-                row.get::<_, String>(9)?,
-                row.get::<_, String>(10)?,
-                row.get::<_, Option<String>>(11)?,
-                row.get::<_, String>(12)?,
-                row.get::<_, String>(13)?,
-                row.get::<_, String>(14)?,
-            ))
-        })?
-        .collect::<std::result::Result<_, _>>()?;
-    for row in version_rows {
-        let (
-            id,
-            decision_id,
-            version_num,
-            predecessor_version_id,
-            rule_summary,
-            choice_kind,
-            rationale,
-            assumptions_json,
-            invalidation_conditions_json,
-            lifecycle_raw,
-            source_raw,
-            source_ref_id,
-            origin_revision,
-            approved_by,
-            created_at,
-        ) = row;
-        let lifecycle_state =
-            DecisionLifecycleState::parse_str(&lifecycle_raw).ok_or_else(|| {
-                CoreError::Internal(format!("invalid decision lifecycle state: {lifecycle_raw}"))
-            })?;
-        let source_kind = DecisionSourceKind::parse_str(&source_raw).ok_or_else(|| {
-            CoreError::Internal(format!("invalid decision source kind: {source_raw}"))
-        })?;
-        let assumptions: Vec<String> = serde_json::from_str(&assumptions_json)?;
-        let invalidation_conditions: Vec<String> =
-            serde_json::from_str(&invalidation_conditions_json)?;
+    let mut version_rows = versions_stmt.query([project_id])?;
+    while let Some(row) = version_rows.next()? {
+        let version = decode_version_row(row)?;
         version_order
-            .entry(decision_id.clone())
+            .entry(version.decision_id.clone())
             .or_default()
-            .push(id.clone());
-        versions.insert(
-            id.clone(),
-            CrewDecisionVersion {
-                id,
-                decision_id,
-                version_num,
-                predecessor_version_id,
-                rule_summary,
-                choice_kind,
-                rationale,
-                assumptions,
-                invalidation_conditions,
-                lifecycle_state,
-                source_kind,
-                source_ref_id,
-                origin_revision,
-                approved_by,
-                created_at,
-                scopes: Vec::new(),
-                evidence: Vec::new(),
-            },
-        );
+            .push(version.id.clone());
+        versions.insert(version.id.clone(), version);
     }
 
     let mut scopes_stmt = conn.prepare(
@@ -138,30 +71,11 @@ pub(super) fn list_decisions_conn(
          WHERE d.project_id = ?1 AND d.deleted_at IS NULL
          ORDER BY s.decision_version_id ASC, s.created_at ASC, s.id ASC",
     )?;
-    let scope_rows: Vec<_> = scopes_stmt
-        .query_map([project_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-            ))
-        })?
-        .collect::<std::result::Result<_, _>>()?;
-    for row in scope_rows {
-        let (id, decision_version_id, kind_raw, scope_value, created_at) = row;
-        let scope_kind = DecisionScopeKind::parse_str(&kind_raw).ok_or_else(|| {
-            CoreError::Internal(format!("invalid decision scope kind: {kind_raw}"))
-        })?;
-        if let Some(version) = versions.get_mut(&decision_version_id) {
-            version.scopes.push(CrewDecisionScope {
-                id,
-                decision_version_id,
-                scope_kind,
-                scope_value,
-                created_at,
-            });
+    let mut scope_rows = scopes_stmt.query([project_id])?;
+    while let Some(row) = scope_rows.next()? {
+        let scope = decode_scope_row(row)?;
+        if let Some(version) = versions.get_mut(&scope.decision_version_id) {
+            version.scopes.push(scope);
         }
     }
 
@@ -174,51 +88,11 @@ pub(super) fn list_decisions_conn(
          WHERE d.project_id = ?1 AND d.deleted_at IS NULL
          ORDER BY e.decision_version_id ASC, e.recorded_at DESC, e.rowid DESC",
     )?;
-    let evidence_rows: Vec<_> = evidence_stmt
-        .query_map([project_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, String>(8)?,
-            ))
-        })?
-        .collect::<std::result::Result<_, _>>()?;
-    for row in evidence_rows {
-        let (
-            id,
-            decision_version_id,
-            check_id,
-            kind_raw,
-            tested_revision,
-            config_digest,
-            result_raw,
-            evidence_uri,
-            recorded_at,
-        ) = row;
-        let check_kind = DecisionEvidenceCheckKind::parse_str(&kind_raw).ok_or_else(|| {
-            CoreError::Internal(format!("invalid decision evidence check kind: {kind_raw}"))
-        })?;
-        let result = DecisionEvidenceResult::parse_str(&result_raw).ok_or_else(|| {
-            CoreError::Internal(format!("invalid decision evidence result: {result_raw}"))
-        })?;
-        if let Some(version) = versions.get_mut(&decision_version_id) {
-            version.evidence.push(CrewDecisionEvidence {
-                id,
-                decision_version_id,
-                check_id,
-                check_kind,
-                tested_revision,
-                config_digest,
-                result,
-                evidence_uri,
-                recorded_at,
-            });
+    let mut evidence_rows = evidence_stmt.query([project_id])?;
+    while let Some(row) = evidence_rows.next()? {
+        let evidence = decode_evidence_row(row)?;
+        if let Some(version) = versions.get_mut(&evidence.decision_version_id) {
+            version.evidence.push(evidence);
         }
     }
 

@@ -173,7 +173,11 @@ function TaskDetail({
         {detail.gitCandidate ? <span className="crew-sp-chip">Git candidate {detail.gitCandidate}</span> : null}
       </div>
       {missingVerifiedEvidence ? (
-        <p className="crew-sp-note" role="note">The task is complete, with no recorded evidence for the current candidate.</p>
+        <p className="crew-sp-note" role="note">
+          {task.state === "completed"
+            ? "The task is complete, with no recorded evidence for the current candidate."
+            : "Verification is not established while this task is incomplete."}
+        </p>
       ) : task.verification !== "verified" && task.verification !== "not_required" ? (
         <p className="crew-sp-note" role="note">{reading.detail}</p>
       ) : null}

@@ -1,3 +1,4 @@
+import { isAzureWiqlRead } from "./service/azureRequests";
 import { expect, test } from "@playwright/test";
 import { startProject, type Service } from "./service";
 import { AZURE_STANDIN_TOKEN, startAzureStandIn, type AzureStandIn } from "./tracker-standin";
@@ -23,7 +24,7 @@ const TOKEN_LEAK = AZURE_STANDIN_TOKEN;
 let service: Service;
 let azure: AzureStandIn;
 
-const writes = () => azure.requests.filter((request) => request.method !== "GET");
+const writes = () => azure.requests.filter((request) => request.method !== "GET" && !isAzureWiqlRead(SCOPE, request));
 const patches = () => azure.requests.filter((request) => request.method === "PATCH");
 
 async function failure(method: string, path: string, body?: unknown): Promise<string> {

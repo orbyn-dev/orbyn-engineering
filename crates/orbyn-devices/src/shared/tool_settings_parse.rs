@@ -77,7 +77,7 @@ impl Devices {
                     .to_owned(),
                 bold: None,
             },
-            location: self.location_state(platform, &reference.id),
+            location: self.location_state(&reference.id),
             permissions,
             push: ToolsPush { apps: push_apps },
         }

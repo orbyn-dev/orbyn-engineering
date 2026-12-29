@@ -344,7 +344,7 @@ fn synthetic_scale_matrix() {
         let registry = Arc::clone(&cancelling);
         let tx = result_tx.clone();
         waiters.push(thread::spawn(move || {
-            let _ = tx.send(activate_registry(&registry, &scope()));
+            let _ = tx.send(registry.invoke::<ScaleQuery>(scope(), ()));
         }));
     }
     ENTERED.wait();
@@ -376,11 +376,4 @@ fn synthetic_scale_matrix() {
         outcome,
         Err(KernelError::Unavailable { .. }) | Err(KernelError::Cancelled { .. })
     )));
-}
-
-fn activate_registry(
-    registry: &Registry,
-    scope: &RequestScope<'_>,
-) -> std::result::Result<usize, KernelError> {
-    registry.invoke::<ScaleQuery>(*scope, ())
 }

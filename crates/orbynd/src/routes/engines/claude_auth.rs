@@ -106,6 +106,11 @@ fn refuse_credential(error: CredentialError) -> ApiFailure {
             "keychain_blocked",
             "The keychain refused for now. Unlock it and try again.",
         ),
+        CredentialError::AccessDenied => (
+            StatusCode::CONFLICT,
+            "keychain_access_denied",
+            orbyn_core::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE,
+        ),
         CredentialError::Failed => (
             StatusCode::SERVICE_UNAVAILABLE,
             "keychain_failed",
@@ -126,7 +131,7 @@ async fn blocking_cred<T: Send + 'static>(
 
 /// Runs a keychain-touching Core call off the async thread. Binding refusals carry their own
 /// status and code through `CoreError`.
-async fn blocking_core<T: Send + 'static>(
+pub(super) async fn blocking_core<T: Send + 'static>(
     work: impl FnOnce() -> orbyn_core::Result<T> + Send + 'static,
 ) -> ApiResult<T> {
     match tokio::task::spawn_blocking(work).await {

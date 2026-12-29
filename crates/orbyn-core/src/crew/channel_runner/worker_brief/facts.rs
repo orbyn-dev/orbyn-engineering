@@ -43,7 +43,7 @@ pub(super) fn changes_section(changes: &Changes) -> String {
             if dropped > 0 {
                 body.push_str(&format!("; more_observed={dropped}"));
             }
-            fit(&body, CHANGES_CAP)
+            clip(&body, CHANGES_CAP)
         }
     }
 }
@@ -83,7 +83,7 @@ pub(super) fn shared_facts_section(goal: Option<&CrewGoal>, step: Option<&CrewGo
             refs.join(",")
         },
     );
-    fit(&body, SHARED_FACTS_CAP)
+    clip(&body, SHARED_FACTS_CAP)
 }
 
 pub(super) fn evidence_gaps_section(
@@ -251,7 +251,7 @@ pub(super) fn next_action_section(goal: Option<&CrewGoal>, step: Option<&CrewGoa
             short(&redact(&step.id), 48)
         ),
     };
-    fit(
+    clip(
         &format!("next_action: {action}; the appended goal-step instruction is authoritative;"),
         NEXT_ACTION_CAP,
     )

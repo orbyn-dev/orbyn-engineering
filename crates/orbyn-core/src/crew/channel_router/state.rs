@@ -6,7 +6,7 @@ use orbyn_contracts::{
     SessionWorkspaceMode, ThreadChannelState,
 };
 
-use crate::crew::channel_runner::{BuilderStart, is_writer_bot_config};
+use crate::crew::channel_runner::BuilderStart;
 
 pub(super) const CHANNEL_BROADCAST_CAPACITY: usize = 256;
 pub(super) const MAX_ACTIVE_TOOL_CALLS: usize = 12;
@@ -245,8 +245,4 @@ pub(super) fn running_tool_status_label(tool_calls: &[BotToolCallSummary]) -> St
         .find(|tc| tc.running)
         .map(|tc| format!("Working · {}", tc.label))
         .unwrap_or_else(|| "Working".to_owned())
-}
-
-pub(super) fn is_builder_writer(cfg: &CrewBotConfig) -> bool {
-    is_writer_bot_config(cfg)
 }

@@ -173,9 +173,12 @@ describe("Linked chip", () => {
 });
 
 describe("relation line", () => {
-  it("names the relation and links the parent", () => {
-    render(<FamilyLine thread={fork} />);
-    expect(screen.getByText(/Fork of/)).toBeInTheDocument();
+  it.each([
+    [fork, /Fork of/],
+    [make("live-side", "a", "side_chat"), /Side chat of/],
+  ] as const)("names the relation and links the parent for %s", (thread, label) => {
+    render(<FamilyLine thread={thread} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Fix login redirect" })).toHaveAttribute("href", "#/threads/a");
   });
   it("is absent for the root", () => {

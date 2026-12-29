@@ -47,12 +47,13 @@ export function ReadingTag({ tone, children }: { tone: ReadingTone; children: Re
   return <span className={`usage-tag usage-tag-${tone}`}>{children}</span>;
 }
 
-export function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
+export function ReadingCard({ label, value, note, action }: { label: string; value: string; note: string; action?: ReactNode }) {
   return (
     <div className="usage-reading-card">
       <small>{label}</small>
       <b>{value}</b>
       <span>{note}</span>
+      {action}
     </div>
   );
 }

@@ -126,8 +126,8 @@ async fn paused_crew_ask_renders_in_needs_you_and_wakes_live_when_answered() {
 async fn timed_out_crew_ask_stays_listed_and_delivers_to_worker_when_answered() {
     let d = duo().await;
     // Task `b` runs on `beta`, which does not take mid-turn input, so delivery falls back to `held`.
-    let (pending, error) = d
-        .call(
+    let (pending, error) =
+        d.w.call(
             &d.tb,
             "crew_ask",
             json!({ "to": "lead", "body": "Which port for beta?", "wait_seconds": 0 }),
@@ -157,8 +157,8 @@ async fn timed_out_crew_ask_stays_listed_and_delivers_to_worker_when_answered() 
     assert!(held.contains("kind=\"answer\""), "{held}");
 
     // Task `a` runs on `alpha`, which takes live mid-turn steer input.
-    let (pending_a, error_a) = d
-        .call(
+    let (pending_a, error_a) =
+        d.w.call(
             &d.ta,
             "crew_ask",
             json!({ "to": "lead", "body": "Which port for alpha?", "wait_seconds": 0 }),
@@ -476,8 +476,8 @@ async fn refuses_non_worker_or_non_question_or_worker_to_worker_message_ids() {
     let d = duo().await;
 
     // Lead-authored question -> Invalid.
-    let (lead_q, l_err) = d
-        .call(
+    let (lead_q, l_err) =
+        d.w.call(
             &d.w.lead_token,
             "crew_post",
             json!({ "to": "all", "kind": "question", "body": "Lead asks workers?" }),
@@ -493,8 +493,8 @@ async fn refuses_non_worker_or_non_question_or_worker_to_worker_message_ids() {
     ));
 
     // Worker non-question (`fact`) addressed to lead -> Invalid.
-    let (fact_m, f_err) = d
-        .call(
+    let (fact_m, f_err) =
+        d.w.call(
             &d.ta,
             "crew_post",
             json!({ "to": "lead", "kind": "fact", "body": "Build uses port 8080." }),
@@ -510,8 +510,8 @@ async fn refuses_non_worker_or_non_question_or_worker_to_worker_message_ids() {
     ));
 
     // Worker-to-worker question (`to: mb`) -> Invalid.
-    let (peer_q, p_err) = d
-        .call(
+    let (peer_q, p_err) =
+        d.w.call(
             &d.ta,
             "crew_ask",
             json!({ "to": d.mb, "body": "Peer question?", "wait_seconds": 0 }),

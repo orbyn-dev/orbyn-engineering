@@ -26,7 +26,6 @@ import type {
 } from "./crewProfileTypes";
 import {
   DEFAULT_CHIEF_WAKE_CEILING,
-  EXECUTION_POLICY_VERSION,
   continuousExecutionPolicy,
   effectiveChiefWakeCeiling,
   isSupportedExecutionPolicy,
@@ -485,10 +484,7 @@ function wireMatchesDefaults(
   // Wake ceiling is project-only (default 20 wakes). Continuous v1 (including legacy `"finite"`
   // or omitted policy) matches defaults on reload; an unknown policy or overridden ceiling is a
   // project override.
-  if (wire.execution_policy != null) {
-    if (wire.execution_policy.version !== EXECUTION_POLICY_VERSION) return false;
-    if (wire.execution_policy.mode !== "continuous" && wire.execution_policy.mode !== "finite") return false;
-  }
+  if (wire.execution_policy != null && !isSupportedExecutionPolicy(sanitizeExecutionPolicy(wire.execution_policy))) return false;
   if (wire.chief_wake_ceiling != null && wire.chief_wake_ceiling !== DEFAULT_CHIEF_WAKE_CEILING) return false;
   // Work mode is a per-project choice with no global counterpart; it never
   // decides whether the project follows global defaults.

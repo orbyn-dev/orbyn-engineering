@@ -410,7 +410,7 @@ pub(crate) fn attach_for_run(
     Ok(true)
 }
 
-fn attribute<'a>(header: &'a str, name: &str) -> Option<&'a str> {
+pub(in crate::crew) fn attribute<'a>(header: &'a str, name: &str) -> Option<&'a str> {
     let needle = format!("{name}=\"");
     let start = header.find(&needle)? + needle.len();
     let rest = &header[start..];

@@ -157,6 +157,48 @@ describe("UsageMeter", () => {
 });
 
 describe("PaneSplitter", () => {
+  it("keeps keyboard and subsequent drags available after rejected capture", () => {
+    const onDelta = vi.fn();
+    const onResizeEnd = vi.fn();
+    render(<PaneSplitter orientation="vertical" label="Resize sidebar" onDelta={onDelta} onResizeEnd={onResizeEnd} />);
+    const sep = screen.getByRole("separator", { name: "Resize sidebar" });
+    sep.setPointerCapture = vi.fn().mockImplementationOnce(() => {
+      throw new DOMException("Pointer no longer active", "NotFoundError");
+    });
+    fireEvent.pointerDown(sep, { pointerId: 1, button: 0, clientX: 200 });
+    expect(sep).not.toHaveAttribute("data-dragging");
+    fireEvent.keyDown(sep, { key: "ArrowRight" });
+    expect(onDelta).toHaveBeenCalledWith(16);
+    fireEvent.pointerDown(sep, { pointerId: 2, button: 0, clientX: 210 });
+    fireEvent.pointerMove(sep, { pointerId: 2, clientX: 250 });
+    fireEvent.pointerUp(sep, { pointerId: 2 });
+    expect(onDelta).toHaveBeenLastCalledWith(40);
+    expect(onResizeEnd).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the original pointer in control until the drag ends", () => {
+    const onDelta = vi.fn();
+    const onResizeEnd = vi.fn();
+    render(<PaneSplitter orientation="vertical" label="Resize sidebar" onDelta={onDelta} onResizeEnd={onResizeEnd} />);
+    const sep = screen.getByRole("separator", { name: "Resize sidebar" });
+    const capture = vi.fn();
+    sep.setPointerCapture = capture;
+
+    fireEvent.pointerDown(sep, { pointerId: 1, button: 0, clientX: 200 });
+    fireEvent.pointerDown(sep, { pointerId: 2, button: 0, clientX: 280 });
+    fireEvent.pointerMove(sep, { pointerId: 2, clientX: 310 });
+    fireEvent.pointerUp(sep, { pointerId: 2 });
+    fireEvent.keyDown(sep, { key: "ArrowRight" });
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(onDelta).not.toHaveBeenCalled();
+    expect(onResizeEnd).not.toHaveBeenCalled();
+
+    fireEvent.pointerMove(sep, { pointerId: 1, clientX: 220 });
+    fireEvent.pointerUp(sep, { pointerId: 1 });
+    expect(onDelta).toHaveBeenCalledWith(20);
+    expect(onResizeEnd).toHaveBeenCalledTimes(1);
+  });
+
   it("resizes via pointer drag and keyboard arrows (including Shift large step)", () => {
     const onDelta = vi.fn();
     const onResizeEnd = vi.fn();

@@ -69,32 +69,8 @@ impl SideAcc {
     }
 
     fn summary(&self) -> wire::AutopilotSideSummary {
-        let median_cycle_secs = if self.cycles.is_empty() {
-            None
-        } else {
-            let mut sorted = self.cycles.clone();
-            sorted.sort_unstable();
-            let mid = sorted.len() / 2;
-            Some(if sorted.len().is_multiple_of(2) {
-                let (a, b) = (sorted[mid - 1], sorted[mid]);
-                a + (b - a) / 2
-            } else {
-                sorted[mid]
-            })
-        };
-        let median_tokens = if self.tokens.is_empty() {
-            None
-        } else {
-            let mut sorted = self.tokens.clone();
-            sorted.sort_unstable();
-            let mid = sorted.len() / 2;
-            Some(if sorted.len().is_multiple_of(2) {
-                let (a, b) = (sorted[mid - 1], sorted[mid]);
-                a + (b - a) / 2
-            } else {
-                sorted[mid]
-            })
-        };
+        let median_cycle_secs = median(&self.cycles, |a, b| a + (b - a) / 2);
+        let median_tokens = median(&self.tokens, |a, b| a + (b - a) / 2);
         wire::AutopilotSideSummary {
             merges: self.merges,
             reverts: self.reverts,
@@ -104,6 +80,20 @@ impl SideAcc {
             counts: self.merges >= MIN_SAMPLE,
         }
     }
+}
+
+fn median<T: Ord + Copy>(values: &[T], avg: impl FnOnce(T, T) -> T) -> Option<T> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_unstable();
+    let mid = sorted.len() / 2;
+    Some(if sorted.len().is_multiple_of(2) {
+        avg(sorted[mid - 1], sorted[mid])
+    } else {
+        sorted[mid]
+    })
 }
 
 fn merge_tokens(proof: &Value) -> Option<u64> {
@@ -179,7 +169,6 @@ fn comparison_summary(
 impl Core {
     /// Revert and rework rates by area and engine over the window the risk score reads, the reviewer numbers (slice 4g)
     /// and per-finding precision, and the crew-versus-solo baseline from recorded local non-crew merges (issue #2744).
-    /// With `project` only that repository's merges are counted; with none, every repository on this device is.
     /// With `project` only that repository's merges are counted; with none, every repository on this device is.
     pub fn autopilot_trust(&self, now: i64, project: Option<&str>) -> Result<wire::AutopilotTrust> {
         self.crew_preview_only()?;

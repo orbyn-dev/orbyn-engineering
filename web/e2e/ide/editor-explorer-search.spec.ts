@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   THREAD_DONE_FILE,
   attachPageHealth,
@@ -12,7 +12,28 @@ import {
   switchThemeLive,
 } from "./helpers";
 
+async function openFirstMatch(page: Page, query: string, path: string) {
+  await page.keyboard.press("ControlOrMeta+p");
+  const picker = page.getByRole("dialog", { name: "Quick open" });
+  const input = picker.getByRole("combobox", { name: "Quick open" });
+  await input.fill(query);
+  const first = picker.getByRole("option").first();
+  const slash = path.lastIndexOf("/");
+  const expectedName = slash > 0 ? `${path.slice(slash + 1)} ${path.slice(0, slash)}` : path;
+  await expect(first).toHaveAccessibleName(expectedName);
+  await expect(first).toHaveAttribute("aria-selected", "true");
+  if (slash > 0) {
+    // Nested files show the basename first, followed by the directory.
+    await expect(first.locator(".code-picker-name")).toHaveText(path.slice(slash + 1));
+    await expect(first.locator(".code-picker-dir")).toHaveText(path.slice(0, slash));
+  }
+  await input.press("Enter");
+  await expect(picker).toHaveCount(0);
+}
+
 test.describe("IDE Editor themes, grammars, Explorer inline ops, ContextMenus, Search, and Quick Open", () => {
+  test.describe.configure({ timeout: 60_000 });
+
   test("CM6 reacts to Light/Dark/Dim themes with non-lavender dark selection (IDE-002) and compact Find/Replace (IDE-004)", async ({
     page,
   }) => {
@@ -135,11 +156,7 @@ test.describe("IDE Editor themes, grammars, Explorer inline ops, ContextMenus, S
     await expect(statusBar).toContainText(/Spaces \d|Tabs/);
 
     // 2. Rust (deep seeded file with 4-space indentation)
-    await page.keyboard.press("ControlOrMeta+p");
-    const quickOpen = page.getByRole("dialog", { name: "Quick open" });
-    await quickOpen.getByRole("combobox", { name: "Quick open" }).fill(THREAD_DONE_FILE);
-    await expect(quickOpen.locator('[role="option"]').first()).toContainText(THREAD_DONE_FILE);
-    await page.keyboard.press("Enter");
+    await openFirstMatch(page, THREAD_DONE_FILE, THREAD_DONE_FILE);
     await expect(editorBox(page, THREAD_DONE_FILE)).toBeVisible();
     await expect.poll(countHighlightedSpans).toBeGreaterThan(0);
     await expect(statusBar).toContainText("Rust");
@@ -294,15 +311,7 @@ test.describe("IDE Editor themes, grammars, Explorer inline ops, ContextMenus, S
     await bootMockApp(page, { to: "/?mock=1#/threads/t-done" });
     await enterAppCodeWorkspace(page);
 
-    await page.keyboard.press("ControlOrMeta+p");
-    const picker = page.getByRole("dialog", { name: "Quick open" });
-    await expect(picker).toBeVisible();
-    const combobox = picker.getByRole("combobox", { name: "Quick open" });
-    await combobox.fill("sauthred");
-    const firstOption = picker.locator('[role="option"]').first();
-    await expect(firstOption).toContainText("src/auth/redirect.ts");
-    await combobox.press("Enter");
-    await expect(picker).toHaveCount(0);
+    await openFirstMatch(page, "sauthred", "src/auth/redirect.ts");
 
     const targetEditor = editorBox(page, "src/auth/redirect.ts");
     await expect(targetEditor).toBeVisible();

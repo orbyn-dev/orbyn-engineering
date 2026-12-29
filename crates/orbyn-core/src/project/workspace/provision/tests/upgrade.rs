@@ -531,7 +531,7 @@ async fn dirty_or_busy_upgrade_refusal_leaves_overlay_untouched() {
     let root = ws.root().unwrap();
     let req = crate::tools::skills_refresh::SkillLibraryRefresh::directory(&upstream, "rev-old");
     ws.skill_library().refresh(req).await.unwrap();
-    let rev = || ws.skill_library_current_revision();
+    let rev = || ws.skill_library().current_revision();
 
     *ws.moving_lock() = true;
     let busy = ws.upgrade_snapshot(false).await;

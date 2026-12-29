@@ -44,14 +44,16 @@ export function useEngineTarget(threadId: string): EngineView {
  * shell's own report (OSC 7). With no report yet, or a reported folder outside the worktree (which is never listed), it is
  * the start folder, the worktree root.
  */
-export function useShellDir(threadId: string, keyOf: string): string {
+export function useShellDir(threadId: string, keyOf: string) {
   const reported = useShellFolder(keyOf);
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
   const root = useExplorer((state) => {
     const trees = projectId ? state.worktrees[projectId]?.data?.worktrees : undefined;
     return trees?.find((tree) => tree.threads.some((thread) => thread.id === threadId))?.path ?? null;
   });
-  return reported !== null && root !== null ? (folderInRoot(root, reported) ?? "") : "";
+  const cwd = reported !== null && root !== null ? (folderInRoot(root, reported) ?? "") : "";
+  // The shell runs on the checkout host, which can differ from the browser's OS.
+  return { cwd, windows: root !== null && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(root) };
 }
 
 /** What reading the folder the next completion needs is doing. `idle` is nothing to wait for, or it is there. */

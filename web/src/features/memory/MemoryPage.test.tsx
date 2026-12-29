@@ -14,50 +14,21 @@ import { auditA11y } from "../crew/shared/a11yAudit.test-support";
 import { MemoryPage, MemoryPreview, memoryPreviewRoute, ProjectMemoryPanel, ThreadMemoryButton } from "./index";
 
 const PROJECTS = [
-  {
-    id: "p1",
-    name: "orbyn-engineering",
-    path: "/code/orbyn",
-    trusted: true,
-    is_git: true,
-    created_at: "2026-01-01T00:00:00Z",
-    managed: false,
-    scratch: false,
-  },
-  {
-    id: "p2",
-    name: "orbyn-docs",
-    path: "/code/docs",
-    trusted: true,
-    is_git: true,
-    created_at: "2026-01-02T00:00:00Z",
-    managed: false,
-    scratch: false,
-  },
+  { id: "p1", name: "orbyn-engineering", path: "/code/orbyn", trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false },
+  { id: "p2", name: "orbyn-docs", path: "/code/docs", trusted: true, is_git: true, created_at: "2026-01-02T00:00:00Z", managed: false, scratch: false },
 ];
 
 function makeEntry(patch: Partial<MemoryEntry> = {}): MemoryEntry {
   return {
-    id: "mem-1",
-    title: "Use cargo-remote on Mac",
-    lesson: "Run output/cargo-remote.sh --worktree for Linux test suites.",
-    why: "Mac cannot compile Linux targets directly.",
-    scope: "project",
-    project_id: "p1",
-    saved_by: "user",
-    status: "approved",
-    created_at: "2026-12-05T10:00:00Z",
-    updated_at: "2026-12-05T10:00:00Z",
-    checked_at: "2026-12-06T09:00:00Z",
+    id: "mem-1", title: "Use cargo-remote on Mac", lesson: "Run output/cargo-remote.sh --worktree for Linux test suites.",
+    why: "Mac cannot compile Linux targets directly.", scope: "project", project_id: "p1", saved_by: "user",
+    status: "approved", created_at: "2026-12-05T10:00:00Z", updated_at: "2026-12-05T10:00:00Z", checked_at: "2026-12-06T09:00:00Z",
     ...patch,
   };
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
 function installMemoryFetch(initial: MemoryEntry[]) {
@@ -84,26 +55,16 @@ function installMemoryFetch(initial: MemoryEntry[]) {
         if (q && !`${entry.title} ${entry.lesson} ${entry.why}`.toLowerCase().includes(q)) return false;
         return true;
       });
-      const list: MemoryList = {
-        entries: filtered,
-        pending_count: entries.filter((entry) => entry.status === "pending").length,
-        total_count: entries.length,
-        mcp_running: true,
-      };
+      const list: MemoryList = { entries: filtered, pending_count: entries.filter((entry) => entry.status === "pending").length, total_count: entries.length, mcp_running: true };
       return jsonResponse(list);
     }
 
     if (method === "POST" && path === "/api/memory") {
       const created = makeEntry({
-        id: `mem-new-${entries.length + 1}`,
-        title: String(body?.title ?? ""),
-        lesson: String(body?.lesson ?? ""),
-        why: typeof body?.why === "string" ? body.why : "",
-        scope: (body?.scope as MemoryEntry["scope"]) ?? "personal",
+        id: `mem-new-${entries.length + 1}`, title: String(body?.title ?? ""), lesson: String(body?.lesson ?? ""),
+        why: typeof body?.why === "string" ? body.why : "", scope: (body?.scope as MemoryEntry["scope"]) ?? "personal",
         project_id: typeof body?.project_id === "string" ? body.project_id : null,
-        saved_by: typeof body?.saved_by === "string" ? body.saved_by : "user",
-        status: "approved",
-        checked_at: null,
+        saved_by: typeof body?.saved_by === "string" ? body.saved_by : "user", status: "approved", checked_at: null,
       });
       entries = [created, ...entries];
       return jsonResponse(created, 201);
@@ -131,16 +92,12 @@ function installMemoryFetch(initial: MemoryEntry[]) {
     if (itemMatch?.[1]) {
       const id = decodeURIComponent(itemMatch[1]);
       if (method === "PATCH") {
-        entries = entries.map((entry) =>
-          entry.id === id
-            ? {
-                ...entry,
-                ...(typeof body?.title === "string" ? { title: body.title } : {}),
-                ...(typeof body?.lesson === "string" ? { lesson: body.lesson } : {}),
-                ...(typeof body?.why === "string" ? { why: body.why } : {}),
-              }
-            : entry,
-        );
+        entries = entries.map((entry) => entry.id === id ? {
+          ...entry,
+          ...(typeof body?.title === "string" ? { title: body.title } : {}),
+          ...(typeof body?.lesson === "string" ? { lesson: body.lesson } : {}),
+          ...(typeof body?.why === "string" ? { why: body.why } : {}),
+        } : entry);
         const updated = entries.find((entry) => entry.id === id);
         return updated ? jsonResponse(updated) : jsonResponse({ code: "not_found", message: "missing" }, 404);
       }
@@ -162,9 +119,7 @@ function installMemoryFetch(initial: MemoryEntry[]) {
 
 beforeEach(() => {
   window.history.replaceState(null, "", "#/memory");
-  useWorkspace.setState({
-    projects: { data: PROJECTS, error: null, loading: false },
-  });
+  useWorkspace.setState({ projects: { data: PROJECTS, error: null, loading: false } });
   useConnection.setState({ offline: false, serviceDown: false });
   useUi.setState({ toasts: [], panelOpen: false, panelTab: null });
 });
@@ -178,15 +133,7 @@ describe("MemoryPage", () => {
     const user = userEvent.setup();
     const sample = [
       makeEntry({ id: "m1", title: "Project rule", scope: "project", project_id: "p1", status: "approved" }),
-      makeEntry({
-        id: "m2",
-        title: "Personal style",
-        lesson: "Keep diffs minimal",
-        scope: "personal",
-        project_id: null,
-        saved_by: "claude",
-        status: "stale",
-      }),
+      makeEntry({ id: "m2", title: "Personal style", lesson: "Keep diffs minimal", scope: "personal", project_id: null, saved_by: "claude", status: "stale" }),
     ];
     const { calls } = installMemoryFetch(sample);
 
@@ -323,19 +270,10 @@ describe("MemoryPage", () => {
 
   it("handles Needs you Save and Discard actions", async () => {
     const user = userEvent.setup();
-    const pending1 = makeEntry({
-      id: "p-save",
-      title: "Approve this rule",
-      saved_by: "claude",
-      status: "pending",
-    });
-    const pending2 = makeEntry({
-      id: "p-discard",
-      title: "Discard this rule",
-      saved_by: "codex",
-      status: "pending",
-    });
-    installMemoryFetch([pending1, pending2]);
+    installMemoryFetch([
+      makeEntry({ id: "p-save", title: "Approve this rule", saved_by: "claude", status: "pending" }),
+      makeEntry({ id: "p-discard", title: "Discard this rule", saved_by: "codex", status: "pending" }),
+    ]);
 
     const { container } = render(<MemoryPage />);
     const needsYou = await screen.findByRole("list", { name: "Pending memory suggestions" });
@@ -344,11 +282,15 @@ describe("MemoryPage", () => {
     expect(within(needsYou).getByText("Discard this rule")).toBeVisible();
     expect(auditA11y(container)).toEqual([]);
 
-    const saveButtons = within(needsYou).getAllByRole("button", { name: "Save" });
-    await user.click(saveButtons[0]!);
-    await waitFor(() => expect(within(needsYou).queryByText("Approve this rule")).toBeNull());
+    const saveFirst = within(needsYou).getByRole("button", { name: "Save: Approve this rule" });
+    expect(saveFirst).toHaveTextContent("Save");
+    expect(within(needsYou).getByRole("button", { name: "Save: Discard this rule" })).toHaveTextContent("Save");
+    expect(within(needsYou).getByRole("button", { name: "Discard: Approve this rule" })).toHaveTextContent("Discard");
+    expect(within(needsYou).getByRole("button", { name: "Discard: Discard this rule" })).toHaveTextContent("Discard");
 
-    await user.click(within(needsYou).getByRole("button", { name: "Discard" }));
+    await user.click(saveFirst);
+    await waitFor(() => expect(within(needsYou).queryByText("Approve this rule")).toBeNull());
+    await user.click(within(needsYou).getByRole("button", { name: "Discard: Discard this rule" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Pending memory suggestions" })).toBeNull());
     expect(screen.getByText("Approve this rule")).toBeVisible();
   });
@@ -431,14 +373,7 @@ describe("MemoryPage", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ code: "unavailable", message: "Database locked" }, 503))
-      .mockResolvedValueOnce(
-        jsonResponse({
-          entries: [makeEntry()],
-          pending_count: 0,
-          total_count: 1,
-          mcp_running: true,
-        } satisfies MemoryList),
-      );
+      .mockResolvedValueOnce(jsonResponse({ entries: [makeEntry()], pending_count: 0, total_count: 1, mcp_running: true } satisfies MemoryList));
     vi.stubGlobal("fetch", fetchMock);
 
     render(<MemoryPage />);
@@ -470,6 +405,68 @@ describe("MemoryPage", () => {
     expect(window.location.hash).toBe("#/memory?project=p1");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(calls).toHaveLength(0);
+  });
+
+  it("manages drawer focus on open, edit, cancel, save, and close without stealing external focus", async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = installMemoryFetch([makeEntry({ id: "m-focus", title: "Focus check", lesson: "Keep keyboard focus." })]);
+    let releasePatch: (() => void) | null = null;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET").toUpperCase() === "PATCH") {
+        await new Promise<void>((resolve) => { releasePatch = resolve; });
+      }
+      return fetchMock(input, init);
+    }));
+    render(<MemoryPage />);
+    const opener = await screen.findByRole("button", { name: /Focus check/ });
+    await user.click(opener);
+    const drawer = await screen.findByRole("complementary", { name: "Focus check" });
+    expect(within(drawer).getByRole("button", { name: "Close memory details" })).toHaveFocus();
+
+    await user.click(within(drawer).getByRole("button", { name: "Edit" }));
+    expect(within(drawer).getByLabelText("Title")).toHaveFocus();
+    await user.click(within(drawer).getByRole("button", { name: "Cancel" }));
+    const editBtn = within(drawer).getByRole("button", { name: "Edit" });
+    expect(editBtn).toHaveFocus();
+
+    await user.click(editBtn);
+    const editTitle = within(drawer).getByLabelText("Title");
+    expect(editTitle).toHaveFocus();
+    await user.clear(editTitle);
+    await user.type(editTitle, "Focus check updated");
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(releasePatch).not.toBeNull());
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("complementary", { name: "Focus check" })).toBeVisible();
+    expect(opener).not.toHaveFocus();
+    act(() => { releasePatch?.(); });
+    await screen.findByRole("heading", { level: 2, name: "Focus check updated" });
+    expect(within(drawer).getByRole("button", { name: "Edit" })).toHaveFocus();
+
+    await user.click(within(drawer).getByRole("button", { name: "Close memory details" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Focus check updated" })).toBeNull());
+    expect(opener).toHaveFocus();
+
+    await user.click(opener);
+    await screen.findByRole("complementary", { name: "Focus check updated" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Focus check updated" })).toBeNull());
+    expect(opener).toHaveFocus();
+
+    await user.click(opener);
+    await screen.findByRole("complementary", { name: "Focus check updated" });
+    const search = screen.getByRole("searchbox", { name: "Search memory" });
+    await user.click(search);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Focus check updated" })).toBeNull());
+    expect(search).toHaveFocus();
+
+    await user.click(opener);
+    await screen.findByRole("complementary", { name: "Focus check updated" });
+    const personalRadio = screen.getByRole("radio", { name: "Personal" });
+    await user.click(personalRadio);
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Focus check updated" })).toBeNull());
+    expect(personalRadio).toHaveFocus();
   });
 });
 

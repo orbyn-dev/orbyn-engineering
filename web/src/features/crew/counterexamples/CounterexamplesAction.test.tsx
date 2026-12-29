@@ -154,7 +154,7 @@ describe("Counterexamples composer action", () => {
     const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Runner unavailable.");
     expect(within(dialog).getByText("Nothing runs and nothing passes until one is verified.", { exact: false })).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Run" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Run Switching reviews keeps the detail" })).toBeDisabled();
   });
 
   it("shows the empty states without inventing a finding or a pass", async () => {
@@ -169,7 +169,7 @@ describe("Counterexamples composer action", () => {
     api.list.mockResolvedValue({ ...ready, scenarios: [{ ...scenario, id: "s2", status: "draft" as const }] });
     await open();
     const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
-    const run = await within(dialog).findByRole("button", { name: "Run" });
+    const run = await within(dialog).findByRole("button", { name: "Run Switching reviews keeps the detail" });
     expect(run).toBeDisabled();
     expect(run).toHaveAttribute("title", "A person accepts a draft before it can run.");
     expect(within(dialog).getByText("Draft")).toBeVisible();
@@ -181,11 +181,11 @@ describe("Counterexamples composer action", () => {
     api.cancelRun.mockResolvedValue({ ...runningRun, status: "cancelled" });
     const user = await open();
     const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
-    const run = await within(dialog).findByRole("button", { name: "Run" });
+    const run = await within(dialog).findByRole("button", { name: "Run Switching reviews keeps the detail" });
     await user.click(run);
     expect(api.startRun).toHaveBeenCalledWith("s1", { digest: scenario.digest, threadId: "t1" });
     expect(await within(dialog).findByText(/Running Switching reviews keeps the detail/)).toBeVisible();
-    const stop = within(dialog).getByRole("button", { name: "Stop" });
+    const stop = within(dialog).getByRole("button", { name: "Stop Switching reviews keeps the detail" });
     expect(stop).toBeEnabled();
     await user.click(stop);
     expect(api.cancelRun).toHaveBeenCalledWith("r1");
@@ -197,9 +197,9 @@ describe("Counterexamples composer action", () => {
     api.acceptScenario.mockResolvedValue({ ...scenario, id: "s2" });
     const user = await open();
     const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
-    await user.click(await within(dialog).findByRole("button", { name: "Accept" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Accept Switching reviews keeps the detail" }));
     expect(api.acceptScenario).toHaveBeenCalledWith("s2", { digest: draft.digest });
-    expect(await within(dialog).findByRole("button", { name: "Run" })).toBeEnabled();
+    expect(await within(dialog).findByRole("button", { name: "Run Switching reviews keeps the detail" })).toBeEnabled();
   });
 
   it("lists comparisons, stops a running one and starts a comparison from active candidates", async () => {
@@ -212,7 +212,7 @@ describe("Counterexamples composer action", () => {
     const comparisons = await within(dialog).findByRole("region", { name: "Comparisons" });
     expect(within(comparisons).getByText("Switching reviews keeps the detail")).toBeVisible();
     expect(within(comparisons).getByText("Comparing…")).toBeVisible();
-    await user.click(within(comparisons).getByRole("button", { name: "Stop" }));
+    await user.click(within(comparisons).getByRole("button", { name: "Stop Switching reviews keeps the detail" }));
     expect(api.cancelComparison).toHaveBeenCalledWith("c1");
     expect(await within(comparisons).findByText("Inconclusive")).toBeVisible();
   });
@@ -253,8 +253,8 @@ describe("Counterexamples composer action", () => {
     api.list.mockResolvedValue({ ...ready, scenarios: [scenario, second], runs: [runningRun] });
     await open();
     const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
-    expect(await within(dialog).findByRole("button", { name: "Running" })).toBeDisabled();
-    const runs = within(dialog).getAllByRole("button", { name: "Run" });
+    expect(await within(dialog).findByRole("button", { name: "Running Switching reviews keeps the detail" })).toBeDisabled();
+    const runs = within(dialog).getAllByRole("button", { name: /^Run / });
     expect(runs).toHaveLength(1);
     expect(runs[0]).toBeDisabled();
   });
@@ -272,7 +272,7 @@ describe("Counterexamples composer action", () => {
       await Promise.resolve();
     });
     const dialog = screen.getByRole("dialog", { name: "Counterexamples" });
-    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Stop Switching reviews keeps the detail" })).toBeEnabled();
     expect(api.list).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -281,8 +281,8 @@ describe("Counterexamples composer action", () => {
     expect(api.list).toHaveBeenCalledTimes(2);
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Session expired.");
     expect(within(dialog).getByRole("button", { name: "Retry" })).toBeVisible();
-    expect(within(dialog).queryByRole("button", { name: "Stop" })).toBeNull();
-    expect(within(dialog).queryByRole("button", { name: "Run" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^Stop / })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^Run / })).toBeNull();
     expect(within(dialog).queryByRole("region", { name: "Scenarios" })).toBeNull();
 
     await act(async () => {
@@ -297,7 +297,7 @@ describe("Counterexamples composer action", () => {
     });
     expect(api.list).toHaveBeenCalledTimes(3);
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Service temporarily unavailable.");
-    expect(within(dialog).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^Stop / })).toBeNull();
     expect(within(dialog).queryByRole("region", { name: "Scenarios" })).toBeNull();
 
     // A fresh ready response clears the auth latch and restores controls.
@@ -306,7 +306,7 @@ describe("Counterexamples composer action", () => {
       await Promise.resolve();
     });
     expect(api.list).toHaveBeenCalledTimes(4);
-    expect(within(dialog).getByRole("button", { name: "Run" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Run Switching reviews keeps the detail" })).toBeEnabled();
   });
 
   it("disables mutating controls and stops polling on transient read errors", async () => {
@@ -321,16 +321,16 @@ describe("Counterexamples composer action", () => {
       await Promise.resolve();
     });
     const dialog = screen.getByRole("dialog", { name: "Counterexamples" });
-    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeEnabled();
-    expect(within(dialog).getByRole("button", { name: "Accept" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Stop Switching reviews keeps the detail" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Accept Draft scenario" })).toBeEnabled();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(900);
     });
     expect(api.list).toHaveBeenCalledTimes(2);
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Service temporarily unavailable.");
-    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeDisabled();
-    expect(within(dialog).getByRole("button", { name: "Accept" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Stop Switching reviews keeps the detail" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Accept Draft scenario" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Start comparison" })).toBeDisabled();
 
     await act(async () => {
@@ -350,11 +350,11 @@ describe("Counterexamples composer action", () => {
       await Promise.resolve();
     });
     const dialog = screen.getByRole("dialog", { name: "Counterexamples" });
-    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Stop Switching reviews keeps the detail" })).toBeEnabled();
     expect(api.list).toHaveBeenCalledTimes(1);
 
     act(() => useConnection.setState({ serviceDown: true }));
-    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Stop Switching reviews keeps the detail" })).toBeDisabled();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
@@ -365,7 +365,7 @@ describe("Counterexamples composer action", () => {
       await Promise.resolve();
     });
     expect(api.list).toHaveBeenCalledTimes(2);
-    expect(within(dialog).getByRole("button", { name: "Run" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Run Switching reviews keeps the detail" })).toBeEnabled();
   });
 
   it("dispatches only one request on rapid double-click of Run before re-render", async () => {
@@ -380,7 +380,7 @@ describe("Counterexamples composer action", () => {
     api.startRun.mockResolvedValue(undefined);
     await open();
     const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
-    const run = await within(dialog).findByRole("button", { name: "Run" });
+    const run = await within(dialog).findByRole("button", { name: "Run Switching reviews keeps the detail" });
     act(() => {
       fireEvent.click(run);
       fireEvent.click(run);
@@ -391,7 +391,7 @@ describe("Counterexamples composer action", () => {
       await Promise.resolve();
     });
     await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Run Switching reviews keeps the detail" }));
       await Promise.resolve();
     });
     expect(api.startRun).toHaveBeenCalledTimes(2);

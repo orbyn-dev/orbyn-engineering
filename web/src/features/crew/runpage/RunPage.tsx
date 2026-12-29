@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { FlowRunPage } from "../../../generated/FlowRunPage";
 import type { FlowTaskArtifacts } from "../../../generated/FlowTaskArtifacts";
@@ -9,9 +9,10 @@ import { ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useFlowTask, useRunPage, useTaskArtifacts } from "../flow/live/useFlow";
 import { AddCheckDialog } from "./AddCheckDialog";
-import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
+import { hasDesktopSave, revealSaved, savePage } from "./hostSave";
 import { isClickableCrewPath, openCrewPathInCode } from "./link";
 import { PlanSteps } from "./PlanSteps";
+import { reportTitle } from "./proof/runReport";
 import { PublishDialog } from "./PublishDialog";
 import {
   fileNameOf,
@@ -21,13 +22,12 @@ import {
   type Include,
 } from "./runExport";
 import { SaveError, SavedNotice } from "./SaveNotice";
+import { usePublication } from "./proof/usePublication";
 import { ProofBanners, useProof } from "./ProofBanners";
 import { RunProofDetail } from "./proof/RunProofDetail";
 import { provedOf, shortHead, staleOf } from "./stale";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
-
-type Copy = { kind: "copied"; at: string } | { kind: "failed" } | null;
 
 export interface SavedRunSnapshot {
   detail: FlowTaskDetail;
@@ -83,11 +83,13 @@ export function RunPage({
   const noRunRead =
     runRead.error instanceof ApiFailure && runRead.error.status === 404;
   const runFailure = !liveTaskAbsent && !fromSavedFile && runRead.error && !noRunRead ? runRead.error : null;
-  const run = runRead.data ?? savedRun;
+  const findingsList = useRef<HTMLUListElement>(null);
+  // An unsuccessful foreground read can retain the last successful response.
+  const run = fromSavedFile && savedRun ? savedRun : runRead.error ? undefined : runRead.data ?? savedRun;
   const artifacts = artifactsRead.data ?? savedArtifacts;
   const model = useMemo(
-    () => runPageModel(detail, new Date().toISOString(), run, artifacts),
-    [detail, run, artifacts],
+    () => runPageModel(detail, new Date().toISOString(), run, artifacts, currentHead),
+    [detail, run, artifacts, currentHead],
   );
   // The checks a person ran on the head the pull request is at now, when there are any: the page compares the stored proof's head
   // with the pull request's own, which the run read cannot know. A proof for that head replaces the stale banner.
@@ -105,33 +107,27 @@ export function RunPage({
     stale || (proved && !proved.passed) ? currentHead : null,
     liveTaskAbsent ? LIVE_ABSENT_REASON : null,
   );
-  const [copy, setCopy] = useState<Copy>(null);
-  /** A file was saved on this device, so the PR comment says so and carries no path (frame `runpage-publish-menu`). */
-  const [saved, setSaved] = useState(false);
-  const [panel, setPanel] = useState(false);
-  /** Where the last save went, kept in this component only: never in the comment, a store or the URL (frame `runpage-published`). */
-  const [where, setWhere] = useState<{ path: string; at: Date } | null>(null);
-  const [failure, setFailure] = useState<{ why: SaveFailure | null } | null>(
-    null,
-  );
+  const { saved, setSaved, where, setWhere, failure, setFailure, copy, setCopy, panel, setPanel, beginSave, generation } =
+    usePublication(taskId, pull, model);
+  const preparing = fetchArtifacts && artifactsRead.status === "loading" && !savedArtifacts;
   const [revealNote, setRevealNote] = useState<{
     save: Date;
     text: string;
   } | null>(null);
-  const [lastChosen, setLastChosen] = useState<Include | null>(null);
   const [addCheckOpen, setAddCheckOpen] = useState(false);
-  const save = async (chosen: Include) => {
-    setPanel(false);
-    setLastChosen(chosen);
-    const made = runPageModel(detail, new Date().toISOString(), run, artifacts);
+  const save = async (chosen: Include, preview = false) => {
+    const finish = beginSave(preview);
+    if (!finish) return;
+    const made = runPageModel(detail, new Date().toISOString(), run, artifacts, currentHead);
     const outcome = await savePage(
-      fileNameOf(made.title),
+      fileNameOf(reportTitle(made, chosen)),
       runPageHtml(made, chosen),
     );
-    if (outcome.kind === "cancelled") return;
+    if (!finish() || outcome.kind === "cancelled") return;
+    if (preview) setPanel(false);
     if (outcome.kind === "failed") {
       // The desktop shell's failure is drawn in the page with its reason (frame `runpage-publish-error`); a browser download has none.
-      if (hasDesktopSave()) return setFailure({ why: outcome.failure });
+      if (hasDesktopSave()) return setFailure({ why: outcome.failure, chosen });
       return pushToast("Couldn’t save the file.");
     }
     setSaved(true);
@@ -171,19 +167,22 @@ export function RunPage({
   };
   const copyComment = async (chosen: Include) => {
     setPanel(false);
+    const stamp = generation.current;
     const text = runPageMarkdown(
-      runPageModel(detail, new Date().toISOString(), run, artifacts),
+      runPageModel(detail, new Date().toISOString(), run, artifacts, currentHead),
       pull,
       saved,
       chosen,
     );
     try {
       await navigator.clipboard.writeText(text);
+      if (stamp !== generation.current) return;
       setCopy({
         kind: "copied",
         at: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
       });
     } catch {
+      if (stamp !== generation.current) return;
       setCopy({ kind: "failed" });
       pushToast("Couldn’t copy. The clipboard is unavailable.");
     }
@@ -198,6 +197,14 @@ export function RunPage({
   if (fetchRun && runRead.status === "loading" && savedRun === undefined) {
     return <RunPageShape slow={slow} />;
   }
+  const headChipText = proved && !proved.passed
+    ? `Run ${model.stateWord.toLowerCase()} · latest checks failed`
+    : stale
+      ? `Run ${model.stateWord.toLowerCase()} · stale`
+      : proved?.passed
+        ? `Run ${model.stateWord.toLowerCase()} · latest checks passed`
+        : model.stateWord;
+  const headChipFail = model.tone === "fail" || Boolean(proved && !proved.passed);
   return (
     <section className="rp" aria-label="Run page">
       <div className="rp-head">
@@ -209,8 +216,8 @@ export function RunPage({
         <h2 tabIndex={-1} data-page-title>
           {model.title}
         </h2>
-        <span className={`rp-chip ${model.tone === "fail" ? "rp-fail" : ""}`}>
-          {model.stateWord}
+        <span className={`rp-chip ${headChipFail ? "rp-fail" : ""}`}>
+          {headChipText}
         </span>
         <span className="rp-muted">
           Crew {model.crew} · round {model.round} · {model.madeAt}
@@ -228,10 +235,10 @@ export function RunPage({
             Show in folder
           </Button>
         ) : null}
-        <Button small onClick={() => setPanel(true)}>
+        <Button small disabled={preparing} onClick={() => setPanel(true)}>
           Save as file
         </Button>
-        <Button small onClick={() => setPanel(true)}>
+        <Button small disabled={preparing} onClick={() => setPanel(true)}>
           Copy PR comment
         </Button>
       </div>
@@ -241,25 +248,21 @@ export function RunPage({
       </p>
       {panel ? (
         <PublishDialog
+          taskId={taskId}
           model={model}
           pull={pull}
           saved={saved}
-          onSave={(chosen) => void save(chosen)}
+          onSave={(chosen, preview) => void save(chosen, preview)}
           onCopy={(chosen) => void copyComment(chosen)}
+          onBack={() => setPanel(true)}
           onClose={() => setPanel(false)}
         />
       ) : null}
       {failure ? (
         <SaveError
           failure={failure.why}
-          onChooseAnother={() => {
-            if (lastChosen) void save(lastChosen);
-            else setPanel(true);
-          }}
-          onChooseSections={() => {
-            setFailure(null);
-            setPanel(true);
-          }}
+          onChooseAnother={() => void save(failure.chosen)}
+          onChooseSections={() => setPanel(true)}
           onCopyError={(text) => void copyText(text)}
         />
       ) : null}
@@ -526,9 +529,9 @@ export function RunPage({
         {model.findings.length === 0 ? (
           <p className="rp-muted">No findings.</p>
         ) : (
-          <ul>
+          <ul ref={findingsList}>
             {model.findings.map((one, at) => (
-              <li key={at}>
+              <li key={at} tabIndex={-1}>
                 <b>{one.claim}</b>{" "}
                 {!liveTaskAbsent && one.path
                   ? <button type="button" className="rp-file-link" title={`Open ${one.where} in Code`} onClick={() => openRunFile(one.path, one.line > 0 ? one.line : null)}><code>{one.where}</code></button>
@@ -569,6 +572,12 @@ export function RunPage({
       ) : null}
 
       <RunProofDetail
+        readOnly={fromSavedFile || !explicitProjectId || explicitProjectId !== run?.follow_up?.project_id || pull !== run?.pull?.number}
+        showFinding={(index) => {
+          const row = findingsList.current?.children.item(index);
+          if (row instanceof HTMLElement) row.focus();
+        }}
+        listedCount={model.findings.length}
         detail={detail}
         run={run ?? null}
         taskId={taskId}

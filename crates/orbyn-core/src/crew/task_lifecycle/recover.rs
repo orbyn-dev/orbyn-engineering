@@ -44,15 +44,20 @@ impl Core {
         // Recovery can itself put a task on hold. Credit only the holds that predate this pass.
         self.excuse_held_downtime(restart_at);
         for (task, run) in tasks {
-            if self
-                .store
-                .crew_correction_for_task(&task.id)
-                .ok()
-                .flatten()
-                .is_some()
-            {
-                // The forge correction owner resumes deterministic work without a worker or provider timer.
-                continue;
+            match self.store.crew_correction_for_task(&task.id) {
+                Ok(Some(_)) => {
+                    // The forge correction owner resumes deterministic work without a worker or provider timer.
+                    continue;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        task = %task.id,
+                        "skipping crew task recovery because forge correction lookup failed"
+                    );
+                    continue;
+                }
             }
             // Read before any downtime credit moves the task's newest event: this is what was durable.
             let progress = self.last_progress(&task, &run);
@@ -217,14 +222,21 @@ impl Core {
     /// Whether a task can be held for an explicit resume: only a builder or fix task that is not bound to a
     /// plan step or a merge correction. Every other task keeps its existing stop outcome.
     fn can_hold_crash_loop(&self, task: &CrewTask, run: &CrewRun) -> bool {
+        let not_correction = match self.store.crew_correction_for_task(&task.id) {
+            Ok(None) => true,
+            Ok(Some(_)) => false,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    task = %task.id,
+                    "refusing crash-loop hold because forge correction lookup failed"
+                );
+                false
+            }
+        };
         matches!(lane(&run.member), Lane::Builder)
             && self.store.require_unbound_crew_retry(&task.id).is_ok()
-            && self
-                .store
-                .crew_correction_for_task(&task.id)
-                .ok()
-                .flatten()
-                .is_none()
+            && not_correction
     }
 
     /// Holds the task in `needs_person` after a repeated interruption (or unknown writes), records the honest
@@ -352,4 +364,38 @@ fn held_reason(interruptions: u32, progress: &Value, unknown_writes: bool) -> St
 /// How long the timer for a task waits.
 pub(in crate::crew) fn timer(minutes: u32) -> Duration {
     Duration::from_secs(u64::from(minutes) * 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use crate::crew::tests::support::harness::{Turn, brief, key, world};
+
+    #[tokio::test]
+    async fn forge_correction_store_error_fails_closed_for_crash_loop_hold_and_recovery() {
+        let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+        let (started, is_err) = w.start(brief(json!({})), key()).await;
+        assert!(!is_err, "{started}");
+        let task_id = started["task"].as_str().unwrap().to_owned();
+        let task = w.core.store.crew_task(&task_id).unwrap().unwrap();
+        let run = w.core.store.crew_run(&task_id).unwrap().unwrap();
+        assert!(w.core.can_hold_crash_loop(&task, &run));
+
+        let db_path = w.core.config.data_dir.join("orbyn.sqlite3");
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute_batch("DROP TABLE crew_forge_corrections")
+            .unwrap();
+
+        assert!(
+            !w.core.can_hold_crash_loop(&task, &run),
+            "store error reading forge corrections must fail closed"
+        );
+        w.core.recover_crew_tasks().await;
+        let after = w.core.store.crew_task(&task_id).unwrap().unwrap();
+        assert_eq!(after.state, task.state);
+    }
 }

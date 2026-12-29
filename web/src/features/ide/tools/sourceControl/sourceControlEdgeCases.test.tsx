@@ -6,8 +6,14 @@ import type { ExplorerWorktree } from "../../../../generated/ExplorerWorktree";
 import type { FileDiff } from "../../../../generated/FileDiff";
 import { startDataRefresh } from "../../../../lib/dataRefresh";
 import { useUi } from "../../../../product/state/ui";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { api as globalApi } from "../../../../api/client";
+import type { Thread } from "../../../../api/types";
 import { Workbench } from "../../Workbench";
 import { pruneProjectSessions, sessionFor, type CodeSession } from "../../session/codeSession";
+import { ConflictResolverPane } from "./ConflictResolverPane";
+import { CONFLICT_PREVIEW_LINES } from "./conflictDiff";
+import { DiffViewerPane, LARGE_DIFF_BYTES } from "./DiffViewerPane";
 import { sourceControlApi } from "./sourceControlApi";
 
 const apiMocks = vi.hoisted(() => ({
@@ -114,6 +120,22 @@ afterEach(() => {
 });
 
 describe("SourceControl Round-2 hardening regressions", () => {
+  it("requires a fresh opt-in when the patch changes at the same path", () => {
+    const session = sessionFor({ projectId: `scm-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    const view = (suffix: string) => (
+      <DiffViewerPane session={session} diff={makeDiff("src/a.ts", { patch: `${SAMPLE_PATCH}\n+${"x".repeat(LARGE_DIFF_BYTES)}${suffix}\n` })}
+        diffScope="worktree" otherScopeAvailable={false} locked={false} browserReadOnly={false}
+        onSelectScope={vi.fn()} onAfterMutation={vi.fn()} onJumpToLine={vi.fn()} onOpenFile={vi.fn()} onClose={vi.fn()} />
+    );
+    const { rerender } = render(view("first"));
+    fireEvent.click(screen.getByText("Load full diff"));
+    rerender(view("first"));
+    expect(screen.queryByText("Load full diff")).toBeNull();
+    rerender(view("second"));
+    expect(screen.getByText("Load full diff")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Revert hunk" })).toBeNull();
+  });
+
   it("preserves stageAll action errors across partial bumpSessionVersion and live explorer refreshes", async () => {
     const projectId = `err-keep-${++seq}`;
     const session = sessionFor({ projectId, worktreeId: "wt-main", revision: "rev" });
@@ -434,5 +456,100 @@ describe("SourceControl Round-2 hardening regressions", () => {
     } finally {
       stopRefresh();
     }
+  });
+
+  it("relocates focus to the scroll container when DiffViewerPane or ConflictResolverPane buttons unmount", async () => {
+    const session = sessionFor({ projectId: `focus-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    const bigPatch = `${SAMPLE_PATCH}\n+${"x".repeat(LARGE_DIFF_BYTES + 32)}\n`;
+    apiMocks.stage.mockRejectedValueOnce(new Error("Stage failed"));
+    const diffView = render(
+      <DiffViewerPane
+        session={session}
+        diff={makeDiff("src/big.ts", { patch: bigPatch })}
+        diffScope="worktree"
+        otherScopeAvailable={false}
+        locked={false}
+        browserReadOnly={false}
+        onSelectScope={vi.fn()}
+        onAfterMutation={vi.fn(async () => undefined)}
+        onJumpToLine={vi.fn()}
+        onOpenFile={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const loadFull = screen.getByRole("button", { name: "Load full diff" });
+    loadFull.focus();
+    fireEvent.click(loadFull);
+    expect(document.querySelector(".ide-diff-scroll")).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stage file" }));
+    const dismissErr = await screen.findByRole("button", { name: "Dismiss diff error" });
+    dismissErr.focus();
+    fireEvent.click(dismissErr);
+    expect(document.querySelector(".ide-diff-scroll")).toHaveFocus();
+    diffView.unmount();
+
+    const draftLines = Array.from({ length: CONFLICT_PREVIEW_LINES + 50 }, (_, i) => `draft-${i}`).join("\n");
+    const diskLines = Array.from({ length: CONFLICT_PREVIEW_LINES + 50 }, (_, i) => `disk-${i}`).join("\n");
+    const current = {
+      file: makeFile("src/c.ts", draftLines),
+      text: draftLines,
+      dirty: true,
+      saving: false,
+      pinned: true,
+      loadedAt: 1,
+    };
+    render(
+      <ConflictResolverPane
+        session={session}
+        current={current}
+        conflict={makeFile("src/c.ts", diskLines, { revision: "r2" })}
+        locked={false}
+        browserReadOnly={false}
+        onClose={vi.fn()}
+      />,
+    );
+    const loadMore = screen.getByRole("button", { name: "Load more preview" });
+    loadMore.focus();
+    fireEvent.click(loadMore);
+    expect(document.querySelector(".ide-conflict-rows")).toHaveFocus();
+    while (screen.queryByRole("button", { name: /^Show next \d+ rows$/ })) {
+      const nextBtn = screen.getByRole("button", { name: /^Show next \d+ rows$/ });
+      nextBtn.focus();
+      fireEvent.click(nextBtn);
+    }
+    expect(document.querySelector(".ide-conflict-rows")).toHaveFocus();
+  });
+
+  it("UX-428: retires an open Source Control Push/PR draft when checkout branch changes or thread disappears", async () => {
+    const projectId = `scm-dialog-${++seq}`;
+    const thread = { id: "t-1", project_id: projectId, title: "Session", engine: "codex" } as Thread;
+    useWorkspace.setState({ threads: { "t-1": thread } });
+    vi.spyOn(globalApi, "branches").mockResolvedValue([]);
+    vi.spyOn(globalApi, "projectForgeIdentity").mockResolvedValue({
+      provider: "github", host: "github.com", repository: "team/a", account: "red",
+      rule_scope: "repository", rule_target: "team/a", rule_label: "repo", status: "ready",
+      available_accounts: ["red"], problem: null, origin_id: "origin-1",
+    });
+
+    const session = sessionFor({ projectId, worktreeId: "wt-main", revision: "rev" });
+    session.store.setState({ tool: "Source Control" });
+    const { rerender } = render(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+    expect(await screen.findByText("Working tree clean")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Push / PR" }));
+    expect(await screen.findByRole("dialog", { name: "Commit, push and create pull request" })).toBeVisible();
+
+    // Branch change under the open draft retires the dialog cleanly.
+    rerender(<Workbench session={session} row={{ ...baseRow, branch: "feat/other" }} git refreshed={0} refreshCheckout={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Commit, push and create pull request" })).toBeNull());
+
+    // Reopen, then switch to a threadless checkout and back: dialog must not resurrect stale.
+    fireEvent.click(screen.getByRole("button", { name: "Push / PR" }));
+    expect(await screen.findByRole("dialog", { name: "Commit, push and create pull request" })).toBeVisible();
+    rerender(<Workbench session={session} row={{ ...baseRow, branch: "feat/other", threads: [] }} git refreshed={0} refreshCheckout={vi.fn()} />);
+    expect(screen.queryByRole("dialog", { name: "Commit, push and create pull request" })).toBeNull();
+    rerender(<Workbench session={session} row={{ ...baseRow, branch: "feat/other" }} git refreshed={0} refreshCheckout={vi.fn()} />);
+    expect(screen.queryByRole("dialog", { name: "Commit, push and create pull request" })).toBeNull();
   });
 });

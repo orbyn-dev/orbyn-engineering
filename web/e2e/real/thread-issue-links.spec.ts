@@ -143,7 +143,7 @@ test("the Details card links an issue from its search dialog, and the chip and t
   await expect(card.getByRole("button", { name: "Unlink #7" })).toBeVisible();
 
   // The header chip left of the pull request chip, and the thread list row's marker.
-  await expect(chip(page)).toHaveAttribute("aria-label", "Issues");
+  await expect(chip(page)).toHaveAttribute("aria-label", "Issues: #7");
   await expect(chip(page)).toContainText("#7");
   await expect(page.getByRole("img", { name: "Issue #7, open" })).toBeVisible();
 
@@ -191,12 +191,14 @@ test("the issue page shows the Linked threads card, and Unlink removes this thre
 });
 
 test("the issue page's Link to a thread… writes one link, and the header chip then lists that thread", async ({ page }) => {
+  // The standalone detail owns the header chip. Wide layouts embed the detail beside the issue list.
+  await page.setViewportSize({ width: 960, height: WINDOW.height });
   // No link yet: the issue page draws no header chip and says no thread is linked.
   await page.goto(`${service.page}#/issues/github/o%2Fr/7`);
   await expect(page.getByRole("heading", { name: "Retry the queue", exact: true })).toBeVisible();
   const card = page.getByRole("group", { name: "Linked threads" });
   await expect(card).toContainText("No thread is linked to this issue yet.");
-  await expect(page.getByRole("button", { name: "Linked threads", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Linked from / })).toHaveCount(0);
 
   // The card's picker searches the app's threads by title and sends one POST for the one it was given.
   await card.getByRole("button", { name: "Link to a thread…" }).click();
@@ -217,11 +219,17 @@ test("the issue page's Link to a thread… writes one link, and the header chip 
   // The service holds the link, and the page's own re-read shows the thread in the card and in the header chip.
   expect((await links())[threadId]!.map((ref) => ref.key)).toEqual(["7"]);
   await expect(card.locator(`a[href="#/threads/${threadId}"]`)).toBeVisible();
-  const header = page.getByRole("button", { name: "Linked threads", exact: true });
-  await expect(header).toContainText("Linked from 1 thread");
+  const header = page.getByRole("button", { name: "Linked from 1 thread", exact: true });
+  await expect(header).toBeVisible();
   await header.click();
   const list = page.getByRole("dialog", { name: "Linked threads" });
   await expect(list.locator(`a[href="#/threads/${threadId}"]`)).toContainText(threadTitle);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize(WINDOW);
+  const wideCard = page.getByRole("region", { name: "Issue details", exact: true })
+    .getByRole("group", { name: "Linked threads", exact: true });
+  await expect(wideCard.locator(`a[href="#/threads/${threadId}"]`)).toContainText(threadTitle);
+  expect(posts).toEqual([`/api/threads/${threadId}/issue-links`]);
 });
 
 test("the chip links and unlinks with its own form, refuses an unknown issue, and is a sheet on a phone", async ({ page }) => {

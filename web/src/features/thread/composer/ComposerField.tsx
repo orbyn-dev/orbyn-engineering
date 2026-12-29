@@ -3,6 +3,30 @@ import type { EngineStatus, Thread } from "../../../api/types";
 import { useDockedThreadHeader } from "../../../product/shell/dockedThreadHeader";
 import type { composerMarkup } from "./input/composerMarkup";
 
+/** Persistent warning shown above the input whenever sending would decline a pending approval. */
+export function pendingDeclineNotice(pendingCount: number, declineFeedback: boolean): string | null {
+  if (pendingCount <= 0) return null;
+  if (pendingCount > 1) {
+    return `${pendingCount} pending requests — review each request before sending.`;
+  }
+  return declineFeedback
+    ? "Sending declines the pending request with your reply as feedback."
+    : "Sending declines the pending request and redirects the run.";
+}
+
+/** Accessible keyboard shortcut hint aligned with pending approval state. */
+export function composerHelpText(pendingCount: number, declineFeedback: boolean): string {
+  if (pendingCount > 1) {
+    return "Review the pending requests before sending. Shift+Enter for a new line";
+  }
+  if (pendingCount === 1) {
+    return declineFeedback
+      ? "Enter to decline and reply with feedback, Shift+Enter for a new line"
+      : "Enter to decline and redirect, Shift+Enter for a new line";
+  }
+  return "Enter to send, Shift+Enter for a new line";
+}
+
 /** The text area over its styled mirror. */
 export function ComposerField({
   field,
@@ -78,7 +102,7 @@ export function ComposerField({
       onPaste={onPaste}
       dir="auto"
       aria-label={`Message ${thread.title}`}
-      aria-describedby="composer-help"
+      aria-describedby={thread.lifecycle?.relation === "side_chat" ? "side-composer-help" : "composer-help"}
       aria-autocomplete="list"
       aria-expanded={suggestOpen}
       aria-controls={suggestOpen ? listboxId : undefined}
@@ -88,7 +112,9 @@ export function ComposerField({
           ? "Waiting for compact to finish"
           : serviceDown
           ? "Draft saved. Waiting for Orbyn."
-          : pendingHere.length > 0
+          : pendingHere.length > 1
+          ? "Review the pending requests before sending"
+          : pendingHere.length === 1
           ? engine?.capabilities.decline_feedback
             ? "Type a reply to decline with feedback"
             : "Reply to decline and redirect"

@@ -4,72 +4,28 @@
 //! drain state are the existing contract.
 
 use orbyn_contracts::{
-    BotEffort, BotFaceShape, BotSessionState, CrewBotConfig, CrewBotRole, CrewThreadMode,
-    CrewWorkMode, DirectBotAction, DirectBotMessageEditRequest, DirectBotMessageRequest,
-    DirectBotMessageStatus, ProjectCrewProfile, ProjectCrewProfileState,
+    BotSessionState, CrewBotConfig, CrewBotRole, DirectBotAction, DirectBotMessageEditRequest,
+    DirectBotMessageStatus, ProjectCrewProfileState,
 };
 use serde_json::Value;
 
+use super::direct::{self, request};
 use super::replay::{arc, lighthouse};
 use super::support::harness::{Turn, World};
 
 fn builder() -> CrewBotConfig {
-    CrewBotConfig {
-        skill_profile: None,
-        face_style: Default::default(),
-        id: "builder".into(),
-        name: "Builder".into(),
-        role: CrewBotRole::Builder,
-        face_shape: BotFaceShape::Squircle,
-        face_color: "#4F8EF7".into(),
-        provider: "alpha".into(),
-        model: "alpha-model".into(),
-        effort: BotEffort::Default,
-        worktree_isolated: false,
-        enabled: true,
-    }
+    let mut cfg = direct::bot("builder", "Builder", CrewBotRole::Builder, true);
+    cfg.model = "alpha-model".into();
+    cfg
 }
 
 fn save_profile(w: &World, project: &str) {
-    let profile = ProjectCrewProfile {
-        project_id: project.to_owned(),
-        state: ProjectCrewProfileState::Ready,
-        stale_reasons: Vec::new(),
-        default_thread_mode: Some(CrewThreadMode::Team),
-        chief_comms_mode: None,
-        work_mode: CrewWorkMode::Isolated,
-        max_parallel_bots: 1,
-        turn_budget: 20,
-        chief_wake_ceiling: None,
-        execution_policy: None,
-        cleanup_worktrees: true,
-        max_depth: 1,
-        checks: Vec::new(),
-        detected_stack: Vec::new(),
-        roster: vec![builder()],
-        updated_at: None,
-        bot_sunglasses: Default::default(),
-    };
+    let mut profile = direct::profile(project, ProjectCrewProfileState::Ready, vec![builder()]);
+    profile.max_parallel_bots = 1;
     w.core
         .store
         .save_project_crew_profile(&profile, "test")
         .unwrap();
-}
-
-fn request(
-    project: &str,
-    client: &str,
-    text: &str,
-    action: DirectBotAction,
-) -> DirectBotMessageRequest {
-    DirectBotMessageRequest {
-        project_id: project.to_owned(),
-        client_message_id: client.to_owned(),
-        text: text.to_owned(),
-        action,
-        reply_to_task_id: None,
-        attachment_ids: Vec::new(),
-    }
 }
 
 fn defaults(w: &World, worker: &str) -> (Vec<Value>, Value) {

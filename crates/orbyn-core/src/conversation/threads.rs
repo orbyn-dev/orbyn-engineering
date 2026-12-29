@@ -1,6 +1,8 @@
 //! Thread operations that reach beyond the store: closing terminals on settle,
 //! the requested title call and the periodic lifecycle tick.
 
+mod update;
+
 use orbyn_contracts::{Thread, UpdateThread};
 
 use crate::agents::titles::{TitleCall, generate_title};
@@ -21,10 +23,9 @@ pub(crate) const LIMIT_CONTINUATION: &str = "Continue where you left off.";
 pub(crate) const MAX_RESUME_TRIES: i64 = 3;
 
 impl Core {
-    pub fn update_thread(&self, id: &str, patch: &UpdateThread, actor: &str) -> Result<Thread> {
-        let thread = self.store.update_thread(id, patch, actor)?;
+    fn after_thread_update(&self, id: &str, patch: &UpdateThread, actor: &str, thread: &Thread) {
         if patch.permission_mode.is_some() {
-            self.sync_channel_bot_permission_modes(id, &thread, actor);
+            self.sync_channel_bot_permission_modes(id, thread, actor);
         }
         if patch.settled == Some(true) || patch.archived == Some(true) {
             self.terminals.close(id);
@@ -36,7 +37,6 @@ impl Core {
         if patch.settled == Some(true) {
             self.run_hook_scripts(id, |script| script.run_on_settle);
         }
-        Ok(thread)
     }
 
     pub fn delete_thread(&self, id: &str, actor: &str) -> Result<()> {

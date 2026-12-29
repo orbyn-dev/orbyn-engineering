@@ -120,6 +120,27 @@ records workflow completion, not proof of code correctness. A required-lane waiv
 
 #451 closes with these decisions: each limit is changed, accepted with the limit stated above, or deferred. The deferred work is tracked where it will be done, not here: a reviewer's own checkout and the exact-commit clearing repro are #436, and the real Claude and Codex yield and the second blind lane's cost are #1864. This is partial hardening, not full qualification of the review stages.
 
+## Measuring review yield and second-lane cost (#1864)
+
+For a known defect, record the reviewed commit, lane, round and actual engine route. Use the
+matching passed primary round in `crew_review_status`. Count its filed findings once by ID.
+Report the count whose `own_check` is `confirmed` over the number filed, and list
+`unconfirmed`, `pending` and `unchecked` separately. Keep the result provisional while checks
+are outstanding. With no filings there is no ratio. Record whether the known defect was found
+separately. A later dismissal does not change the original check.
+
+Use `own_check` because `check` can inherit an earlier confirmation in the same lane and file.
+That inheritance keeps a reworded finding blocking without counting a second confirmation.
+Independent second reviews supply evidence for the original findings and do not add to the denominator.
+
+For a single review round, match `second_reviews[].finding` to its filed IDs and record each
+matching task's turns, minutes and input and output tokens. The `cost.second_lane` totals cover
+**all** included rounds on the subject. Only aggregates include `reported_runs`. Zero runs means
+no observation. Compare each field’s reported run count with `runs` before quoting a total.
+A smaller count means the sum is partial. A reported zero counts,
+and a missing value does not. `tokens_reported` only indicates that at least one token count
+was present. Stored field coverage alone cannot establish live provider spend.
+
 ## Tested
 
 The focused `review_publication` and forge `crew_review_tests` regressions pass with private fake engines and forge protocols. Publication

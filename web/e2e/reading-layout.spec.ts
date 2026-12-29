@@ -62,15 +62,18 @@ for (const [width, route, reading] of [
     const bar = page.locator('.titlebar[data-bar="float"]');
     const controls = bar.getByRole("button");
     await expect(controls.first()).toBeVisible();
-    const first = route === "appearance/theme-editor" ? page.locator(".settings-crumbs a").first() : title;
+    // #4591 retired the editor. Its old address now shows General without a subpage breadcrumb.
+    if (route === "appearance/theme-editor") {
+      await expect(title).toHaveText("General");
+      await expect(page.locator(".settings-crumbs a")).toHaveCount(0);
+    }
     if (width === 1440) {
       // Settings stays flush-left with its body below the floating title bar.
-      await expect(first).toBeVisible();
       const titlebarH = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--titlebar-h").trim());
       await expect(page.locator(".settings-main")).toHaveCSS("padding-top", titlebarH);
     }
     await expect.poll(async () => {
-      const rect = await first.boundingBox();
+      const rect = await title.boundingBox();
       if (!rect) return false;
       return controls.evaluateAll((buttons, title) => buttons.every(button => {
         const b = button.getBoundingClientRect();

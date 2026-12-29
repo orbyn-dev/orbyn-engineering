@@ -42,15 +42,13 @@ use crate::agents::engines::maintenance;
 use crate::agents::engines::probe::probe_cli;
 use crate::error::{CoreError, Result};
 use limits::limit_fields;
+#[cfg(test)]
 use one_shot::parse_login;
 #[cfg(test)]
 use orbyn_contracts::AuthState;
 pub(crate) use protocol::is_invalid_encrypted_content;
 use protocol::{feedback_params, feedback_receipt};
-use runtime::{
-    codex_home_launch_args, materialize_shadow_home, resolve_codex_executable,
-    resolve_shared_codex_home,
-};
+use runtime::resolve_codex_executable;
 pub use sandbox::console_args;
 use turn::run_protocol;
 
@@ -218,7 +216,7 @@ impl EngineDriver for CodexDriver {
         );
         let mut probe = probe_cli(&prog, &["--version"]).await;
         if probe.path.is_some() {
-            let (auth, account) = one_shot::probe_driver_login(self, &prog, parse_login).await;
+            let (auth, account) = one_shot::probe_driver_login(self, &prog).await;
             probe.auth = Some(auth);
             probe.account = account;
         }
@@ -408,17 +406,10 @@ impl CodexDriver {
     ) -> Result<RunHandle> {
         let confined =
             confined_home(&spec, codex_workers_allowed)?.map(std::path::Path::to_path_buf);
-        let command = resolve_codex_executable(&self.program, self.data_dir.as_deref())?;
+        let launch = self.prepare_launch(false)?;
         let mut args = vec![OsString::from("app-server")];
-        if let Some(sh) = self.shadow_home.as_deref() {
-            materialize_shadow_home(&resolve_shared_codex_home(), sh)?;
-            args.extend(codex_home_launch_args(sh));
-        }
-        args.extend(
-            one_shot::codex_endpoint_args(self.base_url.as_deref())
-                .into_iter()
-                .map(OsString::from),
-        );
+        args.extend(launch.home_args);
+        args.extend(launch.endpoint_args.into_iter().map(OsString::from));
         let codex_home = confined.or_else(|| {
             spec.confine
                 .is_none()
@@ -460,8 +451,13 @@ impl CodexDriver {
         }
         // A worker's process never starts unrestricted: the spawn path fails if it cannot
         // put the profile in front of it.
-        let process =
-            spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())?;
+        let process = spawn_engine_confined(
+            &launch.command,
+            &args,
+            &spec.cwd,
+            &env,
+            spec.confine.as_ref(),
+        )?;
         track_worker_tree(&spec, &process);
         let cancel = CancellationToken::new();
         let (input, steering) = mpsc::unbounded_channel();
@@ -515,7 +511,7 @@ fn confined_home(spec: &RunSpec, codex_workers_allowed: bool) -> Result<Option<&
     confinement.codex_home().map(Some)
 }
 
-fn text(value: &Value, key: &str) -> Option<String> {
+pub(super) fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
@@ -594,4 +590,4 @@ mod session_writer_tests {
 #[cfg(test)]
 mod confined_tests;
 #[cfg(test)]
-mod tests;
+pub(in crate::agents::driver) mod tests;

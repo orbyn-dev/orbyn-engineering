@@ -14,6 +14,7 @@ use axum::routing::{get, put};
 use orbyn_core::credentials::{InstanceSecretError, InstanceSecretStatus};
 use serde::Deserialize;
 
+use super::claude_auth::blocking_core;
 use super::engine_credentials::{local_only, redact_errors};
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
 
@@ -76,6 +77,11 @@ fn refuse(error: InstanceSecretError) -> ApiFailure {
             "keychain_blocked",
             "The keychain refused for now. Unlock it and try again.",
         ),
+        InstanceSecretError::KeychainAccessDenied => (
+            StatusCode::CONFLICT,
+            "keychain_access_denied",
+            orbyn_core::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE,
+        ),
         InstanceSecretError::Failed => (
             StatusCode::SERVICE_UNAVAILABLE,
             "keychain_failed",
@@ -91,21 +97,6 @@ async fn blocking<T: Send + 'static>(
     match tokio::task::spawn_blocking(work).await {
         Ok(result) => result.map_err(refuse),
         Err(_) => Err(refuse(InstanceSecretError::Failed)),
-    }
-}
-
-/// Runs a keychain-touching Core call off the async thread. A binding refusal is a `CoreError`
-/// with its own status and code, so no secret text or internal error leaks.
-async fn blocking_core<T: Send + 'static>(
-    work: impl FnOnce() -> orbyn_core::Result<T> + Send + 'static,
-) -> ApiResult<T> {
-    match tokio::task::spawn_blocking(work).await {
-        Ok(result) => Ok(result?),
-        Err(_) => Err(ApiFailure::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "keychain_failed",
-            "The keychain could not be used. Try again.",
-        )),
     }
 }
 

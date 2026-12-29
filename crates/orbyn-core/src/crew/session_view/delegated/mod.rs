@@ -283,7 +283,7 @@ pub(crate) fn session_status(core: &Core, thread_id: &str) -> Result<SessionDele
         profile.as_ref(),
         &task_workers,
         &BTreeMap::new(),
-    );
+    )?;
     let jobs = super::session_jobs(thread_id, &events_by_thread);
     let worker_counts = sync_worker_counts(core, &channel, goal.as_ref());
     Ok(derive(

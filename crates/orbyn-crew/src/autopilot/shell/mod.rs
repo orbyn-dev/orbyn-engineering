@@ -184,8 +184,10 @@ pub fn program_name(word: &str) -> String {
         .next()
         .unwrap_or(word)
         .to_lowercase();
-    base.strip_suffix(".exe")
-        .map_or(base.clone(), str::to_owned)
+    match base.strip_suffix(".exe") {
+        Some(stripped) => stripped.to_owned(),
+        None => base,
+    }
 }
 
 /// The options of a wrapper that take a value as a separate word (`sudo -u root`, `xargs -I {}`, `env -u NAME`): the value is not the

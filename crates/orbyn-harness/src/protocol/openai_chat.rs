@@ -66,7 +66,19 @@ pub fn build_chat_request_with_options(
     if !input.context.trim().is_empty() {
         messages.push(json!({"role": "system", "content": input.context}));
     }
-    messages.push(json!({"role": "user", "content": input.user_prompt}));
+    let user_content = if input.images.is_empty() {
+        Value::String(input.user_prompt.clone())
+    } else {
+        let mut parts = vec![json!({"type":"text","text":input.user_prompt})];
+        parts.extend(
+            input
+                .images
+                .iter()
+                .map(|image| json!({"type":"image_url","image_url":{"url":image.data_url()}})),
+        );
+        Value::Array(parts)
+    };
+    messages.push(json!({"role": "user", "content": user_content}));
 
     if !input.tool_results.is_empty() {
         let calls: Vec<Value> = input
@@ -296,10 +308,16 @@ impl ChatCompletionsStreamParser {
                         })?,
                     };
                     let entry = self.tool_calls.entry((choice_idx, tc_idx)).or_default();
-                    if let Some(id) = non_empty_str(tc.get("id"))
-                        && entry.id.is_empty()
-                    {
-                        entry.id = id.to_owned();
+                    if let Some(id) = non_empty_str(tc.get("id")) {
+                        if entry.id.is_empty() {
+                            entry.id = id.to_owned();
+                        } else if entry.id != id {
+                            // Index-only fragments cannot disambiguate these calls.
+                            return Err(ProtocolError::InvalidToolCall {
+                                call_id: id.to_owned(),
+                                reason: "tool call index changed identity within one choice".into(),
+                            });
+                        }
                     }
                     if let Some(func) = tc.get("function").and_then(Value::as_object) {
                         if let Some(name) = non_empty_str(func.get("name")) {
@@ -480,7 +498,7 @@ fn u32_field(val: &Value, key: &str) -> Option<u32> {
         .and_then(|v| u32::try_from(v).ok())
 }
 
-fn non_empty_str(val: Option<&Value>) -> Option<&str> {
+pub(crate) fn non_empty_str(val: Option<&Value>) -> Option<&str> {
     val.and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 

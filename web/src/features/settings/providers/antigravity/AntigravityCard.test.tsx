@@ -296,4 +296,55 @@ describe("AntigravityCard", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeVisible();
   });
+
+  it("UX-552: cancelling from waiting restores focus to Sign in, announces status only after cancel, and respects focus moves", async () => {
+    const user = userEvent.setup();
+    let cancelled = true;
+    let gate: Promise<void> | null = null;
+    const baseFetch = globalThis.fetch;
+    const statusJson = () => new Response(JSON.stringify({
+      instance_id: "antigravity", auth_method: "oauth-personal", signed_in: false,
+      gcp_project: null, gcp_location: null, gemini_key_saved: false, vertex_key_saved: false,
+      auth_flow: { phase: cancelled ? "cancelled" : "waiting", authorization_url: null, message: cancelled ? "Sign-in cancelled." : null },
+      runtime: { installed: true, source: "managed", version: "1.0", path: null, managed_installed: true, managed_version: "1.0" },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("/api/engines/antigravity/auth/cancel")) { if (gate) await gate; cancelled = true; }
+      if (url.startsWith("/api/engines/antigravity/status") || url.startsWith("/api/engines/antigravity/auth/cancel")) return statusJson();
+      return baseFetch(input, init);
+    });
+
+    // Persisted cancelled phase on initial mount must not announce a live status banner.
+    const initial = render(<AntigravityCard instanceId="antigravity" />);
+    await screen.findByRole("button", { name: "Sign in" });
+    expect(screen.queryByRole("status")).toBeNull();
+    initial.unmount();
+
+    cancelled = false;
+    const active = render(<AntigravityCard instanceId="antigravity" />);
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    cancel.focus();
+    await user.keyboard("{Enter}");
+    const signIn = await screen.findByRole("button", { name: "Sign in" });
+    await waitFor(() => expect(signIn).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent("Sign-in cancelled.");
+    active.unmount();
+
+    cancelled = false;
+    let finishCancel!: () => void;
+    gate = new Promise<void>((resolve) => { finishCancel = resolve; });
+    render(<><button type="button">Outside control</button><AntigravityCard instanceId="antigravity" /></>);
+    const cancelAgain = await screen.findByRole("button", { name: "Cancel" });
+    cancelAgain.focus();
+    const press = user.keyboard("{Enter}");
+    await waitFor(() => expect(cancelAgain).toBeDisabled());
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+    finishCancel();
+    await press;
+    await screen.findByRole("button", { name: "Sign in" });
+    expect(outside).toHaveFocus();
+  });
 });

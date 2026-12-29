@@ -1,4 +1,5 @@
 /** Serves the mock API through a stubbed fetch, including a live SSE stream. */
+import { fireEvent } from "@testing-library/react";
 import { vi } from "vitest";
 import type { Thread } from "./api/types";
 import { withoutSharedStream } from "./api/streamHub";
@@ -135,6 +136,14 @@ export function setViewportWidth(width: number) {
       dispatchEvent: () => false,
     };
   });
+}
+
+/** Windows reports Ctrl+Alt alongside AltGraph when typing a layout-specific character. */
+export function fireAltGr(key: string, code: string): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", { key, code, ctrlKey: true, altKey: true, cancelable: true });
+  vi.spyOn(event, "getModifierState").mockImplementation(name => name === "AltGraph");
+  fireEvent(window, event);
+  return event;
 }
 
 export type TauriInvoke = (command: string, args?: Record<string, unknown>) => unknown;

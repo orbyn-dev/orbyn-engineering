@@ -4,10 +4,47 @@ mod prober;
 mod store_and_reviewer;
 mod wake_ceiling;
 
+use std::sync::Arc;
+
 use orbyn_contracts::{
-    AuthState, EngineCapabilities, EngineCrewRole, EngineModels, EngineStatus, EngineTier,
-    InstallerKind, ModelInfo, ModelOption, ModelOptionValue, VersionSupport,
+    AuthState, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, EngineCapabilities,
+    EngineCrewRole, EngineModels, EngineStatus, EngineTier, InstallerKind, ModelInfo, ModelOption,
+    ModelOptionValue, VersionSupport,
 };
+
+use crate::store::Store;
+use crate::testing::TempDir;
+
+pub(super) fn open_project(dir: &TempDir) -> (Arc<Store>, String) {
+    let store = Arc::new(Store::open(&dir.path().join("state.db"), "test-epoch").unwrap());
+    let project = store
+        .add_project(crate::store::NewProject {
+            path: &dir.path().to_string_lossy(),
+            name: "Demo",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    (store, project.id)
+}
+
+pub(super) fn codex_bot() -> CrewBotConfig {
+    CrewBotConfig {
+        id: "builder".to_owned(),
+        name: "Builder".to_owned(),
+        role: CrewBotRole::Builder,
+        face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
+        face_color: "#4F8EF7".to_owned(),
+        provider: "codex".to_owned(),
+        model: "default".to_owned(),
+        effort: BotEffort::Medium,
+        worktree_isolated: false,
+        enabled: true,
+        skill_profile: None,
+    }
+}
 
 pub(super) fn fake_engine(
     id: &str,

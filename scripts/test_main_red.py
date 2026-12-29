@@ -34,6 +34,8 @@ class FakeGh:
         self.job_pages = []
         self.run_pages = []
         self.run_queries = []
+        self.retry_workflow = '{"state":"active"}'
+        self.retry_reads = 0
 
     def __call__(self, args, stdin=None):
         if args[0] == "repo":
@@ -50,6 +52,11 @@ class FakeGh:
         data = json.loads(stdin) if stdin else None
         if method != "GET":
             self.writes.append((method, path, data))
+        if path == "repos/o/r/actions/workflows/ci-retry.yml" and method == "GET":
+            self.retry_reads += 1
+            if isinstance(self.retry_workflow, GhError):
+                raise self.retry_workflow
+            return self.retry_workflow
         m = re.fullmatch(r"repos/o/r/actions/runs/(\d+)", path)
         if m:
             return json.dumps(self.runs[int(m.group(1))])
@@ -112,6 +119,31 @@ class Guards(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Result: waiting-for-retry", out)
         self.assertEqual(g.writes, [])
+
+    def test_disabled_or_unreadable_retry_workflow_cannot_silence_a_failure(self):
+        for reply in ('{"state":"disabled_manually"}', '{}', 'null', 'bad JSON', GhError("403")):
+            with self.subTest(reply=reply):
+                g = FakeGh([run(event="workflow_dispatch")], jobs=self.MAC)
+                g.retry_workflow = reply
+                code, out = g.go(100)
+                self.assertEqual(code, 0)
+                self.assertIn("Result: opened", out)
+                self.assertEqual(len(g.count("POST", "/issues")), 1)
+
+    def test_only_an_eligible_run_and_job_can_wait_for_retry(self):
+        for result, jobs in [
+            (run("timed_out"), self.MAC),
+            (run("startup_failure"), self.MAC),
+            (run(run_attempt=None), self.MAC),
+            (run(name="Other"), self.MAC),
+            (run(), [{"name": "Desktop cache warm (macos-15)", "conclusion": "timed_out"}]),
+            (run(), [{"name": "Unsigned desktop build (macos-15)", "conclusion": "failure"}]),
+        ]:
+            with self.subTest(result=result, jobs=jobs):
+                g = FakeGh([result], jobs=jobs)
+                g.go(100)
+                self.assertEqual(len(g.count("POST", "/issues")), 1)
+                self.assertEqual(g.retry_reads, 0)
 
     def test_retried_macos_failure_still_alerts_on_the_second_attempt(self):
         g = FakeGh([run(run_attempt=2)], jobs=self.MAC)

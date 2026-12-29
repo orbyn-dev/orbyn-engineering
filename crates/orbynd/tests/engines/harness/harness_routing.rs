@@ -1,5 +1,5 @@
 //! Real-service `orbynd` integration tests for unified single-admission harness
-//! routing across all supported provider protocols, DeepSeek variants, custom
+//! routing across all supported provider protocols, DeepSeek-compatible gateways, custom
 //! prefixed gateways, tool pairing, usage emission, cancellation, HTTP 429
 //! throttling, destination-change rebind rejection, local read-only fallback,
 //! SSE reconnect model preservation, and external engine coexistence.
@@ -12,12 +12,13 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
+use super::harness_coding::init_repo_with;
 use super::routing_mock::{
     LoopbackProviderServer, MockReply, anthropic_text_step, anthropic_tool_step, is_probe_req,
     openai_chunk, openai_done, openai_text_step, openai_tool_step, probe_reply,
     responses_text_step, responses_tool_step,
 };
-use crate::support::{Options, Service, TempDir, run_git, text_of};
+use crate::support::{Options, Service, TempDir, text_of};
 
 const HARNESS_ENGINE: &str = "orbyn-harness";
 const FIXTURE_CONTENT: &str = "unified-routing-fixture-4399\n";
@@ -28,6 +29,7 @@ struct ProfileDef<'a> {
     url_mode: &'a str,
     endpoint_url: String,
     model_id: &'a str,
+    allowed_models: Option<Vec<&'a str>>,
     verify_tools: bool,
 }
 
@@ -46,6 +48,7 @@ impl<'a> ProfileDef<'a> {
             url_mode,
             endpoint_url,
             model_id,
+            allowed_models: None,
             verify_tools,
         }
     }
@@ -63,13 +66,7 @@ impl<'a> ProfileDef<'a> {
 }
 
 fn init_fixture_repo(repo: &Path) {
-    std::fs::create_dir_all(repo).unwrap();
-    run_git(repo, &["init", "-q", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "t@example.com"]);
-    run_git(repo, &["config", "user.name", "T"]);
-    std::fs::write(repo.join("fixture.txt"), FIXTURE_CONTENT).unwrap();
-    run_git(repo, &["add", "."]);
-    run_git(repo, &["commit", "-q", "-m", "init"]);
+    init_repo_with(repo, FIXTURE_CONTENT);
 }
 
 fn harness_beta_options() -> Options {
@@ -83,7 +80,7 @@ async fn create_profile(svc: &Service, def: ProfileDef<'_>) -> Value {
     let payload = json!({
         "profile_id": def.id, "name": format!("Profile {}", def.id), "protocol": def.protocol,
         "url_mode": def.url_mode, "endpoint_url": def.endpoint_url,
-        "auth_mode": "none_local_trusted", "model_id": def.model_id, "explicit_local_trust": true
+        "auth_mode": "none_local_trusted", "model_id": def.model_id, "allowed_models": def.allowed_models, "explicit_local_trust": true
     });
     let (st, created) = svc.send("/api/harness/profiles", payload).await;
     assert_eq!(st, 200, "upsert profile {}: {created}", def.id);
@@ -310,6 +307,9 @@ async fn routes_all_six_provider_protocols_with_tools_and_usage() {
             usage["total_tokens"], expected_tokens,
             "usage {profile_id}: {usage}"
         );
+        if profile_id == "p-oai-chat" {
+            assert_eq!(usage["raw"]["context_used_tokens"], 55);
+        }
         if profile_id == "p-ds-chat" {
             assert_eq!(usage["raw"]["cached_read_tokens"], 90);
         }
@@ -333,7 +333,11 @@ async fn routes_all_six_provider_protocols_with_tools_and_usage() {
                 "{follow_up}"
             );
             if profile_id == "p-ds-chat" {
-                assert!(follow_up.contains("plan-read-fixture-4399"), "{follow_up}");
+                // A matching path and model name do not authorize returning private
+                // reasoning to a gateway. The direct adapter has separate wire tests.
+                assert!(!follow_up.contains("plan-read-fixture-4399"));
+                assert!(!follow_up.contains("reasoning_content"));
+                assert!(reqs.iter().all(|r| r.body.get("thinking").is_none()));
             }
         } else {
             assert!(
@@ -475,7 +479,10 @@ async fn cancel_429_rebind_rejection_and_sse_reconnect_preserve_model() {
     // 4. SSE reconnect preserves selected model.
     create_profile(
         &svc,
-        ProfileDef::chat("p-rc", server_a.url("/reconnect"), "rc-default"),
+        ProfileDef {
+            allowed_models: Some(vec!["rc-custom-model"]),
+            ..ProfileDef::chat("p-rc", server_a.url("/reconnect"), "rc-default")
+        },
     )
     .await;
     let selected_model = "p-rc:rc-custom-model";
@@ -547,22 +554,19 @@ async fn local_readonly_fallback_without_profiles_or_hosted_credentials_still_wo
                     "ORBYN_HARNESS_LOCAL_ENDPOINT".into(),
                     server.url("/v1/chat/completions"),
                 ),
-                (
-                    "ORBYN_HARNESS_LOCAL_MODEL".into(),
-                    "local-only-model".into(),
-                ),
+                ("ORBYN_HARNESS_LOCAL_MODEL".into(), "llama3:8b".into()),
             ],
             args: Vec::new(),
         },
     );
     let project = svc.project(&repo, true).await;
-    let thread = svc.thread(&project, HARNESS_ENGINE).await;
+    let thread = create_thread_with_model(&svc, &project, HARNESS_ENGINE, Some("llama3:8b")).await;
     let _ = svc.admit(&thread, "hello local fallback").await;
     assert_eq!(svc.finished(&thread).await, "completed");
     assert_eq!(text_of(&svc.all_events(&thread).await), "local-fallback-ok");
     let reqs = server.post_requests();
     assert_eq!(reqs.len(), 1);
     assert_eq!(reqs[0].path, "/v1/chat/completions");
-    assert_eq!(reqs[0].body["model"], "local-only-model");
+    assert_eq!(reqs[0].body["model"], "llama3:8b");
     svc.stop().await;
 }

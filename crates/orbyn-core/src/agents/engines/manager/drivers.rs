@@ -65,7 +65,7 @@ impl EngineManager {
         }
         let creds = self.credentials();
         if known.is_some_and(|known| known.id == "deepseek") {
-            self.apply_deepseek_env(&engine, &mut launch_env, &mut extra_secrets, &creds);
+            self.apply_deepseek_env(&engine, &mut launch_env, &mut extra_secrets, &creds)?;
         }
         let secret_method = match secret_auth_method {
             Some(method)
@@ -501,10 +501,17 @@ impl EngineManager {
                     drivers.push(fresh);
                     continue;
                 }
-                if let Some(known) = self.known_engine_for(&id)
-                    && let Ok(fresh) = self.custom_driver_for(known.as_custom_for(&program), &id)
-                {
-                    drivers.push(fresh);
+                if let Some(known) = self.known_engine_for(&id) {
+                    match self.custom_driver_for(known.as_custom_for(&program), &id) {
+                        Ok(fresh) => drivers.push(fresh),
+                        Err(error) => {
+                            tracing::warn!(
+                                %error,
+                                engine_id = %id,
+                                "skipping builtin engine whose executable-override driver could not be constructed"
+                            );
+                        }
+                    }
                     continue;
                 }
             }
@@ -524,7 +531,16 @@ impl EngineManager {
                     .any(|existing| existing.descriptor().id == engine.id)
                 && !custom_ids.contains(engine.id)
             {
-                drivers.push(self.custom_driver(engine.as_custom())?);
+                match self.custom_driver(engine.as_custom()) {
+                    Ok(driver) => drivers.push(driver),
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            engine_id = engine.id,
+                            "skipping known engine whose driver could not be constructed during listing"
+                        );
+                    }
+                }
             }
         }
         for engine in custom {

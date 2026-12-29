@@ -256,7 +256,7 @@ async fn schema23_metadata_reopens_and_an_available_schema20_writer_is_refused()
         assert!(!output.status.success());
         let diagnostic = String::from_utf8_lossy(&output.stderr);
         assert!(
-            diagnostic.contains("22") && diagnostic.contains(old_version),
+            diagnostic.contains(&applied.to_string()) && diagnostic.contains(old_version),
             "{diagnostic}"
         );
         assert_eq!(
@@ -613,7 +613,7 @@ async fn qualify_populated_migration(binary: std::ffi::OsString, previous: i64) 
     );
     old.stop().await;
     let new = Service::start(&data, private_options());
-    assert_eq!(schema(), 22);
+    assert!(schema() >= 23, "migrated schema: {}", schema());
     let projects = new.json("/api/projects").await;
     let migrated = projects
         .as_array()

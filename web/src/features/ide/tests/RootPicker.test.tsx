@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../api/types";
+import { setViewportWidth } from "../../../test-support";
 import { RootPicker } from "../RootPicker";
 
 vi.mock("../../repos", () => ({
@@ -53,6 +55,33 @@ describe("RootPicker & IDE visual polish regressions", () => {
     const browse = screen.getByRole("button", { name: "Browse folders" });
     expect(row!.contains(input)).toBe(true);
     expect(row!.contains(browse)).toBe(true);
+  });
+
+  it("UX-533: restores focus to the exact empty Code launcher on Escape or Cancel across widths", async () => {
+    const user = userEvent.setup();
+    for (const width of [1400, 390]) {
+      setViewportWidth(width);
+      const view = render(<RootPicker projects={[]} select={() => undefined} />);
+
+      const openBtn = screen.getByRole("button", { name: "Open a folder" });
+      openBtn.focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByLabelText("Folder path")).toHaveFocus();
+      fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Open a folder" })).toHaveFocus());
+
+      const cloneBtn = screen.getByRole("button", { name: "Clone repository" });
+      cloneBtn.focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByLabelText("Repository URL")).toHaveFocus();
+      fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Clone repository" })).toHaveFocus());
+
+      await user.keyboard("{Enter}");
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Clone repository" })).toHaveFocus());
+      view.unmount();
+    }
   });
 
   it("keeps IDE stylesheets free of scrollbar-width overrides, .code-actions collision, and broken cursors", () => {

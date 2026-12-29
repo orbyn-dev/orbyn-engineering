@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use orbyn_contracts::ModelSelection;
 use orbyn_harness::{
     AdmittedProviderPlan, AuthMode, ModelChunk, ModelTransport, OpaqueContinuationItem,
     ProviderProtocol, ProviderValidationError, ResponsesError, ResponsesRequestOptions,
@@ -58,8 +59,23 @@ pub fn final_request_url(plan: &AdmittedProviderPlan) -> Result<String, Response
     Ok(query.map_or(path.clone(), |q| format!("{path}?{q}")))
 }
 
+/// Only the native HTTP transport can construct this evidence. Keep the final
+/// completed request, replacing it on each tool continuation.
+#[derive(Debug)]
+pub struct ResponsesSettings {
+    sent: ModelSelection,
+    reported: ModelSelection,
+}
+
+impl ResponsesSettings {
+    pub(crate) fn into_choices(self) -> (ModelSelection, ModelSelection) {
+        (self.sent, self.reported)
+    }
+}
+
 #[derive(Default)]
 struct TransportState {
+    settings: Option<ResponsesSettings>,
     continuation: Vec<OpaqueContinuationItem>,
     compacted_summary: Option<String>,
     last_usage: Option<ResponsesUsage>,
@@ -67,6 +83,7 @@ struct TransportState {
 
 /// Native HTTP SSE transport for the OpenAI Responses API.
 pub struct OpenAiResponsesTransport {
+    pub(crate) budget: crate::agents::driver::harness::request_budget::RequestBudget,
     plan: AdmittedProviderPlan,
     request_url: String,
     credentials: Arc<dyn HarnessCredentialResolver>,
@@ -103,6 +120,7 @@ impl OpenAiResponsesTransport {
             .map_err(|err| ResponsesTransportError::HttpClient(err.to_string()))?;
 
         Ok(Self {
+            budget: Default::default(),
             plan,
             request_url,
             credentials,
@@ -148,6 +166,10 @@ impl OpenAiResponsesTransport {
             }
             g.compacted_summary = summary;
         }
+    }
+
+    pub(super) fn take_settings(&self) -> Option<ResponsesSettings> {
+        self.state.lock().ok()?.settings.take()
     }
 
     pub fn last_usage(&self) -> Option<ResponsesUsage> {
@@ -210,6 +232,7 @@ impl ModelTransport for OpenAiResponsesTransport {
                 .lock()
                 .map_err(|_| "responses transport state lock poisoned".to_owned())?;
             g.last_usage = None;
+            g.settings = None;
             ResponsesRequestOptions {
                 instructions: self.instructions.clone(),
                 continuation: g.continuation.clone(),
@@ -218,9 +241,11 @@ impl ModelTransport for OpenAiResponsesTransport {
                 reasoning_effort: self.reasoning_effort.clone(),
             }
         };
-        let body = build_responses_request(&self.plan, input, &self.tools, &opts)
+        let mut body = build_responses_request(&self.plan, input, &self.tools, &opts)
             .map_err(|e| scrub_and_bound_error(&e.to_string(), None))?;
 
+        self.budget
+            .apply(&mut body, "max_output_tokens", &input.images)?;
         let secret = self
             .credentials
             .resolve(&self.plan)
@@ -314,6 +339,32 @@ impl ModelTransport for OpenAiResponsesTransport {
         let cont = err.is_none().then(|| {
             parser.take_continuation_items(&self.plan.normalized_route, &self.plan.requested_model)
         });
+        if err.is_none()
+            && let Ok(mut state) = self.state.lock()
+        {
+            // Never retain the body, headers, or a credential echoed in a response.
+            let keep = |s: &str| {
+                s.len() <= 256
+                    && !self
+                        .plan
+                        .extra_headers
+                        .values()
+                        .any(|v| !v.is_empty() && s.contains(v))
+                    && !secret
+                        .as_ref()
+                        .is_some_and(|v| !v.expose().is_empty() && s.contains(v.expose()))
+            };
+            let settings = |model: Option<&str>, effort: Option<&str>| ModelSelection {
+                model: model.filter(|s| keep(s)).map(str::to_owned),
+                effort: effort.filter(|s| keep(s)).map(str::to_owned),
+                ..Default::default()
+            };
+            let (model, effort) = parser.reported_settings();
+            state.settings = Some(ResponsesSettings {
+                sent: settings(body["model"].as_str(), body["reasoning"]["effort"].as_str()),
+                reported: settings(model, effort),
+            });
+        }
         self.record_artifacts(parser.usage().cloned(), cont);
         err.map_or(Ok(()), Err)
     }

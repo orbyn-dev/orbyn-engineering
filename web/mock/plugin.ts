@@ -84,8 +84,9 @@ export function mockApi(): Plugin {
           return;
         }
 
-        if (url.startsWith("/api/engines/update-events") || url.startsWith("/api/explorer/events")) {
-          // Fixture data has no engine update or native file changes: keep the stream quiet.
+        if (url.startsWith("/api/engines/update-events") || url.startsWith("/api/explorer/events")
+          || (req.method === "GET" && /^\/api\/environment\/events(?:$|\?)/.test(url))) {
+          // Fixtures publish no engine, file or environment theme changes. Keep these streams quiet.
           res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
           res.write(": connected\n\n");
           streams.add(res);

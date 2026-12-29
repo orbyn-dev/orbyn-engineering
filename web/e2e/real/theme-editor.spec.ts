@@ -2,22 +2,28 @@ import { expect, test, type Page } from "@playwright/test";
 import { startProject, toggleTerminal, type Service } from "./service";
 
 /**
- * K15: Theme editor palette editing with the element inspector against the real service and a real browser.
+ * #4591 retired the K15 palette editor and inspector (docs/preview-inspector.md).
+ * Keep legacy link recovery, live theme tokens, reload/reset and terminal interaction under the real service.
  */
 
 let service: Service;
 let projectId = "";
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({}));
+  ({ service, projectId } = await startProject({ fakeEngines: true }));
 });
 test.afterAll(() => service?.stop());
 test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 }));
 
 const settings = (page: Page) => page.getByRole("region", { name: "Settings" });
-const inspectButton = (page: Page) => settings(page).getByRole("button", { name: "Inspect", exact: true });
-const pickerRegion = (page: Page) => page.getByRole("region", { name: "Pick a colour" });
-const pickedCard = (page: Page) => page.getByRole("status", { name: "Picked colour" });
+const general = (page: Page) => settings(page).getByRole("heading", { name: "General", level: 1 });
+const mode = (page: Page, name: string) =>
+  settings(page).getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name, exact: true });
+const lightPreset = (page: Page, name: string) =>
+  settings(page).getByRole("radiogroup", { name: "Light theme" }).getByRole("radio", { name, exact: true });
+const appearance = (page: Page) =>
+  settings(page).getByRole("navigation", { name: "On this page" }).getByRole("link", { name: "Appearance" });
+const returnToWorkspace = (page: Page) => settings(page).getByRole("button", { name: "Return to workspace", exact: true });
 const sidebar = (page: Page) => page.locator('nav.sidebar[aria-label="Workspace"]');
 
 const rootToken = (page: Page, token: string) =>
@@ -26,86 +32,63 @@ const rootToken = (page: Page, token: string) =>
 const sidebarBackground = (page: Page) =>
   sidebar(page).evaluate((el) => getComputedStyle(el).backgroundColor);
 
-test("Inspect reveals the app behind Settings and cancels cleanly via Escape and Cancel", async ({ page }) => {
+async function openAppearance(page: Page) {
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await appearance(page).click();
+}
+
+test("the retired editor link opens General and leaves the workspace theme unchanged on exit", async ({ page }) => {
   await page.goto(`${service.page}#/settings/appearance/theme-editor`);
-  await expect(inspectButton(page)).toBeVisible({ timeout: 30_000 });
-
-  await inspectButton(page).click();
-  await expect(page.locator("html")).toHaveAttribute("data-inspecting", "true");
-  await expect(settings(page)).toBeHidden();
-  await expect(pickerRegion(page)).toBeVisible();
-  await expect(pickerRegion(page)).toContainText("Click a part of the app to find its colour.");
-
+  await expect(general(page)).toBeVisible({ timeout: 30_000 });
+  await expect(appearance(page)).toBeVisible();
+  await expect(settings(page).getByRole("button", { name: "Inspect", exact: true })).toHaveCount(0);
+  const initialToken = await rootToken(page, "--color-sidebar");
   await page.keyboard.press("Escape");
-  await expect(page.locator("html")).not.toHaveAttribute("data-inspecting", /.*/);
-  await expect(settings(page)).toBeVisible();
-  await expect(settings(page).getByText("Nothing picked. The colours are as they were.")).toBeVisible();
+  await expect(settings(page)).toBeHidden();
+  await expect(sidebar(page)).toBeVisible();
 
-  await settings(page).getByRole("button", { name: "Dismiss", exact: true }).click();
-  await expect(settings(page).getByText("Nothing picked. The colours are as they were.")).toHaveCount(0);
-
-  await inspectButton(page).click();
-  await expect(page.locator("html")).toHaveAttribute("data-inspecting", "true");
-  await pickerRegion(page).getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(general(page)).toBeVisible();
+  await returnToWorkspace(page).click();
+  await expect(settings(page)).toBeHidden();
   await expect(page.locator("html")).not.toHaveAttribute("data-inspecting", /.*/);
-  await expect(settings(page).getByText("Nothing picked. The colours are as they were.")).toBeVisible();
-  await expect(pickedCard(page)).toHaveCount(0);
+  expect(await rootToken(page, "--color-sidebar")).toBe(initialToken);
 });
 
-test("picking a themed shell element selects its token, edits persist across reload, and Reset this colour restores it", async ({ page }) => {
-  await page.goto(`${service.page}#/settings/appearance/theme-editor`);
-  await expect(inspectButton(page)).toBeVisible({ timeout: 30_000 });
-
+test("a light preset updates the Window token and sidebar, survives reload and resets to Orbyn Light", async ({ page }) => {
+  await page.goto(`${service.page}#/settings/general`);
+  await appearance(page).click();
+  await mode(page, "Light").click();
+  const original = lightPreset(page, "Orbyn Light");
+  await expect(original).toBeChecked();
   const initialToken = await rootToken(page, "--color-sidebar");
-
-  await inspectButton(page).click();
-  await expect(page.locator("html")).toHaveAttribute("data-inspecting", "true");
+  await returnToWorkspace(page).click();
   const initialBg = await sidebarBackground(page);
-  await sidebar(page).click({ position: { x: 5, y: 200 } });
+  await openAppearance(page);
 
-  await expect(page.locator("html")).not.toHaveAttribute("data-inspecting", /.*/);
-  const card = pickedCard(page);
-  await expect(card).toBeVisible();
-  await expect(card).toContainText("Window");
-  await expect(card).toContainText("--color-sidebar");
-  await expect(card.getByRole("button", { name: "Pick again", exact: true })).toBeEnabled();
-  await expect(card.getByRole("button", { name: "Reset this colour", exact: true })).toBeDisabled();
-
-  const pickedRow = settings(page).locator('.tkn[data-picked="true"]');
-  await expect(pickedRow).toHaveCount(1);
-  const field = pickedRow.getByRole("textbox", { name: "Window", exact: true });
-  await expect(field).toBeVisible();
-
-  await field.fill("#d8e2ec");
-  await field.press("Enter");
-
-  await expect(card.getByRole("button", { name: "Reset this colour", exact: true })).toBeEnabled();
-  await expect.poll(() => rootToken(page, "--color-sidebar")).toBe("#d8e2ec");
-  await inspectButton(page).click();
-  await expect.poll(() => sidebarBackground(page)).toBe("rgb(216, 226, 236)");
-  await page.keyboard.press("Escape");
+  const paper = lightPreset(page, "Paper");
+  await paper.click();
+  await expect(paper).toBeChecked();
+  await expect(page.locator("html")).toHaveAttribute("data-preset", "paper");
+  await expect.poll(() => rootToken(page, "--color-sidebar")).toBe("#f4f2ec");
+  await returnToWorkspace(page).click();
+  await expect.poll(() => sidebarBackground(page)).toBe("rgb(244, 242, 236)");
 
   await page.reload();
-  const reloadedField = settings(page).getByRole("textbox", { name: "Window", exact: true });
-  await expect(reloadedField).toBeVisible({ timeout: 30_000 });
-  await expect(reloadedField).toHaveValue("#d8e2ec");
-  expect(await rootToken(page, "--color-sidebar")).toBe("#d8e2ec");
-  await inspectButton(page).click();
-  await expect.poll(() => sidebarBackground(page)).toBe("rgb(216, 226, 236)");
-  await sidebar(page).click({ position: { x: 5, y: 200 } });
-  const reset = pickedCard(page).getByRole("button", { name: "Reset this colour", exact: true });
-  await expect(reset).toBeEnabled();
-  await reset.click();
-
-  await expect(reset).toBeDisabled();
-  await expect(settings(page).getByRole("textbox", { name: "Window", exact: true })).toHaveValue(initialToken);
+  await expect.poll(() => sidebarBackground(page)).toBe("rgb(244, 242, 236)");
+  await openAppearance(page);
+  await expect(mode(page, "Light")).toBeChecked();
+  await expect(paper).toBeChecked();
+  expect(await rootToken(page, "--color-sidebar")).toBe("#f4f2ec");
+  await original.click();
+  await expect(original).toBeChecked();
+  await expect(page.locator("html")).not.toHaveAttribute("data-preset", /.*/);
   await expect.poll(() => rootToken(page, "--color-sidebar")).toBe(initialToken);
-  await inspectButton(page).click();
+  await returnToWorkspace(page).click();
   await expect.poll(() => sidebarBackground(page)).toBe(initialBg);
-  await page.keyboard.press("Escape");
 });
 
-test("clicking inside a thread terminal during Inspect refuses content colours without closing inspection", async ({ page }) => {
+test("terminal clicks after a theme change focus the live shell without changing its selected palette", async ({ page }) => {
   const thread = await service.api<{ id: string }>("POST", "/api/threads", {
     project_id: projectId,
     engine: "codex",
@@ -118,23 +101,18 @@ test("clicking inside a thread terminal during Inspect refuses content colours w
   const xterm = page.locator(".terminal-drawer-body .xterm").first();
   await expect(xterm).toBeVisible({ timeout: 30_000 });
 
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await settings(page).getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Appearance", exact: true }).click();
-  await settings(page).getByRole("button", { name: /^More appearance/ }).click();
-  await settings(page).getByRole("button", { name: "Edit…", exact: true }).click();
-  await expect(inspectButton(page)).toBeVisible();
-
-  await inspectButton(page).click();
-  await expect(page.locator("html")).toHaveAttribute("data-inspecting", "true");
+  const originalTerminal = await xterm.elementHandle();
+  await openAppearance(page);
+  await expect(xterm).toBeHidden();
+  await mode(page, "Light").click();
+  await lightPreset(page, "Mist").click();
+  await expect(page.locator("html")).toHaveAttribute("data-preset", "mist");
+  await returnToWorkspace(page).click();
   await expect(xterm).toBeVisible();
-
+  expect(await xterm.evaluate((node, original) => node === original, originalTerminal)).toBe(true);
   await xterm.click();
-
-  await expect(page.locator("html")).toHaveAttribute("data-inspecting", "true");
-  await expect(pickerRegion(page)).toContainText("This colour belongs to the content, not the theme. A project’s colour is set on the project.");
-  await expect(pickedCard(page)).toHaveCount(0);
-  await expect(settings(page).locator(".tkn[data-picked]")).toHaveCount(0);
-
-  await page.keyboard.press("Escape");
+  await expect(xterm.locator(".xterm-helper-textarea")).toBeFocused();
   await expect(page.locator("html")).not.toHaveAttribute("data-inspecting", /.*/);
+  await expect(page.locator("html")).toHaveAttribute("data-preset", "mist");
+  expect(await rootToken(page, "--color-sidebar")).toBe("#eef1f4");
 });

@@ -21,8 +21,11 @@ function readDrop(data: DataTransfer) {
   return files.map((item) => item.getAsFile()).filter((file) => file !== null);
 }
 
+const visible = (selector: string) => Array.from(document.querySelectorAll(selector))
+  .find((node) => !node.closest("[hidden], [inert]"));
+
 function flightStyle({ clientX: left, clientY: top }: DragEvent) {
-  const box = (document.querySelector(".thread-main .composer-box") ?? document.querySelector(".composer-box"))?.getBoundingClientRect();
+  const box = (visible(".thread-main .composer-box") ?? visible(".composer-box"))?.getBoundingClientRect();
   const x = box ? box.left + box.width / 2 : window.innerWidth / 2;
   const y = box ? box.top + box.height / 2 : window.innerHeight * 0.75;
   return { left, top, "--fly-x": `${x - left}px`, "--fly-y": `${y - top}px` } as CSSProperties;
@@ -44,6 +47,7 @@ export function FileDrop({ route, draftShown }: { route: Route; draftShown: bool
     if (!files[0]) return;
     if (route.name === "project" && route.projectId !== draftProject) {
       if (hasNewDraft(text[DRAFT_KEY])) return pushToast("Finish your existing draft before attaching files to another project.", "failed");
+      useDraftStore.getState().setReuseWorktree(null);
       setPrefs({ draftProject: route.projectId });
     }
     const name = files.length === 1 ? files[0].name : fileCount(files.length);
@@ -72,7 +76,7 @@ export function FileDrop({ route, draftShown }: { route: Route; draftShown: bool
       clearTimeout(timer);
       if (event.defaultPrevented) return hide();
       event.preventDefault();
-      const ignore = internal || document.querySelector('dialog[open], [aria-modal="true"]');
+      const ignore = internal || visible('dialog[open], [aria-modal="true"]');
       if (event.type === "drop") {
         hide();
         if (!ignore) attach(event, data);

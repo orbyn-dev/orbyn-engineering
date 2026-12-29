@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::AnthropicSignedBlock;
 use crate::model::ModelChunk;
+use crate::protocol::openai_chat::non_empty_str;
 use crate::protocol::{ProtocolError, SseLineDecoder, UsageDelta};
 use crate::tools::ToolProposal;
 
@@ -445,8 +446,4 @@ fn require_obj<'a>(
 
 fn str_field(val: Option<&Value>) -> String {
     val.and_then(Value::as_str).unwrap_or("").to_owned()
-}
-
-fn non_empty_str(val: Option<&Value>) -> Option<&str> {
-    val.and_then(Value::as_str).filter(|s| !s.is_empty())
 }

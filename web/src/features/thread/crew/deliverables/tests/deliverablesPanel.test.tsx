@@ -303,4 +303,22 @@ describe("Deliverables in the session panel", () => {
     // Bot faces render in the list without inventing names: every row has one.
     expect(section.querySelectorAll(".bf-root")).toHaveLength(6);
   });
+
+  it("moves focus to the next deliverable Remove button when a focused deliverable is removed", async () => {
+    let rows = [
+      { path: "a.ts", task_id: "T1", attempt_id: "a1", producing_bot_id: "U2", producing_bot_name: "U2", revision: "e421c7abcdef", digest: "a".repeat(64), size: 10 as unknown as bigint, state: "verified", evidence: null, selected_by: "person", selected_at: ago(2), last_seen_at: null },
+      { path: "b.ts", task_id: "T1", attempt_id: "a1", producing_bot_id: "U2", producing_bot_name: "U2", revision: "e421c7abcdef", digest: "b".repeat(64), size: 10 as unknown as bigint, state: "verified", evidence: null, selected_by: "person", selected_at: ago(1), last_seen_at: null },
+    ];
+    installFetch((url, method) => {
+      if (method === "GET" && url === "/api/crew/threads/lead/session") return new Response(JSON.stringify(sampleView({ deliverables: rows })), { status: 200 });
+      if (method === "POST" && url === "/api/crew/threads/lead/session/deliverables/remove") { rows = rows.slice(1); return new Response("null", { status: 200, headers: { "content-type": "application/json" } }); }
+      return null;
+    });
+    const user = userEvent.setup();
+    panel();
+    const removeA = await screen.findByRole("button", { name: "Remove deliverable a.ts" });
+    removeA.focus();
+    await user.click(removeA);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove deliverable b.ts" })).toHaveFocus());
+  });
 });

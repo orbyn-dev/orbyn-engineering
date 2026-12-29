@@ -1,16 +1,17 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
+import type { SessionTask } from "../../../../../generated/SessionTask";
 import type { SessionWorker } from "../../../../../generated/SessionWorker";
 import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
-import { buildWorkerRows } from "../sessionRows";
+import { buildTaskRows, buildWorkerRows } from "../sessionRows";
+import { TaskSection } from "../TaskSection";
+import { WorkerSection } from "../WorkerSection";
 import { WorkerRunDetail } from "../progress/WorkerRunDetail";
 
 const continuous = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
   saved_policy: { mode: "continuous", version: 1 },
   effective_policy: { mode: "continuous", version: 1 },
-  fallback: false,
-  turn_budget: 20,
   chief_wake_ceiling: 20,
   ...over,
 });
@@ -106,5 +107,82 @@ describe("Session worker run detail (continuous-only)", () => {
     expect(block).toHaveTextContent("Last activity Unknown · Context Unknown · Cumulative usage Unknown");
     expect(block).not.toHaveTextContent("0%");
     expect(block).not.toHaveTextContent("0 tokens");
+  });
+
+  it("UX-554: maps restart_interrupted to a held badge in WorkerSection while keeping Failed for confirmed failures", () => {
+    const held = worker({
+      bot_id: "build",
+      bot_name: "Builder",
+      worker_thread_id: "w-held",
+      group: "attention",
+      status_label: "Restart interrupted",
+      stop_code: "restart_interrupted",
+      turns_used: null,
+      policy: continuous(),
+    });
+    const failed = worker({
+      bot_id: "qa",
+      bot_name: "QA",
+      worker_thread_id: "w-failed",
+      group: "attention",
+      status_label: "Failed",
+      stop_code: "failed",
+      failure_event_id: "evt-fail-1",
+      turns_used: null,
+      policy: continuous(),
+    });
+    render(<WorkerSection rows={buildWorkerRows([held, failed], [], Date.parse("2026-12-14T10:50:00Z"))} onOpenBot={() => {}} policy={continuous()} />);
+
+    const items = screen.getAllByRole("listitem");
+    const heldItem = items.find((item) => item.textContent?.includes("Builder"))!;
+    expect(heldItem).toHaveAttribute("data-worker-state", "waiting");
+    expect(heldItem).toHaveTextContent("Held");
+    expect(heldItem).not.toHaveTextContent(/\bFailed\b/);
+    fireEvent.click(heldItem.querySelector("button.crew-sp-row")!);
+    const heldBadge = heldItem.querySelector(".crew-sp-pstate")!;
+    expect(heldBadge).toHaveAttribute("data-parallel-state", "waiting");
+    expect(heldBadge).toHaveTextContent("Held · Restart interrupted");
+    expect(heldItem).toHaveTextContent("Held reason: Restart interrupted");
+    expect(heldItem).not.toHaveTextContent(/\bFailed\b/);
+
+    const failedItem = items.find((item) => item.textContent?.includes("QA"))!;
+    expect(failedItem).toHaveAttribute("data-worker-state", "failed");
+    fireEvent.click(failedItem.querySelector("button.crew-sp-row")!);
+    const failedBadge = failedItem.querySelector(".crew-sp-pstate")!;
+    expect(failedBadge).toHaveAttribute("data-parallel-state", "failed");
+    expect(failedBadge).toHaveTextContent("Failed");
+  });
+
+  it("UX-540: gates TaskSection completion copy on completed task state while preserving verified and unknown completed states", () => {
+    const tasks: SessionTask[] = [
+      { id: "t-run-pending", title: "Active pending check", kind: "implement", state: "in_progress", depends_on: [], blocked_by: [], attempts: [], verification: "pending", owner_bot_id: "U2", owner_bot_name: "U2" },
+      { id: "t-run-verified", title: "Active contradictory verified", kind: "implement", state: "in_progress", depends_on: [], blocked_by: [], attempts: [], verification: "verified", owner_bot_id: "U2", owner_bot_name: "U2" },
+      { id: "t-done-unknown", title: "Done without proof", kind: "implement", state: "completed", depends_on: [], blocked_by: [], attempts: [], verification: "unknown", owner_bot_id: "U2", owner_bot_name: "U2" },
+      { id: "t-done-verified", title: "Done with proof", kind: "implement", state: "completed", depends_on: [], blocked_by: [], verification: "verified", owner_bot_id: "U2", owner_bot_name: "U2",
+        attempts: [{ task_id: "a9", bot_id: "U2", bot_name: "U2", state: "succeeded", superseded: false, evidence: "pytest passed (42/42)" }] },
+    ];
+    const rows = buildTaskRows(tasks);
+    const renderExpanded = (expandedTaskId: string) =>
+      render(<TaskSection rows={rows} tasks={tasks} goal={null} expandedTaskId={expandedTaskId} onToggleTask={() => {}} onOpenBot={() => {}} threadId="lead" onRefresh={() => {}} />);
+
+    const r1 = renderExpanded("t-run-pending");
+    const d1 = screen.getByLabelText("Shared task Active pending check");
+    expect(d1).toHaveTextContent("Verification pending");
+    expect(d1).not.toHaveTextContent("Checklist complete");
+    r1.unmount();
+
+    const r2 = renderExpanded("t-run-verified");
+    const d2 = screen.getByLabelText("Shared task Active contradictory verified");
+    expect(d2).not.toHaveTextContent("The task is complete");
+    expect(d2).toHaveTextContent("Verification is not established while this task is incomplete.");
+    r2.unmount();
+
+    const r3 = renderExpanded("t-done-unknown");
+    expect(screen.getByLabelText("Shared task Done without proof")).toHaveTextContent("Completed · Verification unknown");
+    r3.unmount();
+
+    const r4 = renderExpanded("t-done-verified");
+    expect(screen.getByLabelText("Shared task Done with proof")).toHaveTextContent("Verified");
+    r4.unmount();
   });
 });

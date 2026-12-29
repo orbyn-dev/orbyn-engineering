@@ -114,24 +114,6 @@ fn cancel_run(store: &Store, thread_id: &str, prompt: &str, assistant: &str) -> 
     run.id
 }
 
-fn append_clear(store: &Store, thread_id: &str) -> i64 {
-    store
-        .commit(|tx, appended| {
-            let record = crate::insert_event(
-                tx,
-                appended,
-                thread_id,
-                None,
-                &AgUiEvent::Custom {
-                    name: "thread.cleared".into(),
-                    value: serde_json::json!({}),
-                },
-            )?;
-            Ok(record.seq)
-        })
-        .unwrap()
-}
-
 fn audit_rewind(thread_id: &str, run_id: &str) -> AuditRecord {
     AuditRecord {
         actor: "tester".into(),
@@ -245,7 +227,12 @@ fn clear_boundary_in_child_stops_ancestor_inheritance() {
     );
     let seq_before_clear = f.store.latest_seq(&child.id).unwrap();
 
-    append_clear(&f.store, &child.id);
+    super::context_handoffs_tests::append_custom(
+        &f.store,
+        &child.id,
+        "thread.cleared",
+        serde_json::json!({}),
+    );
     complete_run(
         &f.store,
         &child.id,

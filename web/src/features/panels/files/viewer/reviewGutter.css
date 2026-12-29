@@ -1,0 +1,103 @@
+.fv-review-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.fv-review-body .ed { min-width: 0; }
+.fv-review-gutter {
+  position: relative;
+  display: flex;
+  flex: none;
+  width: 44px;
+}
+.fv-review-gutter button {
+  height: 19px;
+  background: transparent;
+  border: none;
+  font: inherit;
+  cursor: pointer;
+}
+.fv-review-gutter .fv-ln {
+  padding: 0 8px 0 0;
+}
+.fv-review-gutter .fv-ln:hover,
+.fv-review-gutter .fv-ln[aria-pressed="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.fv-review-gutter button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.fv-review-gutter .ed-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 16px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.fv-review-gutter .ed-dot::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-textSoft);
+}
+/* A commented line's dot opens this card: under the line, over the code, never moving it. */
+.ed-peek {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  left: 44px;
+  width: min(420px, calc(100% - 68px));
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  box-shadow: 0 10px 30px var(--color-shadow);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-nav);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.ed-peek:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.ed-peek-comment {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.ed-peek-comment + .ed-peek-comment {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+.ed-peek-author {
+  font-weight: 500;
+}
+.ed-peek-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.ed-peek-stale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.ed-peek-was {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: var(--text-meta);
+  white-space: pre-wrap;
+}

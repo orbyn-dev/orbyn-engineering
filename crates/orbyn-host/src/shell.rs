@@ -326,22 +326,18 @@ impl ShellBridge {
 
     pub fn publish(&self, event: ShellEvent) {
         let mut held = lock(&self.held);
-        if matches!(event, ShellEvent::ShowPreview { .. }) {
-            if self.main_windows.load(Ordering::SeqCst) == 0 {
-                if held.len() == HELD_EVENTS {
-                    held.pop_front();
-                }
-                held.push_back(event.clone());
-            }
-            let _ = self.events.send(event);
-            return;
-        }
-        if self.events.send(event.clone()).is_err() {
+        let no_window = if matches!(event, ShellEvent::ShowPreview { .. }) {
+            self.main_windows.load(Ordering::SeqCst) == 0
+        } else {
+            self.windows.load(Ordering::SeqCst) == 0
+        };
+        if no_window {
             if held.len() == HELD_EVENTS {
                 held.pop_front();
             }
-            held.push_back(event);
+            held.push_back(event.clone());
         }
+        let _ = self.events.send(event);
     }
 
     /// Takes the lines meant for this side. False leaves the line for `updates`.

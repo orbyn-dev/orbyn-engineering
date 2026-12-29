@@ -1,4 +1,5 @@
 import { Check, ChevronRight, Copy, Eye, FileText, Folder, Globe, GitFork, Image as ImageIcon, Loader2, Minus, Plug, Search, Square, SquarePen, SquareTerminal, X, AppWindow, Wrench, type LucideIcon } from "lucide-react";
+import { ReturningWorkerCall } from "../background/workerReturn";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { callDuration } from "../../../lib/format";
 import { useLayoutWidth } from "../../../lib/useLayout";
@@ -140,6 +141,7 @@ function SheetCopyButton({ value }: { value: string }) {
 export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
   const threadId = useThreadOfTimeline();
   const phone = useLayoutWidth() === "phone";
+  const returning = use(ReturningWorkerCall) === item.callId;
   const [sheet, setSheet] = useState<{ anchor: HTMLElement; seq: number } | null>(null);
   const sheetSeq = useRef(0);
   const contextRuns = useTimelineRuns();
@@ -230,6 +232,7 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
             type="button"
             className={rowClassName}
             aria-label={spoken}
+            data-worker-summary={item.callId}
             aria-haspopup="dialog"
             aria-expanded={sheet !== null}
             onClick={(event) => {
@@ -250,6 +253,7 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
         <Collapsible
           className="tcw"
           persistId={`tool:${item.key}`}
+          defaultOpen={returning}
           data-live={running || undefined}
           summaryClassName={rowClassName}
           summaryProps={{ ...props, "aria-label": spoken }}
@@ -265,6 +269,7 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
           anchor={sheet.anchor}
           label={sheetTitle}
           layout="sheet"
+          sheetMaxHeightRatio={0.8}
           closeNow={!phone}
           onClose={() => {
             const closedSeq = sheet.seq;
@@ -306,9 +311,11 @@ const TRAIL_STEP_WINDOW = 40;
 
 /** Consecutive calls of one kind: a header, then the calls one indent in. One call is just its own row. */
 export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
-  const [open, setOpen] = useOpenState(`tg:${run.key}`, false);
+  const call = use(ReturningWorkerCall);
+  const returning = !!call && run.items.some((item) => item.callId === call);
+  const [open, setOpen] = useOpenState(`tg:${run.key}`, returning);
   const [shownCount, setShownCount] = useState(TRAIL_STEP_WINDOW);
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(returning);
   const summaryRef = useRef<HTMLSpanElement>(null);
   const trailRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -322,7 +329,8 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
   const cancelled = (runId && contextRuns ? contextRuns[runId]?.outcome === "cancelled" : false) || storeCancelled;
   const only = run.items[0];
   const states = run.items.map((item) => callState(item, live, cancelled));
-  const running = states.includes("running");
+  const runningCount = states.filter((itemState) => itemState === "running").length;
+  const running = runningCount > 0;
   const failedAt = states.indexOf("failed");
   const state: CallState = running ? "running" : failedAt >= 0 ? "failed" : states.includes("stopped") ? "stopped" : "done";
   const now = useNow(running);
@@ -348,7 +356,7 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
   const markExpandFocus = useExpandReveal(trailRef, hiddenCount, () => { setOpen(true); setShowAll(true); }, ".tk button.tcr", count > 1);
   if (!only) return null;
   if (count === 1) return <ToolCallRow item={only} live={live} />;
-  const label = runLabel(run, running);
+  const label = runLabel(run, runningCount);
   const Icon = KIND_ICONS[run.kind];
   const current = run.items[states.lastIndexOf("running")];
   const lead = !open && running && current ? "Running" : label.verb;
@@ -369,7 +377,7 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
       summaryProps={{
         "aria-label": withState(
           [lead, detail, outcomes ? `· ${outcomes.text}` : null, !detail && label.note ? `· ${label.note}` : null, duration].filter(Boolean).join(" "),
-          state,
+          outcomes?.failed && state === "failed" ? "done" : state,
         ),
         ...(isLarge && !open ? { "data-find-unmounted": "true" } : {}),
       }}
@@ -404,7 +412,6 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
             <Button
               small
               tone="quiet"
-              className="trail-show-earlier"
               data-find-expand="true"
               onClick={(event) => {
                 const next = (run.items.length - startIndex) + TRAIL_STEP_WINDOW;

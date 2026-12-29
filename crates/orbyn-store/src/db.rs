@@ -22,12 +22,12 @@ pub(crate) mod migration_checksum;
 pub(crate) mod pragmas;
 pub(crate) mod read_pool;
 pub(crate) mod revisions;
+mod security_review;
 pub(crate) mod tool_call_hygiene;
 #[cfg(test)]
 mod tool_call_hygiene_tests;
 #[cfg(test)]
 mod write_batch_tests;
-
 pub use read_pool::ReadGuard;
 pub use tool_call_hygiene::{
     MAX_TOOL_CALL_RETENTION_DAYS, MIN_TOOL_CALL_RETENTION_DAYS, ToolCallHygieneReport,
@@ -95,9 +95,8 @@ impl Store {
                     Ok(())
                 }
                 Err(error) => {
-                    for _ in 0..INITIAL_READ_POOL_SIZE {
-                        idle.push(Connection::open_in_memory()?);
-                    }
+                    *idle =
+                        read_pool::open_connections(Path::new(":memory:"), INITIAL_READ_POOL_SIZE)?;
                     Err(error)
                 }
             }
@@ -387,7 +386,7 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                 |row| row.get(0),
             )?;
             if !applied {
-                // Shipped migrations 139, 151, 152, 153, 155, 156, 157, and 158 use non-idempotent DDL
+                // Shipped migrations 139, 151, 152, 153, 155, 156, 157, 158, 159, and 162 use non-idempotent DDL
                 // (ALTER TABLE ADD COLUMN or CREATE TABLE without IF NOT EXISTS) whose checksums
                 // are immutable. A repair/rewind path can replay them over an already-migrated
                 // schema; keep the existing schema objects and data and only record the migration.

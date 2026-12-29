@@ -40,6 +40,48 @@ pub fn routes(state: AppState) -> Router<AppState> {
         )
 }
 
+pub(super) fn send_attempt(
+    state: &AppState,
+    thread: &str,
+    headers: &HeaderMap,
+    operation: &str,
+    body: &impl serde::Serialize,
+    expected: Option<&orbyn_contracts::ExpectedHarness>,
+) -> ApiResult<Option<orbyn_core::SendAttempt>> {
+    let mut modes = headers.get_all("x-orbyn-expected-mode").iter();
+    let mode = match modes.next().map(|value| value.as_bytes()) {
+        None => None,
+        Some(b"solo") => Some(orbyn_contracts::CrewThreadMode::Solo),
+        Some(b"team") => Some(orbyn_contracts::CrewThreadMode::Team),
+        _ => return Err(CoreError::Invalid("Invalid X-Orbyn-Expected-Mode.".into()).into()),
+    };
+    if modes.next().is_some() || (mode.is_some() && !headers.contains_key("idempotency-key")) {
+        return Err(
+            CoreError::Invalid("Expected one conversation mode and one send key.".into()).into(),
+        );
+    }
+    let mut keys = headers.get_all("idempotency-key").iter();
+    let Some(value) = keys.next() else {
+        if expected.is_some() {
+            return Err(
+                CoreError::Invalid("A reviewed image send requires a send key.".into()).into(),
+            );
+        }
+        return Ok(None);
+    };
+    if keys.next().is_some() {
+        return Err(CoreError::Invalid("Expected one Idempotency-Key.".into()).into());
+    }
+    let key = value
+        .to_str()
+        .map_err(|_| CoreError::Invalid("Invalid Idempotency-Key.".into()))?;
+    let mut attempt = orbyn_core::SendAttempt::new(key, operation, body)?;
+    if let Some(expected) = mode {
+        attempt = attempt.expecting(expected, state.core.runs.channel_mode(thread))?;
+    }
+    Ok(Some(attempt.expecting_harness(expected)?))
+}
+
 async fn start_run(
     State(state): State<AppState>,
     matched: MatchedPath,
@@ -51,21 +93,11 @@ async fn start_run(
         body.result_schema.clone(),
         body.purpose,
     )?;
-    let wanted = ModelSelection {
-        model: body.model.clone(),
-        effort: body.effort.clone(),
-        options: body.options.clone(),
-    };
     // A run may ask for a looser permission mode. Raising it grants an engine more, so it needs the person key (#441,
     // docs/worker-token-isolation.md); keeping or lowering the mode stays `Local`.
-    let needs_key = |wanted_mode: PermissionMode| -> ApiResult<bool> {
-        let thread = state.core.thread(&id)?;
-        let current = thread
-            .lifecycle
-            .as_ref()
-            .map_or(PermissionMode::Supervised, |l| l.permission_mode);
-        let checked = wanted_mode.looser_than(current);
-        if checked {
+    let thread = state.core.thread(&id)?;
+    let needs_key = |wanted: PermissionMode, current: PermissionMode| -> ApiResult<()> {
+        if wanted.looser_than(current) {
             state.access.person_check_field(
                 &headers,
                 "POST",
@@ -73,20 +105,53 @@ async fn start_run(
                 "permission_mode",
             )?;
         }
-        Ok(checked)
+        Ok(())
     };
-    let person_checked = body
-        .permission_mode
-        .map(needs_key)
-        .transpose()?
-        .unwrap_or(false);
-    state.core.check_turn(&id, &wanted).await?;
+    if let Some(wanted) = body.permission_mode {
+        let current = thread
+            .lifecycle
+            .as_ref()
+            .map_or(PermissionMode::Supervised, |lifecycle| {
+                lifecycle.permission_mode
+            });
+        needs_key(wanted, current)?;
+    }
+    let attempt = send_attempt(
+        &state,
+        &id,
+        &headers,
+        "runs",
+        &body,
+        body.expected_harness.as_ref(),
+    )?;
+    if let Some(key) = &attempt
+        && let Some(run) = state.core.runs.replay_run(&id, key)?
+    {
+        return Ok((StatusCode::ACCEPTED, Json(run)));
+    }
+    let wanted = ModelSelection {
+        model: body.model.clone(),
+        effort: body.effort.clone(),
+        options: body.options.clone(),
+    };
+    state
+        .core
+        .check_turn_with_uploads(
+            &thread,
+            &wanted,
+            &body.attachment_ids,
+            body.expected_harness.as_ref(),
+        )
+        .await?;
     if body.permission_mode.is_some() || !selection::is_empty(&wanted) {
-        if let Some(mode) = body.permission_mode
-            && !person_checked
-        {
-            needs_key(mode)?;
-        }
+        // Reauthorize after the await and bind that decision to the writer transaction.
+        let expected = if let Some(mode) = body.permission_mode {
+            let current = state.core.thread_permission_mode(&id)?;
+            needs_key(mode, current)?;
+            Some(current)
+        } else {
+            None
+        };
         let patch = UpdateThread {
             permission_mode: body.permission_mode,
             model: wanted.model,
@@ -94,14 +159,17 @@ async fn start_run(
             options: Some(wanted.options),
             ..UpdateThread::default()
         };
-        state.core.update_thread(&id, &patch, LOCAL_USER)?;
+        state
+            .core
+            .update_thread_if_mode(&id, &patch, LOCAL_USER, expected)?;
     }
-    let run = state.core.runs.admit_with_result(
+    let run = state.core.runs.admit_once(
         &id,
         &body.prompt,
         &body.attachment_ids,
         LOCAL_USER,
         result,
+        attempt.as_ref(),
     )?;
     Ok((StatusCode::ACCEPTED, Json(run)))
 }
@@ -119,6 +187,11 @@ async fn send_without_approvals(
         )
         .into());
     }
+    if body.expected_harness.is_some() {
+        return Err(
+            CoreError::Invalid("Send a reviewed image with approvals enabled.".into()).into(),
+        );
+    }
     if body.permission_mode.is_some() {
         return Err(CoreError::Invalid(
             "This sends once without approvals and saves no mode. Leave the permission mode out."
@@ -131,7 +204,16 @@ async fn send_without_approvals(
         effort: body.effort.clone(),
         options: body.options.clone(),
     };
-    state.core.check_turn(&id, &wanted).await?;
+    let thread = state.core.thread(&id)?;
+    state
+        .core
+        .check_turn_with_uploads(
+            &thread,
+            &wanted,
+            &body.attachment_ids,
+            body.expected_harness.as_ref(),
+        )
+        .await?;
     if !selection::is_empty(&wanted) {
         let patch = UpdateThread {
             model: wanted.model,

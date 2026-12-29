@@ -13,6 +13,7 @@ impl RunManager {
         scope: &RunScope,
         handle: RunHandle,
         mut events: mpsc::Receiver<EngineEvent>,
+        retry: bool,
         stops: &Stops,
         expects_reply: bool,
         is_compact: bool,
@@ -21,12 +22,16 @@ impl RunManager {
     ) -> EngineOutcome {
         let cancel = &stops.cancel;
         let mut cancelling = false;
-        let last_context_window = self
-            .store
-            .usage(&thread.id)
-            .ok()
-            .flatten()
-            .and_then(|u| u.context_window);
+        let last_context_window =
+            if thread.engine == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID {
+                None
+            } else {
+                self.store
+                    .usage(&thread.id)
+                    .ok()
+                    .flatten()
+                    .and_then(|u| u.context_window)
+            };
         let whole = crate::settings::preferences::stored_preference(
             &self.store,
             "response_streaming_mode",
@@ -92,11 +97,27 @@ impl RunManager {
             requests: Default::default(),
             saw_context_usage: false,
             recovery: Default::default(),
-            recovery_generation: crate::agents::context_recovery::current_generation(
+            recovery_generation: match crate::agents::context_recovery::current_generation(
                 &self.store,
                 &thread.id,
                 Some(&scope.run_id),
-            ),
+            ) {
+                Ok(generation) => generation,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        thread = %thread.id,
+                        run = %scope.run_id,
+                        "could not compute initial recovery generation"
+                    );
+                    crate::agents::context_recovery::generation_for(
+                        &thread.engine,
+                        &thread.id,
+                        None,
+                        Some(&scope.run_id),
+                    )
+                }
+            },
         };
         let recovery_route = route_for_thread(self, thread);
         if let Err(error) = crate::agents::context_recovery::observe_start(
@@ -255,8 +276,8 @@ impl RunManager {
                                     tool_heartbeat.as_mut(),
                                     tool_deadline.as_mut(),
                                 );
-                                if let Some(core) = state.crew.clone() {
-                                    state.native_reads.observe(&event, own_turn, &core, &scope.run_id, thread);
+                                if let Some(core) = &state.crew {
+                                    state.native_reads.observe(&event, own_turn, core, &scope.run_id, thread);
                                 }
                                 if let Some(outcome) = state.handle_agui_event(self, thread, scope, event, own_turn) {
                                     break outcome;
@@ -286,26 +307,37 @@ impl RunManager {
                                             &session,
                                         );
                                     }
-                                    let current = crate::agents::context_recovery::current_generation(
+                                    match crate::agents::context_recovery::current_generation(
                                         &self.store,
                                         &thread.id,
                                         Some(&scope.run_id),
-                                    );
-                                    // A run that started without a session adopts its first one; a later
-                                    // session change is a reset, so keep the generation the observed
-                                    // episode belongs to and let a late terminal record stale_generation.
-                                    if state.recovery_generation.starts_with("fresh:") {
-                                        state.recovery_generation = current.clone();
-                                    }
-                                    if state.recovery_generation == current {
-                                        let route = route_for_thread(self, thread);
-                                        if let Err(error) = crate::agents::context_recovery::observe_session(
-                                            &self.store,
-                                            thread,
-                                            &scope.run_id,
-                                            &route,
-                                        ) {
-                                            tracing::debug!(%error, "could not record the compaction route owner");
+                                    ) {
+                                        Ok(current) => {
+                                            // A run that started without a session adopts its first one; a later
+                                            // session change is a reset, so keep the generation the observed
+                                            // episode belongs to and let a late terminal record stale_generation.
+                                            if state.recovery_generation.starts_with("fresh:") {
+                                                state.recovery_generation = current.clone();
+                                            }
+                                            if state.recovery_generation == current {
+                                                let route = route_for_thread(self, thread);
+                                                if let Err(error) = crate::agents::context_recovery::observe_session(
+                                                    &self.store,
+                                                    thread,
+                                                    &scope.run_id,
+                                                    &route,
+                                                ) {
+                                                    tracing::debug!(%error, "could not record the compaction route owner");
+                                                }
+                                            }
+                                        }
+                                        Err(error) => {
+                                            tracing::warn!(
+                                                %error,
+                                                thread = %thread.id,
+                                                run = %scope.run_id,
+                                                "could not compute recovery generation for session"
+                                            );
                                         }
                                     }
                                 }
@@ -328,6 +360,14 @@ impl RunManager {
                             }
                             EngineEvent::Files(paths) => {
                                 crate::conversation::file_changes::finished(&self.store, scope, &paths).await;
+                            }
+                            EngineEvent::ResponsesSettings(settings) => {
+                                if own_turn && thread.engine == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID
+                                    && let Err(error) = self.store.append_run_event(
+                                        &scope.run_id, &super::selection::responses_event(settings, retry),
+                                    ) {
+                                    tracing::warn!(%error, "could not record Responses settings");
+                                }
                             }
                             EngineEvent::Usage(usage) => {
                                 if let Some(outcome) = state.handle_usage_event(self, thread, scope, usage) {
@@ -417,7 +457,7 @@ impl RunManager {
             .into_iter()
             .filter(|event| {
                 // Only the service may attest a skill read, context, plan, attachment block,
-                // monitoring notice delivery/clearance or restored-context record.
+                // worker outcome, monitoring notice delivery/clearance or restored-context record.
                 !matches!(event, AgUiEvent::Custom { name, .. } if service_attested(name))
             })
             .collect();
@@ -487,8 +527,12 @@ pub(super) fn service_attested(name: &str) -> bool {
             | "context.injection"
             | "context.recovery"
             | "instructions.read"
+            | "engine.selection"
+            | "engine.routing"
+            | "engine.responses_settings"
             | "session_plan.prepared"
             | "session_plan.included"
+            | "crew.bot_result"
             | "crew.monitoring"
             | "crew_attachments"
             | "crew.plan_restore"
@@ -522,6 +566,7 @@ mod tests {
             "context.recovery",
             "instructions.read",
             "crew.monitoring",
+            "crew.bot_result",
             "crew_attachments",
             "crew.plan_restore",
             "crew.context_restore",

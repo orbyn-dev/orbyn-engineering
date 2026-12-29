@@ -1,4 +1,4 @@
-//! Recorded local non-crew merges at rest (migration 104, issue #2744).
+//! Recorded local non-crew merges at rest (migration 108, issue #2744).
 
 use rusqlite::Connection;
 

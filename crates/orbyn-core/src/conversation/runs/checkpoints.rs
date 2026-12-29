@@ -81,16 +81,14 @@ impl RunManager {
                 return;
             }
         };
-        // The run's own start/end pair belongs to the repository that owns the run: the first one it was
-        // snapshotted in, whose start the run-level row keeps. The pairing is by repository and never by the start
-        // commit, because two repositories can share one. A repository that took a start but is not the run-level one
-        // keeps its own pair only, and a repository trusted after the run began has no start row and never does
-        // (docs/multi-repo.md).
-        let owner = self
-            .store
-            .run_checkpoint_owner(&scope.thread_id, &scope.run_id)
-            .ok()
-            .flatten();
+        let (tid, rid) = (&scope.thread_id, &scope.run_id);
+        let owner = match self.store.run_checkpoint_owner(tid, rid) {
+            Ok(owner) => owner,
+            Err(error) => {
+                tracing::warn!(%error, run = %rid, "could not read run checkpoint owner");
+                return;
+            }
+        };
         for (repo_id, root) in roots {
             // A repository that took no start keeps no end either: the snapshot would only be thrown away, and its
             // ref would name a checkpoint the run never had. The start is read first, so nothing is snapshotted for it.

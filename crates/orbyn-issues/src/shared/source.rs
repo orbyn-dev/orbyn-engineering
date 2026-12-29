@@ -239,12 +239,19 @@ pub trait IssueSource: Send + Sync {
 /// `owner/repo` of a github.com remote, in either form `git` writes.
 pub fn github_repo_of_remote(url: &str) -> Option<String> {
     let url = url.trim();
-    let path = if let Some(rest) = url.strip_prefix("https://") {
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
-        rest.strip_prefix("github.com/")?
-    } else if let Some(rest) = url.strip_prefix("ssh://") {
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
-        rest.strip_prefix("github.com/")?
+    let path = if let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("ssh://"))
+    {
+        let (authority, path) = rest.split_once('/')?;
+        if authority.contains(['?', '#', '\\']) {
+            return None;
+        }
+        let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        if host != "github.com" {
+            return None;
+        }
+        path
     } else {
         url.strip_prefix("git@github.com:")?
     };
@@ -294,5 +301,43 @@ pub fn display_name(kind: TrackerKind) -> &'static str {
         TrackerKind::AzureDevops => "Azure DevOps",
         TrackerKind::Forgejo => "Forgejo",
         TrackerKind::Linear => "Linear",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::github_repo_of_remote;
+
+    #[test]
+    fn github_repo_of_remote_rejects_at_sign_in_path_of_other_hosts() {
+        assert_eq!(
+            github_repo_of_remote("https://github.com/owner/repo.git").as_deref(),
+            Some("owner/repo")
+        );
+        assert_eq!(
+            github_repo_of_remote("https://token@github.com/owner/repo").as_deref(),
+            Some("owner/repo")
+        );
+        assert_eq!(
+            github_repo_of_remote("ssh://git@github.com/owner/repo.git").as_deref(),
+            Some("owner/repo")
+        );
+        assert_eq!(
+            github_repo_of_remote("git@github.com:owner/repo.git").as_deref(),
+            Some("owner/repo")
+        );
+        for spoofed in [
+            "https://evil.com/@github.com/owner/repo",
+            "ssh://evil.com/@github.com/owner/repo",
+            "https://evil.com/path/@github.com/owner/repo.git",
+            "https://evil.com?@github.com/owner/repo",
+            "https://evil.com#@github.com/owner/repo",
+            r"https://evil.com\@github.com/owner/repo",
+            "ssh://evil.com?@github.com/owner/repo",
+            "ssh://evil.com#@github.com/owner/repo",
+            r"ssh://evil.com\@github.com/owner/repo",
+        ] {
+            assert_eq!(github_repo_of_remote(spoofed), None, "{spoofed}");
+        }
     }
 }

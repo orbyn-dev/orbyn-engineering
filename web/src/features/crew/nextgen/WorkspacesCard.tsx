@@ -97,6 +97,7 @@ export function WorkspacesCard({
                     <button
                       type="button"
                       className="cng-btn cng-btn-quiet"
+                      aria-label={`Teardown ${ROLE_LABELS[ws.role]} workspace ${formatWorkspaceLocation(ws)}`}
                       disabled={disabled}
                       onClick={() => onTeardownWorkspace(ws)}
                     >
@@ -211,6 +212,7 @@ export function WorkspacesCard({
                         <button
                           type="button"
                           className="cng-btn cng-btn-danger"
+                          aria-label={`${revoked ? "Revoked" : "Revoke"} ${ROLE_LABELS[grant.role]} ${grant.appId} grant`}
                           disabled={disabled || revoked || !onRevokeGrant}
                           onClick={() => onRevokeGrant?.(grant)}
                         >
@@ -251,6 +253,7 @@ export function WorkspacesCard({
                   <button
                     type="button"
                     className="cng-btn cng-btn-primary"
+                    aria-label={`Take control: ${takeover.workspaceId}`}
                     disabled={disabled || takeover.active || !onTakeControl}
                     onClick={() => onTakeControl?.(takeover.workspaceId)}
                   >
@@ -273,6 +276,7 @@ export function WorkspacesCard({
                   <button
                     type="button"
                     className="cng-btn"
+                    aria-label={`Release control: ${takeover.workspaceId}`}
                     disabled={disabled || !takeover.active || !onReleaseControl}
                     onClick={() => onReleaseControl?.(takeover.workspaceId)}
                   >

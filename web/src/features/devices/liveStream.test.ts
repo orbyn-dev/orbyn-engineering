@@ -185,6 +185,52 @@ it("does no frame work while the document is hidden and resumes on visibilitycha
   controller.abort();
 });
 
+it("suspends writer checks while hidden and rechecks the writer before resuming frames", async () => {
+  let hidden = true;
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const { calls } = install();
+  const paused = vi.fn(() => true);
+  const controller = new AbortController();
+  try {
+    await devicesLivePlannedApi().stream(DEVICE.id, vi.fn(), controller.signal, { paused });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(paused).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(paused).toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    paused.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toEqual([{ type: "frame" }]);
+  } finally {
+    controller.abort();
+  }
+});
+
+it("does not start a frame when a write began while waiting for visibility", async () => {
+  let hidden = true;
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const { calls } = install();
+  let writing = false;
+  const controller = new AbortController();
+  try {
+    await devicesLivePlannedApi().stream(DEVICE.id, vi.fn(), controller.signal, { paused: () => writing });
+    writing = true;
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual([]);
+    writing = false;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toEqual([{ type: "frame" }]);
+  } finally {
+    controller.abort();
+  }
+});
+
 it("drops a frame that arrives after abort", async () => {
   let release!: (value: ActionResult) => void;
   let total = 0;

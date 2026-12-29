@@ -405,13 +405,22 @@ function apiCall() {
 }
 
 const route = `${args[0]} ${args[1]}`;
+const signedInAccount = process.env.ORBYN_E2E_GH_ACCOUNT;
 if (args[0] === "api") {
   apiCall();
   process.exit(0);
 }
 switch (route) {
   case "auth status":
-    process.stderr.write("Logged in to github.com\n");
+    process.stderr.write(signedInAccount
+      ? `Logged in to github.com account ${signedInAccount} (keyring)\n`
+      : "Logged in to github.com\n");
+    break;
+  case "auth token":
+    if (!signedInAccount || flag("--hostname") !== "github.com" || flag("--user") !== signedInAccount) {
+      fail("No matching stand-in account");
+    }
+    out("fixture-only-no-access");
     break;
   case "repo create":
     state.repos.push(args[2]);

@@ -9,8 +9,8 @@ use serde_json::json;
 
 use super::editors::{resolve_editor_launch, spawn_external};
 use super::scope_guard::{
-    describe, inside, names_git, navigation_file, open_inside, repeated_workspace_path,
-    revision_of, scope_of, task_folder_repository,
+    describe, inside, names_git, navigation_file, open_inside, repeated_workspace_path, scope_of,
+    task_folder_repository,
 };
 use super::{MAX_FULL_READ_BYTES, MAX_HITS, MAX_READ_BYTES};
 use crate::app::Core;
@@ -18,7 +18,7 @@ use crate::error::{CoreError, Result};
 use crate::governance::approvals::WriteScope;
 use crate::source_control::git::{git, git_raw};
 use crate::store::AuditRecord;
-use crate::util::new_id;
+use crate::util::{new_id, sha256_hex};
 
 const MAX_LIST: usize = 5_000;
 
@@ -347,7 +347,7 @@ impl Core {
         if bytes.len() as u64 > cap {
             return refuse(bytes.len() as u64);
         }
-        let revision = revision_of(&bytes);
+        let revision = sha256_hex(&bytes);
         let size = bytes.len() as u64;
         let text = (!bytes.contains(&0))
             .then(|| String::from_utf8(bytes).ok())
@@ -432,7 +432,7 @@ impl Core {
                         limit: MAX_FULL_READ_BYTES,
                     });
                 }
-                Some(revision_of(&bytes))
+                Some(sha256_hex(&bytes))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),

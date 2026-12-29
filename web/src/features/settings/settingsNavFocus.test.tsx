@@ -32,10 +32,10 @@ describe("the wide settings panel", () => {
     const links = within(nav).getAllByRole("link").map((link) => link.textContent);
     expect(links).toEqual([
       "General",
+      "Keybindings",
       "Crew & Bots",
       "Providers & Models",
       "Projects",
-      "Keybindings",
       "Permissions & Safety",
       "Vault",
       "System",
@@ -68,6 +68,27 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
       expect(screen.getByRole("button", { name: "Return to workspace" })).toBeVisible();
       unmount();
     }
+  });
+
+  it("leaves search and strip search focus alone while the IME owns the keyboard", async () => {
+    observeWidth(320);
+    render(<SettingsPage section="general" onClose={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Search settings" }));
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "shortcut" } });
+    const active = search.getAttribute("aria-activedescendant");
+    expect(active).toBeTruthy();
+    for (const key of ["ArrowDown", "ArrowUp", "Enter", "Escape"]) {
+      fireEvent.keyDown(search, { key, isComposing: true });
+      expect(search).toHaveAttribute("aria-activedescendant", active);
+      expect(search).toHaveValue("shortcut");
+      expect(search).toHaveFocus();
+    }
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(search).toHaveValue("");
+    fireEvent.keyDown(search, { key: "Escape", isComposing: true });
+    expect(search).toHaveFocus();
   });
 
   it("opens and closes narrow search via button or shortcut, and returns focus on Escape", async () => {
@@ -128,5 +149,36 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
       expect(nav).toHaveClass("settings-nav-strip");
       unmount();
     }
+  });
+
+  it("UX-152 & UX-153: exposes bilateral scroll-fade attributes, proximity snap CSS, and a visible scoped Settings search label", async () => {
+    observeWidth(390);
+    render(<SettingsPage section="providers" onClose={() => undefined} />);
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    Object.defineProperty(nav, "scrollWidth", { configurable: true, value: 900 });
+    Object.defineProperty(nav, "clientWidth", { configurable: true, value: 240 });
+    Object.defineProperty(nav, "scrollLeft", { configurable: true, writable: true, value: 0 });
+    fireEvent.scroll(nav);
+    expect(nav).not.toHaveAttribute("data-scroll-left");
+    expect(nav).toHaveAttribute("data-scroll-right", "true");
+    nav.scrollLeft = 120;
+    fireEvent.scroll(nav);
+    expect(nav).toHaveAttribute("data-scroll-left", "true");
+    expect(nav).toHaveAttribute("data-scroll-right", "true");
+    nav.scrollLeft = 660;
+    fireEvent.scroll(nav);
+    expect(nav).toHaveAttribute("data-scroll-left", "true");
+    expect(nav).not.toHaveAttribute("data-scroll-right");
+
+    const searchBtn = screen.getByRole("button", { name: "Search settings" });
+    expect(searchBtn).toHaveTextContent("Search settings");
+    fireEvent.click(searchBtn);
+    expect(screen.getByRole("button", { name: "Close settings search" })).toHaveTextContent("Close");
+
+    const extras = readCss("features/settings/styles/settings-extras.css");
+    expect(extras).toMatch(/\.settings-nav-strip\s*\{[^}]*scroll-snap-type:\s*x proximity;/);
+    expect(extras).toMatch(/\.settings-nav-strip\[data-scroll-left="true"\]/);
+    expect(extras).toMatch(/\.settings-nav-strip\[data-scroll-left="true"\]\[data-scroll-right="true"\]/);
+    expect(extras).toMatch(/\.settings-nav-strip a\s*\{[^}]*scroll-snap-align:\s*start;/);
   });
 });

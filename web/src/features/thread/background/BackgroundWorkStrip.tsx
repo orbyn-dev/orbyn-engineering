@@ -134,7 +134,7 @@ function BackgroundWorkStripInner({
               </div>
               <ul className="bg-work-list">
                 {group.items.map((item) => (
-                  <li key={item.id}>
+                  <li key={item.target.kind === "subagent" ? JSON.stringify([item.id, item.target.parentToolCallId, item.target.agentThreadId]) : item.id}>
                     <button
                       type="button"
                       className="bg-work-item"

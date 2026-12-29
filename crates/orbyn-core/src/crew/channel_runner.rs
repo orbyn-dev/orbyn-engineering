@@ -54,6 +54,7 @@ use crate::agents::permission_modes::{effective, never_asks};
 use crate::agents::provider_facts::Unavailable;
 use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
+use crate::conversation::is_side_chat;
 use crate::store::Store;
 
 /// True when `bot` represents the parent Chief of Staff coordinator entry stored in `roster`
@@ -310,24 +311,11 @@ fn unavailable_reason(reason: &Unavailable) -> String {
 }
 
 fn resolve_explicit_model(item_model: Option<&str>, bot_model: &str) -> Option<String> {
-    item_model
-        .unwrap_or(bot_model)
-        .trim()
-        .to_owned()
-        .pipe_non_default()
-}
-
-trait PipeNonDefault {
-    fn pipe_non_default(self) -> Option<String>;
-}
-
-impl PipeNonDefault for String {
-    fn pipe_non_default(self) -> Option<String> {
-        if self.is_empty() || is_default_model_sentinel(&self) {
-            None
-        } else {
-            Some(self)
-        }
+    let trimmed = item_model.unwrap_or(bot_model).trim();
+    if trimmed.is_empty() || is_default_model_sentinel(trimmed) {
+        None
+    } else {
+        Some(trimmed.to_owned())
     }
 }
 
@@ -447,14 +435,20 @@ impl Core {
                 .lifecycle
                 .as_ref()
                 .is_none_or(|l| l.permission_mode != desired)
-            {
-                let _ = self.store.update_thread(
+                && let Err(error) = self.store.update_thread(
                     &child.id,
                     &UpdateThread {
                         permission_mode: Some(desired),
                         ..Default::default()
                     },
                     actor,
+                )
+            {
+                tracing::warn!(
+                    %error,
+                    child_thread = %child.id,
+                    parent_thread = %parent.id,
+                    "failed to sync channel bot permission mode"
                 );
             }
         }
@@ -494,9 +488,10 @@ impl Core {
                 })
         };
         let thread_id = parent_id.as_deref().unwrap_or(thread_id);
-        self.crew
-            .channels
-            .thread_mode(thread_id)
+        self.store
+            .active_run_mode(thread_id)
+            .unwrap_or(Some(CrewThreadMode::Solo))
+            .or_else(|| self.crew.channels.thread_mode(thread_id))
             .or_else(|| self.store.crew_thread_mode(thread_id).ok().flatten())
             .or(profile.default_thread_mode)
             .unwrap_or(global.default_thread_mode)
@@ -505,6 +500,16 @@ impl Core {
     pub(crate) fn is_solo_thread(&self, thread: &Thread) -> bool {
         if !self.crew_enabled() {
             return false;
+        }
+        if is_side_chat(thread) {
+            return true;
+        }
+        if let Some(mode) = self
+            .store
+            .active_run_mode(&thread.id)
+            .unwrap_or(Some(CrewThreadMode::Solo))
+        {
+            return mode == CrewThreadMode::Solo;
         }
         let crew_store = ProjectCrewStore::new(self.store.clone());
         let Ok(profile) = crew_store.profile(&thread.project_id) else {
@@ -528,7 +533,7 @@ impl Core {
         &self,
         thread: &Thread,
     ) -> Option<ProjectCrewProfile> {
-        if !self.crew_enabled() {
+        if !self.crew_enabled() || is_side_chat(thread) {
             return None;
         }
         let crew_store = ProjectCrewStore::new(self.store.clone());
@@ -575,7 +580,6 @@ impl Core {
             .as_ref()
             .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
             || self.is_crew_worker_thread(&thread.id)
-            || self.is_channel_bot_thread(&thread.id)
         {
             return None;
         }

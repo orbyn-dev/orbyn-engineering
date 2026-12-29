@@ -122,12 +122,12 @@ describe("RuleProposalsInbox", () => {
     };
 
     render(<RuleProposalsInbox project="p-app" name="orbyn-engineering" />);
-    const approveBtn = await screen.findByRole("button", { name: "Approve" });
+    const approveBtn = await screen.findByRole("button", { name: /^Approve rule: Run rustfmt/ });
     expect(approveBtn).toHaveClass("btn", "btn-primary", "btn-small");
     await user.click(approveBtn);
 
-    expect(await screen.findByRole("button", { name: "Disable" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(await screen.findByRole("button", { name: /^Disable rule: Run rustfmt/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Approve rule:/ })).toBeNull();
     expect(
       calls.some(
         (c) =>
@@ -165,11 +165,32 @@ describe("RuleProposalsInbox", () => {
 
     render(<RuleProposalsInbox project="p-app" name="orbyn-engineering" />);
 
-    await user.click(await screen.findByRole("button", { name: "Reject" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Reject" })).toBeNull());
+    await user.click(await screen.findByRole("button", { name: /^Reject rule: Run rustfmt/ }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Reject rule:/ })).toBeNull());
+    expect(screen.getByRole("heading", { name: /Project rules · orbyn-engineering/ })).toHaveFocus();
 
-    await user.click(screen.getByRole("button", { name: "Disable" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Disable" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Disable rule: Always check route goldens." }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Disable rule:/ })).toBeNull());
+    expect(screen.getByRole("heading", { name: /Project rules · orbyn-engineering/ })).toHaveFocus();
+  });
+
+  it("moves focus to the next pending rule when approving one of multiple pending rules", async () => {
+    const user = userEvent.setup();
+    let first = makeRule({ id: "rule-1", rev: 1, rule_text: "First pending rule." });
+    const second = makeRule({ id: "rule-2", rev: 1, rule_text: "Second pending rule." });
+    responder = (method, url) => {
+      if (method === "GET") return { status: 200, body: { project_id: "p-app", proposals: [first, second] } };
+      if (method === "POST" && url.endsWith("/rule-1/approve")) {
+        first = { ...first, state: "approved", rev: 2 };
+        return { status: 200, body: first };
+      }
+      return { status: 404, body: { code: "not_found", message: "Not found" } };
+    };
+    render(<RuleProposalsInbox project="p-app" name="orbyn-engineering" />);
+    const approveBtns = await screen.findAllByRole("button", { name: /^Approve rule:/ });
+    await user.click(approveBtns[0]!);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Approve rule:/ })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Approve rule: Second pending rule." })).toHaveFocus();
   });
 
   it("shows an alert when an action fails without mutating local state", async () => {
@@ -186,10 +207,10 @@ describe("RuleProposalsInbox", () => {
     };
 
     render(<RuleProposalsInbox project="p-app" name="orbyn-engineering" />);
-    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    await user.click(await screen.findByRole("button", { name: /^Approve rule: Run rustfmt/ }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Rule was updated elsewhere.");
-    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Approve rule: Run rustfmt/ })).toBeInTheDocument();
   });
 
   it("draws nothing when the service returns 404 not_found", async () => {

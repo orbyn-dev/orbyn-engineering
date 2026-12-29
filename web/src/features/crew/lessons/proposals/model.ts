@@ -32,7 +32,7 @@ export const SCAN_NOTE =
 
 /** The review page's banner and the sentence under its box. */
 export const REVIEW_BANNER =
-  "Not active until you press Approve.";
+  "Nothing is installed or active until you press Approve.";
 export const REVIEW_NOTE =
   "Generated from a fixed template and scanned for secrets. You can edit it before approving.";
 /** The same note once the write is out: nothing is editable then. */
@@ -56,6 +56,9 @@ export const DISMISS_NOTE = "No skill was added. The lessons it was based on sta
  *  neither a mute nor an undo route, so the web says only what it did. */
 export const DISMISSED_TOAST = "Proposal dismissed.";
 
+/** A count of lines, in the words the card and the review box use: "1 line", "0 lines", "14 lines". */
+export const linesWord = (n: number): string => `${n} ${n === 1 ? "line" : "lines"}`;
+
 /** A count of lessons, in the words the card and the dialogs use: "3 lessons". */
 export const lessonsWord = (n: number): string => `${n} ${n === 1 ? "lesson" : "lessons"}`;
 
@@ -78,7 +81,7 @@ const unquote = (value: string): string => value.trim().replace(/^["']|["']$/g, 
  */
 export function skillText(text: string): SkillText {
   const lines = text.split("\n");
-  const rendered = { name: null as string | null, description: null as string | null, lines: lines.length };
+  const rendered = { name: null as string | null, description: null as string | null, lines: text.length === 0 ? 0 : lines.length };
   if (lines[0]?.trim() !== "---") return rendered;
   const end = lines.findIndex((line, at) => at > 0 && line.trim() === "---");
   if (end < 0) return rendered;

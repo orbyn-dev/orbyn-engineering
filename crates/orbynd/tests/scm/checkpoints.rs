@@ -523,11 +523,10 @@ async fn switching_engines_hands_off_within_budget_and_refuses_when_busy() {
     assert_eq!(code, 200, "{body}");
     assert_eq!(body["engine"], "claude");
     run(&service, &thread, "carry on").await;
-    let log = std::fs::read_to_string(dir.path().join("launches")).unwrap();
-    let prompt = log
-        .lines()
-        .rfind(|line| line.contains("claude-prompt"))
-        .unwrap();
+    let launches = service.launches();
+    let last = |mode: &str| launches.iter().rfind(|l| l["mode"] == mode).unwrap();
+    assert_eq!(last("claude-prompt")["args"][0], "carry on");
+    let prompt = last("claude-context")["args"][0].as_str().unwrap();
     assert!(prompt.contains("newest marker"));
     assert!(
         !prompt.contains("oldest marker"),

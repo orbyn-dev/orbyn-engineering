@@ -63,7 +63,6 @@ impl Store {
         })
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn thread_repo_insert(&self, record: &ThreadRepoRecord, now: &str) -> Result<()> {
         self.commit(|tx, _| {
             tx.execute(

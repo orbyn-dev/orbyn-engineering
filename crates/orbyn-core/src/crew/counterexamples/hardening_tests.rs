@@ -1,29 +1,17 @@
 //! Round-4 hardening regressions: the calibration fixture is refused by the Chief tools, and
 //! dismissing an escalated finding stops its waiting Crew task in the same transaction.
-use std::sync::Arc;
-
 use orbyn_contracts::{CounterexampleFixture, FindingDecision, FindingState, FindingVerdict};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::test_support::{
-    binding, crew_task, finding, person_message, plain_core, repair_assignment, save_team_profile,
-    scenario_draft, stub_core, trusted_project,
+    binding, call_tool, crew_task, finding, person_message, plain_core, repair_assignment,
+    save_team_profile, scenario_draft, stub_core, trusted_project,
 };
-use crate::Core;
 use crate::error::CoreError;
 use crate::testing::TempDir;
-use crate::tools::mcp::McpBinding;
 
 const DRAFT_TOOL: &str = "crew_counterexample_draft";
 const DISPATCH_TOOL: &str = "crew_counterexample_dispatch";
-
-async fn call(core: &Arc<Core>, binding: &McpBinding, tool: &str, args: &Value) -> (Value, bool) {
-    let (text, failed) = core.crew_tool_text(binding, tool, args).await;
-    (
-        serde_json::from_str(&text).unwrap_or_else(|_| json!(text)),
-        failed,
-    )
-}
 
 #[tokio::test]
 async fn the_chief_draft_tool_refuses_the_calibration_fixture() {
@@ -39,7 +27,7 @@ async fn the_chief_draft_tool_refuses_the_calibration_fixture() {
     );
     let mut spec = serde_json::to_value(super::test_support::scenario_spec()).unwrap();
     spec["fixture"] = json!("reviewsSwitchIdentityFixture");
-    let (reply, failed) = call(
+    let (reply, failed) = call_tool(
         &core,
         &binding,
         DRAFT_TOOL,
@@ -87,7 +75,7 @@ async fn the_chief_dispatch_tool_refuses_a_calibration_finding() {
     row.scenario_digest = scenario.digest.clone();
     core.store.counterexample_insert_finding(&row).unwrap();
     let binding = binding(&thread, "run-calibration-dispatch");
-    let (reply, failed) = call(
+    let (reply, failed) = call_tool(
         &core,
         &binding,
         DISPATCH_TOOL,

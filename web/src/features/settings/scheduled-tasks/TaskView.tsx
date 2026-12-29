@@ -1,16 +1,15 @@
 import { AlertTriangle, Check, ChevronLeft, CloudOff, Copy, Play, RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { usePendingRuns } from "./manualRuns";
+import { submitTaskAction, useTaskActions, useTaskRefresh } from "../../../product/tasks/taskActions";
 import { api } from "../api";
 import { serviceUrl } from "../api";
 import type { EngineStatus, PermissionMode, Project, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
 import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
 import { taskCheck } from "../../../product/tasks/taskSchedule";
 import { cadence, nextFiring } from "./scheduleTime";
-import { AWAKE, topics, useRefreshOn } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { RunDestination, ScheduleScope } from "./ScheduleScope";
-import { connectionKind, useConnection, useConnectionKind } from "../../../product/state/connection";
+import { useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { engineById, useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
@@ -69,9 +68,10 @@ function RunRow({ run, now, projects }: { run: TaskRun; now: number; projects: r
   const destProject = run.destination
     ? projects?.find((entry) => entry.id === run.destination?.project_id)?.name
     : undefined;
+  const startedLabel = weekdayStamp(run.started_at);
   return (
     <div role="row" className="set-tr">
-      <span role="cell">{weekdayStamp(run.started_at)}</span>
+      <span role="cell">{startedLabel}</span>
       <span role="cell" className="t3">{end !== null && Number.isFinite(started) ? tookWords(end - started) : "—"}</span>
       <span role="cell">
         <Pill tone={outcome.tone} check={outcome.icon === "check"} label={outcome.label} />
@@ -81,26 +81,16 @@ function RunRow({ run, now, projects }: { run: TaskRun; now: number; projects: r
         {neverStarted ? <span className="t3">No run started</span> : <RunDestination destination={run.destination} projectName={destProject} />}
       </span>
       <span role="cell">
-        {run.thread_id ? <NativeButton size="sm" variant="ghost" onClick={() => navigate({ name: "thread", id: run.thread_id ?? "" })}>Open thread</NativeButton> : null}
+        {run.thread_id ? <NativeButton size="sm" variant="ghost" aria-label={`Open thread for run ${startedLabel}`} onClick={() => navigate({ name: "thread", id: run.thread_id ?? "" })}>Open thread</NativeButton> : null}
       </span>
     </div>
   );
 }
 
-/** Only the mounted tab reads again. Use reload so a failed recovery offers Retry instead of silently keeping stale history. */
-function useHistoryRefresh(reload: () => Promise<void>) {
-  useRefreshOn(topics(AWAKE), () => {
-    if (!connectionKind(useConnection.getState())) return reload();
-  });
-  useEffect(() => useConnection.subscribe((next, previous) => {
-    if (connectionKind(previous) && !connectionKind(next)) void reload();
-  }), [reload]);
-}
-
 function Runs({ task }: { task: ScheduledTask }) {
   const runs = useAsync(`task-runs:${task.id}`, (signal) => api.taskRuns(task.id, signal), { keep: true });
   const projects = useVisibleProjects();
-  useHistoryRefresh(runs.reload);
+  useTaskRefresh(runs.reload);
   if (runs.status === "loading") return <Loading label="Loading runs" rows={3} />;
   if (runs.status === "error") {
     return (
@@ -135,15 +125,16 @@ const senderLine = (from: string) => `From ${from.length > SENDER_LIMIT ? `${fro
 function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
   const state = DELIVERY_STATES[delivery.status] ?? { label: delivery.status };
   const accepted = delivery.status === "accepted";
+  const receivedLabel = dayStamp(delivery.received_at);
   return (
     <div role="row" className="set-tr">
-      <span role="cell">{dayStamp(delivery.received_at)}</span>
+      <span role="cell">{receivedLabel}</span>
       <span role="cell">{delivery.from ? <span className="t3" title="As reported by the sender">{senderLine(delivery.from)}</span> : null}</span>
       <span role="cell">
         <Pill tone={state.tone} check={accepted} title={state.meaning} label={`${accepted ? "202" : "200"} ${state.label}`} />
       </span>
       <span role="cell">
-        {delivery.thread_id ? <NativeButton size="sm" variant="ghost" onClick={() => navigate({ name: "thread", id: delivery.thread_id ?? "" })}>Open thread</NativeButton> : null}
+        {delivery.thread_id ? <NativeButton size="sm" variant="ghost" aria-label={`Open thread for delivery ${receivedLabel}`} onClick={() => navigate({ name: "thread", id: delivery.thread_id ?? "" })}>Open thread</NativeButton> : null}
       </span>
     </div>
   );
@@ -152,7 +143,7 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
 function Deliveries({ task }: { task: ScheduledTask }) {
   const address = useAsync(`webhook:${task.id}`, (signal) => api.taskWebhook(task.id, signal), { keep: true });
   const deliveries = useAsync(`deliveries:${task.id}`, (signal) => api.taskDeliveries(task.id, signal), { keep: true });
-  useHistoryRefresh(deliveries.reload);
+  useTaskRefresh(deliveries.reload);
   if (deliveries.status === "loading") return <Loading label="Loading deliveries" rows={3} />;
   if (deliveries.status === "error") {
     return (
@@ -337,12 +328,12 @@ export function TaskTargetFields({ engine, model, permissionMode, engineValue, e
 }
 
 /** One task: its header, schedule, webhook address, and what ran and what arrived. */
-export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack(): void; onEdit(): void }) {
+export function TaskView({ task, refreshing = false, onBack, onEdit }: { task: ScheduledTask; refreshing?: boolean; onBack(): void; onEdit(): void }) {
   const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const engines = useWorkspace((state) => state.engines.data);
-  const running = usePendingRuns((ids) => ids.has(task.id));
+  const pending = useTaskActions((actions) => actions.get(task.id));
   const [tab, setTab] = useState<Tab>("runs");
   const hook = task.schedule.kind === "webhook";
   const tabs: { id: Tab; label: string }[] = hook
@@ -350,24 +341,12 @@ export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack
     : [{ id: "runs", label: "Runs" }];
   const activeTab: Tab = hook ? tab : "runs";
   const [runsVersion, setRunsVersion] = useState(0);
-  useLayoutEffect(() => usePendingRuns.subscribe((now, before) => {
-    if (before.has(task.id) && !now.has(task.id)) setRunsVersion((version) => version + 1);
+  useLayoutEffect(() => useTaskActions.subscribe((now, before) => {
+    if (before.get(task.id) === "run" && !now.has(task.id)) setRunsVersion((version) => version + 1);
   }), [task.id]);
-  const run = async () => {
-    if (offline || usePendingRuns.getState().has(task.id)) return;
-    usePendingRuns.setState((ids) => new Set(ids).add(task.id), true);
-    try {
-      await api.runTask(task.id);
-    } catch (failure) {
-      pushToast(`Couldn't confirm the run for ${task.name}. ${toFailure(failure).message} Check Runs before trying again.`);
-    } finally {
-      usePendingRuns.setState((ids) => {
-        const next = new Set(ids);
-        next.delete(task.id);
-        return next;
-      }, true);
-    }
-  };
+  const run = () => submitTaskAction(task.id, "run", () => api.runTask(task.id)).catch((failure: unknown) => {
+    pushToast(`Couldn't confirm the run for ${task.name}. ${toFailure(failure).message} Check Runs before trying again.`);
+  });
   const project = projects?.find((entry) => entry.id === task.project_id)?.name;
   return (
     <>
@@ -376,7 +355,7 @@ export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack
         <h2 className="set-back-title">{task.name}</h2>
         <span className="set-back-end set-task-actions">
           <NativeButton size="sm" onClick={onEdit}>Edit</NativeButton>
-          <NativeButton size="sm" variant="primary" busy={running} disabled={offline} icon={<Play size={13} strokeWidth={1.5} aria-hidden />} onClick={run}>Run now</NativeButton>
+          <NativeButton size="sm" variant="primary" busy={pending === "run"} disabled={offline || refreshing || pending !== undefined} icon={<Play size={13} strokeWidth={1.5} aria-hidden />} onClick={run}>Run now</NativeButton>
         </span>
       </div>
       {offline ? <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline. Run now is unavailable.</p> : null}

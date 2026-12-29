@@ -89,7 +89,7 @@ describe("voice API endpoints", () => {
       }),
     );
 
-    const stopped = await api.voiceStop();
+    const stopped = await api.voiceStop({ session_id: started.session_id, cancel: false });
     expect(stopped).toEqual({
       stopped: true,
       session_id: "vs-42",
@@ -98,7 +98,10 @@ describe("voice API endpoints", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       "/api/voice/stop",
-      expect.objectContaining({ method: "POST" }),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ session_id: "vs-42", cancel: false }),
+      }),
     );
   });
 
@@ -303,6 +306,9 @@ describe("mock plugins voice & computer-consent scenario", () => {
     });
     expect(frames.some((f) => f.event === "transcript")).toBe(true);
 
+    const stale = mock.handle("POST", "/api/voice/stop", { session_id: "earlier" });
+    expect(stale.body).toEqual({ stopped: false });
+
     const stopRes = mock.handle("POST", "/api/voice/stop");
     expect(stopRes.status).toBe(200);
     expect(stopRes.body).toEqual({
@@ -432,8 +438,24 @@ describe("mock plugins voice & computer-consent scenario", () => {
     const interrupted = await api.voiceLiveInterrupt();
     expect(interrupted).toEqual({ ok: true });
 
+    expect(await api.voiceLiveStopSession("wrong")).toEqual({ stopped: false, session_id: null });
+    expect((await api.voiceLiveStatus()).active).toBe(true);
+    expect((await api.voiceLiveStopSession(started.session_id!)).stopped).toBe(true);
+    await api.voiceLiveStart();
     const stopped = await api.voiceLiveStop();
     expect(stopped.stopped).toBe(true);
+
+    await api.updateVoiceConfig({ ...await api.voiceConfig(), routing_mode: "chief_chat" });
+    const first = "voice-0123456789abcdef0123456789abcdef";
+    const next = "voice-0123456789abcdef0123456789abcde1";
+    await expect(api.voiceLiveStart({ thread_id: "t-done" })).rejects.toThrow();
+    await expect(api.voiceLiveStart({ call_id: first })).rejects.toThrow();
+    await api.voiceLiveStopSession(first);
+    await expect(api.voiceLiveStart({ expected_routing_mode: "chief_chat", call_id: first })).rejects.toThrow();
+    expect((await api.voiceLiveStart({ expected_routing_mode: "chief_chat", call_id: next })).session_id).toBe(next);
+    await expect(api.voiceLiveStart({ expected_routing_mode: "chief_chat", call_id: next })).rejects.toThrow();
+    await api.voiceLiveStopSession(first);
+    expect((await api.voiceLiveStatus()).session_id).toBe(next);
   });
 
   it("parses structured Live Talker SSE events across split chunks and aborts cleanly", async () => {
@@ -441,6 +463,7 @@ describe("mock plugins voice & computer-consent scenario", () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(
       sseResponse([
         'event: status\ndata: {"active":true,"provider":"openai_realtime","locale":"en-US","tools":[],"screen_frames_enabled":false,"key_configured":true,"muted":false}\n\n',
+        'event: speaking\ndata: {"type":"speaking"}\n\n',
         'event: listening\ndata: {"type":"listening"}\n\n',
         'event: user_transcript\ndata: {"type":"user_transcript","text":"Check ',
         'CI","is_final":true}\n\n',
@@ -463,9 +486,10 @@ describe("mock plugins voice & computer-consent scenario", () => {
       controller.signal,
     );
 
-    await waitFor(() => expect(events).toHaveLength(9));
+    await waitFor(() => expect(events).toHaveLength(10));
     expect(events).toEqual([
       "status",
+      "speaking",
       "listening",
       "user_transcript",
       "assistant_text",
@@ -502,6 +526,22 @@ describe("mock plugins voice & computer-consent scenario", () => {
 
     await waitFor(() => expect(statuses).toHaveLength(1));
     expect(statuses[0]).toMatchObject({ active: true, provider: "openai_realtime", tools: ["x"] });
+    stop();
+  });
+
+  it("accepts split Chief receipts only with consistent run identity and state", async () => {
+    const queued = { type: "chief_handoff", session_id: "a", thread_id: "t", request_id: "request",
+      queued_message_id: "q", prompt: "Review login", run_id: null, state: "queued" };
+    const running = { ...queued, run_id: "run", state: "running" };
+    const frames = [queued, { ...queued, state: "running" }, { ...running, state: "queued" },
+      { ...queued, thread_id: "" }, { ...running, state: "unknown" }, running]
+      .map(r => `event: chief_handoff\ndata: ${JSON.stringify(r)}\n\n`).join("");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([frames.slice(0, 58), frames.slice(58)])));
+    const onEvent = vi.fn();
+    const onClose = vi.fn();
+    const stop = api.subscribeVoiceLiveStream({ onEvent, onClose });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onEvent.mock.calls).toEqual([[queued], [running]]);
     stop();
   });
 
@@ -543,5 +583,17 @@ describe("mock plugins voice & computer-consent scenario", () => {
     expect(mock.plugins.liveSnapshot().tools).toContain("steer_task");
     mock.reset("computer-consent");
     expect(mock.plugins.liveSnapshot().tools).toContain("steer_task");
+  });
+
+  it("lists voice model packs, downloads smart-turn-v3-int8, and rejects unknown pack IDs", async () => {
+    installMockFetch();
+    const before = await api.voiceModels();
+    expect(before.active_turn_detector).toBe("heuristic");
+    expect(before.packs.find((p) => p.id === "smart-turn-v3-int8")).toMatchObject({ approx_size_mb: 9, required: false, installed: false });
+    expect(await api.downloadVoiceModel("smart-turn-v3-int8")).toMatchObject({ ok: true, pack_id: "smart-turn-v3-int8", installed: true, active_turn_detector: "smart_turn_v3_onnx" });
+    const after = await api.voiceModels();
+    expect(after.active_turn_detector).toBe("smart_turn_v3_onnx");
+    expect(after.packs.find((p) => p.id === "smart-turn-v3-int8")?.installed).toBe(true);
+    await expect(api.downloadVoiceModel("unknown-pack")).rejects.toThrow(/Unknown voice model pack/);
   });
 });

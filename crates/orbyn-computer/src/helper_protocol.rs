@@ -33,8 +33,6 @@ pub enum HelperPermissionPane {
 }
 
 impl HelperPermissionPane {
-    pub const ALL: [Self; 3] = [Self::Accessibility, Self::ScreenRecording, Self::Microphone];
-
     /// Deep-link URL opening the matching macOS System Settings privacy pane.
     pub const fn settings_url(self) -> &'static str {
         match self {
@@ -485,14 +483,6 @@ impl HelperResult {
 pub enum HelperResponseEnvelope {
     Response { id: u64, result: HelperResult },
     Event { event: HelperEvent },
-}
-
-/// Unified wire message enum for logging, testing, or generic frame codecs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum HelperWireMessage {
-    Request(HelperRequestEnvelope),
-    Response(HelperResponseEnvelope),
 }
 
 /// Constant-time byte-slice equality check for bearer token authentication.

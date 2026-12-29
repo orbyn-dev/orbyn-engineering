@@ -82,7 +82,6 @@ impl Store {
         bot_id: &str,
         now: i64,
     ) -> Result<DispatchReservation> {
-        let task_id = task_id.to_owned();
         self.commit(|tx, _| {
             let existing = tx
                 .query_row(
@@ -127,7 +126,6 @@ impl Store {
         bot_id: &str,
         now: i64,
     ) -> Result<DispatchReservation> {
-        let task_id = task_id.to_owned();
         self.commit(|tx, _| {
             let existing = tx
                 .query_row(

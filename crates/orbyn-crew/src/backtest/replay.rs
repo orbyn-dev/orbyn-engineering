@@ -95,40 +95,59 @@ impl BacktestRequest {
                 "a backtest needs at least one lane".into(),
             ));
         }
-        let mut seen = BTreeSet::new();
-        for spec in &self.lanes {
-            check_name("a lane", &spec.lane)?;
-            check_name("an engine", &spec.engine)?;
-            check_name("a model", &spec.model)?;
-            if words(&spec.lane).any(|word| BUILDER_WORDS.contains(&word.as_str())) {
-                return Err(CoreError::Invalid(
-                    "a backtest replays reviews and checks, never a builder".into(),
-                ));
-            }
-            if !seen.insert((spec.lane.as_str(), spec.engine.as_str())) {
-                return Err(CoreError::Invalid(
-                    "a lane is listed twice on one engine".into(),
-                ));
-            }
-            match self.budgets.get(&spec.engine) {
-                Some(tokens) if *tokens >= 1 => {}
-                _ => {
-                    return Err(CoreError::Invalid(
-                        "every engine of a lane needs a token budget of at least 1".into(),
-                    ));
-                }
-            }
-        }
+        validate_lanes(
+            self.lanes.iter().map(|spec| {
+                (
+                    spec.lane.as_str(),
+                    spec.engine.as_str(),
+                    spec.model.as_str(),
+                )
+            }),
+            |engine| self.budgets.get(engine).is_some_and(|tokens| *tokens >= 1),
+        )?;
         for (engine, tokens) in &self.budgets {
-            check_name("a budget", engine)?;
-            if !(1..=MOST_BUDGET_TOKENS).contains(tokens) {
-                return Err(CoreError::Invalid(format!(
-                    "a token budget must be from 1 to {MOST_BUDGET_TOKENS}"
-                )));
-            }
+            validate_budget_entry(engine, *tokens)?;
         }
         Ok(())
     }
+}
+
+pub(super) fn validate_budget_entry(engine: &str, tokens: u64) -> Result<()> {
+    check_name("a budget", engine)?;
+    if !(1..=MOST_BUDGET_TOKENS).contains(&tokens) {
+        return Err(CoreError::Invalid(format!(
+            "a token budget must be from 1 to {MOST_BUDGET_TOKENS}"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_lanes<'a>(
+    lanes: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+    has_positive_budget: impl Fn(&str) -> bool,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for (lane, engine, model) in lanes {
+        check_name("a lane", lane)?;
+        check_name("an engine", engine)?;
+        check_name("a model", model)?;
+        if words(lane).any(|word| BUILDER_WORDS.contains(&word.as_str())) {
+            return Err(CoreError::Invalid(
+                "a backtest replays reviews and checks, never a builder".into(),
+            ));
+        }
+        if !seen.insert((lane, engine)) {
+            return Err(CoreError::Invalid(
+                "a lane is listed twice on one engine".into(),
+            ));
+        }
+        if !has_positive_budget(engine) {
+            return Err(CoreError::Invalid(
+                "every engine of a lane needs a token budget of at least 1".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A finding a replay raised: its fingerprint and the files it is about. The files score it and are not stored.
@@ -406,8 +425,8 @@ fn execute(
             unresolved_n: None,
         };
         store.crew_backtest_save_lane(run_id, &row, &[])?;
-        // Each finding with its fingerprint; a fingerprint seen twice on one pull request is one finding.
-        let mut found: Vec<(PastFinding, String)> = Vec::new();
+        // Each finding; a fingerprint seen twice on one pull request is one finding.
+        let mut found: Vec<PastFinding> = Vec::new();
         let mut seen = BTreeSet::new();
         let mut replayed = BTreeSet::new();
         let mut state = LaneState::Done;
@@ -434,20 +453,18 @@ fn execute(
             replayed.insert(pr.number);
             for finding in replay.findings {
                 if seen.insert((pr.number, finding.fingerprint.clone())) {
-                    let past = PastFinding {
+                    found.push(PastFinding {
                         pr: pr.number,
                         lane: spec.lane.clone(),
                         engine: spec.engine.clone(),
                         model: spec.model.clone(),
-                        fingerprint: finding.fingerprint.clone(),
+                        fingerprint: finding.fingerprint,
                         files: finding.files,
-                    };
-                    found.push((past, finding.fingerprint));
+                    });
                 }
             }
         }
         row.state = state;
-        let past: Vec<PastFinding> = found.iter().map(|(f, _)| f.clone()).collect();
         // A stopped lane is scored on the pull requests it did replay; a failed lane is not scored.
         // A lane stopped before its first replay saw no pull request: it is not scored, which is not zero escapes.
         let scored = measured.is_some()
@@ -482,24 +499,27 @@ fn execute(
                         .count(),
                 ));
             }
-            row.caught_n = Some(rates_caught(&past, &scoped));
+            row.caught_n = Some(rates_caught(&found, &scoped));
         }
         if state == LaneState::Failed {
             failed += 1;
         }
         let stored: Vec<BacktestResultRow> = found
-            .iter()
-            .map(|(f, fp)| BacktestResultRow {
-                lane: f.lane.clone(),
-                engine: f.engine.clone(),
-                pr: f.pr,
-                finding_fp: fp.clone(),
+            .into_iter()
+            .map(|f| {
                 // Without a measured log nothing is known about escapes: not a miss, so never `unmatched`.
-                outcome: if scored && !unresolved_prs.contains(&f.pr) {
-                    outcome_of(f, &scoped)
+                let outcome = if scored && !unresolved_prs.contains(&f.pr) {
+                    outcome_of(&f, &scoped)
                 } else {
                     ResultOutcome::NotMeasured
-                },
+                };
+                BacktestResultRow {
+                    lane: f.lane,
+                    engine: f.engine,
+                    pr: f.pr,
+                    finding_fp: f.fingerprint,
+                    outcome,
+                }
             })
             .collect();
         store.crew_backtest_save_lane(run_id, &row, &stored)?;

@@ -360,19 +360,16 @@ impl Core {
             .find(|result| result.verdict == Verdict::Fail)
             .and_then(|result| result.violation)
             .map(wire_violation);
-        let earliest = stability
-            .earliest
-            .clone()
-            .map(|sample| wire_sample(&sample));
+        let earliest = stability.earliest.as_ref().map(wire_sample);
         let reduced = Some(ReducedFailure {
             steps: wire_steps(&current.steps),
             reply_order: current.reply_order(),
             cache: wire_cache(current.cache),
             repeats: stability.repeats,
             failures: stability.failures,
-            earliest: earliest.clone(),
+            earliest,
             violation,
-            timeline: timeline.clone(),
+            timeline,
         });
         let elapsed_ms = started.elapsed().as_millis() as u64;
         let repeatable =

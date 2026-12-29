@@ -1,7 +1,7 @@
 //! Shared bounded HTTP, header, model-list parsing, and error-scrubbing helpers
 //! for explicit custom endpoint probes and free pre-save model discovery.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -93,23 +93,6 @@ pub(super) async fn read_bounded_body(
         return Err("probe cancelled".into());
     }
     Ok(String::from_utf8_lossy(&buf).into_owned())
-}
-
-pub(super) fn parse_discovered_models(body: &str) -> Vec<String> {
-    let Ok(val) = serde_json::from_str::<Value>(body) else {
-        return Vec::new();
-    };
-    let mut seen = BTreeSet::new();
-    val.get("data")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.get("id").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|id| !id.is_empty() && !id.chars().any(char::is_control))
-        .filter(|id| seen.insert((*id).to_owned()))
-        .map(str::to_owned)
-        .collect()
 }
 
 pub(super) async fn format_http_error(

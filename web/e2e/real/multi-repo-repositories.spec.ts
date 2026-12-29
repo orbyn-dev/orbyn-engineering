@@ -206,7 +206,7 @@ test("Set up Git runs git init on a trusted folder that has none", async ({ page
   expect([trusted.is_git, trusted.trusted]).toEqual([false, true]);
 
   // One confirm, one write: git init, reported as a Git folder on its initial branch.
-  await notes.getByRole("button", { name: "Set up Git", exact: true }).click();
+  await notes.getByRole("button", { name: "Set up Git for learning-notes", exact: true }).click();
   const setup = page.getByRole("dialog", { name: "Set up Git in learning-notes?" });
   await expect(setup).toContainText(plainFolder);
   await setup.getByRole("button", { name: "Set up Git", exact: true }).click();
@@ -280,8 +280,16 @@ test("a narrow window stacks each repository row into one column with no sideway
   const wide = await boxes();
   for (const part of [wide.path, wide.branch, wide.state]) expect(Math.abs(part.top - wide.name.top)).toBeLessThan(24);
 
-  // Narrow: one column, the parts stack name, folder, branch, state, and nothing scrolls sideways.
+  // The list, not the window, controls stacking. At 700px it still fits four columns.
+  const listWidth = () => section.locator(".repos-list").evaluate((list) => list.clientWidth);
   await page.setViewportSize(NARROW);
+  await expect.poll(listWidth).toBeGreaterThan(560);
+  await expect.poll(columns).toBe(4);
+  expect(await section.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+
+  // Below the container breakpoint the parts stack name, folder, branch, state.
+  await page.setViewportSize({ ...NARROW, width: 560 });
+  await expect.poll(listWidth).toBeLessThanOrEqual(560);
   await expect.poll(columns).toBe(1);
   const stacked = await boxes();
   expect(stacked.path.top).toBeGreaterThan(stacked.name.bottom - 1);
@@ -371,7 +379,7 @@ test("Cancel stops a running clone: it stays listed as failed and its partial fo
   // The source never answers, so the row stays Cloning and offers Cancel; the confirm stops it.
   const cloning = row(page, "clone-remote-2");
   await expect(cloning.getByText("Cloning", { exact: true })).toBeVisible();
-  await cloning.getByRole("button", { name: "Cancel", exact: true }).click();
+  await cloning.getByRole("button", { name: "Cancel cloning clone-remote-2", exact: true }).click();
   const cancel = page.getByRole("dialog", { name: "Cancel cloning clone-remote-2?" });
   await cancel.getByRole("button", { name: "Cancel clone" }).click();
   await expect(cloning.getByText("Clone failed. Cancelled.", { exact: true })).toBeVisible();

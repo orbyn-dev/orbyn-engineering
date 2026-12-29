@@ -83,20 +83,14 @@ impl Core {
         let mut vault_cache: Option<BTreeMap<String, Zeroizing<String>>> = None;
         if let Some(project_id) = include_vault_project {
             // Local Vault EnvSecret/ApiToken entries load first; explicit env sets override on collision.
-            match self.vault().resolve_runtime_env(Some(project_id)) {
-                Ok(vault_env) => {
-                    vault_cache = Some(
-                        vault_env
-                            .iter()
-                            .map(|e| (e.key.clone(), Zeroizing::new(e.expose().into())))
-                            .collect(),
-                    );
-                    secrets.extend(vault_env);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, project_id, "failed to load local Vault runtime env secrets");
-                }
-            }
+            let vault_env = self.vault().resolve_runtime_env(Some(project_id))?;
+            vault_cache = Some(
+                vault_env
+                    .iter()
+                    .map(|e| (e.key.clone(), Zeroizing::new(e.expose().into())))
+                    .collect(),
+            );
+            secrets.extend(vault_env);
         }
         for set in sets {
             match self.env_sets.spawn_values(&set.id, &set.fields.keys) {
@@ -343,5 +337,12 @@ mod vault_ref_tests {
         core.env_sets.save(&id, "T", "vault://sk-leak bad").unwrap();
         let err = core.build_run_secrets(&row, true, None).unwrap_err();
         assert!(!err.to_string().contains("sk-leak"));
+
+        // Vault runtime env resolution failures must fail closed rather than launching without secrets.
+        core.store
+            .writer_for_test()
+            .execute_batch("DROP TABLE vault_items")
+            .unwrap();
+        assert!(core.build_run_secrets(&[], false, Some("proj-1")).is_err());
     }
 }

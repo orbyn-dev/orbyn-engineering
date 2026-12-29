@@ -85,7 +85,7 @@ impl<'a> NeedsYouReader<'a> {
     pub(super) fn scrub(&self, crew_id: &str) -> Result<Scrub> {
         Scrub::of_crew(self.store.0, &self.person, crew_id)
     }
-    pub(super) fn held_waiting(&self, _now: i64) -> Vec<HeldWaiting> {
+    pub(super) fn held_waiting(&self) -> Vec<HeldWaiting> {
         self.held.clone()
     }
     pub(super) fn crew_min_free_gb(&self) -> u64 {

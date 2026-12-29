@@ -154,7 +154,15 @@ pub(super) async fn live_test_core(
         })
         .await
         .unwrap();
-    let project = core.new_project("live-proj", false, None).await.unwrap();
+    // Run the real voice queue in a plain folder so Git checkpoints do not consume
+    // the arbitration window. Stop discovery at its private parent even when the
+    // system temp directory is inside a checkout.
+    let parent = dir.path().join("plain");
+    let folder = parent.join("live-proj");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(parent.join(".git"), "gitdir: ./missing\n").unwrap();
+    let project = core.add_project(folder.to_str().unwrap()).await.unwrap();
+    assert!(!project.is_git, "voice fixture inherited a Git checkout");
     core.store.trust_project(&project.id, "t").unwrap();
     let thread = core
         .create_thread(CreateThread {
@@ -210,6 +218,29 @@ async fn wait_for_sent_text(handle: &FakeLiveTalkerHandle, needle: &str) {
             handle.sent_texts()
         )
     });
+}
+
+#[tokio::test]
+async fn live_start_rejects_changed_chief_route_before_capture() {
+    let (_tx, release_rx) = watch::channel(false);
+    let driver = Arc::new(BlockingDriver {
+        prompts: Arc::default(),
+        release_rx,
+        reply: None,
+        fail_error: None,
+    });
+    let (_dir, core, _tts, thread_id) = live_test_core(driver).await;
+    let result = core
+        .start_live_talker(LiveTalkerStartRequest {
+            expected_routing_mode: Some(orbyn_contracts::VoiceRoutingMode::ChiefChat),
+            thread_id: Some(thread_id),
+            ..Default::default()
+        })
+        .await;
+    assert!(
+        matches!(result, Err(crate::CoreError::Invalid(message)) if message.contains("Voice routing changed"))
+    );
+    assert!(!core.live_talker_status().unwrap().active);
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ import { api } from "../../../api/client";
 import { matchesVoiceHotkey } from "../api/voiceBridge";
 import { validateVoiceHotkey } from "../api/voiceHotkey";
 import { useVoiceStore } from "../state/voiceStore";
-import { ComposerVoiceButton, ComposerVoiceTray } from "../ui/ComposerVoiceControls";
+import { ComposerVoiceButton, ComposerVoiceTray } from "../ui/composer/ComposerVoiceControls";
 import { FloatingVoicePill } from "../ui/FloatingVoicePill";
 import { VoiceRuntime } from "../ui/VoiceRuntime";
 
@@ -61,7 +61,7 @@ describe("Voice UI components", () => {
     const micButton = screen.getByRole("button", { name: "Talk to Chief of Staff" });
     expect(micButton).toBeEnabled();
     expect(micButton).toHaveAttribute("aria-pressed", "false");
-    expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Streaming Voice capture" })).toBeNull();
 
     await user.click(micButton);
     await act(async () => {
@@ -71,7 +71,7 @@ describe("Voice UI components", () => {
     expect(micButton).toHaveAttribute("aria-pressed", "true");
     expect(micButton).toHaveAttribute("data-listening", "true");
 
-    const tray = screen.getByRole("status", { name: "Streaming Voice capture" });
+    const tray = screen.getByRole("region", { name: "Streaming Voice capture" });
     expect(tray).toHaveTextContent("Listening for Chief of Staff…");
 
     act(() => {
@@ -150,9 +150,13 @@ describe("Voice UI components", () => {
     expect(useVoiceStore.getState().paused).toBe(true);
     expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
 
-    act(() => {
-      useVoiceStore.setState({ phase: "listening", paused: false, partialText: "Review open PRs" });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValueOnce({
+      session_id: "vs-pill-2", listening: true, engine: "os_native", ready: true,
     });
+    stopSpy.mockResolvedValueOnce({ stopped: true, session_id: "vs-pill-2", last_transcript: "Review open PRs" });
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    expect(useVoiceStore.getState().activeSessionId).toBe("vs-pill-2");
     await user.click(screen.getByRole("button", { name: "Stop" }));
     await act(async () => {
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
@@ -269,7 +273,7 @@ describe("Voice UI components", () => {
     });
 
     expect(useVoiceStore.getState().phase).toBe("idle");
-    const tray = screen.getByRole("status", { name: "Streaming Voice capture" });
+    const tray = screen.getByRole("region", { name: "Streaming Voice capture" });
     expect(tray).toBeVisible();
     expect(tray).toHaveTextContent("Finalized dictation");
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
@@ -279,7 +283,7 @@ describe("Voice UI components", () => {
       await Promise.resolve();
     });
     expect(useVoiceStore.getState().finalText).toBe("");
-    expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Streaming Voice capture" })).toBeNull();
   });
 
   it("closes FloatingVoicePill cleanly even when phase is thinking, and gates Voice UI on canSendPersonKey", async () => {
@@ -472,7 +476,7 @@ describe("Voice UI components", () => {
     expect(micBtn).toHaveAttribute("data-setup-needed", "true");
 
     await user.click(micBtn);
-    const tray = screen.getByRole("status", { name: "Streaming Voice capture" });
+    const tray = screen.getByRole("region", { name: "Streaming Voice capture" });
     expect(tray).toBeVisible();
     expect(tray).toHaveTextContent(/Speech recognition needs setup/i);
   });
@@ -517,5 +521,75 @@ describe("Voice UI components", () => {
     );
 
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  });
+
+  it("omits Apple Speech Recognition from setup guidance on non-macOS clients", async () => {
+    const user = userEvent.setup();
+    const platformSpy = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    try {
+      useVoiceStore.setState({ voiceEnabled: true, modelReady: false, error: null });
+      render(
+        <>
+          <ComposerVoiceButton threadId="t-win" />
+          <ComposerVoiceTray threadId="t-win" />
+        </>,
+      );
+      await user.click(screen.getByRole("button", { name: "Set up Streaming Voice" }));
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/install a local speech recognition model/i);
+      expect(alert).not.toHaveTextContent(/Apple Speech Recognition/i);
+    } finally {
+      platformSpy.mockRestore();
+    }
+  });
+
+  it("exposes active listening state on menuitem variant and restores focus on tray dismiss", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: null,
+      last_transcript: null,
+    });
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      modelReady: true,
+      phase: "listening",
+      activeThreadId: "t-a11y",
+      partialText: "Check logs",
+      error: null,
+    });
+
+    const { rerender } = render(
+      <div className="composer">
+        <ComposerVoiceTray threadId="t-a11y" />
+        <textarea aria-label="Message" />
+        <ComposerVoiceButton threadId="t-a11y" menu />
+      </div>,
+    );
+
+    const menuItem = screen.getByRole("menuitem", { name: "Stop talking to Chief of Staff" });
+    expect(menuItem).toHaveAttribute("data-listening", "true");
+    const region = screen.getByRole("region", { name: "Streaming Voice capture" });
+    expect(region.querySelector('[role="status"]')).toHaveTextContent("Check logs");
+    expect(screen.getByRole("button", { name: "Dismiss" }).closest('[role="status"]')).toBeNull();
+
+    const dismissBtn = screen.getByRole("button", { name: "Dismiss" });
+    dismissBtn.focus();
+    await user.click(dismissBtn);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole("region", { name: "Streaming Voice capture" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
+
+    // Direct unmount while focused also restores focus to composer
+    act(() => { useVoiceStore.setState({ phase: "listening", activeThreadId: "t-a11y", partialText: "Direct unmount" }); });
+    screen.getByRole("button", { name: "Dismiss" }).focus();
+    rerender(
+      <div className="composer">
+        {null}
+        <textarea aria-label="Message" />
+        <ComposerVoiceButton threadId="t-a11y" menu />
+      </div>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
   });
 });

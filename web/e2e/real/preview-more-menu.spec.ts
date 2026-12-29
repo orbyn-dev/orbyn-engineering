@@ -91,7 +91,7 @@ const openPreview = async (page: Page) => {
   await page.goto(`${service.page}#/threads/${threadId}`);
   await openPanelTab(page, "Browser");
   const panel = page.getByRole("region", { name: "Browser panel", exact: true });
-  await expect(panel.getByRole("tab", { name: "More menu", exact: true })).toBeVisible();
+  await expect(panel.getByRole("img", { name: `Page at ${origin}/`, exact: true })).toBeVisible();
   const more = async () => {
     await panel.getByRole("button", { name: "More page actions" }).click();
     return page.getByRole("menu", { name: "Page actions" });
@@ -151,7 +151,7 @@ test("the more menu's hard reload, zoom, appearance and device toolbar act on th
   const before = pages.length;
   await (await more()).getByRole("menuitem", { name: "Clear cookies", exact: true }).click();
   const cookies = page.getByRole("dialog", { name: "Clear cookies for this preview?" });
-  await expect(cookies).toContainText("The page reloads.");
+  await expect(cookies).toContainText("Signs out this preview profile by clearing its cookies, then reloads.");
   await cookies.getByRole("button", { name: "Cancel" }).click();
   await expect(cookies).toHaveCount(0);
   await expect(page.getByText("Cookies cleared")).toHaveCount(0);
@@ -161,7 +161,7 @@ test("the more menu's hard reload, zoom, appearance and device toolbar act on th
   const scripts = assets;
   await (await more()).getByRole("menuitem", { name: "Clear cache", exact: true }).click();
   const cache = page.getByRole("dialog", { name: "Clear cache for this preview?" });
-  await expect(cache).toBeVisible();
+  await expect(cache).toContainText("Clears cached files for this preview profile and reloads.");
   await cache.getByRole("button", { name: "Cancel" }).click();
   await expect(cache).toHaveCount(0);
   await expect(page.getByText("Cache cleared")).toHaveCount(0);

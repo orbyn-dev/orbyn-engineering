@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toFailure } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
 import { ErrorState, Loading } from "../../../product/ui/states";
@@ -92,10 +92,25 @@ function Loaded({ read, repo, name }: { read: LessonReader & { status: "ready" }
   const [refused, setRefused] = useState(false);
   const [dialog, setDialog] = useState<"promote" | "move-back" | null>(null);
   const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const savedRef = useRef<HTMLDivElement>(null);
+  const pendingFocusRef = useRef<"edit" | "saved" | null>(null);
   // The Add page hands the card it just made over here, and the card says so once.
   useEffect(() => {
     if (takeAdded(lesson.id)) setSaved({ kind: "added", inNextBrief: lesson.in_next_brief });
   }, [lesson.id, lesson.in_next_brief]);
+  useLayoutEffect(() => {
+    if (editing || !pendingFocusRef.current) return;
+    const target = pendingFocusRef.current;
+    pendingFocusRef.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    if (target === "saved" && savedRef.current) {
+      savedRef.current.focus({ preventScroll: true });
+    } else {
+      editButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [editing, saved]);
 
   const apply = (next: Lesson) => {
     read.setLesson(next);
@@ -165,10 +180,12 @@ function Loaded({ read, repo, name }: { read: LessonReader & { status: "ready" }
         name={name}
         onStale={reloadIfStale}
         onCancel={() => {
+          pendingFocusRef.current = "edit";
           setEditing(false);
           setFailure(null);
         }}
         onSaved={(next) => {
+          pendingFocusRef.current = "saved";
           apply(next);
           setEditing(false);
           setSaved({ kind: "edited", inNextBrief: next.in_next_brief });
@@ -178,14 +195,14 @@ function Loaded({ read, repo, name }: { read: LessonReader & { status: "ready" }
   }
   return (
     <>
-      {saved ? <Saved kind={saved.kind} inNextBrief={saved.inNextBrief} /> : null}
+      {saved ? <Saved kind={saved.kind} inNextBrief={saved.inNextBrief} bannerRef={savedRef} /> : null}
       {lesson.state === "disabled" ? <OffBanner /> : null}
       {lesson.left_out_of > 0 ? <LeftOutBanner count={lesson.left_out_of} /> : null}
       {refused ? <PromoteRefused onEdit={startEdit} /> : null}
       {failure ? <WriteFailure title={failure.title} detail={failure.detail} /> : null}
       <TheLesson lesson={lesson} />
       <div className="cx-t13row">
-        <button type="button" className="cx-ghost" disabled={busy !== null} onClick={startEdit}>
+        <button ref={editButtonRef} type="button" className="cx-ghost" disabled={busy !== null} onClick={startEdit}>
           <Ic n="edit" sm />
           Edit
         </button>
@@ -377,6 +394,14 @@ function EditLesson({
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [refused, setRefused] = useState(false);
+  const alertRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!refused && !failure) return;
+    const node = alertRef.current;
+    if (!node) return;
+    node.scrollIntoView?.({ block: "nearest" });
+    node.focus?.({ preventScroll: true });
+  }, [refused, failure]);
   // Try again is `send` itself, drawn fresh each render, so it sends the text as it is now and the revision as it is now.
   const send = () => {
     if (saving) return;
@@ -400,8 +425,8 @@ function EditLesson({
   };
   return (
     <>
-      {refused ? <SecretRefused /> : null}
-      {failure ? <WriteFailure title={failure.title} detail={failure.detail} onRetry={send} /> : null}
+      {refused ? <SecretRefused bannerRef={alertRef} /> : null}
+      {failure ? <WriteFailure bannerRef={alertRef} title={failure.title} detail={failure.detail} onRetry={send} /> : null}
       <Intro>Editing changes the lesson’s text. Saving runs the secret scan again. What it was learned from, and when, stay as they are.</Intro>
       <LessonField value={text} onChange={setText} invalid={refused} readOnly={saving} autoFocus />
       <FormFoot
@@ -430,6 +455,7 @@ function PromoteConfirm({
   onDone(lesson: Lesson): void;
 }) {
   const lesson = detail.lesson;
+  const isOff = lesson.state === "disabled";
   return (
     <ConfirmDialog
       title="Promote to all repositories?"
@@ -441,8 +467,9 @@ function PromoteConfirm({
       }}
     >
       <p>
-        A lesson for all repositories goes into briefs in every repository on this device. Crew never promotes one by
-        itself, and it refuses while the text names a path.
+        {isOff
+          ? "This lesson is off. Promoting moves it to all repositories on this device, and it stays off and out of briefs until you turn it on. Crew never promotes one by itself, and it refuses while the text names a path."
+          : "A lesson for all repositories goes into briefs in every repository on this device. Crew never promotes one by itself, and it refuses while the text names a path."}
       </p>
       <FactsBox
         rows={[
@@ -450,6 +477,12 @@ function PromoteConfirm({
           ["Learned from", sourceWordOf(lesson.source, detail.evidence)],
           ["Now applies to", `This repository (${name})`],
           ["Would apply to", "All repositories"],
+          [
+            "State",
+            isOff
+              ? "Off: stays off across all repositories until turned on"
+              : "On: goes into briefs across all repositories",
+          ],
         ]}
       />
     </ConfirmDialog>

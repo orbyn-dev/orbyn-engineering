@@ -57,7 +57,7 @@ function continuityView(thread: Thread, ctx: CrewSessionMockContext): ThreadSess
   if (!template) return null;
   const continuous: CrewPolicyRead = {
     saved_policy: { version: 1, mode: "continuous" }, effective_policy: { version: 1, mode: "continuous" },
-    fallback: false, turn_budget: 20, chief_wake_ceiling: 20,
+    chief_wake_ceiling: 20,
   };
   const worker = (over: Partial<SessionWorker>): SessionWorker => ({
     ...template, worker_thread_id: "w-build", task_id: "task-build", bot_id: "build", bot_name: "Builder", role: "builder",
@@ -120,12 +120,14 @@ function jobLogOf(job: SessionJob, cursor: number | null): CrewJobLog {
 export function createCrewSessionMock() {
   let extraDeliverables = new Map<string, SessionDeliverable[]>();
   let removedPaths = new Map<string, Set<string>>();
+  const cancelledSelections = new Map<string, Record<string, unknown>>();
   let restoreOverrides = new Map<string, Record<string, unknown>>();
 
   const reset = () => {
     extraDeliverables = new Map();
     removedPaths = new Map();
     restoreOverrides = new Map();
+    cancelledSelections.clear();
   };
 
   const restoreStateFor = (threadId: string, scenario: string, workerId: string): Record<string, unknown> | null => {
@@ -255,18 +257,34 @@ export function createCrewSessionMock() {
         if (episode !== RESTORE_EPISODE) return restoreError(409, "restore_episode_superseded", "A newer compaction episode replaced this selection. Nothing was restored.");
         const selectionId = typeof input.selection_id === "string" ? input.selection_id.trim() : "";
         if (!selectionId) return restoreError(422, "restore_invalid_request", "A selection id is required.");
+        const key = JSON.stringify([thread.id, workerId, episode, selectionId]);
+        const seed = restoreInitialState(ctx.scenario);
+        const previous = cancelledSelections.get(key) ??
+          (seed?.state === "cancelled" && seed.selection_id === selectionId ? seed : null);
         if (action === "cancel") {
+          if (previous) return { status: 200, body: structuredClone(previous) };
           if (!current) return restoreError(404, "restore_not_found", "That selection was not found.");
           if (current.selection_id !== selectionId) return restoreError(404, "restore_not_found", "That selection was not found.");
-          if (current.state === "cancelled") return { status: 200, body: structuredClone(current) };
           if (current.state === "applied") return restoreError(409, "restore_already_applied", "This selection was already applied; it cannot be cancelled.");
           if (current.state === "superseded") return restoreError(409, "restore_episode_superseded", "A newer compaction episode replaced this selection. Nothing was restored.");
           if (current.state !== "requested") return restoreError(409, "restore_item_unavailable", "This selection is no longer pending; it cannot be cancelled.");
           const cancelled = { ...current, state: "cancelled", reason: "cancelled", applied_at: null, note: RESTORE_NOTE };
+          cancelledSelections.set(key, cancelled);
           restoreOverrides.set(thread.id + ":" + workerId, cancelled);
           return { status: 200, body: structuredClone(cancelled) };
         }
-        // select
+        const rawItems = Array.isArray(input.items) ? input.items : [];
+        if (rawItems.length === 0) return restoreError(422, "restore_invalid_request", "Select at least one recorded item.");
+        if (rawItems.length > 8) return restoreError(422, "restore_invalid_request", "Selection has " + rawItems.length + " items; the limit is 8 items. Nothing was trimmed.");
+        const digests = new Map<string, unknown>();
+        for (const raw of rawItems) {
+          const entry = (typeof raw === "object" && raw !== null ? raw : {}) as { id?: unknown; source_digest?: unknown };
+          const id = typeof entry.id === "string" ? entry.id : "";
+          if (!id.trim() || digests.has(id)) return restoreError(422, "restore_invalid_request", "That selection is not valid: items must be distinct recorded candidates.");
+          digests.set(id, entry.source_digest);
+        }
+        // A retry must not reactivate a cancelled selection or return its replacement.
+        if (previous) return { status: 200, body: structuredClone(previous) };
         if (current?.state === "requested") {
           if (current.selection_id === selectionId) return { status: 200, body: structuredClone(current) };
           return restoreError(409, "restore_pending", "Another selection is already pending for this episode. Cancel it before choosing a different one.");
@@ -274,24 +292,16 @@ export function createCrewSessionMock() {
         if (current?.state === "applied") return restoreError(409, "restore_already_applied", "This selection was already applied. A new compaction episode is needed before restoring again.");
         if (current?.state === "superseded") return restoreError(409, "restore_episode_superseded", "A newer compaction episode replaced this selection. Nothing was restored.");
         if (current?.state === "unavailable") return restoreError(409, "restore_item_unavailable", "A selected item is no longer available unchanged (digest mismatch). Nothing was restored.");
-        const rawItems = Array.isArray(input.items) ? input.items : [];
-        if (rawItems.length === 0) return restoreError(422, "restore_invalid_request", "Select at least one recorded item.");
-        if (rawItems.length > 8) return restoreError(422, "restore_invalid_request", "Selection has " + rawItems.length + " items; the limit is 8 items. Nothing was trimmed.");
-        const ids: string[] = [];
         let totalBytes = 0;
-        for (const raw of rawItems) {
-          const entry = (typeof raw === "object" && raw !== null ? raw : {}) as { id?: unknown; source_digest?: unknown };
-          const id = typeof entry.id === "string" ? entry.id : "";
-          if (!id || ids.includes(id)) return restoreError(422, "restore_invalid_request", "That selection is not valid: items must be distinct recorded candidates.");
-          ids.push(id);
+        for (const [id, digest] of digests) {
           const candidate = restoreCandidateOf(id);
           if (!candidate || !candidate.selectable) return restoreError(422, "restore_item_unavailable", "A selected item is no longer available unchanged. Nothing was restored.");
-          if (entry.source_digest !== candidate.source_digest) return restoreError(422, "restore_item_unavailable", "A selected item is no longer available unchanged (digest mismatch). Nothing was restored.");
+          if (digest !== candidate.source_digest) return restoreError(422, "restore_item_unavailable", "A selected item is no longer available unchanged (digest mismatch). Nothing was restored.");
           if (candidate.bytes > 4096) return restoreError(422, "restore_item_unavailable", "A selected item is too large; the limit is 4,096 bytes per item. Nothing was trimmed.");
           totalBytes += candidate.bytes;
         }
         if (totalBytes > 12288) return restoreError(422, "restore_over_cap", "Selection is " + totalBytes.toLocaleString("en-US") + " bytes; the limit is 12,288 bytes. Nothing was trimmed.");
-        const items = restoreItemsFor(ids);
+        const items = restoreItemsFor([...digests.keys()]);
         const requested = {
           state: "requested", episode: RESTORE_EPISODE, selection_id: selectionId, actor: "person",
           requested_at: ctx.now, applied_at: null, item_count: items.length, bytes: totalBytes, items, reason: null, note: RESTORE_NOTE,

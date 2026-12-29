@@ -4,7 +4,9 @@ use super::super::Forge;
 use super::super::parse::{first_line, id_of, person};
 use super::super::process::spawn;
 use orbyn_contracts::{PullComment, PullFile, PullRevision, PullThread, PullTimelineEvent};
+use orbyn_util::error::{CoreError, Result};
 use orbyn_util::util::json::{field, optional};
+use orbyn_util::util::tail;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -90,7 +92,8 @@ pub(in super::super) fn parse_github_viewed_page(reply: &Value) -> Option<Viewed
 }
 
 /// `gh pr checks` exits non-zero while checks fail or wait, and still prints them.
-pub(in super::super) async fn raw_github_checks(cwd: &Path, id: &str) -> Value {
+/// Missing `gh`, timeouts, unexpected CLI errors, and malformed JSON propagate as `Err`.
+pub(in super::super) async fn raw_github_checks(cwd: &Path, id: &str) -> Result<Value> {
     let args = [
         "pr",
         "checks",
@@ -98,10 +101,19 @@ pub(in super::super) async fn raw_github_checks(cwd: &Path, id: &str) -> Value {
         "--json",
         "name,state,link,workflow,description,bucket",
     ];
-    match spawn(Forge::GitHub, cwd, &args, None).await {
-        Ok(output) => serde_json::from_str(&output.stdout).unwrap_or(json!([])),
-        Err(_) => json!([]),
+    let output = spawn(Forge::GitHub, cwd, &args, None).await?;
+    if output.stdout.trim().is_empty() {
+        if output.success
+            || output
+                .stderr
+                .to_ascii_lowercase()
+                .contains("no checks reported")
+        {
+            return Ok(json!([]));
+        }
+        return Err(CoreError::Git(tail(&output.stderr, 1024)));
     }
+    Ok(serde_json::from_str(&output.stdout)?)
 }
 
 pub(in super::super) fn github_comment(value: &Value, kind: &str) -> PullComment {
@@ -211,5 +223,36 @@ pub(in super::super) fn parse_github_revision(commit: &Value) -> PullRevision {
         committed_at: detail
             .get("committer")
             .and_then(|committer| optional(committer, "date")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::forge::process::{Fixture, with_crew_fixture};
+
+    #[tokio::test]
+    async fn raw_github_checks_propagates_spawn_and_json_parse_errors() {
+        let dir = orbyn_util::testing::TempDir::new();
+
+        let missing_cli: Fixture = Arc::new(|_, _, _| Err(CoreError::Unsupported("no gh".into())));
+        let err = with_crew_fixture(missing_cli, raw_github_checks(dir.path(), "42"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Unsupported(_)), "{err:?}");
+
+        let bad_json: Fixture = Arc::new(|_, _, _| Ok("not valid json".into()));
+        let err = with_crew_fixture(bad_json, raw_github_checks(dir.path(), "42"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Json(_)), "{err:?}");
+
+        let empty: Fixture = Arc::new(|_, _, _| Ok(String::new()));
+        let ok = with_crew_fixture(empty, raw_github_checks(dir.path(), "42"))
+            .await
+            .unwrap();
+        assert_eq!(ok, json!([]));
     }
 }

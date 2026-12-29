@@ -19,30 +19,7 @@ fn setup() -> Setup {
     let guard = TempDir::new();
     let base = std::fs::canonicalize(guard.path()).unwrap();
     let data = base.join("data");
-    for dir in [
-        "runs/mine",
-        "runs/other",
-        "workspace/repo/p",
-        "workspace/lib",
-    ] {
-        std::fs::create_dir_all(data.join(dir)).unwrap();
-    }
-    for (file, text) in [
-        ("orbyn.sqlite3", "store"),
-        ("service.json", "{}"),
-        ("runs/mine/mcp.json", "mine"),
-        ("runs/other/mcp.json", "other"),
-        ("workspace/lib/skill.md", "skill"),
-    ] {
-        std::fs::write(data.join(file), text).unwrap();
-    }
-    let rules = Confinement::new(
-        &data,
-        &data.join("runs/mine"),
-        &[&data.join("workspace/lib")],
-        &[&data.join("workspace/repo/p")],
-    )
-    .unwrap();
+    let rules = super::tests::seed_fixture_data(&data);
     Setup { guard, data, rules }
 }
 

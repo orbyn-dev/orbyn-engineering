@@ -15,7 +15,8 @@ use super::super::{
 use super::{
     ErrorKind, FAMILY, STRIPPED_ENV_VARS, advertises_auto_mode, attach_security_warning,
     classify_rpc_error, extract_security_warning, host_wire_mode, offered_permission_modes,
-    parse_version, resolve_wire_mode, resolved_env, session_meta, spawn_confined_with_secret,
+    parse_version, resolve_wire_mode, session_meta, spawn_confined_with_secret,
+    stripped_inherited_keys,
 };
 use crate::agents::driver::pipes::EngineProcess;
 use crate::agents::driver::{RunKind, host::HostAcpAgent};
@@ -270,38 +271,21 @@ async fn env_hygiene_strips_all_18_vars_case_insensitively_and_reapplies_custom(
         .collect();
     inherited.push((OsString::from("KEEP_ME"), OsString::from("yes")));
 
-    let cleaned = resolved_env(
-        &inherited,
-        &[
-            ("GEMINI_API_KEY", "explicit-override"),
-            ("AGY_CLI_DISABLE_AUTO_UPDATE", "false"),
-        ],
-    );
-    let map: BTreeMap<String, String> = cleaned
-        .into_iter()
-        .map(|(k, v)| {
-            (
-                k.to_string_lossy().into_owned(),
-                v.to_string_lossy().into_owned(),
-            )
-        })
-        .collect();
-    assert_eq!(map.get("KEEP_ME").map(String::as_str), Some("yes"));
-    assert_eq!(
-        map.get("GEMINI_API_KEY").map(String::as_str),
-        Some("explicit-override")
-    );
-    assert_eq!(
-        map.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str),
-        Some("false")
+    let stripped = stripped_inherited_keys(&inherited);
+    assert_eq!(stripped.len(), STRIPPED_ENV_VARS.len());
+    assert!(
+        !stripped
+            .iter()
+            .any(|k| k.to_string_lossy().eq_ignore_ascii_case("KEEP_ME")),
+        "unrelated env var must not be stripped"
     );
     for key in STRIPPED_ENV_VARS {
-        if key != "GEMINI_API_KEY" && key != "AGY_CLI_DISABLE_AUTO_UPDATE" {
-            assert!(
-                !map.keys().any(|k| k.eq_ignore_ascii_case(key)),
-                "leaked {key}"
-            );
-        }
+        assert!(
+            stripped
+                .iter()
+                .any(|k| k.to_string_lossy().eq_ignore_ascii_case(key)),
+            "missed stripped env var {key}"
+        );
     }
 
     let dir = TempDir::new();
@@ -310,26 +294,42 @@ async fn env_hygiene_strips_all_18_vars_case_insensitively_and_reapplies_custom(
         OsString::from("-e"),
         OsString::from("process.stdout.write(JSON.stringify(process.env)+'\\n')"),
     ];
-    let EngineProcess {
-        child: _child,
-        mut stdout,
-        ..
-    } = spawn_confined_with_secret(
-        &node,
-        &args,
-        dir.path(),
-        &[("CUSTOM_KEY", "ok")],
-        None,
-        None,
-    )
-    .unwrap();
-    let mut buf = String::new();
-    tokio::io::AsyncReadExt::read_to_string(&mut stdout, &mut buf)
-        .await
-        .unwrap();
-    let child_env: Value = serde_json::from_str(buf.trim()).unwrap();
+    let spawn_env = |extra: &[(&str, &str)]| {
+        let node = node.clone();
+        let args = args.clone();
+        let path = dir.path().to_path_buf();
+        let extra: Vec<(String, String)> = extra
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        async move {
+            let refs: Vec<(&str, &str)> = extra
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let EngineProcess {
+                child: _child,
+                mut stdout,
+                ..
+            } = spawn_confined_with_secret(&node, &args, &path, &refs, None, None).unwrap();
+            let mut buf = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut stdout, &mut buf)
+                .await
+                .unwrap();
+            serde_json::from_str::<Value>(buf.trim()).unwrap()
+        }
+    };
+    let child_env = spawn_env(&[("CUSTOM_KEY", "ok")]).await;
     assert_eq!(child_env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true");
     assert_eq!(child_env["CUSTOM_KEY"], "ok");
+
+    let overridden_env = spawn_env(&[
+        ("GEMINI_API_KEY", "explicit-override"),
+        ("AGY_CLI_DISABLE_AUTO_UPDATE", "false"),
+    ])
+    .await;
+    assert_eq!(overridden_env["GEMINI_API_KEY"], "explicit-override");
+    assert_eq!(overridden_env["AGY_CLI_DISABLE_AUTO_UPDATE"], "false");
 }
 
 #[test]

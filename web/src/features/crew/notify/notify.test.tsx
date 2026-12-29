@@ -7,7 +7,7 @@ import type { NeedsYouRef } from "../../../generated/NeedsYouRef";
 import { useConnection } from "../../../product/state/connection";
 import { useUi, type CrewNotificationTriggers } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
-import { resetPollCoordinator } from "../needsyou/poll/coordinator";
+import { fetchNeedsYouList, invalidateNeedsYouSnapshot, resetPollCoordinator } from "../needsyou/poll/coordinator";
 import { useNeedsYou } from "../needsyou/useNeedsYou";
 import { isNeedsYouTriggerEnabled } from "./triggers";
 import { advance, flush, SentNotification } from "./test-support";
@@ -114,6 +114,52 @@ describe("Crew device notifications", () => {
     expect(focus).toHaveBeenCalled();
     expect(window.location.hash).toBe("#/crew/inbox");
     expect(sent[0]?.close).toHaveBeenCalled();
+  });
+
+  it("does not claim an answered question still inside the delivery window", async () => {
+    await open("crew-notify-one");
+    await advance(CREW_NOTIFY_FIRST_POLL_MS);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ items: [], count: 0 }));
+    await fetchNeedsYouList(undefined, { force: true });
+    await advance(CREW_NOTIFY_WINDOW_MS);
+    expect(notifyPosts()).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("does not announce an old wait when its delivery claim returns after a replacement", async () => {
+    await open("crew-notify-one");
+    await advance(CREW_NOTIFY_FIRST_POLL_MS);
+    let release!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }));
+    await advance(CREW_NOTIFY_WINDOW_MS);
+    expect(notifyPosts()).toHaveLength(1);
+    const ref = posted(notifyPosts()[0]).items[0]!;
+    const next = { ...ref, since: "2026-12-20T12:30:00Z", question: "Follow-up question?" };
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ items: [next], count: 1 }));
+    await fetchNeedsYouList(undefined, { force: true });
+    release(Response.json({ claimed: [ref] }));
+    await flush();
+    expect(sent).toHaveLength(0);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ claimed: [ref] }));
+    await advance(CREW_NOTIFY_WINDOW_MS);
+    expect(sent.map(card => card.options?.body)).toEqual(["Follow-up question?"]);
+    expect(notifyPosts()).toHaveLength(2);
+  });
+
+  it("does not replace the current wait with a late, invalidated poll", async () => {
+    await open("crew-notify-one");
+    let release!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }));
+    await advance(CREW_NOTIFY_FIRST_POLL_MS);
+    expect(needsYouReads()).toHaveLength(1);
+    invalidateNeedsYouSnapshot();
+    await fetchNeedsYouList();
+    release(Response.json({ items: [], count: 0 }));
+    await flush();
+    await advance(CREW_NOTIFY_WINDOW_MS);
+    expect(notifyPosts()).toHaveLength(1);
+    expect(posted(notifyPosts()[0])).toEqual({ items: [{ kind: "task_needs_person", id: "task-q1" }] });
+    expect(sent).toHaveLength(1);
   });
 
   it("raises ONE grouped card for five items that arrive together", async () => {

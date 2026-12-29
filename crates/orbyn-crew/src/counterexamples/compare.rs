@@ -425,16 +425,12 @@ pub fn decision_needed(
     let first_result = judge(spec, schedule, &first.observation);
     let second_result = judge(spec, schedule, &second.observation);
 
-    if first_result.verdict == Verdict::Inconclusive
-        || second_result.verdict == Verdict::Inconclusive
-    {
-        return report(
+    match (first_result.verdict, second_result.verdict) {
+        (Verdict::Inconclusive, _) | (_, Verdict::Inconclusive) => report(
             DecisionOutcome::Inconclusive,
             "At least one candidate's observation is incomplete, so there is nothing safe to ask yet.",
             None,
-        );
-    }
-    match (first_result.verdict, second_result.verdict) {
+        ),
         (Verdict::Pass, Verdict::Pass) => {
             let first_frames = visible_trace(&first.observation);
             let second_frames = visible_trace(&second.observation);
@@ -494,11 +490,6 @@ pub fn decision_needed(
             &format!(
                 "'{second_label}' satisfies the rule and '{first_label}' does not, so the rule decides; no question for the person."
             ),
-            None,
-        ),
-        _ => report(
-            DecisionOutcome::Inconclusive,
-            "The candidate observations could not be compared.",
             None,
         ),
     }

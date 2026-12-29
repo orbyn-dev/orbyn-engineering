@@ -497,17 +497,8 @@ async fn stream_auto_stops_on_pause_abort_computer_stop_and_shutdown() {
         1
     );
 
-    // Pause stops the stream automatically.
-    h.gateway.pause().await;
-    assert!(!h.driver.is_stream_active());
-
-    // Restart and verify `abort()` stops the stream.
-    h.gateway
-        .start_stream(Some(2), StreamConfig::default())
-        .await
-        .unwrap();
-    assert!(h.driver.is_stream_active());
-    h.gateway.abort().await;
+    // `wait_for_idle()` stops the stream automatically.
+    h.gateway.wait_for_idle().await;
     assert!(!h.driver.is_stream_active());
 
     // Restart and verify `computer_stop` (`overlay.clear` with `stopped: true`) stops the stream.

@@ -9,6 +9,39 @@ use orbyn_contracts::{EngineModels, ModelInfo, ModelOption, ModelSelection, Thre
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 
+pub(crate) const LEGACY_EFFORT: &str = "config:reasoning_effort";
+pub(crate) const HARNESS: &str = crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID;
+
+pub(crate) fn harness_effort<'a>(
+    effort: Option<&'a str>,
+    options: &'a BTreeMap<String, String>,
+) -> Option<&'a str> {
+    effort.or_else(|| options.get(LEGACY_EFFORT).map(String::as_str))
+}
+
+pub(crate) fn merged_for(
+    engine: &str,
+    base: &ModelSelection,
+    changes: &ModelSelection,
+) -> ModelSelection {
+    let mut result = merged(base, changes);
+    if engine == HARNESS {
+        let switched = explicit_model(base.model.as_deref()) != result.model.as_deref();
+        if switched || changes.options.contains_key(LEGACY_EFFORT) {
+            result.effort = changes
+                .effort
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned);
+        }
+        if changes.effort.is_some() || (switched && !changes.options.contains_key(LEGACY_EFFORT)) {
+            result.options.remove(LEGACY_EFFORT);
+        }
+    }
+    result
+}
+
 pub const EFFORT: &str = "effort";
 pub const SERVICE_TIER: &str = "service_tier";
 pub const FAST_MODE: &str = "fast_mode";
@@ -68,10 +101,12 @@ pub fn is_empty(selection: &ModelSelection) -> bool {
     selection.model.is_none() && selection.effort.is_none() && selection.options.is_empty()
 }
 
-/// The model a selection means: the one named, or the engine's default.
+/// Harness defaults depend on the project, Crew preset and session binding.
+/// Only native admission knows those. Never fill or check against another scope.
 fn chosen<'a>(catalog: &'a EngineModels, selection: &ModelSelection) -> Option<&'a ModelInfo> {
     match explicit_model(selection.model.as_deref()) {
         Some(id) => catalog.models.iter().find(|model| model.id == id),
+        None if catalog.engine == HARNESS => None,
         None => catalog.models.iter().find(|model| model.is_default),
     }
 }
@@ -107,18 +142,24 @@ pub fn check(catalog: &EngineModels, selection: &ModelSelection) -> Result<()> {
     let model = chosen(catalog, selection);
     let listed_any = !catalog.models.is_empty();
     let name = model.map_or("This model", |model| model.label.as_str());
+    let harness = catalog.engine == HARNESS;
     let find = |id: &str| {
         model
             .into_iter()
             .flat_map(|model| &model.options)
-            .chain(&catalog.options)
+            .chain(catalog.options.iter().filter(|_| !harness || id != EFFORT))
             .find(|option| option.id == id)
     };
     let unknown_model = explicit_model(selection.model.as_deref()).is_some() && model.is_none();
-    if let Some(effort) = &selection.effort {
+    let effort = if harness {
+        harness_effort(selection.effort.as_deref(), &selection.options)
+    } else {
+        selection.effort.as_deref()
+    };
+    if let Some(effort) = effort.filter(|v| !harness || !matches!(*v, "" | "default" | "auto")) {
         match find(EFFORT) {
             Some(option) => check_value(option, name, effort)?,
-            None if unknown_model || !listed_any => {}
+            None if (harness && model.is_none()) || unknown_model || !listed_any => {}
             None => {
                 return Err(CoreError::UnsupportedOption(format!(
                     "{name} has no effort setting."
@@ -127,6 +168,9 @@ pub fn check(catalog: &EngineModels, selection: &ModelSelection) -> Result<()> {
         }
     }
     for (id, value) in &selection.options {
+        if harness && id == LEGACY_EFFORT {
+            continue;
+        }
         match find(id) {
             Some(option) => check_value(option, name, value)?,
             None if unknown_model => {}
@@ -159,7 +203,9 @@ pub fn with_defaults(catalog: &EngineModels, selection: &ModelSelection) -> Mode
         let value = option.values.iter().find(|value| value.default)?;
         Some(value.id.clone())
     };
-    if filled.effort.is_none() {
+    if filled.effort.is_none()
+        && !(catalog.engine == HARNESS && filled.options.contains_key(LEGACY_EFFORT))
+    {
         filled.effort = default_of(EFFORT);
     }
     for key in [SERVICE_TIER, CYBER_ACCESS] {
@@ -177,8 +223,14 @@ impl Core {
     /// first, so the check does not depend on someone having opened the picker.
     pub async fn check_turn(&self, thread_id: &str, changes: &ModelSelection) -> Result<()> {
         let thread = self.store.thread(thread_id)?;
-        crate::conversation::runs::check_person_thread(&thread)?;
-        let wanted = merged(&of_thread(&thread), changes);
+        self.check_turn_for(&thread, changes).await
+    }
+
+    /// Validate against the same snapshot used for the initial permission check.
+    /// Admission still checks live state, including any changes made during the probe.
+    pub async fn check_turn_for(&self, thread: &Thread, changes: &ModelSelection) -> Result<()> {
+        crate::conversation::runs::check_person_thread(thread)?;
+        let wanted = merged_for(&thread.engine, &of_thread(thread), changes);
         if is_empty(&wanted) {
             return Ok(());
         }
@@ -430,5 +482,44 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(invalid.code(), "unsupported_option");
+    }
+
+    #[test]
+    fn inherited_harness_effort_waits_for_native_scope_resolution() {
+        let mut c = catalog();
+        c.engine = HARNESS.into();
+        for inherited in [
+            pick(None, Some("max"), &[]),
+            pick(None, None, &[(LEGACY_EFFORT, "max")]),
+            pick(None, None, &[]),
+        ] {
+            check(&c, &inherited).unwrap();
+            assert_eq!(with_defaults(&c, &inherited), inherited);
+            let mut explicit = inherited.clone();
+            explicit.model = Some("big".into());
+            assert_eq!(check(&c, &explicit).is_ok(), is_empty(&inherited));
+        }
+        assert!(check(&c, &pick(None, None, &[("invalid", "yes")])).is_err());
+    }
+
+    #[test]
+    fn harness_effort_belongs_only_to_the_selected_model() {
+        let mut c = catalog();
+        c.engine = HARNESS.into();
+        c.options.push(option(EFFORT, &[("high", true)]));
+        for base in [
+            pick(Some("big"), Some("high"), &[]),
+            pick(Some("big"), None, &[(LEGACY_EFFORT, "high")]),
+        ] {
+            check(&c, &base).unwrap();
+            for effort in [None, Some("high")] {
+                let changed = merged_for(HARNESS, &base, &pick(Some("small"), effort, &[]));
+                assert_eq!(changed.effort.as_deref(), effort);
+                assert!(!changed.options.contains_key(LEGACY_EFFORT));
+                assert_eq!(check(&c, &changed).is_ok(), effort.is_none());
+            }
+            let legacy = merged_for(HARNESS, &base, &pick(None, None, &[(LEGACY_EFFORT, "max")]));
+            assert!(check(&c, &legacy).is_err());
+        }
     }
 }

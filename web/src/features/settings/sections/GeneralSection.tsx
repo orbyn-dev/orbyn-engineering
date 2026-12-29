@@ -1,6 +1,9 @@
+import { SettingsJumps } from "../nav/SettingsJumps";
 import { settingsLabel } from "../settingsSearch";
 import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";
+import { useRoute } from "../../../product/state/route";
+import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { useUi } from "../../../product/state/ui";
 import { Segmented } from "../../../ui/Segmented";
 import { AppearanceSection } from "../pages/Appearance";
@@ -12,6 +15,8 @@ import { WelcomeStepsRows } from "./WelcomeStepsRows";
 import { ACTIVITY_PROFILE_DESCRIPTION, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
 
 export function GeneralSection() {
+  const route = useRoute();
+  const scoped = route.name === "settings" && (route.selection !== undefined || route.machine !== undefined);
   const notifications = useUi((state) => state.threadNotifications);
   const inApp = useUi((state) => state.inAppNotifications);
   const taskRunNotifications = useUi((state) => state.taskRunNotifications);
@@ -24,10 +29,11 @@ export function GeneralSection() {
 
   return (
     <>
+      <SettingsJumps section="general" />
       <WelcomeStepsRows />
       <AppearanceSection />
       <SettingGroup title="Notifications">
-        <SettingRow title={settingsLabel("general-thread-notifications")} description="When a thread finishes, fails or needs you">
+        <SettingRow title={settingsLabel("general-thread-notifications")} description="Desktop alerts appear when Orbyn is in the background. Sound can play while you work.">
           <Segmented
             label="Thread notifications"
             value={notifications ? (sound ? "both" : "alert") : sound ? "sound" : "off"}
@@ -46,7 +52,7 @@ export function GeneralSection() {
         </SettingRow>
         <Toggle
           title={settingsLabel("general-in-app-notifications")}
-          description="A toast when another thread finishes, fails or needs input"
+          description="Show a banner in Orbyn when another thread finishes, fails or needs input."
           on={inApp}
           set={(on) => setPrefs({ inAppNotifications: on })}
         />
@@ -94,7 +100,10 @@ export function GeneralSection() {
         },
       ] }]} />
       <BackgroundPauseStatus state={background} />
-      <ChatSection hideAccessControls />
+      {/* General stays device-only. A saved project link still scopes its thread preferences. */}
+      <SettingsScopeProvider section="general" forceActive={scoped}>
+        <ChatSection hideAccessControls />
+      </SettingsScopeProvider>
     </>
   );
 }

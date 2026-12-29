@@ -191,11 +191,33 @@ describe("BytesFallback", () => {
     const user = userEvent.setup();
     render(<BytesFallback threadId="t1" path="docs/broken.docx" size={2} />);
     expect(screen.queryByLabelText("Bytes")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Show the file's bytes" }));
+    const showBtn = screen.getByRole("button", { name: "Show the file's bytes" });
+    showBtn.focus();
+    await user.click(showBtn);
+    const backBtn = screen.getByRole("button", { name: "Back to the reader" });
+    expect(backBtn).toHaveFocus();
     const pre = await screen.findByLabelText("Bytes");
     await waitFor(() => expect(pre).toHaveTextContent("50 4b"));
-    await user.click(screen.getByRole("button", { name: "Back to the reader" }));
+    backBtn.focus();
+    await user.click(backBtn);
     expect(screen.queryByLabelText("Bytes")).toBeNull();
-    expect(screen.getByRole("button", { name: "Show the file's bytes" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Show the file's bytes" })).toHaveFocus();
+  });
+
+  it("does not steal focus from an external element when BytesFallback toggles programmatically", async () => {
+    stubFetch(answer([0x50, 0x4b]));
+    const external = document.createElement("button");
+    document.body.append(external);
+    try {
+      render(<BytesFallback threadId="t1" path="docs/broken.docx" size={2} />);
+      external.focus();
+      act(() => {
+        screen.getByRole("button", { name: "Show the file's bytes" }).click();
+      });
+      await waitFor(() => expect(screen.getByLabelText("Bytes")).toHaveTextContent("50 4b"));
+      expect(external).toHaveFocus();
+    } finally {
+      external.remove();
+    }
   });
 });

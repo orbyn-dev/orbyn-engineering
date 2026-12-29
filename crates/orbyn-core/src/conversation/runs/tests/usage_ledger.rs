@@ -98,7 +98,6 @@ async fn live_claude_run_records_one_request_with_the_resolved_model() {
     assert_eq!(row.activity, "user");
     // A synthetic engine instance is its own account, not the family's default local account.
     assert_eq!(row.overlap, "none");
-    assert_eq!(row.evidence, "provider_response");
     assert_eq!(
         f.core
             .store

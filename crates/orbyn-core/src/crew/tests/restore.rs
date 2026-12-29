@@ -1,93 +1,16 @@
 //! F5 restore-once: worker command, own pre-compaction plan snapshot, next-run injection once,
 //! durable state, honest refusal/unavailable, redaction/bounds, read model and no side effects.
 
-use orbyn_contracts::{
-    AgUiEvent, CrewThreadMode, CrewWorkMode, ProjectCrewProfile, ProjectCrewProfileState,
-};
+use orbyn_contracts::AgUiEvent;
 use serde_json::{Value, json};
 
-use super::replay::{arc, board, lighthouse};
-use crate::crew::autopilot::{Mode, ModeScope};
+pub(super) use super::monitoring_route::append;
+use super::monitoring_route::{attempt_task, base_world, goal_shape};
+use super::replay::board;
 use crate::crew::goal::CrewGoalStore;
 use crate::crew::plan_restore::PLAN_RESTORE_EVENT;
-use crate::crew::tests::fake::stamper;
-use crate::crew::tests::support::harness::{Turn, World, bind, brief, key};
-use crate::store::{Admission, NewThread};
-
-fn save_profile(w: &World, project_id: &str) {
-    w.core
-        .store
-        .save_project_crew_profile(
-            &ProjectCrewProfile {
-                project_id: project_id.to_owned(),
-                state: ProjectCrewProfileState::Ready,
-                stale_reasons: Vec::new(),
-                default_thread_mode: Some(CrewThreadMode::Team),
-                chief_comms_mode: None,
-                work_mode: CrewWorkMode::Isolated,
-                max_parallel_bots: 4,
-                turn_budget: 20,
-                chief_wake_ceiling: None,
-                execution_policy: None,
-                cleanup_worktrees: true,
-                max_depth: 1,
-                checks: Vec::new(),
-                detected_stack: Vec::new(),
-                roster: Vec::new(),
-                updated_at: None,
-                bot_sunglasses: Default::default(),
-            },
-            "test",
-        )
-        .unwrap();
-}
-
-async fn base_world() -> World {
-    let w = lighthouse(arc(|_, _| Turn::Silent)).await;
-    let project = w.core.store.thread(&w.lead).unwrap().project_id;
-    save_profile(&w, &project);
-    w.core
-        .set_crew_autopilot_mode(&ModeScope::Crew(w.lead.clone()), Mode::Full)
-        .unwrap();
-    w
-}
-
-/// One real crew task and worker thread for a goal attempt.
-fn attempt_task(w: &World, label: &str) -> (String, String) {
-    let s = stamper();
-    let draft = brief(json!({ "outcome": format!("Work {label}.") }));
-    let brief = s.brief(&draft).unwrap();
-    let answer_key = s.answer_key(&key(), &brief.id).unwrap();
-    let task = w
-        .core
-        .store
-        .create_crew_task(&brief, &answer_key, &crate::util::new_id())
-        .unwrap();
-    let parent = w.core.store.thread(&w.lead).unwrap();
-    let worker = w
-        .core
-        .store
-        .create_thread(NewThread {
-            project_id: parent.project_id.clone(),
-            title: format!("worker-{label}"),
-            engine: "alpha".into(),
-            model: None,
-            cwd: parent.cwd.clone(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: Some(w.lead.clone()),
-            relation: Some("subagent".into()),
-            scratch: false,
-        })
-        .unwrap()
-        .id;
-    w.core.store.add_crew_run(&task.id, &w.lead, label).unwrap();
-    w.core
-        .store
-        .set_crew_worker(&task.id, &worker, &parent.cwd, None)
-        .unwrap();
-    (task.id, worker)
-}
+use crate::crew::tests::support::harness::{World, bind};
+use crate::store::Admission;
 
 pub(super) struct Fixture {
     pub(super) w: World,
@@ -136,10 +59,6 @@ pub(super) async fn fixture() -> Fixture {
         .unwrap();
     let token = bind(&w.core, &worker, &run.id);
     Fixture { w, worker, token }
-}
-
-pub(super) fn append(w: &World, worker: &str, event: &AgUiEvent) {
-    w.core.store.append_thread_event(worker, event).unwrap();
 }
 
 pub(super) fn append_plan(w: &World, worker: &str, content: Value) {
@@ -211,15 +130,6 @@ pub(super) fn restore_events(w: &World, worker: &str) -> Vec<Value> {
             _ => None,
         })
         .collect()
-}
-
-fn goal_shape(w: &World) -> String {
-    w.core
-        .store
-        .crew_goal(&w.lead)
-        .unwrap()
-        .map(|goal| serde_json::to_string(&(goal.state, goal.attempts)).unwrap())
-        .unwrap()
 }
 
 pub(super) async fn worker_view(

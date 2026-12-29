@@ -16,10 +16,13 @@ mod live_security_tests;
 #[cfg(test)]
 mod live_tests;
 mod live_tools;
+mod model_packs;
+mod refine;
 #[cfg(test)]
 mod settling_tests;
 #[cfg(test)]
 mod tests;
+mod transcript_ingress;
 mod turn_arbitration;
 mod types;
 
@@ -29,14 +32,18 @@ pub(crate) use driver::{bind_approval_announcements, maybe_speak_completed_run};
 pub(super) use hotkey::validate_voice_hotkey;
 pub use live::LiveTalkerController;
 pub use live_tools::{build_live_config, build_talker_tools};
+pub use model_packs::{
+    VoiceModelDownloadRequest, VoiceModelDownloadResponse, VoiceModelPackStatus,
+    VoiceModelPacksResponse,
+};
 pub use orbyn_voice::live::{LiveTalkerEvent, VoiceTurnNoticeKind};
 pub use turn_arbitration::{PriorVoiceTurn, VoiceTurnOutcome};
 pub use types::{
-    LiveAnnouncement, LiveTalkerAudioRequest, LiveTalkerIngestResponse,
+    ChiefChatModel, LiveAnnouncement, LiveTalkerAudioRequest, LiveTalkerIngestResponse,
     LiveTalkerInterruptResponse, LiveTalkerMuteRequest, LiveTalkerMuteResponse,
     LiveTalkerStartRequest, LiveTalkerStatus, LiveTalkerStopResponse, LiveTalkerTranscriptRequest,
-    TranscriptRouteFn, VoiceStartRequest, VoiceStartResponse, VoiceStopRequest, VoiceStopResponse,
-    VoiceStreamEvent,
+    LiveTalkerTtsPauseResponse, LiveTalkerTtsResumeResponse, TranscriptRouteFn, VoiceStartRequest,
+    VoiceStartResponse, VoiceStopRequest, VoiceStopResponse, VoiceStreamEvent,
 };
 
 use std::path::{Path, PathBuf};
@@ -47,21 +54,18 @@ use orbyn_contracts::{ModelSelection, Run, VoiceConfig, VoiceEngineKind, VoiceSt
 use orbyn_voice::asr::VoiceEngine;
 use orbyn_voice::asr::os_native::OsNativeBackend;
 use orbyn_voice::asr::sherpa::BuiltinSherpaBackend;
-use orbyn_voice::audio::AudioSource;
+use orbyn_voice::audio::{AudioSource, open_default_live_input};
 use orbyn_voice::models::{ModelDirResolver, SHERPA_EN_PACK_ID, VoiceModelManifest};
 use orbyn_voice::session::VoiceSession;
 use orbyn_voice::tts::{OsNativeTts, TtsEngine};
 use orbyn_voice::vad::{SileroVad, VadDetector};
 use orbyn_voice::{
-    ActiveWindowContext, FinalTranscript, VoiceConfig as PipelineVoiceConfig, VoiceEvent,
-    VoiceTranscriptRouter, resolve_voice_engine,
+    ActiveWindowContext, FallbackTtsEngine, FinalTranscript, VoiceConfig as PipelineVoiceConfig,
+    VoiceEvent, VoiceTranscriptRouter, resolve_voice_engine,
 };
 use tokio::sync::broadcast;
 
-use driver::{
-    MuteAwareTts, contract_engine, open_live_audio, pipeline_engine, spawn_driver,
-    to_pipeline_config,
-};
+use driver::{MuteAwareTts, contract_engine, pipeline_engine, spawn_driver, to_pipeline_config};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -76,6 +80,8 @@ const STREAM_CHANNEL_CAPACITY: usize = 128;
 pub(super) struct VoiceRuntimeState {
     pub(super) listening: bool,
     pub(super) session_id: Option<String>,
+    // The driver clears session_id on completion, but the result remains until the next start.
+    result_session_id: Option<String>,
     pub(super) finish_flag: Option<Arc<AtomicBool>>,
     pub(super) cancel_flag: Option<Arc<AtomicBool>>,
     pub(super) done_notify: Option<Arc<tokio::sync::Notify>>,
@@ -86,14 +92,15 @@ pub(super) struct VoiceRuntimeState {
 
 pub(super) struct VoiceServiceInner {
     models_dir: PathBuf,
-    legacy_models_dir: PathBuf,
     app_resources_dir: Option<PathBuf>,
     tts: Arc<dyn TtsEngine>,
+    playback: Arc<MuteAwareTts>,
     tts_muted: Arc<AtomicBool>,
     tts_generation: Arc<AtomicU64>,
     pub(super) live: Arc<LiveTalkerController>,
     pub(super) events_tx: broadcast::Sender<VoiceStreamEvent>,
     pub(super) state: Mutex<VoiceRuntimeState>,
+    settings: Mutex<()>,
     spoken_chief_messages: Mutex<types::SpokenChiefTracker>,
 }
 
@@ -105,10 +112,30 @@ pub struct VoiceService {
 }
 
 impl VoiceService {
-    /// Creates a new [`VoiceService`] rooted at `data_dir/models/voice`
-    /// (with Phase 0 fallback to `data_dir/voice-models`).
+    fn settings_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.inner
+            .settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Creates a new [`VoiceService`] rooted at `data_dir/models/voice`, automatically upgrading
+    /// local TTS when an optional `kokoro-tts-int8` pack is installed and falling back to [`OsNativeTts`].
     pub fn new(data_dir: &Path) -> Self {
-        Self::new_with_tts(data_dir, Arc::new(OsNativeTts::new(true)))
+        let app_resources_dir = std::env::var_os(APP_RESOURCES_DIR_ENV)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let mut resolver = ModelDirResolver::new(Some(data_dir.join("models").join("voice")));
+        if let Some(dir) = app_resources_dir.as_deref() {
+            resolver = resolver.with_app_resources_dir(dir);
+        }
+        let fallback: Arc<dyn TtsEngine> = Arc::new(OsNativeTts::new(true));
+        let tts: Arc<dyn TtsEngine> = Arc::new(FallbackTtsEngine::discover_local(
+            &resolver,
+            app_resources_dir.as_deref(),
+            fallback,
+        ));
+        Self::new_with_tts(data_dir, tts)
     }
 
     /// Creates a [`VoiceService`] with an explicit [`TtsEngine`] implementation (for tests).
@@ -117,9 +144,10 @@ impl VoiceService {
         let app_resources_dir = std::env::var_os(APP_RESOURCES_DIR_ENV)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
-        let tts_muted = Arc::new(AtomicBool::new(false));
+        let live = Arc::new(LiveTalkerController::new());
+        let tts_muted = Arc::clone(&live.hybrid_cancel.tts_muted);
         let tts_generation = Arc::new(AtomicU64::new(0));
-        let guarded_tts: Arc<dyn TtsEngine> = Arc::new(MuteAwareTts::new(
+        let guarded_tts = Arc::new(MuteAwareTts::new(
             tts,
             Arc::clone(&tts_muted),
             Arc::clone(&tts_generation),
@@ -127,12 +155,13 @@ impl VoiceService {
         Self {
             inner: Arc::new(VoiceServiceInner {
                 models_dir: data_dir.join("models").join("voice"),
-                legacy_models_dir: data_dir.join("voice-models"),
                 app_resources_dir,
-                tts: guarded_tts,
+                tts: guarded_tts.clone(),
+                playback: guarded_tts,
                 tts_muted,
                 tts_generation,
-                live: Arc::new(LiveTalkerController::new()),
+                settings: Mutex::new(()),
+                live,
                 events_tx,
                 state: Mutex::new(VoiceRuntimeState::default()),
                 spoken_chief_messages: Mutex::new(types::SpokenChiefTracker::default()),
@@ -170,12 +199,21 @@ impl VoiceService {
             ),
             VoiceEngineKind::OsNative => (Some(OS_NATIVE_MODEL_NAME.to_owned()), resolution.ready),
         };
+        let mut capabilities = Vec::new();
+        if config.enabled {
+            capabilities.push("smart_dictation".into());
+        }
+        // Playback can be configured before capture is enabled or ASR is ready.
+        if self.inner.tts.is_available() {
+            capabilities.push("tts_replies".into());
+        }
         let state = self
             .inner
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         VoiceStatus {
+            capabilities: Some(capabilities),
             ready: config.enabled && model_installed && resolution.ready,
             engine: effective_engine,
             model_installed,
@@ -193,6 +231,11 @@ impl VoiceService {
         req: VoiceStartRequest,
         route_fn: Option<TranscriptRouteFn>,
     ) -> Result<VoiceStartResponse> {
+        if !config.enabled {
+            return Err(CoreError::Invalid(
+                "Streaming Voice is disabled in settings.".into(),
+            ));
+        }
         let locale = req
             .locale
             .as_deref()
@@ -200,28 +243,29 @@ impl VoiceService {
             .filter(|value| !value.is_empty())
             .unwrap_or("en-US");
         let resolver = self.model_dir_resolver();
-        let resolved_engine = if config.enabled {
-            let resolution = resolve_voice_engine(
-                pipeline_engine(config.engine),
-                locale,
-                &resolver,
-                self.inner.app_resources_dir.as_deref(),
-            );
-            if !resolution.ready {
-                return Err(CoreError::Invalid(resolution.error.unwrap_or_else(|| {
-                    "No speech recognition engine is ready.".into()
-                })));
-            }
-            contract_engine(resolution.engine)
-        } else {
-            config.engine
-        };
+        let resolution = resolve_voice_engine(
+            pipeline_engine(config.engine),
+            locale,
+            &resolver,
+            self.inner.app_resources_dir.as_deref(),
+        );
+        if !resolution.ready {
+            return Err(CoreError::Invalid(resolution.error.unwrap_or_else(|| {
+                "No speech recognition engine is ready.".into()
+            })));
+        }
+        let resolved_engine = contract_engine(resolution.engine);
 
         let (session_id, pipeline_cfg, session, rx, ready) = self.prepare_session(config, &req)?;
         let inner = Arc::clone(&self.inner);
         let app_resources_dir = self.inner.app_resources_dir.clone();
 
         let run_blocking = move || -> std::result::Result<(), String> {
+            // The worker can be queued while disable or a replacement cancels this session.
+            let cancelled = session.cancel_handle();
+            if cancelled.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             let engine: Box<dyn VoiceEngine> = match resolved_engine {
                 VoiceEngineKind::BuiltinSherpa => Box::new(
                     BuiltinSherpaBackend::new(resolver, app_resources_dir)
@@ -230,7 +274,10 @@ impl VoiceService {
                 VoiceEngineKind::OsNative => Box::new(OsNativeBackend::new()),
             };
             let mut vad = SileroVad::from_config(&pipeline_cfg);
-            let mut audio = open_live_audio()?;
+            if cancelled.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            let mut audio = open_default_live_input().map_err(|err| err.to_string())?;
             let mut session = session;
             session
                 .run_to_completion(engine.as_ref(), audio.as_mut(), &mut vad)
@@ -282,94 +329,6 @@ impl VoiceService {
         })
     }
 
-    /// Requests graceful finalization of the active session (flushes ASR and emits `Final`).
-    pub fn stop(&self) -> VoiceStopResponse {
-        self.stop_with_options(VoiceStopRequest { cancel: false })
-    }
-
-    /// Immediately cancels the active session without emitting a final transcript.
-    pub fn cancel(&self) -> VoiceStopResponse {
-        self.stop_with_options(VoiceStopRequest { cancel: true })
-    }
-
-    /// Stops or cancels the active session according to `req.cancel` without waiting.
-    pub fn stop_with_options(&self, req: VoiceStopRequest) -> VoiceStopResponse {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stopped = state.listening || state.session_id.is_some();
-        if req.cancel {
-            state.finish_flag = None;
-            if let Some(flag) = state.cancel_flag.take() {
-                flag.store(true, Ordering::SeqCst);
-            }
-            if let Some(notify) = state.done_notify.take() {
-                notify.notify_waiters();
-            }
-            state.listening = false;
-            let session_id = state.session_id.take();
-            let last_transcript = state.last_transcript.clone();
-            let routed_turn_id = state.last_routed_turn_id.clone();
-            VoiceStopResponse {
-                stopped,
-                session_id,
-                last_transcript,
-                routed_turn_id,
-            }
-        } else {
-            if let Some(flag) = state.finish_flag.take() {
-                flag.store(true, Ordering::SeqCst);
-            }
-            state.listening = false;
-            let session_id = state.session_id.clone();
-            let last_transcript = state.last_transcript.clone();
-            let routed_turn_id = state.last_routed_turn_id.clone();
-            VoiceStopResponse {
-                stopped,
-                session_id,
-                last_transcript,
-                routed_turn_id,
-            }
-        }
-    }
-
-    /// Stops or cancels the active session, waiting up to 3.5s for graceful `Final` flush when `!req.cancel`.
-    pub async fn stop_with_options_async(&self, req: VoiceStopRequest) -> VoiceStopResponse {
-        if req.cancel {
-            return self.stop_with_options(req);
-        }
-        let (stopped, session_id, notify) = {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let stopped = state.listening || state.session_id.is_some();
-            if let Some(flag) = state.finish_flag.take() {
-                flag.store(true, Ordering::SeqCst);
-            }
-            state.listening = false;
-            (stopped, state.session_id.clone(), state.done_notify.clone())
-        };
-        if let Some(notify) = notify {
-            let _ = tokio::time::timeout(std::time::Duration::from_millis(3500), notify.notified())
-                .await;
-        }
-        let state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        VoiceStopResponse {
-            stopped,
-            session_id,
-            last_transcript: state.last_transcript.clone(),
-            routed_turn_id: state.last_routed_turn_id.clone(),
-        }
-    }
-
     fn prepare_session(
         &self,
         config: &VoiceConfig,
@@ -416,6 +375,7 @@ impl VoiceService {
             }
             state.listening = true;
             state.session_id = Some(session_id.clone());
+            state.result_session_id = Some(session_id.clone());
             state.finish_flag = Some(finish_handle);
             state.cancel_flag = Some(cancel_handle);
             state.done_notify = Some(Arc::new(tokio::sync::Notify::new()));
@@ -442,14 +402,6 @@ impl VoiceService {
     }
 
     fn is_sherpa_model_installed(&self) -> bool {
-        if self
-            .inner
-            .legacy_models_dir
-            .join(SHERPA_MODEL_NAME)
-            .is_dir()
-        {
-            return true;
-        }
         let resolver = self.model_dir_resolver();
         VoiceModelManifest::load_embedded()
             .and_then(|manifest| manifest.resolve_pack(SHERPA_EN_PACK_ID, &resolver))

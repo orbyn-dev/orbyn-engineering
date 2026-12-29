@@ -218,12 +218,14 @@ async fn stop_task_routes_cleanly_to_open_background_task() {
         !rig.pool
             .stop_background_task("other-thread", "task-hold-stop")
             .await
+            .unwrap()
     );
     // Right thread routes stopTask cleanly.
     assert!(
         rig.pool
             .stop_background_task(&thread_id, "task-hold-stop")
             .await
+            .unwrap()
     );
 
     assert!(
@@ -246,6 +248,46 @@ async fn stop_task_routes_cleanly_to_open_background_task() {
     })
     .await
     .expect("timed out waiting for stopped background.task.ended");
+
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn stop_background_task_propagates_host_rpc_errors() {
+    let Some(rig) = standin(
+        &[
+            (
+                "STANDIN_CAPS",
+                "steer,stopTask,background,backgroundReport,backgroundHold",
+            ),
+            ("STANDIN_STOP_TASK_FAIL", "1"),
+        ],
+        fast(),
+    ) else {
+        return;
+    };
+
+    let run_spec = spec("[bg-hold-stop]");
+    let thread_id = run_spec.thread_id.clone();
+    let (_, outcome) = start(&rig.driver(), run_spec)
+        .await
+        .unwrap()
+        .outcome()
+        .await;
+    assert_eq!(outcome, EngineOutcome::Completed);
+
+    let err = rig
+        .pool
+        .stop_background_task(&thread_id, "task-hold-stop")
+        .await
+        .expect_err("stopTask RPC failure must propagate instead of returning false");
+    assert!(
+        matches!(
+            err,
+            crate::agents::driver::host::connection::RequestError::Failed(_)
+        ),
+        "expected RequestError::Failed, got {err:?}"
+    );
 
     rig.pool.shutdown().await;
 }

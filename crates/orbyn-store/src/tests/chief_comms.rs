@@ -4,29 +4,13 @@
 use orbyn_contracts::{AgUiEvent, ChiefCommsMode, ChiefMessageEvent, ChiefMessageKind, RunState};
 use serde_json::json;
 
-use super::{fixture, running};
+use super::{fixture, legacy_db_at, running};
 use crate::error::CoreError;
-use crate::migrations;
-use crate::testing::TempDir;
 use crate::{AuditRecord, Store};
 
 #[test]
 fn migration_162_adds_chief_comms_columns_and_protects_terminal_runs() {
-    let dir = TempDir::new();
-    let path = dir.path().join("before-162.db");
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v < 162) {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations VALUES (?1, 'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
+    let (_dir, path, conn) = legacy_db_at("before-162.db", 161, false);
     conn.execute_batch(
         "INSERT INTO projects (id, name, path, trusted, is_git, created_at) VALUES ('p1','p','/p',1,1,'now');
          INSERT INTO threads (id, project_id, title, engine, cwd, created_at, updated_at) VALUES ('t1','p1','t','claude','/p','now','now');

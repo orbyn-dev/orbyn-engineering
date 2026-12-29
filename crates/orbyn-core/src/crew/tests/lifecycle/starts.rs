@@ -444,7 +444,7 @@ async fn a_crew_that_spent_its_turn_budget_refuses_a_new_start() {
     assert_eq!(refusal["code"], "not_authorized");
     assert_eq!(
         refusal["message"],
-        "The crew has spent its turn budget, so no new task can start."
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced."
     );
     assert_eq!(count(&w, "crew_tasks"), 2, "a refused start stores nothing");
     assert_eq!(
@@ -503,7 +503,7 @@ async fn an_in_flight_task_is_not_killed_by_the_crew_budget() {
     assert!(error, "the start was not refused: {refusal}");
     assert_eq!(
         refusal["message"],
-        "The crew has spent its turn budget, so no new task can start."
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced."
     );
     let task = w.task(&id);
     assert_eq!(
@@ -530,7 +530,7 @@ async fn a_crew_turn_budget_that_cannot_be_read_refuses_a_new_start() {
     // database; the budget itself is still on disk and unread.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TABLE settings")
         .unwrap();
     let (refusal, error) = w.start(leased("src/a.txt"), key()).await;
@@ -562,7 +562,7 @@ async fn a_crew_turn_budget_that_is_not_a_whole_number_refuses_a_new_start() {
     // What an older or damaged row leaves behind: the setting only ever writes a whole number.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("UPDATE settings SET value = '\"a few\"' WHERE key LIKE '%crew_turn_budget'")
         .unwrap();
     let (refusal, error) = w.start(leased("src/a.txt"), key()).await;
@@ -600,7 +600,7 @@ async fn a_crew_whose_turns_cannot_be_read_refuses_a_new_start() {
     .await;
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TABLE crew_autopilot_events")
         .unwrap();
     let prompts_before = w.prompts.lock().unwrap().len();
@@ -632,7 +632,7 @@ async fn a_correction_lookup_that_fails_marks_the_task_as_needing_a_person() {
     // The read of a task's review row is what fails, as under a damaged or locked database.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TABLE crew_reviews")
         .unwrap();
     let (refusal, error) = w.start(leased("src/a.txt"), key()).await;
@@ -700,7 +700,7 @@ async fn one_turn_under_the_crew_turn_budget_still_starts_a_task() {
     assert!(error, "the start at the limit was not refused: {refusal}");
     assert_eq!(
         refusal["message"],
-        "The crew has spent its turn budget, so no new task can start."
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced."
     );
     assert_eq!(count(&w, "crew_tasks"), 3, "a refused start stores nothing");
 }
@@ -853,7 +853,7 @@ async fn a_task_whose_first_prompt_is_queued_counts_a_turn() {
     .await;
     // Put the worker back to where a queued first prompt leaves it: no run, one queued message.
     {
-        let conn = w.core.store.reader();
+        let conn = w.core.store.writer_for_test();
         conn.execute("DELETE FROM runs WHERE thread_id = ?1", [&thread])
             .unwrap();
         conn.execute(

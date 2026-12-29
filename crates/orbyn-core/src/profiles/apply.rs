@@ -93,7 +93,8 @@ fn fit(profile: &ProfileRow, engine: Option<&str>, machine: &Machine) -> Result<
 }
 
 impl Core {
-    pub(super) async fn apply_thread(
+    /// `PUT /api/threads/{id}/profile` (Person).
+    pub async fn apply_profile_to_thread(
         &self,
         thread_id: &str,
         body: &ApplyProfile,
@@ -136,7 +137,8 @@ impl Core {
         let switches = engine != thread.engine;
         // A different engine takes what was asked and what it last used, never the old engine's values.
         let switch = if switches {
-            let chosen = crate::agents::selection::merged(
+            let chosen = crate::agents::selection::merged_for(
+                engine,
                 &self.store.remembered_selection(engine)?,
                 &ModelSelection {
                     model: model.clone(),
@@ -203,7 +205,11 @@ impl Core {
             .map(|_| ())
     }
 
-    pub(super) async fn apply_crew(&self, body: &ApplyCrewProfile) -> Result<ApplyProfileAnswer> {
+    /// `POST /api/crew/profile/apply` (Person).
+    pub async fn apply_profile_to_crew(
+        &self,
+        body: &ApplyCrewProfile,
+    ) -> Result<ApplyProfileAnswer> {
         if !self.config.crew_preview {
             return Err(CoreError::NotFound("route".into()));
         }

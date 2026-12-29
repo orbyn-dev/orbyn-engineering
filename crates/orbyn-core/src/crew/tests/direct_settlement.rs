@@ -5,11 +5,12 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    BotEffort, BotFaceShape, BotQueueItem, CrewBotConfig, CrewBotRole, CrewThreadMode,
-    CrewWorkMode, DelegationOrigin, DirectBotAction, DirectBotMessageRequest,
-    DirectBotMessageStatus, ProjectCrewProfile, ProjectCrewProfileState,
+    BotQueueItem, CrewBotConfig, CrewBotRole, DelegationOrigin, DirectBotAction,
+    DirectBotMessageRequest, DirectBotMessageStatus, ProjectCrewProfileState,
 };
 
+use super::direct;
+use super::direct_queue::other_thread;
 use super::replay::{arc, lighthouse};
 use super::support::harness::{Turn, World};
 use crate::CoreConfig;
@@ -17,42 +18,14 @@ use crate::error::CoreError;
 use crate::store::{NewDirectBotMessage, NewProject, NewThread, Store};
 
 fn builder() -> CrewBotConfig {
-    CrewBotConfig {
-        skill_profile: None,
-        face_style: Default::default(),
-        id: "builder".into(),
-        name: "Builder".into(),
-        role: CrewBotRole::Builder,
-        face_shape: BotFaceShape::Squircle,
-        face_color: "#4F8EF7".into(),
-        provider: "alpha".into(),
-        model: "alpha-model".into(),
-        effort: BotEffort::Default,
-        worktree_isolated: false,
-        enabled: true,
-    }
+    let mut cfg = direct::bot("builder", "Builder", CrewBotRole::Builder, true);
+    cfg.model = "alpha-model".into();
+    cfg
 }
 
 fn save_profile(w: &World, project: &str, max_parallel_bots: u32) {
-    let profile = ProjectCrewProfile {
-        project_id: project.to_owned(),
-        state: ProjectCrewProfileState::Ready,
-        stale_reasons: Vec::new(),
-        default_thread_mode: Some(CrewThreadMode::Team),
-        chief_comms_mode: None,
-        work_mode: CrewWorkMode::Isolated,
-        max_parallel_bots,
-        turn_budget: 20,
-        chief_wake_ceiling: None,
-        execution_policy: None,
-        cleanup_worktrees: true,
-        max_depth: 1,
-        checks: Vec::new(),
-        detected_stack: Vec::new(),
-        roster: vec![builder()],
-        updated_at: None,
-        bot_sunglasses: Default::default(),
-    };
+    let mut profile = direct::profile(project, ProjectCrewProfileState::Ready, vec![builder()]);
+    profile.max_parallel_bots = max_parallel_bots;
     w.core
         .store
         .save_project_crew_profile(&profile, "test")
@@ -60,14 +33,7 @@ fn save_profile(w: &World, project: &str, max_parallel_bots: u32) {
 }
 
 fn request(project: &str, client: &str, text: &str) -> DirectBotMessageRequest {
-    DirectBotMessageRequest {
-        project_id: project.to_owned(),
-        client_message_id: client.to_owned(),
-        text: text.to_owned(),
-        action: DirectBotAction::Send,
-        reply_to_task_id: None,
-        attachment_ids: Vec::new(),
-    }
+    direct::request(project, client, text, DirectBotAction::Send)
 }
 
 async fn send(w: &World, thread: &str, project: &str, client: &str, text: &str) -> String {
@@ -88,14 +54,6 @@ async fn wait_status(w: &World, id: &str, status: DirectBotMessageStatus) {
             .is_some_and(|message| message.status == status)
     })
     .await;
-}
-
-fn other_thread(w: &World, project: &str, title: &str) -> String {
-    crate::crew::fixtures::thread(
-        &w.core,
-        crate::crew::fixtures::ThreadSeed::new(project, title, "alpha", &w.repo.to_string_lossy()),
-    )
-    .id
 }
 
 /// Stop All clears every queue and active slot; queued direct messages are declined and an accepted

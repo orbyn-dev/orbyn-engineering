@@ -255,6 +255,7 @@ fn invalid(message: &str) -> CoreError {
 /// Every component is opened without following links. Windows holds ancestors
 /// without delete sharing; Unix effects use the checked parent descriptor.
 struct Location {
+    rel: String,
     path: PathBuf,
     parents: Vec<(PathBuf, std::fs::File)>,
 }
@@ -278,7 +279,11 @@ impl Location {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        let location = Self { path, parents };
+        let location = Self {
+            rel: resolved.rel,
+            path,
+            parents,
+        };
         location.confirm(guard)?;
         Ok(location)
     }
@@ -464,7 +469,7 @@ pub(super) fn save(
         return Err(invalid("Choose a text file to save."));
     }
     let dest = Location::new(guard, &request.path)?;
-    let path = guard.mutation_path(&request.path)?.rel;
+    let path = &dest.rel;
     let parent = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     let tmp = format!(".orbyn-save-{}", new_id());
     let temp = Location::new(
@@ -481,7 +486,7 @@ pub(super) fn save(
         handle.sync_all()?;
         dest.confirm(guard)?;
         temp.confirm(guard)?;
-        let (current, permissions) = match guard.read(&path, MAX_FULL_READ_BYTES) {
+        let (current, permissions) = match guard.read(path, MAX_FULL_READ_BYTES) {
             Ok((_, _, Some(bytes))) => {
                 let permissions = no_link(&dest.path)?.permissions();
                 if permissions.readonly()
@@ -523,7 +528,7 @@ pub(super) fn save(
         return Err(error);
     }
     Ok(orbyn_contracts::FileContent {
-        path,
+        path: dest.rel,
         revision: sha256_hex(request.content.as_bytes()),
         content: request.content,
         size,

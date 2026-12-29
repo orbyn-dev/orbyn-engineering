@@ -35,7 +35,6 @@ async fn forges_report_each_cli_and_bitbucket_says_why_not() {
         .unwrap();
     assert_eq!(github["enabled"], false);
     assert_eq!(github["signed_in"], true);
-    f.hosted();
     run_git(
         &f.checkout,
         &["remote", "set-url", "origin", "git@bitbucket.org:o/r.git"],

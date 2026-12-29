@@ -49,8 +49,11 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
   it("renders the split top-level Settings tabs and preserves legacy aliases", async () => {
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Preferences", "Workspace", "Access & system",
+    ]);
     expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "General", "Crew & Bots", "Providers & Models", "Projects", "Keybindings", "Permissions & Safety", "Vault", "System",
+      "General", "Keybindings", "Crew & Bots", "Providers & Models", "Projects", "Permissions & Safety", "Vault", "System",
     ]);
     for (const [hash, expected] of [
       ["#/settings/appearance", { name: "settings", section: "general" }], ["#/settings/chat", { name: "settings", section: "general" }],
@@ -70,7 +73,7 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
   it("omits dead General controls, removes fake MCP modal, and only inspects supported MCP providers", async () => {
     const gen = render(<SettingsPage section="general" onClose={() => undefined} />); await screen.findByRole("heading", { level: 2, name: "Notifications" });
     expect(screen.queryByRole("button", { name: "Language" })).toBeNull(); expect(screen.queryByRole("switch", { name: "Launch at login" })).toBeNull(); expect(searchSettings("Launch at login", true)).toEqual([]); gen.unmount();
-    const prov = render(<SettingsPage section="providers" onClose={() => undefined} />); await screen.findByRole("button", { name: "Git, Pull Requests & Forges" }); expect(screen.queryByRole("button", { name: "Add MCP Server" })).toBeNull(); expect(screen.queryByRole("link", { name: "Inspect MCP & tools" })).toBeNull(); prov.unmount();
+    const prov = render(<SettingsPage section="providers" onClose={() => undefined} />); await screen.findByRole("button", { name: "Git, pull requests & accounts" }); expect(screen.queryByRole("button", { name: "Add MCP Server" })).toBeNull(); expect(screen.queryByRole("link", { name: "Inspect MCP & tools" })).toBeNull(); prov.unmount();
     useWorkspace.setState({ engines: { data: [{ id: "claude", name: "Claude Code", installed: true }, { id: "codex", name: "Codex", installed: true }, { id: "opencode", name: "OpenCode", installed: true }, { id: "antigravity", name: "Antigravity", installed: true }] as never, error: null, loading: false } });
     render(<PluginsPage plugin="mcp" />);
     for (const l of ["Claude Code", "Codex"]) expect(await screen.findByText(`${l} tools & MCP inspection`)).toBeVisible();
@@ -83,12 +86,12 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     const open = () => render(<PerBotEditorModal role={role} providerChoices={["codex", "claude"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={onUpdateRole} onEffortChange={onEffortChange} onClose={onClose} />);
     const c = open(), m = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
     expect(within(m).queryByRole("textbox", { name: /System instructions/ })).toBeNull(); expect(within(m).queryByRole("button", { name: /Permissions for/ })).toBeNull();
-    await user.click(within(m).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" })); await user.click(within(m).getByRole("button", { name: "Create a routine" }));
+    await user.click(within(m).getByRole("button", { name: "Shades (Wayfarer sunglasses) for Chief of Staff" })); await user.click(within(m).getByRole("button", { name: "Create a routine" }));
     expect(onClose).toHaveBeenCalledTimes(1); expect(onUpdateRole).not.toHaveBeenCalled(); c.unmount();
     // Shades-only edit does not overwrite untouched Chief live voice preferences.
     useLiveVoiceCallStore.setState({ voiceId: "ember", speed: 1.25, language: "ja" });
     const sh = open(), shd = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
-    await user.click(within(shd).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" })); await user.click(within(shd).getByRole("button", { name: "Save bot" }));
+    await user.click(within(shd).getByRole("button", { name: "Shades (Wayfarer sunglasses) for Chief of Staff" })); await user.click(within(shd).getByRole("button", { name: "Save bot" }));
     expect(onUpdateRole).toHaveBeenCalledWith("chief", expect.objectContaining({ sunglasses: true })); expect(useLiveVoiceCallStore.getState()).toMatchObject({ voiceId: "ember", speed: 1.25, language: "ja" }); sh.unmount();
     // Explicit Chief voice edit syncs live into useLiveVoiceCallStore.
     const s = open(), d = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
@@ -112,6 +115,22 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     expect(leg.defaultFaceStyle).toBe("mochi"); expect(resolveConfiguredBotAvatar(leg, undefined, "chief_of_staff")).toMatchObject({ faceStyle: "mochi", sunglasses: false });
     useCrewProfiles.getState().setGlobal(leg);
     const f2 = render(<BotFace role="chief_of_staff" />); expect(f2.container.querySelector('.bf-eyes[data-eye-style="open"]')).not.toBeNull(); f2.unmount();
+    // UX-511: Builder modal picker disables reviewer_only Kiro, leaves draft on Codex, and Cancel retains saved assignment.
+    useWorkspace.setState({ engines: { data: [{ id: "codex", name: "Codex", installed: true }, { id: "kiro", name: "Kiro", installed: true, crew_role: "reviewer_only", crew_role_reason: "Not yet confined for writing work" }] as never, error: null, loading: false } });
+    const builderUpdate = vi.fn();
+    const builderRole = { id: "build", role: "build" as const, name: "Builder", provider: "Codex", model: "default", effort: "Medium" as const, enabled: true, faceStyle: "mochi" as const, responsibility: "", isolatedWorktree: true };
+    const bm = render(<PerBotEditorModal role={builderRole} providerChoices={["Codex", "Kiro"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={builderUpdate} onClose={onClose} />);
+    const bd = await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ });
+    await user.click(within(bd).getByRole("button", { name: /Editor model for Builder:/ }));
+    const mp = screen.getByRole("dialog", { name: "Editor model for Builder" });
+    const kiroOpt = within(within(mp).getByRole("group", { name: "Kiro" })).getByRole("option", { name: "Provider default" });
+    expect(kiroOpt).toHaveAttribute("aria-disabled", "true");
+    await user.click(kiroOpt);
+    await user.keyboard("{Escape}");
+    expect(within(bd).getByRole("button", { name: /Editor model for Builder: Provider default Codex/ })).toBeVisible();
+    await user.click(within(bd).getByRole("button", { name: "Cancel" }));
+    expect(builderUpdate).not.toHaveBeenCalled();
+    bm.unmount();
   });
 
   it("updates Dollar Spend Caps inline on Usage, Protected apps, Shortcuts + Scope switcher, and Point & Chat tip", async () => {

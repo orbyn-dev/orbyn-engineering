@@ -15,6 +15,36 @@ ORBYN_NO_ENGINE_HOST=1 npm run dev
 
 On Windows, set `ORBYN_NO_ENGINE_HOST=1` in the environment before running the dev command.
 
+### Local macOS signing
+
+`npm --prefix desktop run build:macos` builds and signs both `Orbyn Engineering.app` and `Orbyn Computer Use.app`. When `ORBYN_MACOS_SIGNING_IDENTITY` is unset, it uses ad-hoc (`-`) signing, which changes the app's code-directory hash on every rebuild and causes macOS to reset Keychain ACLs and permissions.
+
+To keep Keychain ACLs intact across local rebuilds without an Apple Developer account:
+
+1. Open **Keychain Access**, then choose **Keychain Access** -> **Certificate Assistant** -> **Create a Certificate…**
+2. Set **Name** to `Orbyn Local Dev`, **Identity Type** to **Self-Signed Root**, and **Certificate Type** to **Code Signing**, then create it in your login keychain (or run `scripts/macos/make-dev-signing-cert.sh`).
+3. Build with that certificate:
+
+```sh
+ORBYN_MACOS_SIGNING_IDENTITY="Orbyn Local Dev" npm --prefix desktop run build:macos
+```
+
+## Computer Use on macOS
+
+The local installer places `Orbyn Computer Use.app` beside Orbyn Engineering in
+`/Applications`. Opening the helper from Finder opens Orbyn Engineering. Choose
+Guide Only or Controlled in Orbyn Engineering. If macOS asks for Accessibility or
+Screen Recording access, select **Orbyn Computer Use** in Applications.
+
+To check permissions without starting a session or capturing the screen, run
+
+```sh
+"/Applications/Orbyn Computer Use.app/Contents/MacOS/orbyn-computer-use" --self-check
+```
+
+macOS can attribute a command-line check to Terminal. For the helper’s own
+grants, use the Computer Use permissions panel in Orbyn Engineering.
+
 ## Contract
 
 - It runs `orbynd` with `--parent-stdin` and talks to it over that process's

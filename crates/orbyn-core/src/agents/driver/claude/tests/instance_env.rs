@@ -1,42 +1,11 @@
 use super::*;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+#[cfg(unix)]
+use crate::agents::driver::codex::tests::instance_env::{env_for, wait_for};
+#[cfg(unix)]
 use crate::credentials::{InstanceSecrets, MemoryBackend};
 use orbyn_contracts::ProviderInstance;
-
-fn env_for(
-    secrets: &InstanceSecrets,
-    instance: &ProviderInstance,
-    endpoint: Option<&str>,
-) -> InstanceEnv {
-    let plain: Vec<(String, String)> = instance
-        .environment
-        .iter()
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    let secrets = secrets
-        .take_for_spawn_bound(&instance.id, endpoint)
-        .into_iter()
-        .map(|(key, secret)| (key, secret.expose().to_owned()))
-        .collect();
-    InstanceEnv { plain, secrets }
-}
-
-fn wait_for(path: &std::path::Path) -> String {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Ok(text) = std::fs::read_to_string(path)
-            && !text.is_empty()
-        {
-            return text;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the fake Claude CLI never wrote its environment"
-        );
-        std::thread::yield_now();
-    }
-}
 
 #[cfg(unix)]
 #[tokio::test]
@@ -135,17 +104,27 @@ async fn a_bound_connection_secret_reaches_the_native_claude_spawn_and_a_stale_b
     assert_eq!(run_once(driver, &capture), "|");
 
     // No error or status text carries the secret value.
-    let error = base
-        .named(
-            &instance,
-            env_for(&secrets, &instance, Some("https://other.example")),
-        )
-        .launch(&spec(), None)
-        .err();
-    if let Some(error) = error {
-        let text = format!("{error:?} {}", error.public_message());
-        assert!(!text.contains("sk-bound-secret"));
-    }
+    let mut failing_run = spec();
+    failing_run.cwd = dir.path().to_path_buf();
+    failing_run.checkout = dir.path().to_path_buf();
+    failing_run.run_dir = dir.path().join("run-fail");
+    std::fs::create_dir_all(&failing_run.run_dir).unwrap();
+    let error = ClaudeDriver::new(
+        dir.path()
+            .join("missing-claude")
+            .to_string_lossy()
+            .into_owned(),
+        Duration::from_secs(1),
+    )
+    .named(
+        &instance,
+        env_for(&secrets, &instance, Some("https://other.example")),
+    )
+    .launch(&failing_run, None)
+    .err()
+    .expect("launching a missing claude binary must fail");
+    let text = format!("{error:?} {}", error.public_message());
+    assert!(!text.contains("sk-bound-secret"));
 }
 
 #[cfg(unix)]

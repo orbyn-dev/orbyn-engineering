@@ -125,13 +125,15 @@ pub fn apply(
     }
     let chord = settings.snapshot_shortcut.clone();
     let owner = ShortcutOwner::PointAndChat;
-    let emit = |app: &AppHandle| {
-        if app.state::<super::SnapShot>().enabled() {
-            let _ = app.emit_to("main", "snapshot://requested", json!({}));
-        }
-    };
-    let res = apply_app_chord(app, owner, &chord, &mut registration.shortcut, emit);
+    let res = apply_app_chord(app, owner, &chord, &mut registration.shortcut, request);
     apply_outcome(registration, &chord_text(&chord), res);
+}
+
+/// Both the File menu and the global shortcut respect the latest setting.
+pub(crate) fn request(app: &AppHandle) {
+    if app.state::<super::SnapShot>().enabled() {
+        let _ = app.emit_to("main", "snapshot://requested", json!({}));
+    }
 }
 
 fn key_token(key: &str) -> Option<String> {

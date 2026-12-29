@@ -391,3 +391,54 @@ it("reads a real workbook through the worker's own protocol", async () => {
   expect(await screen.findByRole("cell", { name: "From the worker" })).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Sheet" })).toBeInTheDocument();
 });
+
+it("navigates Word document Preview/Source radiogroup with roving tabIndex and arrow keys", async () => {
+  const user = userEvent.setup();
+  serveFile(buildDocx(""));
+  render(page(answers(model)));
+  await screen.findByRole("heading", { name: "Quarterly plan" });
+
+  const preview = screen.getByRole("radio", { name: "Preview" });
+  const source = screen.getByRole("radio", { name: "Source" });
+  expect(preview).toHaveAttribute("tabindex", "0");
+  expect(source).toHaveAttribute("tabindex", "-1");
+
+  preview.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(source).toHaveFocus();
+  expect(source).toHaveAttribute("aria-checked", "true");
+  expect(source).toHaveAttribute("tabindex", "0");
+  expect(preview).toHaveAttribute("tabindex", "-1");
+  expect(screen.getByLabelText("Contents of plan.docx")).toHaveTextContent("First draft.");
+
+  await user.keyboard("{Home}");
+  expect(preview).toHaveFocus();
+  expect(preview).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByRole("heading", { name: "Quarterly plan" })).toBeInTheDocument();
+});
+
+it("navigates spreadsheet sheet tabs with roving tabIndex and Arrow/Home/End keys", async () => {
+  const user = userEvent.setup();
+  serveFile(buildXlsx([{ name: "Sales", xml: worksheet("") }]));
+  render(<DocumentViewer threadId="t" path="book.xlsx" kind="xlsx" run={answers(book)} />);
+  const sales = await screen.findByRole("tab", { name: "Sales" });
+  const costs = screen.getByRole("tab", { name: "Costs" });
+
+  expect(sales).toHaveAttribute("tabindex", "0");
+  expect(costs).toHaveAttribute("tabindex", "-1");
+
+  sales.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(costs).toHaveFocus();
+  expect(costs).toHaveAttribute("aria-selected", "true");
+  expect(costs).toHaveAttribute("tabindex", "0");
+  expect(sales).toHaveAttribute("tabindex", "-1");
+
+  await user.keyboard("{Home}");
+  expect(sales).toHaveFocus();
+  expect(sales).toHaveAttribute("aria-selected", "true");
+
+  await user.keyboard("{End}");
+  expect(costs).toHaveFocus();
+  expect(costs).toHaveAttribute("aria-selected", "true");
+});

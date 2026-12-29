@@ -98,12 +98,7 @@ pub(in crate::crew) fn parse_target_repo_slug(
     let normalized = normalized.trim_start_matches("./");
     let normalized = normalized.strip_prefix("repo/").unwrap_or(normalized);
     let slug = normalized.trim_end_matches('/');
-    if slug.is_empty()
-        || slug == "."
-        || slug == ".."
-        || slug.starts_with('.')
-        || slug.contains('/')
-        || slug.contains('\\')
+    if slug.is_empty() || slug == "." || slug == ".." || slug.starts_with('.') || slug.contains('/')
     {
         return Err(format!(
             "target_repo '{target_repo}' must be a valid nested repository slug under repo/<slug>"
@@ -196,7 +191,6 @@ pub(crate) fn resolve_nested_target_repo(
             || slug == ".."
             || slug.starts_with('.')
             || slug.contains('/')
-            || slug.contains('\\')
         {
             return None;
         }

@@ -38,7 +38,7 @@
 .sw-box > ul { list-style: none; margin: 0; padding: 0; }
 .sw-box > ul > li + li { margin-top: 4px; }
 .sw-box > ul > li > a,
-.sw-actions > a { color: var(--color-blue); text-underline-offset: 2px; }
+.sw-actions > a:not(.btn) { color: var(--color-blue); text-underline-offset: 2px; }
 .sw-box > label { display: grid; gap: 4px; min-width: 0; }
 .sw-box > label > select {
   max-width: 100%;

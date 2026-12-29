@@ -21,6 +21,34 @@ export interface CustomEndpointCapabilities {
   model_listing: CapabilitySupport;
 }
 
+export interface HarnessModelDetails {
+  id: string;
+  name?: string;
+  context_window?: number;
+  max_input_tokens?: number;
+  max_output_tokens?: number;
+  input_modalities?: string[];
+  output_modalities?: string[];
+  effort_levels?: string[];
+  default_effort?: string;
+  supports_tools?: boolean;
+  supports_parallel_tools?: boolean;
+  supports_streaming?: boolean;
+  supports_structured_output?: boolean;
+  supports_thinking?: boolean;
+  supports_adaptive_thinking?: boolean;
+  supports_disabled_thinking?: boolean;
+  supports_manual_thinking?: boolean;
+  messages_system_prompt_update?: string;
+  messages_tool_update?: string;
+}
+
+export interface HarnessModelSettings {
+  detected?: HarnessModelDetails;
+  overrides?: HarnessModelDetails;
+  preferred_effort?: string;
+}
+
 export interface UpsertProfileSpec {
   profile_id: string;
   name: string;
@@ -32,13 +60,32 @@ export interface UpsertProfileSpec {
   /** Write-only API key stored atomically into OS Keychain under `harness:{profile_id}/API_KEY`. Never echoed back. */
   api_key?: string;
   model_id: string;
+  model_settings?: Record<string, HarnessModelSettings>;
+  clear_context_limit?: boolean;
   allowed_models?: string[];
   explicit_local_trust: boolean;
   extra_headers?: Record<string, string>;
   max_context_tokens?: number | null;
 }
 
+export interface ModelEvidence {
+  verification: VerificationState;
+  capabilities: CapabilitySnapshot;
+  revision: number;
+  tested_at_ms: number;
+}
+
+/** In-memory identity of a reviewed capture. Never retain an endpoint or credential. */
+export type HarnessDestination = Readonly<{
+  profile_id: string;
+  model_id: string;
+  revision: number;
+  probe_generation: string;
+}>;
+
 export interface ManagedProviderProfile {
+  probe_generation?: string;
+  model_evidence?: Record<string, ModelEvidence>;
   profile_id: string;
   name: string;
   protocol: ProviderProtocol;
@@ -53,6 +100,7 @@ export interface ManagedProviderProfile {
   /** Safe read-only boolean indicating whether a credential is stored in OS Keychain. Never exposes raw secrets. */
   has_credential?: boolean;
   model_id: string;
+  model_settings?: Record<string, HarnessModelSettings>;
   allowed_models: string[];
   extra_headers: Record<string, string>;
   verification: VerificationState;
@@ -87,6 +135,7 @@ export interface EffectiveHarnessModelResponse {
 }
 
 export interface ProfileConnectionTestResult {
+  model_id: string;
   profile: ManagedProviderProfile;
   status: string;
   error: string | null;
@@ -124,12 +173,15 @@ export interface DiscoverHarnessModelsPayload {
 }
 
 export interface DiscoverHarnessModelsResult {
+  model_details?: HarnessModelDetails[];
   discovered_models: string[];
   models_probe_url: string | null;
   error: string | null;
 }
 
 export interface TestHarnessProfileOptions {
+  expected?: { revision: number; probe_generation: string; capability_version: number };
+  model_id?: string;
   allow_metered_text_probe?: boolean;
   allow_metered_tool_probe?: boolean;
   cancel?: boolean;
@@ -170,6 +222,8 @@ export const testHarnessProfile = (
     "POST",
     `/api/harness/profiles/${q(id)}/test`,
     {
+      ...(options.expected && { expected: options.expected }),
+      ...(options.model_id !== undefined ? { model_id: options.model_id } : {}),
       allow_metered_text_probe: Boolean(options.allow_metered_text_probe),
       ...(options.allow_metered_tool_probe ? { allow_metered_tool_probe: true } : {}),
       ...(options.cancel ? { cancel: true } : {}),

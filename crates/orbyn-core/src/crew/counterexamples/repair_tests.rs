@@ -11,12 +11,12 @@ use orbyn_contracts::{
 use serde_json::{Value, json};
 
 use super::test_support::{
-    binding, crew_task, finding, repair_assignment, save_team_profile, stub_core, trusted_project,
+    binding, call_tool, crew_task, error_message, finding, repair_assignment, save_team_profile,
+    stub_core, trusted_project,
 };
 use crate::Core;
 use crate::error::CoreError;
 use crate::testing::TempDir;
-use crate::tools::mcp::McpBinding;
 
 const TOOL: &str = "crew_counterexample_dispatch";
 
@@ -28,18 +28,6 @@ fn verify(digest: &str) -> FindingVerdict {
         variation_run_id: None,
         note: None,
     }
-}
-
-async fn call(core: &Arc<Core>, binding: &McpBinding, args: &Value) -> (Value, bool) {
-    let (text, failed) = core.crew_tool_text(binding, TOOL, args).await;
-    (
-        serde_json::from_str(&text).unwrap_or_else(|_| json!(text)),
-        failed,
-    )
-}
-
-fn error_message(reply: &Value) -> String {
-    reply["message"].as_str().unwrap_or_default().to_owned()
 }
 
 fn insert_finding(core: &Arc<Core>, project: &str, value: &orbyn_contracts::CounterexampleFinding) {
@@ -110,7 +98,13 @@ async fn dispatch_routes_one_task_to_the_assigned_owner_and_records_the_task_id(
         ),
     );
     let binding = binding(&thread, "run-cos-dispatch");
-    let (reply, failed) = call(&core, &binding, &json!({ "finding_id": "find-dispatch" })).await;
+    let (reply, failed) = call_tool(
+        &core,
+        &binding,
+        TOOL,
+        &json!({ "finding_id": "find-dispatch" }),
+    )
+    .await;
     assert!(!failed, "{reply}");
     assert_eq!(reply["dispatched"], true);
     assert_eq!(reply["owner_bot_id"], "builder");
@@ -149,7 +143,13 @@ async fn dispatch_routes_one_task_to_the_assigned_owner_and_records_the_task_id(
     assert_eq!(result["taskId"], task_id);
 
     // A second dispatch of the same assignment is refused and queues nothing.
-    let (again, failed) = call(&core, &binding, &json!({ "finding_id": "find-dispatch" })).await;
+    let (again, failed) = call_tool(
+        &core,
+        &binding,
+        TOOL,
+        &json!({ "finding_id": "find-dispatch" }),
+    )
+    .await;
     assert!(failed, "{again}");
     assert!(error_message(&again).contains("already"), "{again}");
     let bots = core.crew_thread_bots(&thread.id).unwrap();
@@ -253,7 +253,7 @@ async fn dispatch_refuses_missing_conflicting_or_escalated_assignments() {
         ("find-elsewhere", "conversation"),
         ("no-such-finding", "finding"),
     ] {
-        let (reply, failed) = call(&core, &binding, &json!({ "finding_id": id })).await;
+        let (reply, failed) = call_tool(&core, &binding, TOOL, &json!({ "finding_id": id })).await;
         assert!(failed, "{id}: {reply}");
         assert!(
             error_message(&reply).to_lowercase().contains(expected)
@@ -262,9 +262,10 @@ async fn dispatch_refuses_missing_conflicting_or_escalated_assignments() {
         );
     }
     // Extra arguments are refused rather than silently ignored.
-    let (reply, failed) = call(
+    let (reply, failed) = call_tool(
         &core,
         &binding,
+        TOOL,
         &json!({ "finding_id": "find-unassigned", "owner": "builder" }),
     )
     .await;

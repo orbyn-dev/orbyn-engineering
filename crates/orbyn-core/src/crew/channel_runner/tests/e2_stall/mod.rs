@@ -10,7 +10,7 @@ use serde_json::json;
 
 use std::sync::Arc;
 
-use super::{NewProject, NewThread, TempDir, stub_core, test_bot, test_profile};
+use super::{TempDir, add_project_with_worker, stub_core, test_bot, test_profile};
 use crate::app::Core;
 use crate::crew::channel_runner::ActiveChannelBotRun;
 use crate::crew::channel_runner::checkpoint::checkpoint_ask_text;
@@ -34,86 +34,44 @@ pub(super) struct ChannelFixture {
 pub(super) async fn channel_fixture(origin: DelegationOrigin, mode: &str) -> ChannelFixture {
     let dir = TempDir::new();
     let core = stub_core(&dir, Vec::new());
-    let repo = dir.path().join("e2-repo");
-    std::fs::create_dir(&repo).unwrap();
-    let path = repo.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &path,
-            name: "e2",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let parent = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: path.clone(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    let worker = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "Crew @builder".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: Some(parent.id.clone()),
-            relation: Some("subagent".into()),
-            scratch: false,
-        })
-        .unwrap();
+    let (project_id, parent_id, worker_id) =
+        add_project_with_worker(&core, &dir, "e2-repo", "e2", "Crew @builder", "subagent");
     let bot_cfg = test_bot(BotEffort::Default);
-    let profile = test_profile(&project.id, bot_cfg.clone());
+    let profile = test_profile(&project_id, bot_cfg.clone());
     let (task, queued, _) = core
         .crew
         .channels
-        .dispatch_bot_delegation(&parent.id, &profile, &bot_cfg, "build work", Vec::new(), 0)
+        .dispatch_bot_delegation(&parent_id, &profile, &bot_cfg, "build work", Vec::new(), 0)
         .unwrap();
     if mode == "queued" {
         core.crew
             .channels
-            .sync_bot_acquiring(&parent.id, "builder", &queued);
+            .sync_bot_acquiring(&parent_id, "builder", &queued);
     } else {
         core.crew
             .bot_drain
-            .try_acquire(&parent.id, "builder", 4)
+            .try_acquire(&parent_id, "builder", 4)
             .unwrap();
         if mode == "acquiring" {
             let snap = core
                 .crew
                 .bot_drain
-                .snapshot(&parent.id, "builder")
+                .snapshot(&parent_id, "builder")
                 .expect("acquiring snapshot");
             core.crew
                 .channels
-                .sync_bot_acquiring(&parent.id, "builder", &snap);
+                .sync_bot_acquiring(&parent_id, "builder", &snap);
         } else {
             let snap = core
                 .crew
                 .bot_drain
-                .grant_execution(&parent.id, "builder")
+                .grant_execution(&parent_id, "builder")
                 .unwrap();
             core.crew.channels.sync_bot_executing(
-                &parent.id,
+                &parent_id,
                 "builder",
                 &snap,
-                &worker.id,
+                &worker_id,
                 None,
                 Vec::new(),
                 None,
@@ -123,10 +81,10 @@ pub(super) async fn channel_fixture(origin: DelegationOrigin, mode: &str) -> Cha
     {
         let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.active_by_child.insert(
-            worker.id.clone(),
+            worker_id.clone(),
             ActiveChannelBotRun {
-                parent_thread_id: parent.id.clone(),
-                project_id: project.id.clone(),
+                parent_thread_id: parent_id.clone(),
+                project_id: project_id.clone(),
                 bot_id: "builder".into(),
                 bot_name: "Builder".into(),
                 role: CrewBotRole::Builder,
@@ -152,9 +110,9 @@ pub(super) async fn channel_fixture(origin: DelegationOrigin, mode: &str) -> Cha
     ChannelFixture {
         core,
         _dir: dir,
-        parent: parent.id,
-        worker: worker.id,
-        project: project.id,
+        parent: parent_id,
+        worker: worker_id,
+        project: project_id,
         task,
         bot_id: "builder".into(),
     }

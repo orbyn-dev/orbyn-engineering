@@ -364,7 +364,7 @@ const mysteryCatalog: EngineModels = { ...catalog, engine: "mystery" };
 async function openWith(engines: EngineStatus[], selected: { engine: string; model: string | null }) {
   const user = userEvent.setup();
   render(<ModelPickerTrigger engines={engines} selected={selected} onPick={vi.fn()} />);
-  const trigger = screen.getByRole("button", { name: selected.model === "default" ? "Kiro Default" : "Small model" });
+  const trigger = screen.getByRole("button", { name: selected.model === "default" ? "Kiro Default Unmanaged" : "Small model" });
   await user.click(trigger);
   const picker = await screen.findByRole("dialog", { name: "Choose a model" });
   return { picker, trigger };
@@ -596,5 +596,5 @@ it("puts the model first on a narrow toolbar without changing its provider-quali
   const id = "opencode/deepseek-v4";
   lists({ codex: { ...catalog, models: [{ ...catalog.models[0]!, id, label: id }] } });
   render(<ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: id }} onPick={vi.fn()} />);
-  expect(screen.getByRole("button", { name: id })).toHaveTextContent("deepseek-v4 · opencode");
+  expect(screen.getByRole("button", { name: "deepseek-v4 · opencode" })).toHaveTextContent("deepseek-v4 · opencode");
 });

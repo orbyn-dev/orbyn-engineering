@@ -338,11 +338,12 @@ fn attach_plan(f: &Fixture) -> SessionPlan {
 async fn a_failed_start_leaves_only_the_prepared_receipt() {
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let f = fixture_with_start_failure(
+    let f = fixture_opts(
         finished(),
-        "echo updated",
-        Duration::from_secs(30),
-        Some((entered.clone(), release.clone())),
+        FixtureOpts {
+            start_failure: Some((entered.clone(), release.clone())),
+            ..Default::default()
+        },
     )
     .await;
     let plan = attach_plan(&f);
@@ -355,6 +356,17 @@ async fn a_failed_start_leaves_only_the_prepared_receipt() {
     release.notify_one();
     assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Failed);
     assert_eq!(receipts(&f, &run.id), expected[..1]);
+    assert!(
+        !f.core
+            .store
+            .events_after(&f.thread, 0, 200)
+            .unwrap()
+            .iter()
+            .any(|e| {
+                matches!(&e.event, AgUiEvent::Custom { name, .. }
+            if name == "engine.selection" || name == "engine.routing")
+            })
+    );
 }
 
 #[tokio::test]

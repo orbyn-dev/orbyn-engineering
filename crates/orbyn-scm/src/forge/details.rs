@@ -320,7 +320,6 @@ fn approval_count(pull: &Value) -> Option<u32> {
 /// pin the pause and the error rules.
 #[cfg(test)]
 pub(super) fn classify_details(
-    _success: bool,
     stdout: &str,
     stderr: &str,
     project_id: &str,

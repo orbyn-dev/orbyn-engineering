@@ -109,10 +109,10 @@ test("E17: staged and partly staged hunks disable hunk edits with tooltips while
   await expect(unstagedCopy).toBeEnabled();
   await expect(unstagedCopy).toHaveAttribute("title", "Copy hunk");
 
-  // Edit this line buttons appear only under hunk 1 ("none"), never under hunk 0 ("staged").
+  // Edit line buttons appear only under hunk 1 ("none"), never under hunk 0 ("staged").
   const secondHeaderRow = Number(await unstagedHeader.getAttribute("data-row"));
   expect(Number.isFinite(secondHeaderRow)).toBe(true);
-  const editLineButtons = fileA.getByRole("button", { name: "Edit this line", exact: true });
+  const editLineButtons = fileA.getByRole("button", { name: /^Edit line \d+$/ });
   await expect(editLineButtons.first()).toBeVisible();
   const editLineRows = await editLineButtons.evaluateAll((buttons) =>
     buttons.map((button) => Number(button.closest("[data-row]")?.getAttribute("data-row"))),
@@ -151,7 +151,7 @@ test("E17: staged and partly staged hunks disable hunk edits with tooltips while
   await expect(partialEdit).toHaveAttribute("aria-description", PARTIAL_TIP);
   await expect(partialCopy).toBeEnabled();
   await expect(partialCopy).toHaveAttribute("title", "Copy hunk");
-  await expect(fileB.getByRole("button", { name: "Edit this line", exact: true })).toHaveCount(0);
+  await expect(fileB.getByRole("button", { name: /^Edit line \d+$/ })).toHaveCount(0);
 
   await partialRevert.click({ force: true });
   await partialEdit.click({ force: true });
@@ -223,7 +223,7 @@ test("Pass 504 changes-staged: Staged scope shows staged-only hunks with Unstage
   await expect(editLineHeader).toHaveAttribute("title", "Unstage to edit");
   await expect(editLineHeader).toHaveAttribute("aria-description", "Unstage to edit");
 
-  const linePens = file.getByRole("button", { name: "Edit this line", exact: true });
+  const linePens = file.getByRole("button", { name: /^Edit line \d+$/ });
   await expect(linePens.first()).toBeDisabled();
   await expect(linePens.first()).toHaveAttribute("title", "Unstage to edit");
   await expect(linePens.first()).toHaveAttribute("aria-description", "Unstage to edit");
@@ -234,7 +234,10 @@ test("Pass 504 changes-staged: Staged scope shows staged-only hunks with Unstage
 
   // Unstage the hunk via UI; Staged scope becomes empty while disk keeps both edits.
   await unstageButton.click();
-  await expect(page.getByText("No changes in Staged.")).toBeVisible();
+  const changes = page.getByRole("tabpanel", { name: "Changes", exact: true });
+  await expect(changes.getByRole("button", { name: "Scope: Staged" })).toBeVisible();
+  await expect(changes.getByRole("heading", { name: "No staged changes", exact: true })).toBeVisible();
+  await expect(changes.getByRole("button", { name: "Show Working tree changes" })).toBeEnabled();
   expect(git("diff", "--cached", "--name-only").toString().trim()).toBe("");
   expect(readFileSync(stagedFile, "utf8")).toBe(diskContent);
 });

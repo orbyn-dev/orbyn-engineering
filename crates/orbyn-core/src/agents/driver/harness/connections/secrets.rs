@@ -64,12 +64,8 @@ impl HarnessConnectionsManager {
 
         entry.credential_ref = Some(canonical.clone());
         entry.credential_revoked = false;
-        if was_revoked {
-            entry.verification = VerificationState::Configured;
-            entry.capabilities.observed_tools = None;
-            entry.capabilities.version = entry.capabilities.version.saturating_add(1);
-            entry.tools_permitted = false;
-        }
+        entry.invalidate_probe();
+        entry.clear_detected_models();
         let mut updated = entry.clone();
         if let Err(err) = self.save_state(&state) {
             if !had_canonical || was_revoked {
@@ -90,9 +86,13 @@ impl HarnessConnectionsManager {
 
     /// Hydrates revision bindings at daemon startup for all persisted non-revoked
     /// keyed profiles whose stored `connection_binding` still matches `normalized_route`.
-    pub fn hydrate_bound_credentials(&self) -> usize {
-        let Ok(state) = self.load_state() else {
-            return 0;
+    pub fn hydrate_bound_credentials(&self) -> Result<usize, HarnessConnectionError> {
+        let state = match self.load_state() {
+            Ok(state) => state,
+            Err(error) => {
+                tracing::warn!(%error, "failed to load harness connections for startup hydration");
+                return Err(error);
+            }
         };
         let mut hydrated = 0;
         for profile in state.profiles.values() {
@@ -117,7 +117,7 @@ impl HarnessConnectionsManager {
                 hydrated += 1;
             }
         }
-        hydrated
+        Ok(hydrated)
     }
 
     /// Free pre-save `GET /models` discovery (zero metered tokens, zero persistence).
@@ -195,6 +195,7 @@ impl HarnessConnectionsManager {
                     {
                         return Ok(DiscoverModelsResult {
                             discovered_models: Vec::new(),
+                            model_details: Vec::new(),
                             models_probe_url: preview.models_probe_url,
                             error: Some("credential has been revoked".into()),
                         });
@@ -204,6 +205,7 @@ impl HarnessConnectionsManager {
                     {
                         return Ok(DiscoverModelsResult {
                             discovered_models: Vec::new(),
+                            model_details: Vec::new(),
                             models_probe_url: preview.models_probe_url,
                             error: Some(CredentialError::BindingMismatch.to_string()),
                         });
@@ -216,6 +218,7 @@ impl HarnessConnectionsManager {
                         Err(err) => {
                             return Ok(DiscoverModelsResult {
                                 discovered_models: Vec::new(),
+                                model_details: Vec::new(),
                                 models_probe_url: preview.models_probe_url,
                                 error: Some(err.to_string()),
                             });
@@ -234,6 +237,7 @@ impl HarnessConnectionsManager {
                             None => {
                                 return Ok(DiscoverModelsResult {
                                     discovered_models: Vec::new(),
+                                    model_details: Vec::new(),
                                     models_probe_url: preview.models_probe_url,
                                     error: Some(CredentialError::Missing.to_string()),
                                 });
@@ -244,6 +248,7 @@ impl HarnessConnectionsManager {
                             {
                                 return Ok(DiscoverModelsResult {
                                     discovered_models: Vec::new(),
+                                    model_details: Vec::new(),
                                     models_probe_url: preview.models_probe_url,
                                     error: Some("credential has been revoked".into()),
                                 });
@@ -254,6 +259,7 @@ impl HarnessConnectionsManager {
                             {
                                 return Ok(DiscoverModelsResult {
                                     discovered_models: Vec::new(),
+                                    model_details: Vec::new(),
                                     models_probe_url: preview.models_probe_url,
                                     error: Some(CredentialError::BindingMismatch.to_string()),
                                 });
@@ -269,6 +275,7 @@ impl HarnessConnectionsManager {
                     }) {
                         return Ok(DiscoverModelsResult {
                             discovered_models: Vec::new(),
+                            model_details: Vec::new(),
                             models_probe_url: preview.models_probe_url,
                             error: Some("credential has been revoked".into()),
                         });
@@ -280,6 +287,7 @@ impl HarnessConnectionsManager {
                         Err(err) => {
                             return Ok(DiscoverModelsResult {
                                 discovered_models: Vec::new(),
+                                model_details: Vec::new(),
                                 models_probe_url: preview.models_probe_url,
                                 error: Some(err.to_string()),
                             });
@@ -496,6 +504,7 @@ pub(super) fn map_credential_error(error: CredentialError) -> HarnessConnectionE
             "the API key is empty, too long, or contains invalid characters".into(),
         ),
         CredentialError::Blocked(_) => HarnessConnectionError::CredentialBlocked,
+        CredentialError::AccessDenied(_) => HarnessConnectionError::KeychainAccessDenied,
         CredentialError::StoreUnavailable(ref msg) if msg.contains("unavailable") => {
             HarnessConnectionError::CredentialUnavailable
         }

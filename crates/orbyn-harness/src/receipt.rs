@@ -105,14 +105,7 @@ pub fn reconcile_receipt(record: &StepReceiptRecord) -> ReconciliationAction {
 
 /// Truncates `text` to at most [`MAX_REDACTED_RESULT_BYTES`] bytes on a UTF-8 boundary.
 pub fn bound_redacted_result(text: &str) -> String {
-    if text.len() <= MAX_REDACTED_RESULT_BYTES {
-        return text.to_owned();
-    }
-    let mut end = MAX_REDACTED_RESULT_BYTES;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
+    crate::context::truncate_utf8_bytes(text, MAX_REDACTED_RESULT_BYTES)
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { api, ApiFailure, NETWORK_ERROR, request, setUnauthorizedHandler } from "./client";
+import { api, ApiFailure, attachmentBlob, NETWORK_ERROR, request, setUnauthorizedHandler } from "./client";
 
 const respond = (status: number, body?: unknown) =>
   vi.fn(async () => new Response(body === undefined ? null : JSON.stringify(body), { status }));
@@ -31,6 +31,26 @@ describe("request", () => {
   it("reports an unreachable service as a network failure", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("failed"))));
     await expect(request("GET", "/x")).rejects.toMatchObject({ code: NETWORK_ERROR });
+  });
+
+  it.each([
+    ["JSON", () => request("GET", "/api/projects")],
+    ["attachment", () => attachmentBlob("a1")],
+  ] as const)("keeps the new session after a delayed %s 401", async (_, read) => {
+    const previous = vi.fn();
+    const next = vi.fn();
+    let answer!: (response: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    setUnauthorizedHandler(previous);
+    const pending = read();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    setUnauthorizedHandler(next);
+    answer(new Response("{}", { status: 401 }));
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(previous).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+    setUnauthorizedHandler(() => undefined);
   });
 
   it("tells the shell when the session is rejected", async () => {

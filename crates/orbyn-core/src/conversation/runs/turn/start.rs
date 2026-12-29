@@ -77,8 +77,8 @@ impl RunManager {
         let previous = self.store.previous_run(&thread.id, &scope.run_id)?;
         let expected_comms = self.expected_warm_chief_comms_mode(scope, &kind)?;
         let mut warm = self.take_matching_warm(thread, previous.as_deref(), expected_comms);
-        let chosen = self
-            .selection_for_run(thread, driver.as_ref(), &scope.run_id)
+        let (chosen, fallback) = self
+            .selection_for_run(thread, driver.as_ref(), &scope.run_id, retry)
             .await?;
         if cancel.is_cancelled() {
             return Ok(StartResult::Cancelled);
@@ -200,25 +200,25 @@ impl RunManager {
             crate::agents::agent_access::write_token(run_dir, token)?;
             crate::agents::agent_access::write_shim(run_dir)?;
         }
-        // The engine reads an attached text file itself, so it is given a masked copy in the run's
-        // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
+        // Harness consumes authorized bytes and must not receive paths in either context builder.
+        let harness = thread.engine == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID;
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
         let channel_bot = matches!(&crew, Some(c) if c.is_channel_bot_thread(&thread.id));
         let use_kernel_context = crew
             .as_ref()
             .is_some_and(|core| core.kernel_context_selected());
-        // What the engine reads is masked once, here, for every engine; the person's own
-        // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
+        // Mask engine input once; message, queue, timeline, and `/goal` stay as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
-        let turn_in = (
-            &kind,
-            sent_prompt.as_str(),
-            route.selection.as_slice(),
-            chief_comms_mode,
-        );
         let (crew_context, cu) = self
-            .turn_role_contexts(crew.as_deref(), thread, turn_in)
+            .turn_role_contexts(
+                crew.as_deref(),
+                thread,
+                &kind,
+                &sent_prompt,
+                &route.selection,
+                chief_comms_mode,
+            )
             .await;
         let target_root = target_root(&checkout).await;
         let branch = branch_name(&checkout).await;
@@ -236,7 +236,7 @@ impl RunManager {
             route: &route,
             skill_tools: descriptor.capabilities.mcp,
             coauthor_attribution: self.coauthor_attribution_for(&thread.project_id),
-            files: &files,
+            files: if harness { &[] } else { &files },
             handoff: handoff.as_deref(),
             crew_coordinator: crew_context.as_deref(),
             computer_use: cu.as_deref(),
@@ -251,23 +251,29 @@ impl RunManager {
         } else {
             RunKind::parse(&sent_prompt)
         };
-        let (sent_prompt, plan) = if kind == RunKind::Turn
+        // Resolve asynchronous inputs before taking the lead plan guard.
+        let usage_context = self
+            .engines
+            .run_usage_context(&thread.engine, driver.as_ref(), chosen.model.clone())
+            .await;
+        let forge_identity =
+            crate::agents::driver::forge_env::resolve_run_forge_identity(&self.store, &checkout)
+                .await;
+        let attach_plan = kind == RunKind::Turn
             && sent_kind == RunKind::Turn
             && crew_task.is_none()
-            && !channel_bot
-        {
-            let (prompt, stamp) = self.with_session_plan(thread, descriptor.tier, sent_prompt)?;
-            (prompt, Some(stamp))
-        } else {
-            (sent_prompt, None)
-        };
-        if retry && first_plan.as_ref() != plan.as_ref() {
-            return Err(CoreError::Invalid(
-                "The session plan changed during recovery. Review the current plan and send again."
-                    .into(),
-            ));
-        }
-        *first_plan = plan;
+            && !channel_bot;
+        let plan_sync = crew
+            .as_ref()
+            .and_then(|core| core.guard_lead_plan(thread, attach_plan));
+        let sent_prompt = self.capture_turn_plan(
+            thread,
+            descriptor.tier,
+            sent_prompt,
+            attach_plan,
+            retry,
+            first_plan,
+        )?;
         // An engine that enforces a result schema itself is given it with the turn (M20); `execute` then left the prompt
         // instruction out.
         let result_schema = if sent_kind == RunKind::Turn {
@@ -494,14 +500,11 @@ impl RunManager {
             .and_then(serde_json::Value::as_bool)
             == Some(true)
         {
-            let route = match self.engines.driver(&thread.engine) {
-                Ok(driver) => crate::agents::context_recovery::route_for(
-                    &self.store,
-                    &thread.engine,
-                    driver.as_ref(),
-                ),
-                Err(_) => crate::agents::context_recovery::CompactionRoute::unsupported(),
-            };
+            let route = crate::agents::context_recovery::route_for(
+                &self.store,
+                &thread.engine,
+                driver.as_ref(),
+            );
             if let Err(error) = crate::agents::context_recovery::record_native_reconciliation(
                 &self.store,
                 thread,
@@ -513,18 +516,10 @@ impl RunManager {
                 tracing::warn!(%error, "could not record the native compaction reconciliation");
             }
         }
-        // Capture resolved model and runtime identity now for accurate usage attribution.
-        let usage_context = self
-            .engines
-            .run_usage_context(&thread.engine, driver.as_ref(), chosen.model.clone())
-            .await;
         let _ = self
             .store
             .record_run_usage_context(&scope.run_id, &usage_context)
             .map_err(|error| tracing::debug!(%error, "could not record run usage context"));
-        let forge_identity =
-            crate::agents::driver::forge_env::resolve_run_forge_identity(&self.store, &checkout)
-                .await;
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
@@ -568,6 +563,7 @@ impl RunManager {
                 retry,
             )?;
         }
+        drop(plan_sync);
         let started = match warm {
             Some(process) if matches => {
                 self.store.note_thread_event(
@@ -596,8 +592,8 @@ impl RunManager {
                 return Err(error);
             }
         };
-        self.store
-            .note_thread_event(&thread.id, "engine.selection", json!(chosen))?;
+        // An unsuccessful driver start has no selection receipt.
+        self.record_selection(thread, &scope.run_id, retry, &chosen, fallback, &handle)?;
         if let Some(active) = self.lock().get_mut(&scope.run_id) {
             active.input.clone_from(&handle.input);
             active.control.clone_from(&handle.control);

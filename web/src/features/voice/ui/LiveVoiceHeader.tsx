@@ -9,7 +9,9 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
+import { useWorkspace } from "../../../product/state/workspace";
+import { useComputerControlStore } from "../../computer";
 import {
   emitLivePillSync,
   formatElapsedTimer,
@@ -24,6 +26,15 @@ import "./liveVoiceHeader.css";
 
 export interface LiveVoiceHeaderProps {
   threadId?: string;
+}
+
+const POP_OUT_ERROR = "Couldn’t open the floating pill. Controls stay docked here.";
+
+function shouldHideStalePill(): boolean {
+  const ui = useLiveVoiceUiStore.getState();
+  const computer = useComputerControlStore.getState();
+  const pendingApproval = useWorkspace.getState().approvals.data?.some((a) => a.kind === "computer" && a.state === "pending") === true;
+  return !ui.handedOffToPill && !ui.manualHandoffPending && !computer.visible && !computer.pausedByHuman && !pendingApproval;
 }
 
 function computeElapsedSeconds(startedAt: number | null, nowMs: number): number {
@@ -44,9 +55,9 @@ export function LiveVoiceHeader({
   const autoDeliver = useVoiceStore((state) => state.autoDeliver);
   const phase = useVoiceStore((state) => state.phase);
   const paused = useVoiceStore((state) => state.paused);
-  const vadActive = useVoiceStore((state) => state.vadActive);
   const partialText = useVoiceStore((state) => state.partialText);
   const finalText = useVoiceStore((state) => state.finalText);
+  const pillOpen = useVoiceStore((state) => state.pillOpen);
   const error = useVoiceStore((state) => state.error);
   const activeThreadId = useVoiceStore((state) => state.activeThreadId);
   const startListening = useVoiceStore((state) => state.startListening);
@@ -58,11 +69,12 @@ export function LiveVoiceHeader({
   const micMuted = useLiveVoiceUiStore((state) => state.micMuted);
   const speakerMuted = useLiveVoiceUiStore((state) => state.speakerMuted);
   const handedOffToPill = useLiveVoiceUiStore((state) => state.handedOffToPill);
+  const autoHandedOff = useLiveVoiceUiStore((state) => state.autoHandedOff);
+  const manualHandoffPending = useLiveVoiceUiStore((state) => state.manualHandoffPending);
   const sessionStartedAt = useLiveVoiceUiStore((state) => state.sessionStartedAt);
   const toggleExpanded = useLiveVoiceUiStore((state) => state.toggleExpanded);
   const setMicMuted = useLiveVoiceUiStore((state) => state.setMicMuted);
   const setSpeakerMuted = useLiveVoiceUiStore((state) => state.setSpeakerMuted);
-  const handOffToPill = useLiveVoiceUiStore((state) => state.handOffToPill);
   const ensureSessionStarted = useLiveVoiceUiStore((state) => state.ensureSessionStarted);
   const clearSession = useLiveVoiceUiStore((state) => state.clearSession);
 
@@ -71,20 +83,36 @@ export function LiveVoiceHeader({
   const suppressedByOverlay = liveCallActive || dictationActive;
 
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [popOutError, setPopOutError] = useState<string | null>(null);
+  const popOutButtonRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      useLiveVoiceUiStore.getState().cancelManualPopOut();
+    };
+  }, []);
 
   const matchesThread = !threadId || !activeThreadId || activeThreadId === threadId;
   const hasCapturedText = Boolean(partialText.trim() || finalText.trim());
   const isLiveSession = !suppressedByOverlay && matchesThread && voiceEnabled && modelReady && autoDeliver && (phase !== "idle" || paused || micMuted);
-  const isVisible = !suppressedByOverlay && matchesThread && voiceEnabled && modelReady && autoDeliver && (isLiveSession || hasCapturedText || Boolean(error));
+  const isVisible = !suppressedByOverlay && matchesThread && voiceEnabled && modelReady && autoDeliver && (isLiveSession || hasCapturedText || Boolean(error && (pillOpen || sessionStartedAt !== null)));
 
   useEffect(() => {
     if (isLiveSession) {
       ensureSessionStarted(Date.now());
       setNowMs(Date.now());
     } else if (!isVisible) {
+      setPopOutError(null);
       clearSession();
     }
   }, [isLiveSession, isVisible, ensureSessionStarted, clearSession]);
+
+  useEffect(() => {
+    if (handedOffToPill && !autoHandedOff) setPopOutError(null);
+  }, [handedOffToPill, autoHandedOff]);
 
   useEffect(() => {
     if (!isLiveSession || sessionStartedAt === null) return;
@@ -101,8 +129,9 @@ export function LiveVoiceHeader({
   }
 
   const effectiveMuted = micMuted || paused;
-  const subtitle = error
-    ? error
+  const alertMessage = error ?? popOutError;
+  const subtitle = alertMessage
+    ? alertMessage
     : partialText.trim() ||
       finalText.trim() ||
       (effectiveMuted
@@ -131,18 +160,36 @@ export function LiveVoiceHeader({
     setSpeakerMuted(!speakerMuted);
   };
 
-  const handlePopOut = () => {
-    handOffToPill(false);
-    void invokeLivePillShow({ mode: "voice" });
-    void emitLivePillSync({
-      mode: "voice",
-      voicePhase: phase,
-      voiceMuted: effectiveMuted,
-      speakerMuted,
-      voiceElapsedSec: elapsedSec,
-      voiceCaption: partialText || finalText || "",
-      vadActive,
-    });
+  const handlePopOut = async () => {
+    const token = useLiveVoiceUiStore.getState().beginManualPopOut();
+    if (token === null) return;
+    setPopOutError(null);
+    const shown = await invokeLivePillShow({ mode: "voice", focus: true });
+    const voice = useVoiceStore.getState();
+    const call = useLiveVoiceCallStore.getState();
+    const uiNow = useLiveVoiceUiStore.getState();
+    const stillLive = mountedRef.current && !(call.active || call.status !== "idle" || useDictationStore.getState().active)
+      && (!threadId || !voice.activeThreadId || voice.activeThreadId === threadId)
+      && voice.voiceEnabled && voice.modelReady && voice.autoDeliver
+      && (voice.phase !== "idle" || voice.paused || uiNow.micMuted || Boolean(voice.partialText.trim() || voice.finalText.trim()));
+    if (shown?.visible === true) {
+      if (!stillLive || !uiNow.completeManualPopOut(token)) {
+        uiNow.failManualPopOut(token);
+        if (shouldHideStalePill()) void invokeLivePillHide();
+        return;
+      }
+      const latestUi = useLiveVoiceUiStore.getState();
+      void emitLivePillSync({
+        mode: "voice", voicePhase: voice.phase, voiceMuted: latestUi.micMuted || voice.paused,
+        speakerMuted: latestUi.speakerMuted, voiceElapsedSec: computeElapsedSeconds(latestUi.sessionStartedAt, Date.now()),
+        voiceCaption: voice.partialText || voice.finalText || "", vadActive: voice.vadActive,
+      });
+      return;
+    }
+    if (!uiNow.failManualPopOut(token) || !mountedRef.current || !stillLive) return;
+    setPopOutError(POP_OUT_ERROR);
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement) popOutButtonRef.current?.focus({ preventScroll: true });
   };
 
   const handleSend = () => {
@@ -150,6 +197,7 @@ export function LiveVoiceHeader({
   };
 
   const handleEnd = () => {
+    setPopOutError(null);
     clearSession();
     void closePill();
     void invokeLivePillHide();
@@ -205,11 +253,13 @@ export function LiveVoiceHeader({
           </button>
 
           <button
+            ref={popOutButtonRef}
             type="button"
             className="lvh-icon-btn"
             aria-label="Pop out to floating pill"
+            aria-busy={manualHandoffPending || undefined}
             title="Pop out to floating pill"
-            onClick={handlePopOut}
+            onClick={() => void handlePopOut()}
           >
             <ExternalLink size={14} aria-hidden />
           </button>
@@ -249,11 +299,11 @@ export function LiveVoiceHeader({
         </div>
       </div>
 
-      {dockedExpanded || error ? (
+      {dockedExpanded || alertMessage ? (
         <p
-          className={error ? "lvh-subtitle lvh-subtitle-error" : "lvh-subtitle"}
-          role={error ? "alert" : "status"}
-          aria-live={error ? "assertive" : "polite"}
+          className={alertMessage ? "lvh-subtitle lvh-subtitle-error" : "lvh-subtitle"}
+          role={alertMessage ? "alert" : "status"}
+          aria-live={alertMessage ? "assertive" : "polite"}
         >
           {subtitle}
         </p>

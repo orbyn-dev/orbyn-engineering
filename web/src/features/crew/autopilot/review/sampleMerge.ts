@@ -1,4 +1,5 @@
-import type { BoardColumn, ForecastData, MergeItem, MergeQueueData } from "./model";
+import type { BoardColumn, ForecastData, MergeItem, MergeQueueData, QueueEntry } from "./model";
+import { highKey, mediumLimit, queueDemoted, queueOverdue, queuePromoted, reverted } from "./sampleQueue";
 
 /** Sample data for the opened merge, the Merge queue and the Taskboard tiers (Crew Designs v19). */
 
@@ -59,6 +60,69 @@ export const mergeItemWithDependents: MergeItem = {
   ],
   revert: { ...mergeItem.revert, together: "2 merges · Crew checks the combined revert on the queue’s state · about 30k tokens · 9 min" },
 };
+
+const revertedReturnToItem: MergeItem = {
+  ...mergeItem,
+  title: reverted.title,
+  tier: reverted.tier,
+  merged: "Reverted 15:34",
+  summary: "Crew reverted “Rename the legacy returnTo helper” because auth/redirect.test.ts failed with 9be4410 and passed without it.",
+  builtBy: "Claude Code · Sonnet 5.5 · crew/returnto-rename",
+  mergedAt: "Sat 7 Nov 2026, 12:10 · commit 9be4410 · reverted at 15:34",
+  spent: "18 min · 38k tokens",
+  reviewBy: reverted.footer,
+  diff: [
+    { kind: "del", text: "- export function returnTo(next: string) { return next || \"/\"; }" },
+    { kind: "add", text: "+ export function legacyReturnTo(next: string) { return next || \"/\"; }" },
+  ],
+  claims: [
+    { text: "With 9be4410, redirect.test.ts fails.", evidence: "npm test auth/redirect · exit 1 · reproduced twice (15:20 and 15:24)", ok: false },
+    { text: "Without 9be4410, it passes.", evidence: "npm test auth/redirect · exit 0 · on the revert candidate", ok: true },
+  ],
+  notVerified: ["External callers of the legacy login link"],
+  revert: {
+    commit: "9be4410 · Rename the legacy returnTo helper",
+    later: "None: already reverted on the combined state at 15:34",
+    spent: "Reverted automatically",
+    together: "",
+    reason: "Breaks the legacy login link.",
+  },
+  commentBrief: {
+    prompt: "Keep the legacy returnTo helper working while renaming internal callers.",
+    draft: "“Rename returnTo without breaking the legacy login link. Add a regression test for the legacy returnTo parameter.” You can edit it before it is sent.",
+  },
+};
+
+const SAMPLE_ENTRIES: readonly QueueEntry[] = [
+  highKey,
+  mediumLimit,
+  reverted,
+  ...queueOverdue.entries,
+  ...queueDemoted.entries,
+  ...queuePromoted.entries,
+];
+
+/** Resolves a matching preview MergeItem for a queue entry id so preview selection never opens an unrelated sample. */
+export function sampleMergeItemFor(entryId: string | null): MergeItem {
+  if (!entryId || entryId === "redirect-impl") return mergeItem;
+  if (entryId === reverted.id) return revertedReturnToItem;
+  const entry = SAMPLE_ENTRIES.find((item) => item.id === entryId);
+  if (!entry) return mergeItem;
+  return {
+    ...mergeItem,
+    title: entry.title,
+    tier: entry.tier,
+    merged: entry.state === "reverted" ? "Reverted" : "Merged",
+    summary: entry.meta,
+    builtBy: entry.meta,
+    reviewBy: entry.footer,
+    revert: { ...mergeItem.revert, commit: `${entry.id} · ${entry.title}` },
+    commentBrief: {
+      prompt: `Follow up on “${entry.title}”.`,
+      draft: `“Address review feedback for ${entry.title}. Keep the change scoped to its touched files and add a test.” You can edit it before it is sent.`,
+    },
+  };
+}
 
 export const mergeQueue: MergeQueueData = {
   heading: "Merge queue",

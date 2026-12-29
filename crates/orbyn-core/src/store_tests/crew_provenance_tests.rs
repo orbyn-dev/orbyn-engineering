@@ -5,6 +5,8 @@ use std::path::Path;
 
 use rusqlite::params;
 
+use super::crew_escapes_tests::open;
+use super::crew_person_commits_tests::agent;
 use super::*;
 use crate::crew::capacity::{Author, AuthoredHunk, Hunk, NOTE_REF, hunks_of, record_at_merge};
 use crate::crew::fixtures::{git, merge_record};
@@ -15,24 +17,11 @@ fn canary() -> String {
     format!("canary-body-{}", 40 + 2)
 }
 
-fn open() -> (TempDir, Store) {
-    let dir = TempDir::new();
-    let store = Store::open(&dir.path().join("orbyn.db"), "epoch-a").unwrap();
-    (dir, store)
-}
-
 fn hunk(path: &str, start: u32, len: u32) -> Hunk {
     Hunk {
         path: path.into(),
         start,
         len,
-    }
-}
-
-fn agent() -> Author {
-    Author::Agent {
-        engine: "claude".into(),
-        model: Some("model-1".into()),
     }
 }
 
@@ -117,7 +106,7 @@ fn merged_repo(root: &Path) -> (std::path::PathBuf, String, String) {
 fn store_merge(store: &Store, n: u32, repo: &Path, before: &str, merge: &str) -> MergeRecord {
     let task = format!("sha256:{n:064x}");
     store
-        .writer()
+        .writer_for_test()
         .execute(
             "INSERT INTO crew_tasks (id, crew_id, run_id, created_at, updated_at) VALUES (?1, 'crew-1', ?2, 't', 't')",
             params![task, format!("run-{n}")],
@@ -149,11 +138,11 @@ fn kinds(rows: &[StoredHunk]) -> Vec<(String, u32, u32, &'static str)> {
 
 #[test]
 fn migration_48_follows_47_and_the_tables_have_their_checks() {
-    let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
+    let versions: Vec<i64> = MIGRATIONS.iter().map(|(v, _)| *v).collect();
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&48));
     let (_dir, store) = open();
-    let conn = store.writer();
+    let conn = store.writer_for_test();
     let refused = conn.execute(
         "INSERT INTO crew_hunks (merge_id, path, start_line, line_count, author_kind) VALUES (999, 'a', 1, 1, 'agent')",
         [],
@@ -270,7 +259,7 @@ async fn a_merge_stores_agent_and_person_rows_and_a_local_note() {
 }
 
 #[tokio::test]
-async fn nobody_known_as_a_person_means_every_hunk_is_the_agents() {
+async fn nobody_known_as_a_person_means_every_hunk_is_unknown() {
     let dir = TempDir::new();
     let (repo, before, merge) = merged_repo(dir.path());
     let (_db, store) = open();

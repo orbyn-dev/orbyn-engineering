@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::time::Instant;
 
 use orbyn_contracts::{
@@ -11,9 +10,8 @@ use orbyn_contracts::{
 };
 use serde_json::json;
 
-use super::phase1b_tests::res_input;
+use super::phase1b_tests::{open_core, res_input};
 use super::{DecisionResolutionInput, format_decision_context, resolve_for_task};
-use crate::app::{Core, CoreConfig};
 use crate::crew::fixtures;
 use crate::error::CoreError;
 use crate::governance::approvals::RunScope;
@@ -21,15 +19,6 @@ use crate::store::{MIGRATIONS, Store};
 use crate::testing::{TempDir, library};
 use crate::tools::mcp::McpBinding;
 use crate::util::sha256_hex;
-
-fn open_core(dir: &std::path::Path) -> Arc<Core> {
-    let mut config = CoreConfig::new(dir.to_owned(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    core.mcp.bind_host(&core);
-    core
-}
 
 fn notif_req(choice: &str, summary: &str) -> RecordDecisionRequest {
     RecordDecisionRequest {

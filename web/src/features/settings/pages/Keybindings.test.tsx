@@ -245,7 +245,7 @@ it("resets a changed rule to its built-in key at once and offers Undo in a toast
     expect(within(row).queryByText("Custom")).toBeNull();
     expect(within(row).getByLabelText("⌘K")).toBeVisible();
   });
-  expect(await screen.findByText("Reset to default")).toBeVisible();
+  expect(await screen.findByText("Reset Search chats to default")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Undo" })).toBeVisible();
 });
 
@@ -270,7 +270,7 @@ it("undoes a reset with one save of the rule's previous key", async () => {
     const row = (screen.getByText("Search chats")).closest('[role="row"]') as HTMLElement;
     expect(within(row).getByText("Custom")).toBeVisible();
     expect(within(row).getByLabelText("⌘⇧P")).toBeVisible();
-    expect(screen.queryByText("Reset to default")).toBeNull();
+    expect(screen.queryByText("Reset Search chats to default")).toBeNull();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
   expect(keybindingResets()).toHaveLength(1);
@@ -314,7 +314,7 @@ it("shows the field error and leaves the rule when a reset fails", async () => {
   const row = await rowOf("Search chats");
   expect(within(row).getByText("Custom")).toBeVisible();
   expect(within(row).getByLabelText("⌘⇧P")).toBeVisible();
-  expect(screen.queryByText("Reset to default")).toBeNull();
+  expect(screen.queryByText("Reset Search chats to default")).toBeNull();
 });
 
 /** The minimum width of each track of a grid template, in order. */
@@ -549,4 +549,35 @@ it("does not call a rule custom when it sits on its own built-in key, as after U
   const menu = await openMenu("Toggle sidebar");
   expect(within(menu).getByRole("menuitem", { name: "Remove shortcut" })).toBeEnabled();
   expect(within(menu).getByRole("menuitem", { name: /Reset to default/ })).toBeDisabled();
+});
+
+it("UX-448: scrolls the sticky conflict banner into view when resetting a row triggers a conflict and clears on Undo", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  mock.setKeybindings({
+    path: "keys.json",
+    issues: [],
+    conflicts: [],
+    rules: [
+      viewRule("mod+k", "sidebar.toggle", { custom: true, default_keys: ["mod+b"] }),
+      viewRule("mod+shift+p", "commandPalette.toggle", { when: "!terminalFocus", custom: true, default_keys: ["mod+k"] }),
+    ],
+  });
+  const scrollIntoView = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, writable: true, value: scrollIntoView });
+
+  render(<><KeybindingsSection /><Toasts /></>);
+  await rowOf("Search chats");
+  expect(scrollIntoView).not.toHaveBeenCalled();
+
+  await resetToDefault("Search chats");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveClass("kb-conflicts");
+  expect(alert).toHaveTextContent("Toggle sidebar and Search chats both use ⌘K");
+  await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" }));
+
+  const css = readFileSync(join(import.meta.dirname, "keybindings.css"), "utf8");
+  expect(css).toMatch(/\.kb-conflicts\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(screen.queryByText(/Toggle sidebar and Search chats both use/)).toBeNull());
 });

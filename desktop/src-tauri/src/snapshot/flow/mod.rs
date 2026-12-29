@@ -24,6 +24,8 @@ pub enum Failure {
     },
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NoWindow,
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    Region(RegionFailure),
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Cancelled,
     CaptureError {
@@ -33,6 +35,29 @@ pub enum Failure {
     Excluded {
         app_name: String,
     },
+}
+
+/// Static reasons only. Never pass native errors or window details to the picker.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegionFailure {
+    Empty,
+    Unverified,
+    Display,
+    Capture,
+    Crop,
+}
+
+impl RegionFailure {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Empty => "region_empty",
+            Self::Unverified => "region_unverified",
+            Self::Display => "region_display",
+            Self::Capture => "region_capture",
+            Self::Crop => "region_crop",
+        }
+    }
 }
 
 impl Failure {
@@ -50,6 +75,7 @@ impl Failure {
 }
 
 pub struct Captured {
+    pub selection: Option<super::selection::Selection>,
     pub png: Vec<u8>,
     pub app_name: String,
     pub window_title: String,
@@ -233,6 +259,7 @@ impl Flow {
                         Failure::Permission { detail } => {
                             self.warn_and_fail(&id, "permission", detail.as_deref());
                         }
+                        Failure::Region(stage) => self.fail(&id, stage.reason(), None),
                         Failure::NoWindow => self.fail(&id, "no_window", None),
                         Failure::CaptureError { detail } => {
                             self.warn_and_fail(&id, "capture_error", detail.as_deref());
@@ -284,7 +311,7 @@ impl Flow {
             );
             return;
         }
-        let capture = Capture::new(
+        let mut capture = Capture::new(
             captured.png,
             captured.app_name,
             captured.window_title,
@@ -293,6 +320,7 @@ impl Flow {
         )
         .with_dimensions(captured.width, captured.height)
         .with_accessible_text(captured.accessible_text);
+        capture.selection = captured.selection;
         let stored = match self.pending.lock() {
             Ok(mut pending) => {
                 pending.insert_with_id(id.to_owned(), capture);

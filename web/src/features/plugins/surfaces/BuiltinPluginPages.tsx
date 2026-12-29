@@ -1,8 +1,9 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { navigate, redirect, routeHref } from "../../../product/state/route";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, LinkButton } from "../../../ui/controls";
@@ -43,28 +44,56 @@ function usePluginToggle(
 }
 
 export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
-  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+  const snapshotEnabled = useUi((state) => state.snapshotEnabled);
+  const { enabled, saving, storeError, retryOverview } = usePluginToggle(
     "snap_shot",
     descriptor,
-    true,
+    snapshotEnabled,
   );
+  const togglePlugin = usePluginsStore((state) => state.togglePlugin);
   const snapshotStatus = useSnapshot((state) => state.status);
   const snapshotState = useSnapshot((state) => state.state);
+  const closeSetup = useSnapshot((state) => state.closeSetup);
+  const mountedRef = useRef(true);
+  const toggleReqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const desktopUnavailable =
     snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported);
+
+  const handleToggle = (next: boolean) => {
+    if (desktopUnavailable) return;
+    const seq = ++toggleReqRef.current;
+    if (!next) {
+      closeSetup();
+      void togglePlugin("snap_shot", false);
+      return;
+    }
+    void togglePlugin("snap_shot", true).then((updated) => {
+      const currentPlugin = usePluginsStore.getState().overview?.plugins.find((p) => p.id === "snap_shot");
+      if (!mountedRef.current || seq !== toggleReqRef.current || !updated?.enabled || !currentPlugin?.enabled) return;
+      const latest = useSnapshot.getState();
+      if (latest.status !== "ready" || !latest.state?.supported) return;
+      latest.openSetup(latest.state.needs_setup === "accessibility" ? "accessibility" : "all");
+    });
+  };
 
   return (
     <PluginDetailChrome
       pluginId="snap_shot"
-      title={descriptor?.name ?? "Snap Shot"}
+      title={descriptor?.name ?? "Point and Chat"}
       description={
-        descriptor?.description ?? "Instant region & window screenshot capture into chat."
+        descriptor?.description ?? "Click a window or drag around an area. Your selection goes into a draft."
       }
       badge="Built-in"
       descriptor={descriptor}
       enabled={desktopUnavailable ? false : enabled}
       saving={saving || desktopUnavailable}
-      onToggle={onToggle}
+      onToggle={handleToggle}
       headerExtra={
         desktopUnavailable ? <StatusPill tone="idle" label="Desktop app required" /> : undefined
       }
@@ -74,12 +103,12 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
         <section className="plugins-detail-card" aria-label="Desktop app required">
           <h2>Available in the Orbyn desktop app</h2>
           <p className="plugins-subtitle">
-            Snap Shot desktop capture requires the Orbyn desktop app. Open this page in the desktop
+            Point and Chat desktop capture requires the Orbyn desktop app. Open this page in the desktop
             app to configure global shortcuts, region capture, and OS screen-recording permissions.
           </p>
         </section>
       ) : null}
-      <SnapshotSettingsSection />
+      <SnapshotSettingsSection hideEnableRow />
     </PluginDetailChrome>
   );
 }
@@ -321,13 +350,13 @@ export function DevicesPluginPage({ descriptor }: SurfaceProps) {
             </div>
             {tools.data.tools.map((row) => (
               <div key={row.id} role="row" className="set-tr">
-                <span role="cell">
+                <span role="cell" data-label="Tool">
                   <strong>{row.name}</strong>
                 </span>
-                <span role="cell" className="t3">
+                <span role="cell" className="t3" data-label="Role">
                   {row.required ? "Required" : "Optional"}
                 </span>
-                <span role="cell">
+                <span role="cell" data-label="Status">
                   <StatusPill
                     tone={
                       row.state === "ready"
@@ -347,7 +376,7 @@ export function DevicesPluginPage({ descriptor }: SurfaceProps) {
                     }
                   />
                 </span>
-                <span role="cell" className="t3">
+                <span role="cell" className="t3" data-label="Details">
                   {row.note ?? (row.state === "ready" ? "Installed" : "Not installed")}
                 </span>
               </div>

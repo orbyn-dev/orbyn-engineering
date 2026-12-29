@@ -10,7 +10,7 @@ model = "gpt-6-astra"
 approval_policy = "on-request"
 
 [mcp_servers.filesystem]
-command = "npx"
+command = "mcp-fixture-cli"
 args = ["-y", "@modelcontextprotocol/server-filesystem", "secret-mcp-arg"]
 env = { API_KEY = "secret-mcp-env" }
 

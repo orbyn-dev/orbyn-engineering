@@ -8,8 +8,6 @@ import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
 const continuous = (): CrewPolicyRead => ({
   saved_policy: { mode: "continuous", version: 2 },
   effective_policy: { mode: "continuous", version: 2 },
-  fallback: false,
-  turn_budget: 20,
   chief_wake_ceiling: 4,
 });
 const worker = {

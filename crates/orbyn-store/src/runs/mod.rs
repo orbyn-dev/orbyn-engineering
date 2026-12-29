@@ -1,6 +1,8 @@
 //! Run lifecycle writes. Every transition is a compare-and-set on the previous
 //! state and the owner epoch, so a late event or a stale process cannot move a run.
 
+mod admission;
+pub use admission::attempt::{ChannelMode, SendAttempt};
 mod close;
 mod harness_receipts;
 mod items;

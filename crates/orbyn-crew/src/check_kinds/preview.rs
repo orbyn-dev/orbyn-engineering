@@ -11,7 +11,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::browser::{
-    HostFailure, MAX_IMAGE_BYTES, PageHost, PageRequest, VIEWPORT, hex, unobserved,
+    MAX_IMAGE_BYTES, PageHost, PageLoad, PageRequest, VIEWPORT, hex, load_page, unobserved,
 };
 use crate::checks::{Ran, Site, ran, tail};
 use crate::evidence_files::{Role, keep};
@@ -170,17 +170,9 @@ async fn observe(
         metrics: false,
         probe: None,
     };
-    let report = match tokio::time::timeout(allowed + SETTLE, page.host.page(request)).await {
-        Ok(Ok(report)) => report,
-        Ok(Err(HostFailure(why))) => {
-            return Ok(unobserved(
-                description.to_owned(),
-                "The browser could not load the page.",
-                started,
-            )
-            .with_log(why));
-        }
-        Err(_) => return Err("The browser ran out of time and was stopped.".into()),
+    let report = match load_page(page, request, allowed + SETTLE, description, started).await? {
+        PageLoad::Report(report) => report,
+        PageLoad::Unobserved(done) => return Ok(done),
     };
     let mut problems: Vec<String> = Vec::new();
     if report.status != 200 {

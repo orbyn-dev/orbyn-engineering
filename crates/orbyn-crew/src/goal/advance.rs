@@ -4,9 +4,7 @@
 //! with current prerequisites and a wake condition, completion, a human decision, or an explicit
 //! blocker. It never writes, schedules, cancels, or fabricates a task, attempt or receipt.
 
-use std::collections::BTreeSet;
-
-use orbyn_contracts::{CrewGoal, CrewGoalAttempt, CrewGoalPlan, CrewGoalStep};
+use orbyn_contracts::{CrewGoal, CrewGoalAttempt, CrewGoalStep};
 use orbyn_util::util::sha256_hex;
 
 use super::{MAX_REPAIR_ATTEMPTS, live, needs_repair, passed, plan, repair_attempts, spent_budget};
@@ -177,7 +175,7 @@ pub fn classify(goal: &CrewGoal) -> GoalAdvance {
             GoalAdvance::Inactive
         };
     }
-    if let Some(code) = invalid_plan_code(&goal.plan) {
+    if let Some(code) = plan::invalid_code(&goal.plan) {
         return GoalAdvance::InvalidPlan { code };
     }
     let failed = failed_steps(goal);
@@ -287,110 +285,6 @@ pub fn progress_key(goal: &CrewGoal) -> String {
         }
     }
     sha256_hex(text.as_bytes())
-}
-
-/// Closed code for a stored plan that no longer satisfies the creation topology rules. Mirrors
-/// plan::validate structural checks; the create path already enforces them, so this only rejects
-/// legacy/corrupted stored goals without inventing or repairing steps.
-fn invalid_plan_code(plan: &CrewGoalPlan) -> Option<&'static str> {
-    if plan.objective.trim().is_empty()
-        || plan.objective.chars().count() > 200
-        || plan.objective.contains(['\n', '\r'])
-    {
-        return Some("invalid_objective");
-    }
-    if plan.acceptance.trim().is_empty()
-        || plan.acceptance.chars().count() > 2000
-        || plan.acceptance.contains(['\n', '\r'])
-    {
-        return Some("invalid_acceptance");
-    }
-    if !matches!(plan.delivery.as_str(), "patch" | "pr" | "merge") {
-        return Some("invalid_delivery");
-    }
-    if plan.steps.len() < 3 {
-        return Some("too_few_steps");
-    }
-    if plan.steps.len() > 24 {
-        return Some("too_many_steps");
-    }
-    let mut ids: BTreeSet<&str> = BTreeSet::new();
-    for step in &plan.steps {
-        if !(1..=48).contains(&step.id.len())
-            || !step
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-            || !ids.insert(step.id.as_str())
-        {
-            return Some("invalid_step_id");
-        }
-        if step.title.trim().is_empty() || step.title.chars().count() > 200 {
-            return Some("invalid_step_title");
-        }
-        if !matches!(step.kind.as_str(), "work" | "check" | "review" | "delivery") {
-            return Some("invalid_step_kind");
-        }
-    }
-    for step in &plan.steps {
-        let mut seen: BTreeSet<&str> = BTreeSet::new();
-        for dep in &step.depends_on {
-            if !ids.contains(dep.as_str()) {
-                return Some("unknown_dependency");
-            }
-            if !seen.insert(dep) {
-                return Some("duplicate_dependency");
-            }
-        }
-    }
-    if super::secret_check(plan).is_err() {
-        return Some("secret_in_plan");
-    }
-    let mut ready: BTreeSet<&str> = BTreeSet::new();
-    loop {
-        let before = ready.len();
-        for step in &plan.steps {
-            if step
-                .depends_on
-                .iter()
-                .all(|dep| ready.contains(dep.as_str()))
-            {
-                ready.insert(step.id.as_str());
-            }
-        }
-        if ready.len() == before {
-            break;
-        }
-    }
-    if ready.len() != plan.steps.len() {
-        return Some("circular_dependency");
-    }
-    if !plan.steps.iter().any(|step| step.kind == "work") {
-        return Some("missing_work");
-    }
-    let deliveries = plan
-        .steps
-        .iter()
-        .filter(|step| step.kind == "delivery")
-        .count();
-    if deliveries != usize::from(plan.delivery != "patch") {
-        return Some("bad_delivery_count");
-    }
-    for step in &plan.steps {
-        let downstream = plan::affected(plan, &step.id);
-        let follows = |kind: &str| {
-            plan.steps
-                .iter()
-                .any(|s| s.kind == kind && downstream.contains(s.id.as_str()))
-        };
-        if step.kind == "work" && !(follows("check") && follows("review")) {
-            return Some("missing_check_or_review");
-        }
-        if deliveries == 1 && !follows("delivery") {
-            return Some("delivery_not_last");
-        }
-    }
-    None
 }
 
 /// Mirrors the claim rule without mutating the goal: an unpassed step whose prerequisites are

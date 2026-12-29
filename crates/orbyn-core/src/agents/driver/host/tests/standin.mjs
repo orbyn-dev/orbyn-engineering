@@ -741,12 +741,9 @@ const handlers = {
   },
   steer: (r) => ({ outcome: String(r.text).includes("reject") ? "rejected" : "accepted", messageId: r.messageId }),
   stopTask: (r) => {
+    if (env.STANDIN_STOP_TASK_FAIL) throw Object.assign(new Error("Host failed to stop background task."), { kind: "engine" });
     if (r.taskId === "task-hold-stop") {
-      write({
-        type: "background",
-        sessionId: r.sessionId,
-        event: { type: "ended", id: r.taskId, kind: "shell", status: "stopped" },
-      });
+      write({ type: "background", sessionId: r.sessionId, event: { type: "ended", id: r.taskId, kind: "shell", status: "stopped" } });
     }
     return { stopped: true };
   },

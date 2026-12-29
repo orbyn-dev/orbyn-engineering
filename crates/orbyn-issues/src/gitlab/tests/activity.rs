@@ -4,15 +4,6 @@
 use super::*;
 use crate::fake_http::{Reply, Server};
 use serde_json::json;
-use std::time::Duration;
-
-fn reader(server: &Server) -> GitLab {
-    GitLab::for_test(
-        &server.base,
-        "glpat-SECRET-token-123",
-        Duration::from_secs(5),
-    )
-}
 
 fn event(state: &str, at: &str, user: Option<&str>) -> Value {
     json!({

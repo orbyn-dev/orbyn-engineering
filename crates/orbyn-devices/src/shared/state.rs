@@ -4,7 +4,7 @@
 //! (a failed or timed-out read) starts a clock kept in memory per device; once the device has not answered for
 //! `unresponsive_after` it reads as frozen with the whole seconds it has been silent, and one answer clears the
 //! clock. The first seconds of silence still read as booted, so one slow read never flips a card. Nothing here is
-//! stored and nothing here sends `crashed`: the service does not start devices, so it never sees one end.
+//! persisted across restarts.
 
 use std::time::{Duration, Instant};
 

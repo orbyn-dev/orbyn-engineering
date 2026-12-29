@@ -21,7 +21,7 @@ use crate::agents::driver::harness::connections::EffectiveScope;
 use crate::agents::driver::harness::credentials::{
     HarnessCredentialResolver, MemoryHarnessCredentialResolver,
 };
-use crate::agents::driver::harness::native_driver::RoutedTransport;
+use crate::agents::driver::harness::native_driver::{RoutedTransport, TurnPolicy, managed_turn};
 use crate::app::Core;
 
 const OPENAI_URL: &str = "https://api.openai.com/v1/chat/completions";
@@ -152,6 +152,7 @@ pub(crate) fn select_fast_model(
 }
 
 struct HarnessFastTalkerClient {
+    account: (String, u64),
     model_id: String,
     thread_id: String,
     transport: Arc<RoutedTransport>,
@@ -159,6 +160,7 @@ struct HarnessFastTalkerClient {
 
 fn build_client(
     profile: &ProviderProfile,
+    policy: &TurnPolicy,
     model_id: &str,
     creds: Arc<dyn HarnessCredentialResolver>,
     tools: &[LiveToolSpec],
@@ -173,8 +175,9 @@ fn build_client(
             parameters: t.parameters.clone(),
         })
         .collect();
-    let tr = RoutedTransport::from_plan(&plan, creds, defs, &plan.normalized_route).ok()?;
+    let tr = RoutedTransport::from_plan(&plan, creds, defs, &plan.normalized_route, policy).ok()?;
     Some(Arc::new(HarnessFastTalkerClient {
+        account: (profile.profile_id.clone(), profile.revision),
         model_id: plan.requested_model,
         thread_id: tid.into(),
         transport: Arc::new(tr),
@@ -186,6 +189,9 @@ impl FastTalkerModelClient for HarnessFastTalkerClient {
     fn model_id(&self) -> &str {
         &self.model_id
     }
+    fn account(&self) -> Option<(String, u64)> {
+        Some(self.account.clone())
+    }
     async fn stream_turn(
         &self,
         req: &FastTalkerRequest,
@@ -193,6 +199,7 @@ impl FastTalkerModelClient for HarnessFastTalkerClient {
         cancel: CancellationToken,
     ) -> Result<(), String> {
         let input = TurnInput {
+            images: Vec::new(),
             run_id: req.turn_id.clone(),
             thread_id: self.thread_id.clone(),
             user_prompt: req.user_prompt.clone(),
@@ -232,15 +239,6 @@ fn resolve_from_managed(
     out.into_iter()
         .filter(|p| only.is_none_or(|w| vendor_for_route(p.protocol, &p.normalized_route) == w))
         .find_map(|p| {
-            let fp = is_first_party_host(&p.normalized_route);
-            if !tools.is_empty() && !p.tools_permitted && !fp {
-                return None;
-            }
-            let (caps, ver) = if fp && !p.capabilities.tools_verified(p.verification) {
-                (VERIFIED_CAPS, VerificationState::ToolsVerified)
-            } else {
-                (p.capabilities, p.verification)
-            };
             let m = select_fast_model(
                 p.protocol,
                 &p.normalized_route,
@@ -248,22 +246,16 @@ fn resolve_from_managed(
                 &p.allowed_models,
                 ovr,
             );
-            let prof = ProviderProfile {
-                profile_id: p.profile_id,
-                revision: p.revision,
-                name: p.name,
-                protocol: p.protocol,
-                base_url: p.normalized_route.clone(),
-                normalized_route: p.normalized_route,
-                auth_mode: p.auth_mode,
-                credential_ref: p.credential_ref,
-                model_id: m.clone(),
-                capabilities: caps,
-                verification: ver,
-                explicit_local_trust: p.explicit_local_trust,
-                extra_headers: p.extra_headers,
+            let m = if ovr.is_none() && (!p.allows_model(&m) || !tools.is_empty()) {
+                &p.model_id
+            } else {
+                &m
             };
-            build_client(&prof, &m, Arc::clone(&creds), tools, tid)
+            let (prof, policy) = managed_turn(&p, m, None).ok()?;
+            if !tools.is_empty() && !prof.capabilities.tools_verified(prof.verification) {
+                return None;
+            }
+            build_client(&prof, &policy, m, Arc::clone(&creds), tools, tid)
         })
 }
 
@@ -322,8 +314,73 @@ fn resolve_from_keys(
                 explicit_local_trust: false,
                 extra_headers: BTreeMap::new(),
             };
-            build_client(&profile, &model, resolver, tools, tid)
+            build_client(
+                &profile,
+                &TurnPolicy::default(),
+                &model,
+                resolver,
+                tools,
+                tid,
+            )
         })
+}
+
+fn chief_chat_profile(core: &Core, tid: &str) -> Option<(ProviderProfile, String, TurnPolicy)> {
+    use crate::agents::driver::harness::native_driver::{
+        ORBYN_HARNESS_ENGINE_ID, resolve_chat_profile,
+    };
+    let thread = core.store.thread(tid).ok()?;
+    if thread.engine != ORBYN_HARNESS_ENGINE_ID
+        || !core.is_team_chief_thread(&thread)
+        || !core.store.project(&thread.project_id).ok()?.trusted
+    {
+        return None;
+    }
+    let resume = core.store.engine_session(tid).ok()?;
+    resolve_chat_profile(
+        &core.harness_connections,
+        &thread.project_id,
+        thread.model.as_deref(),
+        resume.as_deref(),
+        crate::agents::selection::harness_effort(thread.effort.as_deref(), &thread.options),
+    )
+}
+
+impl Core {
+    /// Resolve exactly as a spoken turn would, without starting the microphone,
+    /// admitting a run or exposing any provider configuration.
+    pub fn voice_chief_model(&self, tid: &str) -> Option<crate::plugins::voice::ChiefChatModel> {
+        let (profile, model, _) = chief_chat_profile(self, tid)?;
+        let plan = AdmittedProviderPlan::from_profile(&profile, &model, 0).ok()?;
+        Some(crate::plugins::voice::ChiefChatModel {
+            thread_id: tid.into(),
+            profile_id: profile.profile_id,
+            model_id: plan.requested_model,
+            tools_available: profile.capabilities.tools_verified(profile.verification),
+        })
+    }
+}
+
+type ChiefClient = (Vec<LiveToolSpec>, Arc<dyn FastTalkerModelClient>);
+
+/// Resolve again for every turn. The composer persists its picker change on
+/// selection, independently of sending a message.
+pub(crate) fn resolve_chief_chat_client(core: &Core, tid: &str) -> Option<ChiefClient> {
+    let (profile, model, policy) = chief_chat_profile(core, tid)?;
+    let tools = if profile.capabilities.tools_verified(profile.verification) {
+        vec![super::handoff::tool()]
+    } else {
+        vec![]
+    };
+    let client = build_client(
+        &profile,
+        &policy,
+        &model,
+        core.harness_connections.credentials(),
+        &tools,
+        tid,
+    )?;
+    Some((tools, client))
 }
 
 /// Resolves the fastest available direct streaming LLM client for `FastCompanion` mode.
@@ -344,4 +401,36 @@ pub(crate) fn resolve_fast_talker_client(
             resolve_from_managed(core, thread_id, ovr, tools, only)
                 .or_else(|| resolve_from_keys(core, thread_id, ovr, tools, only))
         })
+}
+
+#[test]
+fn fast_model_vendor_and_override_compatibility() {
+    use ProviderProtocol::{AnthropicMessages as Anth, OpenAiChatCompletions as Oai};
+    let sel = |p, u, d, allow: &[&str], over| {
+        let a: Vec<_> = allow.iter().map(|s| (*s).to_owned()).collect();
+        select_fast_model(p, u, d, &a, over)
+    };
+    let ua = "https://api.anthropic.com/v1/messages";
+    let ug = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+    let ud = "https://api.deepseek.com/chat/completions";
+    let ul = "http://127.0.0.1:11434/v1/chat/completions";
+    let (ca, ha) = ("claude-sonnet-4-5", "claude-3-5-haiku-latest");
+    assert_eq!(sel(Anth, ua, ca, &[ha], None), ha);
+    assert_eq!(
+        sel(Anth, ua, ca, &[], Some("gpt-4o-mini")),
+        "claude-haiku-4-5"
+    );
+    let go = Some("models/gemini-2.5-flash-lite");
+    assert_eq!(
+        sel(Oai, ug, "gemini-2.5-pro", &["gemini-2.5-flash"], go),
+        "gemini-2.5-flash-lite"
+    );
+    assert_eq!(
+        sel(Oai, ud, "deepseek-reasoner", &["deepseek-chat"], None),
+        "deepseek-chat"
+    );
+    assert_eq!(
+        sel(Oai, ul, "llama3.2:latest", &["llama3.2:latest"], None),
+        "llama3.2:latest"
+    );
 }

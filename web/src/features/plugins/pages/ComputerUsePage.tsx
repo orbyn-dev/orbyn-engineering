@@ -1,5 +1,5 @@
 import { ExternalLink, RefreshCw } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   AppConsentDecision,
   ComputerMode,
@@ -10,13 +10,15 @@ import type {
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import { BotsComputerCard, computerSafetyConfigure, isComputerSafetyHelperOwned } from "../../computer";
+import { BotsComputerCard, computerSafetyConfigure, isComputerSafetyHelperOwned, useComputerControlStore } from "../../computer";
 import { invokeLivePillShow } from "../../live-pill";
+import { NETWORK_ERROR } from "../api";
 import { isPermissionsBridgeAvailable, subscribePermissionsUpdates } from "../state/permissionsBridge";
 import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
 import { ComputerHelperRow } from "../ui/ComputerHelperRow";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
-import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { PluginDetailChrome, PluginErrorBanner } from "../ui/PluginDetailChrome";
+import { useListRemovalFocus } from "../ui/useListRemovalFocus";
 import { PERMISSION_PANES, resolveGrantDisplay, safeImageDataUrl } from "./computerUseAppFormat";
 
 const DEFAULT_COMPUTER_USE: ComputerUseConfig = {
@@ -89,6 +91,14 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const [decision, setDecision] = useState<AppConsentDecision>("always_allow");
   const [formError, setFormError] = useState<string | null>(null);
   const [grantServerError, setGrantServerError] = useState<string | null>(null);
+  const consentHeadingRef = useRef<HTMLHeadingElement>(null);
+  const runningHeadingRef = useRef<HTMLHeadingElement>(null);
+  const availableRunningApps = useMemo(() => {
+    const grantedKeys = new Set(grants.flatMap((g) => [g.app_id.toLowerCase(), g.bundle_or_aumid.toLowerCase()]));
+    return runningApps.filter((app) => !grantedKeys.has(app.id.toLowerCase()) && (!app.bundle_id || !grantedKeys.has(app.bundle_id.toLowerCase())));
+  }, [grants, runningApps]);
+  const revokeFocus = useListRemovalFocus(grants, (g) => g.app_id, consentHeadingRef);
+  const allowFocus = useListRemovalFocus(availableRunningApps, (a) => `${a.id}:${a.pid}`, runningHeadingRef, savingGrants);
 
   const appIdInputId = useId();
   const bundleInputId = useId();
@@ -115,7 +125,9 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
     });
   }, [applyPermissionsUpdate, pollingPermissions]);
 
-  const controlsDisabled = saving || !overviewLoaded;
+  const stoppingComputer = useComputerControlStore((state) => state.stopping);
+  const tccStatus = useComputerControlStore((state) => state.tccStatus);
+  const controlsDisabled = saving || stoppingComputer || !overviewLoaded;
 
   const handleModeChange = (nextMode: ComputerMode) => {
     if (controlsDisabled) return;
@@ -171,9 +183,16 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
     }
   };
 
-  const handleGrantRunningApp = async (app: RunningDesktopApp) => {
+  const handleRevokeGrant = async (appId: string, index: number) => {
+    revokeFocus.track(appId, index);
+    if (!(await revokeGrant(appId))) revokeFocus.clear(appId);
+  };
+
+  const handleGrantRunningApp = async (app: RunningDesktopApp, index: number) => {
     setFormError(null);
     setGrantServerError(null);
+    const key = `${app.id}:${app.pid}`;
+    allowFocus.track(key, index);
     const safeIcon = safeImageDataUrl(app.icon_data_url) ?? undefined;
     const saved = await upsertGrant({
       app_id: app.id,
@@ -183,19 +202,11 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       decision: "always_allow",
     });
     if (!saved) {
+      allowFocus.clear(key);
       const latestError = usePluginsStore.getState().error;
       if (latestError) setGrantServerError(latestError.message);
     }
   };
-
-  const grantedKeys = new Set(
-    grants.flatMap((g) => [g.app_id.toLowerCase(), g.bundle_or_aumid.toLowerCase()]),
-  );
-  const availableRunningApps = runningApps.filter((app) => {
-    const idKey = app.id.toLowerCase();
-    const bundleKey = app.bundle_id?.toLowerCase();
-    return !grantedKeys.has(idKey) && (!bundleKey || !grantedKeys.has(bundleKey));
-  });
 
   const desktopSupported = permissions?.supported === true;
   const helperInstalled = permissions?.helper_installed === true;
@@ -236,30 +247,24 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       }
     >
       <BotsComputerCard
-        desktopSupported={isDesktop}
+        desktopSupported={desktopSupported && tccStatus?.supported !== false}
+        backendDisconnected={storeError?.code === NETWORK_ERROR}
         enabled={config.enabled && config.mode !== "off"}
         accessibilityGranted={permissions?.accessibility === true}
         screenRecordingGranted={permissions?.screen_recording === true}
         helperBundlePath={permissions?.helper_bundle_path}
         onWake={() => handleModeChange("controlled")}
         onTccUpdated={() => void refreshPermissions()}
-        onControlChange={() => void loadOverview()}
+        onOpenManualSettings={desktopSupported ? (pane) => void openPermissionPane(pane) : undefined}
       />
 
-      {storeError && storeError.message !== grantServerError ? (
-        <div className="plugins-banner plugins-banner-err" role="alert">
-          <span>{storeError.message}</span>
-          <Button
-            small
-            onClick={() => {
-              void loadOverview();
-              void loadComputerDetails();
-            }}
-          >
-            Retry
-          </Button>
-        </div>
-      ) : null}
+      <PluginErrorBanner
+        message={storeError && storeError.message !== grantServerError ? storeError.message : null}
+        onRetry={() => {
+          void loadOverview();
+          void loadComputerDetails();
+        }}
+      />
 
       <section className="plugins-detail-card" aria-label="Operating mode">
         <div className="plugins-card-head">
@@ -405,7 +410,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
 
       <section className="plugins-detail-card" aria-label="Per-app consent">
         <div className="plugins-card-head">
-          <h2>Per-app consent</h2>
+          <h2 ref={consentHeadingRef} tabIndex={-1}>Per-app consent</h2>
           <span className="plugins-section-count">
             {grants.length} {grants.length === 1 ? "rule" : "rules"}
           </span>
@@ -417,7 +422,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
             <span>Add an app rule below. Password managers and keychains are always blocked.</span>
           </div>
         ) : (
-          grants.map((grant) => {
+          grants.map((grant, index) => {
             const resolved = resolveGrantDisplay(grant, runningApps);
             return (
               <div key={grant.app_id} className="plugins-grant-row">
@@ -451,11 +456,12 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
                     }
                   />
                   <Button
+                    ref={revokeFocus.refFor(grant.app_id)}
                     small
                     tone="quiet"
                     busy={savingIds[`grant:${grant.app_id}`] === true}
                     aria-label={`Revoke ${resolved.displayName}`}
-                    onClick={() => void revokeGrant(grant.app_id)}
+                    onClick={() => void handleRevokeGrant(grant.app_id, index)}
                   >
                     Revoke
                   </Button>
@@ -467,7 +473,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
 
         <div className="plugins-running-picker" aria-label="Running apps">
           <div className="plugins-card-head">
-            <h3>Running apps</h3>
+            <h3 ref={runningHeadingRef} tabIndex={-1}>Running apps</h3>
             <Button
               small
               tone="quiet"
@@ -480,7 +486,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
           {availableRunningApps.length === 0 ? (
             <p className="plugins-subtitle">No ungranted running apps found.</p>
           ) : (
-            availableRunningApps.map((app) => (
+            availableRunningApps.map((app, index) => (
               <div key={`${app.id}:${app.pid}`} className="plugins-grant-row">
                 <div className="plugins-grant-id">
                   <AppIcon iconDataUrl={app.icon_data_url} name={app.name} />
@@ -490,13 +496,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
                   </div>
                 </div>
                 <div className="plugins-grant-actions">
-                  <Button
-                    small
-                    tone="primary"
-                    disabled={savingGrants}
-                    aria-label={`Allow ${app.name}`}
-                    onClick={() => void handleGrantRunningApp(app)}
-                  >
+                  <Button ref={allowFocus.refFor(`${app.id}:${app.pid}`)} small tone="primary" disabled={savingGrants} aria-label={`Allow ${app.name}`} onClick={() => void handleGrantRunningApp(app, index)}>
                     Allow
                   </Button>
                 </div>

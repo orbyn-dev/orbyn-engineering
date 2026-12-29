@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readAssignments } from "../../../api/endpoints/threads";
 import { blockedHelp, dependencyLabel, ready } from "../../../lib/sessionPlanSteps";
 import type { StepWatch } from "../../../generated/StepWatch";
@@ -9,7 +9,7 @@ import { useConnection, useCrewFlag } from "../../../product/state/connection";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { Button, LinkButton } from "../../../ui/controls";
 import { StartCrewDialog } from "../brief/StartCrewDialog";
 import { refreshNeedsYou } from "../needsyou/useNeedsYou";
 import { stepWatchApi } from "./api";
@@ -91,11 +91,46 @@ async function reviewPlan(watch: StepWatch) {
   return { title: step.title, acceptance: step.acceptance, constraints: plan.constraints };
 }
 
-export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; inThread?: boolean }) {
+const ACTION_SELECTOR = 'button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+
+function isUsableControl(element: HTMLElement | null): element is HTMLElement {
+  return Boolean(element && element.isConnected && !element.matches(":disabled") && !element.closest("[inert], [hidden]"));
+}
+
+function focusStillAt(card: HTMLElement | null, origin: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  return (
+    active === null ||
+    active === document.body ||
+    active === document.documentElement ||
+    (card !== null && active === card) ||
+    (origin !== null && active === origin)
+  );
+}
+
+export function StepWatchCard({ watch, inThread = false, onStopSuccess }: {
+  watch: StepWatch;
+  inThread?: boolean;
+  onStopSuccess?(): void;
+}) {
   const [editing, setEditing] = useState(false);
+  const cardRef = useRef<HTMLElement>(null);
+  const reviewRef = useRef<HTMLButtonElement>(null);
+  const rebindRef = useRef<HTMLButtonElement>(null);
+  const stopRef = useRef<HTMLButtonElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const pendingFocusRef = useRef<"rebind" | "review" | "stop" | null>(null);
+  const previewNeighborsRef = useRef<{ next: Element | null; prev: Element | null }>({ next: null, prev: null });
+  const focusWatchCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => { focusWatchCleanupRef.current?.(); }, []);
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [blockedKey, setBlockedKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ watch: StepWatch; plan: Awaited<ReturnType<typeof reviewPlan>> } | null>(null);
+  const targetKey = `${watch.id}|${watch.head ?? ""}|${watch.status}|${watch.coverage}|${watch.step?.plan_id ?? ""}|${watch.step?.revision ?? ""}|${watch.step?.step_id ?? ""}`;
+  const handoffBlocked = blockedKey === targetKey && error !== "";
   const projects = useWorkspace((state) => state.projects);
   const project = projects.data?.find((item) => item.id === watch.project_id);
   const remote = useConnection((state) => state.remote);
@@ -106,22 +141,110 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
   const note = coverage[watch.coverage];
   const visible = watch.checks.filter((check) => check.state === "fail" || check.state === "pending");
   const checks = visible.length ? visible : watch.checks;
+
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || editing || busy || preview) return;
+    pendingFocusRef.current = null;
+    const origin = pending === "review" ? reviewRef.current : pending === "stop" ? stopRef.current : rebindRef.current;
+    if (!focusStillAt(cardRef.current, origin)) return;
+    const firstAction = () => actionsRef.current?.querySelector<HTMLElement>(ACTION_SELECTOR) ?? null;
+    let target: HTMLElement | null = null;
+    if (pending === "review") {
+      if (!inThread && handoffBlocked) {
+        target = actionsRef.current?.querySelector<HTMLAnchorElement>("a[href]") ?? null;
+      }
+      if (!isUsableControl(target)) {
+        target = isUsableControl(reviewRef.current) ? reviewRef.current : firstAction();
+      }
+    } else if (pending === "stop") {
+      target = isUsableControl(stopRef.current) ? stopRef.current : firstAction();
+    } else {
+      target = isUsableControl(rebindRef.current) ? rebindRef.current : firstAction();
+    }
+    target?.focus({ preventScroll: true });
+  }, [editing, busy, preview, handoffBlocked, inThread, watch.active, watch.coverage, canReview]);
+
+  const restoreAfterPreview = () => {
+    if (isUsableControl(reviewRef.current)) return reviewRef.current;
+    if (isUsableControl(rebindRef.current)) return rebindRef.current;
+    const action = actionsRef.current?.querySelector<HTMLElement>(ACTION_SELECTOR) ?? null;
+    if (isUsableControl(action)) return action;
+    const row = cardRef.current?.closest<HTMLElement>("[data-request-id], .pr-row");
+    const candidates = [
+      row?.nextElementSibling ?? previewNeighborsRef.current.next,
+      row?.previousElementSibling ?? previewNeighborsRef.current.prev,
+    ];
+    for (const candidate of candidates) {
+      if (candidate instanceof HTMLElement && candidate.isConnected) {
+        return candidate.querySelector<HTMLElement>(ACTION_SELECTOR) ?? candidate;
+      }
+    }
+    return null;
+  };
+
   const run = async (action: "stop" | "review") => {
     if (busy) return;
+    const card = cardRef.current;
+    const trigger = action === "review" ? reviewRef.current : stopRef.current;
+    const activeAtStart = document.activeElement;
+    const startedWithFocus =
+      activeAtStart !== null &&
+      (activeAtStart === trigger || (card !== null && card.contains(activeAtStart)));
+    let movedAway = false;
+    const onFocusIn = (event: FocusEvent) => {
+      const node = event.target;
+      if (node instanceof Node && node !== trigger && node !== card) movedAway = true;
+    };
+    focusWatchCleanupRef.current?.();
+    if (startedWithFocus) {
+      document.addEventListener("focusin", onFocusIn, true);
+      focusWatchCleanupRef.current = () => {
+        document.removeEventListener("focusin", onFocusIn, true);
+        focusWatchCleanupRef.current = null;
+      };
+    }
     setBusy(true);
     setError("");
+    setBlockedKey(null);
+    let openedPreview = false;
+    let stoppedOk = false;
     try {
-      if (action === "stop") await stepWatchApi.stop(watch);
-      else setPreview({ watch, plan: await reviewPlan(watch) });
+      if (action === "stop") {
+        await stepWatchApi.stop(watch);
+        stoppedOk = true;
+      } else {
+        const plan = await reviewPlan(watch);
+        const row = cardRef.current?.closest<HTMLElement>("[data-request-id], .pr-row");
+        previewNeighborsRef.current = {
+          next: row?.nextElementSibling ?? null,
+          prev: row?.previousElementSibling ?? null,
+        };
+        setPreview({ watch, plan });
+        openedPreview = true;
+      }
     } catch (failure) {
-      setError(toFailure(failure).message);
+      const parsed = toFailure(failure);
+      setError(parsed.message);
+      if (action === "review" && (parsed.code === "step_blocked" || parsed.code === "task_busy")) {
+        setBlockedKey(targetKey);
+      }
     } finally {
+      const stillHere = startedWithFocus && !movedAway && focusStillAt(cardRef.current, trigger);
+      focusWatchCleanupRef.current?.();
+      if (!openedPreview && stillHere) {
+        pendingFocusRef.current = action;
+        if (stoppedOk) onStopSuccess?.();
+      }
       setBusy(false);
       refreshStepWatches();
       refreshNeedsYou();
     }
   };
-  return <article className="sw-box" aria-label={`Watched checks for PR #${watch.number}`} data-status={watch.status} data-coverage={watch.coverage}>
+  const watchLabel = watch.status === "superseded"
+    ? `Superseded watched checks for PR #${watch.number}${watch.coverage !== "revoked" && watch.head ? ` (${watch.head.slice(0, 7)})` : ""}`
+    : `Watched checks for PR #${watch.number}`;
+  return <article ref={cardRef} className="sw-box" aria-label={watchLabel} data-status={watch.status} data-coverage={watch.coverage}>
     <header>
       <strong>{note || statuses[watch.status] || "Check details unavailable"}</strong>
       <span>{watch.repo_id === watch.project_id ? project?.name ?? "Primary repository" :
@@ -147,17 +270,20 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
     {watch.active && watch.status === "failing" && watch.repo_id !== watch.project_id &&
       <span>Open this repository as the primary project to review a fix with Crew.</span>}
     {error && <span role="alert">{error}</span>}
-    {editing && watch.active ? <StepWatchSetup target={watch} close={() => setEditing(false)} /> :
-      <div className="sw-actions">
+    {editing && watch.active ? <StepWatchSetup target={watch} close={(_reason, restore = true) => { if (restore) pendingFocusRef.current = "rebind"; setEditing(false); }} /> :
+      <div ref={actionsRef} className="sw-actions">
+        {!inThread && handoffBlocked && (
+          <LinkButton small tone="primary" href={routeHref({ name: "thread", id: watch.thread_id })} aria-label={`Open session for PR #${watch.number}`}>Open session</LinkButton>
+        )}
         {watch.active && !remote && <>
-          {canReview && <Button small tone="primary" disabled={busy} onClick={() => void run("review")}>Review fix with Crew</Button>}
-          {watch.coverage === "stale" && <Button small disabled={busy} onClick={() => setEditing(true)}>Rebind step</Button>}
-          <Button small tone="quiet" disabled={busy} onClick={() => void run("stop")}>Stop watching</Button>
+          {canReview && <Button ref={reviewRef} small tone={handoffBlocked ? "secondary" : "primary"} disabled={busy} aria-label={`Review fix with Crew for PR #${watch.number}`} onClick={() => void run("review")}>Review fix with Crew</Button>}
+          {watch.coverage === "stale" && <Button ref={rebindRef} small disabled={busy} aria-label={`Rebind step for PR #${watch.number}`} onClick={() => setEditing(true)}>Rebind step</Button>}
+          <Button ref={stopRef} small tone="quiet" disabled={busy} aria-label={`Stop watching PR #${watch.number}`} onClick={() => void run("stop")}>Stop watching</Button>
         </>}
-        {!inThread && <a href={routeHref({ name: "thread", id: watch.thread_id })}>Open session</a>}
+        {!inThread && !handoffBlocked && <a href={routeHref({ name: "thread", id: watch.thread_id })} aria-label={`Open session for PR #${watch.number}`}>Open session</a>}
       </div>}
     {preview && canReview && !remote && watch.active && sameTarget(preview.watch, watch) &&
-      preview.watch.head && project && <StartCrewDialog project={project} onClose={() => {
+      preview.watch.head && project && <StartCrewDialog project={project} fallbackFocus={restoreAfterPreview} onClose={() => {
         setPreview(null);
         refreshStepWatches();
         refreshNeedsYou();

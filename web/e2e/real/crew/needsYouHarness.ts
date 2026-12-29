@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { AutopilotReviewQueue } from "../../../src/generated/AutopilotReviewQueue";
 import type { CrewDashboard } from "../../../src/generated/CrewDashboard";
 import type { FlowMap } from "../../../src/generated/FlowMap";
@@ -196,6 +196,14 @@ export const crewDashboard = (service: Service, projectId: string, page: Page) =
 
 export const crewCount = (page: Page) => page.locator(".fv-nav-count");
 
+/** The drawer also renders filenames and evidence paths as code. */
+export async function expectTaskReference(drawer: Locator, task: string) {
+  await drawer.getByText("Technical details", { exact: true }).click();
+  const reference = drawer.getByText(/^Task reference:/).locator("code");
+  await expect(reference).toBeVisible();
+  await expect(reference).toHaveText(task);
+}
+
 /** Dismisses the single Inbox row via UI, asserts the service call + null localStorage, and verifies Inbox + sidebar clear together. */
 export async function dismissNeedsYouInInbox(
   service: Service,
@@ -207,6 +215,12 @@ export async function dismissNeedsYouInInbox(
   await page.goto(`${service.page}#/crew/inbox`);
   const rows = page.getByRole("list", { name: "Needs you" }).getByRole("listitem");
   await expect(rows).toHaveCount(1, { timeout });
+  const { items } = await crewNeedsYou(service);
+  expect(items).toHaveLength(1);
+  const wait = items[0]!;
+  expect(wait).toMatchObject({ kind, id, dismissible: true });
+  expect(wait.since).toBeTruthy();
+  expect(wait.version).toBeTruthy();
   const dismissRequest = page.waitForRequest(
     (req) => req.method() === "POST" && new URL(req.url()).pathname === "/api/crew/needs-you/dismiss",
   );
@@ -216,7 +230,9 @@ export async function dismissNeedsYouInInbox(
   await rows.first().getByRole("button", { name: /^Dismiss/ }).click();
   const req = await dismissRequest;
   const res = await dismissResponse;
-  expect(req.postDataJSON()).toEqual({ kind, id });
+  expect(req.postDataJSON()).toEqual({
+    kind, id, expected_since: wait.since, expected_version: wait.version,
+  });
   expect(res.status()).toBe(200);
   expect(await res.json()).toEqual({ dismissed: true });
   expect(await page.evaluate(() => window.localStorage.getItem("orbyn.needsyou.dismissedStops"))).toBeNull();

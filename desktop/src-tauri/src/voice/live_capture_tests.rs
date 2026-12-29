@@ -9,8 +9,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use orbyn_contracts::LiveTalkerProvider;
 use orbyn_voice::asr::{AsrStream, FakeAsrBackend, VoiceEngine};
 use orbyn_voice::{
-    AsrCapabilities, AudioFrame, AudioSource, FakeAudioSource, TARGET_SAMPLE_RATE_HZ,
-    VoiceEngineKind, VoiceError, VoiceResult,
+    AsrCapabilities, AudioFrame, AudioSource, FakeAudioSource, LiveTurnEagerness,
+    TARGET_SAMPLE_RATE_HZ, VoiceEngineKind, VoiceError, VoiceResult,
 };
 use serde_json::Value;
 
@@ -25,7 +25,11 @@ use crate::desktop_coord::{AudioArbiter, AudioOwner};
 type ScriptedTurn = Result<(Vec<&'static str>, &'static str), &'static str>;
 
 #[derive(Default)]
-struct FakeTransport(Mutex<Vec<(String, Value)>>, Mutex<VecDeque<PostOutcome>>);
+struct FakeTransport(
+    Mutex<Vec<(String, Value)>>,
+    Mutex<VecDeque<PostOutcome>>,
+    Option<Arc<AtomicBool>>,
+);
 
 impl FakeTransport {
     fn at(&self, path: &str) -> Vec<Value> {
@@ -39,6 +43,12 @@ impl FakeTransport {
 
 impl LiveDaemonTransport for FakeTransport {
     fn post_json(&self, path: &str, body: &str) -> PostOutcome {
+        if path == "/api/voice/live/tts-pause"
+            && let Some(speaking) = &self.2
+        {
+            // Simulate Listening arriving over SSE before the next microphone frame.
+            speaking.store(false, Ordering::Release);
+        }
         let v = serde_json::from_str(body).unwrap();
         self.0.lock().unwrap().push((path.into(), v));
         let mut q = self.1.lock().unwrap();
@@ -141,6 +151,7 @@ fn run_test_with_grace(
         provider,
         locale: "en-US".into(),
         turn_end_silence_ms: 450,
+        turn_eagerness: LiveTurnEagerness::Auto,
         grace_ms,
         source,
         asr,
@@ -148,6 +159,7 @@ fn run_test_with_grace(
         stop: Arc::new(StopSignal::default()),
         muted,
         assistant_speaking: speaking,
+        app_resources_dir: None,
         fast_for_test: true,
     });
     stopped.load(Ordering::Acquire)
@@ -236,6 +248,14 @@ fn local_hybrid_idle_turns_emit_zero_interrupts_and_recover_from_asr_errors() {
         "idle user speech must never fire spurious /interrupt"
     );
     let trs = tr.at("/api/voice/live/transcript");
+    assert!(trs.iter().all(|v| v["session_id"] == "lv-test"));
+    let ids: Vec<_> = trs
+        .iter()
+        .filter(|v| v["is_final"] == true)
+        .map(|v| v["request_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
     let has = |t, f| trs.iter().any(|v| v["text"] == t && v["is_final"] == f);
     assert!(has("Check", false) && has("Check CI now", true) && has("Deploy staging", true));
 }
@@ -312,7 +332,7 @@ fn cloud_mute_exhausted_asr_stop_lease_preemption_and_options_work_cleanly() {
         Some(OPENAI_REALTIME_SAMPLE_RATE_HZ as u64)
     );
 
-    // Exhausted ASR restart policy notifies /api/voice/live/stop so daemon doesn't hang active.
+    // Exhausted ASR restart policy notifies /api/voice/live/stop-session so daemon doesn't hang active.
     let mut exhausted_samples = FakeAudioSource::sine_wave_ms(440.0, 0.25, 160);
     exhausted_samples.extend(FakeAudioSource::silence_ms(520));
     let fail_starts = Arc::new(AtomicUsize::new(0));
@@ -333,7 +353,7 @@ fn cloud_mute_exhausted_asr_stop_lease_preemption_and_options_work_cleanly() {
         Some((fail_eng, fail_init)),
         fail_tr.clone(),
     ));
-    assert_eq!(fail_tr.at("/api/voice/live/stop").len(), 1);
+    assert_eq!(fail_tr.at("/api/voice/live/stop-session").len(), 1);
 
     // Dual-mic race guard: install_checked rejects installation if Dictation preempted lease.
     let arb = Arc::new(AudioArbiter::new());
@@ -566,7 +586,7 @@ fn repeated_finish_turn_errors_trigger_fatal_stop() {
     );
     assert!(stopped);
     assert_eq!(finish_calls.load(Ordering::Acquire), 5);
-    assert_eq!(transport.at("/api/voice/live/stop").len(), 1);
+    assert_eq!(transport.at("/api/voice/live/stop-session").len(), 1);
 }
 
 #[path = "live_capture_grace_tests.rs"]

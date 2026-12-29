@@ -43,7 +43,7 @@ it("draws the unavailable note for an older service with no tools route", async 
   expect(within(drawer).queryByRole("switch")).toBeNull();
 });
 
-it("draws the Android elements frames, each answering the seeded read only when Read again is pressed", async () => {
+it("draws the Android elements frames, each answering the seeded read only when Read screen is pressed", async () => {
   const user = userEvent.setup();
   const frames: [string, string][] = [
     ["device-tools-accessibility-elements", "6 elements on the screen now"],
@@ -58,7 +58,7 @@ it("draws the Android elements frames, each answering the seeded read only when 
     const view = render(<DevicesToolsPreview frame={frame} />);
     const drawer = await screen.findByRole("region", { name: "Device tools" });
     expect(await within(drawer).findByText("Not read yet")).toBeVisible();
-    await user.click(within(drawer).getByRole("button", { name: "Read again" }));
+    await user.click(within(drawer).getByRole("button", { name: "Read screen" }));
     expect(await within(drawer).findByText(text)).toBeVisible();
     view.unmount();
   }

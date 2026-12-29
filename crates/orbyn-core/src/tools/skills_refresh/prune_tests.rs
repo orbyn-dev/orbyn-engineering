@@ -86,7 +86,6 @@ async fn pruning_keeps_current_recent_retained_and_pinned_revisions() {
     let retained = store.root_for_generation(0).unwrap();
     assert!(retained.join("skills/how/SKILL.md").is_file());
 
-    let mut sources = std::collections::BTreeMap::new();
     for revision in ["rev-1", "rev-2", "rev-3", "rev-4", "rev-5"] {
         let source = source_library(&dir, &format!("source-{revision}"));
         publish(&store, &source, revision).await;
@@ -94,7 +93,6 @@ async fn pruning_keeps_current_recent_retained_and_pinned_revisions() {
             // Pin generation 1 (rev-1) so later pruning must keep it beyond the recent set.
             store.pin_generation(1);
         }
-        sources.insert(revision.to_owned(), source);
     }
     assert_eq!(
         revisions(&dir),
@@ -141,7 +139,6 @@ async fn pruning_keeps_current_recent_retained_and_pinned_revisions() {
     assert!(retained.join("skills/how/SKILL.md").is_file());
     assert_eq!(store.root_for_generation(0).unwrap(), retained);
     assert_eq!(store.current_revision().as_deref(), Some("rev-7"));
-    let _ = sources;
 }
 
 #[tokio::test]

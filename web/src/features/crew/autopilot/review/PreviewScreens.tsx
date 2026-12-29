@@ -1,6 +1,6 @@
 import "../../shared/design.css";
 import "./review.css";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { BatchScreen } from "./Batch";
 import { DigestScreen } from "./Digest";
 import { ForecastScreen, MergeQueueEmptyScreen, MergeQueueScreen } from "./MergeQueue";
@@ -17,11 +17,12 @@ import {
   RiskReasonsScreen,
 } from "./Risk";
 import type { ReviewFrameId } from "./names";
-import type { QueueData } from "./model";
+import type { QueueData, QueueEntry } from "./model";
 import { watchAsks, watchBisecting, watchBroke, watchFlaky, watchReverted, digestDaily, digestQuiet } from "./sampleWatch";
-import { forecast, mergeItem, mergeItemWithDependents, mergeQueue, mergeQueueRemoved } from "./sampleMerge";
+import { forecast, mergeItem, mergeItemWithDependents, mergeQueue, mergeQueueRemoved, sampleMergeItemFor } from "./sampleMerge";
 import {
   batch,
+  batchFour,
   queue,
   queueDemoted,
   queueEmpty,
@@ -37,11 +38,22 @@ const go = (target: string) => {
   window.location.hash = `#/preview/crew/${target}`;
 };
 
+const selectedEntry = (): string | null => new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("entry");
+
+function openQueueEntry(entry: QueueEntry, dialog?: "comment" | "revert") {
+  if (entry.batchSize && !dialog) {
+    go(`review-batch?entry=${encodeURIComponent(entry.id)}`);
+    return;
+  }
+  const frame = dialog === "comment" ? "review-comment" : dialog === "revert" ? "review-revert" : "review-item";
+  go(entry.id === "redirect-impl" ? frame : `${frame}?entry=${encodeURIComponent(entry.id)}`);
+}
+
 function queueScreen(data: QueueData) {
   return (
     <ReviewQueueScreen
       data={data}
-      onOpen={(_entry, dialog) => go(dialog === "comment" ? "review-comment" : dialog === "revert" ? "review-revert" : "review-item")}
+      onOpen={openQueueEntry}
       onDigest={() => go("digest-daily")}
     />
   );
@@ -60,7 +72,7 @@ const itemScreen = (item: typeof mergeItem, dialog: "comment" | "revert" | null)
   <ReviewItemScreen item={item} initialDialog={dialog} reviewCount={queueCounts(queue)["to-review"]} onBack={() => go("review-queue")} />
 );
 
-const SCREENS: Record<ReviewFrameId, () => ReactNode> = {
+const SCREENS: Record<ReviewFrameId, (entryId: string | null) => ReactNode> = {
   "risk-reasons": () => <RiskReasonsScreen />,
   "risk-popover": () => <RiskPopoverScreen />,
   "risk-high-full": () => <RiskHighFullScreen />,
@@ -74,15 +86,15 @@ const SCREENS: Record<ReviewFrameId, () => ReactNode> = {
   "mergequeue-empty": () => <MergeQueueEmptyScreen />,
   "mergequeue-narrow-panel": () => <PanelFrame initial="merge" />,
   "review-queue": () => queueScreen(queue),
-  "review-item": () => itemScreen(mergeItem, null),
-  "review-comment": () => itemScreen(mergeItem, "comment"),
-  "review-revert": () => itemScreen(mergeItem, "revert"),
+  "review-item": (entryId) => itemScreen(sampleMergeItemFor(entryId), null),
+  "review-comment": (entryId) => itemScreen(sampleMergeItemFor(entryId), "comment"),
+  "review-revert": (entryId) => itemScreen(sampleMergeItemFor(entryId), "revert"),
   "review-revert-dependents": () => itemScreen(mergeItemWithDependents, "revert"),
   "review-empty": () => queueScreen(queueEmpty),
   "review-overdue": () => queueScreen(queueOverdue),
   "review-overdue-high": () => queueScreen(queueOverdueHigh),
   "review-reverted": () => queueScreen(queueReverted),
-  "review-batch": () => <BatchScreen data={batch} />,
+  "review-batch": (entryId) => <BatchScreen data={entryId === "low-batch" ? batchFour : batch} onBack={entryId ? () => go("review-queue") : undefined} />,
   "review-narrow-panel": () => <PanelFrame initial="review" />,
   "review-narrow-window": () => <div className="crew-window-640">{queueScreen(queue)}</div>,
   "review-demoted": () => queueScreen(queueDemoted),
@@ -99,5 +111,12 @@ const SCREENS: Record<ReviewFrameId, () => ReactNode> = {
 
 /** Loaded only through `crew/index.ts`, so a production build never includes it. */
 export default function ReviewPreviewScreens({ name }: { name: ReviewFrameId }) {
-  return <main className="crew-root">{SCREENS[name]()}</main>;
+  const [entryId, setEntryId] = useState<string | null>(selectedEntry);
+  useEffect(() => {
+    const sync = () => setEntryId(selectedEntry());
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, [name]);
+  return <main className="crew-root">{SCREENS[name](entryId)}</main>;
 }

@@ -10,6 +10,7 @@ use orbyn_contracts::{
 };
 use tokio::sync::watch;
 
+use super::automation_tests::wait_run;
 use super::test_support::plain_core;
 use super::{RunnerFailure, ScenarioRunner, fixture_digest};
 use crate::testing::TempDir;
@@ -149,18 +150,7 @@ async fn p6_fixture_runs_are_bounded_to_two_schedules_and_thirty_seconds() {
             )
             .await
             .unwrap();
-        let mut run = core
-            .crew_counterexample_run(&project.id, &started.id)
-            .unwrap();
-        for _ in 0..40_000 {
-            run = core
-                .crew_counterexample_run(&project.id, &started.id)
-                .unwrap();
-            if !matches!(run.status, RunStatus::Running | RunStatus::Proposed) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
+        let run = wait_run(&core, &project.id, &started.id).await;
         assert_eq!(run.status, RunStatus::Passed, "{:?}", run.error);
         let report = run.report.unwrap();
         assert!(

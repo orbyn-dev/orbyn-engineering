@@ -48,7 +48,7 @@ pub(super) fn answer_request(
         if is_url_elicitation(&params) {
             return spawn_reply(rpc, id, json!({ "action": "cancel" }));
         }
-        if !is_tool_approval(&params) {
+        if !is_tool_approval_schema(&params) {
             let Some((questions, fields)) = parse_elicitation_form(&params) else {
                 return spawn_reply(rpc, id, json!({ "action": "cancel" }));
             };
@@ -411,7 +411,7 @@ pub(super) fn classify_request(
                 Vec::new(),
             ))
         }
-        "mcpServer/elicitation/request" if is_tool_approval(params) => {
+        "mcpServer/elicitation/request" if is_tool_approval_schema(params) => {
             let server = text(params, "serverName").unwrap_or_else(|| "an MCP server".to_owned());
             let message = text(params, "message").unwrap_or_default();
             let tool = elicited_tool(params).unwrap_or_else(|| message.clone());
@@ -471,10 +471,6 @@ fn elicited_tool(params: &Value) -> Option<String> {
         .split_once('"')?
         .0;
     (!name.is_empty()).then(|| name.to_owned())
-}
-
-pub(super) fn is_tool_approval(params: &Value) -> bool {
-    is_tool_approval_schema(params)
 }
 
 #[cfg(test)]
@@ -558,7 +554,7 @@ mod elicitation_and_async_tests {
     fn elicitation_approval_persistence_form_and_async_questions_work() {
         let p: Value = serde_json::from_str(r#"{"serverName":"codex_apps","mode":"form","message":"Allow ChatGPT to use Gmail?","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"]},"requestedSchema":{"type":"object","required":["scope"],"properties":{"scope":{"type":"string","enum":["once","session","always"]}}}}"#).unwrap();
         let d = elicitation_detail(&p);
-        assert!(is_tool_approval(&p) && d["appName"] == "Gmail");
+        assert!(is_tool_approval_schema(&p) && d["appName"] == "Gmail");
         assert_eq!(d["persistenceOptions"].as_array().unwrap().len(), 3);
         let r = approval_response(
             "mcpServer/elicitation/request",
@@ -570,7 +566,7 @@ mod elicitation_and_async_tests {
             json!({"action":"accept","content":{"scope":"session"},"_meta":{"persist":"session"}})
         );
         let f: Value = serde_json::from_str(r#"{"mode":"form","requestedSchema":{"type":"object","required":["count","ok"],"properties":{"count":{"type":"integer"},"ok":{"type":"boolean"},"env":{"type":"string","enum":["prod"],"enumNames":["Production"]}}}}"#).unwrap();
-        assert!(!is_tool_approval(&f));
+        assert!(!is_tool_approval_schema(&f));
         let (qs, fields) = parse_elicitation_form(&f).unwrap();
         let ans = Answers::from([
             ("count".into(), vec!["42".into()]),

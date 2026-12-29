@@ -211,8 +211,9 @@ impl Guard {
         })?;
         if writing {
             self.confirm_write_dir(&handle, real)?;
+        } else {
+            self.confirm_dir(&handle, real)?;
         }
-        self.confirm_dir(&handle, real)?;
         Ok(handle)
     }
 

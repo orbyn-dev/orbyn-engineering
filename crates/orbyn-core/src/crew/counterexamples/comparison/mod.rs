@@ -110,8 +110,9 @@ impl Core {
                     .map_err(|error| error.to_string());
                 revisions.insert(key.clone(), revision);
             }
-            let cached = revisions.get(&key).cloned();
-            let stale = self.comparison_stale_reason(&record, cached.as_ref()).await;
+            let stale = self
+                .comparison_stale_reason(&record, revisions.get(&key))
+                .await;
             out.push(support::view(record, stale));
         }
         out

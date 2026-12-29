@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    AgUiEvent, AuthState, BotEffort, BotSessionState, CrewBotConfig, CrewBotRole, CrewGoal,
-    CrewGoalPlan, EngineCapabilities, EngineTier, PermissionMode, ThreadUsage, WorkspaceSetup,
+    AgUiEvent, BotEffort, BotSessionState, CrewBotConfig, CrewBotRole, CrewGoal, CrewGoalPlan,
+    PermissionMode, ThreadUsage, WorkspaceSetup,
 };
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -69,35 +69,15 @@ pub(super) struct ReplayDriver {
 #[async_trait]
 impl EngineDriver for ReplayDriver {
     fn descriptor(&self) -> EngineDescriptor {
-        EngineDescriptor {
-            id: self.id.clone(),
-            name: self.id.clone(),
-            tier: EngineTier::Acp,
-            capabilities: EngineCapabilities {
-                streaming: true,
-                approvals: true,
-                resume: true,
-                mcp: true,
-                sandbox: true,
-                managed: true,
-                skill_delivery: Vec::new(),
-                permission_modes: PermissionMode::ALL.to_vec(),
-                ..Default::default()
-            },
-        }
+        super::super::stub_descriptor(&self.id, &self.id)
     }
 
     async fn probe(&self) -> EngineProbe {
-        EngineProbe {
-            path: std::env::current_exe().ok(),
-            version: Some("1.0.0".into()),
-            auth: Some(AuthState::NotApplicable),
-            ..EngineProbe::default()
-        }
+        super::super::stub_probe()
     }
 
     async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
-        Ok(Some(ModelCatalog::engine(Vec::new())))
+        super::super::empty_models()
     }
 
     async fn start_run(

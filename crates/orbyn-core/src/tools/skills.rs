@@ -174,7 +174,7 @@ impl SkillService {
     }
 
     pub async fn status(&self) -> Result<SkillPackStatus> {
-        let Ok(Some(root)) = self.library_root() else {
+        let Some(root) = self.library_root()? else {
             return Ok(SkillPackStatus {
                 version: String::new(),
                 digest: String::new(),

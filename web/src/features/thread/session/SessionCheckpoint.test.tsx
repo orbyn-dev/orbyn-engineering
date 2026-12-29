@@ -184,3 +184,16 @@ it.each(["arguments", "result"])("rejects a replacement call with changed %s und
   expect(evidence().queryByText(/Prior output|Replacement output/)).toBeNull();
   expect(wireWrites()).toEqual([]);
 });
+
+it("moves focus between Set checkpoint and Clear checkpoint when clicked while focused", async () => {
+  const user = userEvent.setup();
+  history(event(1));
+  render(<SessionCheckpoint threadId="t" />);
+  const setBtn = screen.getByRole("button", { name: "Set checkpoint" });
+  setBtn.focus();
+  await user.click(setBtn);
+  const clearBtn = screen.getByRole("button", { name: "Clear checkpoint" });
+  expect(clearBtn).toHaveFocus();
+  await user.click(clearBtn);
+  expect(screen.getByRole("button", { name: "Set checkpoint" })).toHaveFocus();
+});

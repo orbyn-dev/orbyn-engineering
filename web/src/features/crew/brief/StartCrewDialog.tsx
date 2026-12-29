@@ -39,13 +39,13 @@ interface CheckReview {
   verify(): Promise<void>;
 }
 
-type StartProps = { project: CrewBriefProject; onClose(): void } & (
+type StartProps = { project: CrewBriefProject; onClose(): void; fallbackFocus?: () => HTMLElement | null } & (
   | { block: CrewBriefBlock; handoff?: never; review?: never }
   | { block?: never; handoff: PlanHandoff; review?: CheckReview }
   | { block?: never; handoff?: never; review: CheckReview }
 );
 
-export function StartCrewDialog({ project, block, handoff, review, onClose }: StartProps) {
+export function StartCrewDialog({ project, block, handoff, review, onClose, fallbackFocus }: StartProps) {
   const pushToast = useUi((state) => state.pushToast);
   const [goal, setGoal] = useState(() => block ? goalFor(block) : review ? `Investigate failing checks on PR #${review.number}` : "Complete the selected session plan step");
   const [brief, setBrief] = useState(() => block ? briefFor(block, project.name) : review
@@ -59,10 +59,22 @@ export function StartCrewDialog({ project, block, handoff, review, onClose }: St
   const reviewed = handoff?.reviewed && !stale;
   const reviewNotice = useRef<HTMLParagraphElement>(null);
   const conflict = useRef<HTMLDivElement>(null);
+  const briefRef = useRef<HTMLTextAreaElement>(null);
+  const prevAttachRef = useRef(attach);
   useLayoutEffect(() => {
     if (stale) conflict.current?.focus();
     else if (reviewed) reviewNotice.current?.focus();
   }, [stale, reviewed]);
+  useLayoutEffect(() => {
+    const wasAttached = prevAttachRef.current;
+    prevAttachRef.current = attach;
+    if (wasAttached && !attach) {
+      const active = document.activeElement;
+      if (active === null || active === document.body) {
+        briefRef.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [attach]);
   const [busy, setBusy] = useState(false);
   const [tooSoon, setTooSoon] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -137,6 +149,7 @@ export function StartCrewDialog({ project, block, handoff, review, onClose }: St
     <Dialog
       title="Start a crew"
       onClose={onClose}
+      fallbackFocus={fallbackFocus}
       busy={busy}
       footer={
         <>
@@ -176,6 +189,7 @@ export function StartCrewDialog({ project, block, handoff, review, onClose }: St
         {(field) => (
           <textarea
             {...field}
+            ref={briefRef}
             rows={6}
             value={brief}
             maxLength={BRIEF_MAX}

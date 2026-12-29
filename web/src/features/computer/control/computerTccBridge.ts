@@ -6,7 +6,8 @@ export const COMPUTER_PREVIEW_THUMBNAIL_EVENT = "computer:preview_thumbnail";
 export type TccStep = "accessibility" | "screen_recording" | "complete";
 export interface TccCompanionStatus {
   supported: boolean; open: boolean; accessibility: boolean; screen_recording: boolean;
-  all_granted: boolean; step: TccStep; step_index: number; total_steps: number; helper_bundle_path?: string;
+  all_granted: boolean; step: TccStep; step_index: number; total_steps: number;
+  helper_bundle_path?: string; pane_open_error?: string; helper_error?: string;
 }
 export interface PreviewThumbnailEvent {
   data_url: string | null; width: number; height: number; awake: boolean;
@@ -22,7 +23,23 @@ export function parseTccStatus(raw: unknown): TccCompanionStatus | null {
   const step: TccStep = raw.step === "accessibility" || raw.step === "screen_recording" || raw.step === "complete" ? raw.step : !accessibility ? "accessibility" : !screen_recording ? "screen_recording" : "complete";
   const all_granted = typeof raw.all_granted === "boolean" ? raw.all_granted : accessibility && screen_recording;
   const helper = readOptionalString(raw.helper_bundle_path);
-  return { supported: raw.supported === true, open: raw.open === true && !all_granted, accessibility, screen_recording, all_granted, step, step_index: typeof raw.step_index === "number" ? raw.step_index : step === "accessibility" ? 1 : 2, total_steps: typeof raw.total_steps === "number" ? raw.total_steps : 2, ...(helper ? { helper_bundle_path: helper } : {}) };
+  const paneOpenError = !all_granted ? readOptionalString(raw.pane_open_error) : null;
+  const helperError = readOptionalString(raw.helper_error);
+  return {
+    supported: raw.supported === true, open: raw.open === true && !all_granted, accessibility, screen_recording, all_granted, step,
+    step_index: typeof raw.step_index === "number" ? raw.step_index : step === "accessibility" ? 1 : 2,
+    total_steps: typeof raw.total_steps === "number" ? raw.total_steps : 2,
+    ...(helper ? { helper_bundle_path: helper } : {}),
+    ...(paneOpenError ? { pane_open_error: paneOpenError } : {}),
+    ...(helperError ? { helper_error: helperError } : {}),
+  };
+}
+
+export function tccStatusError(status: TccCompanionStatus | null | undefined): string | null {
+  if (!status) return null;
+  const parts = [status.helper_error, !status.all_granted ? status.pane_open_error : undefined]
+    .filter((entry): entry is string => Boolean(entry && entry.trim()));
+  return parts.length > 0 ? parts.join(" ") : null;
 }
 
 export function parsePreviewThumbnail(raw: unknown): PreviewThumbnailEvent | null {

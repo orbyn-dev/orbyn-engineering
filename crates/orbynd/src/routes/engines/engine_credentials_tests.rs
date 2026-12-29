@@ -309,6 +309,7 @@ async fn a_failing_or_refused_save_never_echoes_the_key() {
     for (failure, code, expected) in [
         (Failure::Unusable, "keychain_unavailable", 503),
         (Failure::Blocked, "keychain_blocked", 409),
+        (Failure::AccessDenied, "keychain_access_denied", 409),
         (Failure::Other, "keychain_failed", 503),
     ] {
         *app.memory.fail.lock().unwrap() = Some(failure);
@@ -458,7 +459,12 @@ async fn no_error_body_holds_any_six_characters_of_the_key() {
         .await;
     bodies.push(text);
     app.opt_in(true).await;
-    for failure in [Failure::Unusable, Failure::Blocked, Failure::Other] {
+    for failure in [
+        Failure::Unusable,
+        Failure::Blocked,
+        Failure::AccessDenied,
+        Failure::Other,
+    ] {
         *app.memory.fail.lock().unwrap() = Some(failure);
         let (_, _, text) = app
             .call(
@@ -499,7 +505,7 @@ async fn no_error_body_holds_any_six_characters_of_the_key() {
         )
         .await;
     bodies.push(text);
-    assert_eq!(bodies.len(), 7);
+    assert_eq!(bodies.len(), 8);
     for body in &bodies {
         assert!(!body.is_empty());
         assert!(!shares_a_run(body, key, 6), "{body}");

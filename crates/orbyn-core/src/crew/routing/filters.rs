@@ -12,7 +12,7 @@ use crate::agents::provider_facts::{Unavailable, WriteBlock};
 
 use crate::crew::classes::{PathClasses, engine_words};
 use crate::crew::tiers::{
-    RouterConfig, Unfit, acp_model, model_for_tier, model_named, tier_of_model,
+    RouterConfig, Unfit, acp_model_for, model_for_tier, model_named, tier_of_model,
 };
 use crate::crew::view::EngineView;
 
@@ -291,7 +291,9 @@ pub fn screen<'a>(
     }
     let models: &[ModelInfo] = view.models.as_deref().unwrap_or(&[]);
     let selected = if view.tier == EngineTier::Acp {
-        acp_model(config, view, models, want.tier, named, want.image)
+        acp_model_for(
+            config, &view.id, view.tier, models, want.tier, named, want.image,
+        )
     } else {
         match named {
             Some(asked) => model_named(models, asked, want.image),

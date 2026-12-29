@@ -202,7 +202,8 @@ test("Quiet Chief transcript hides scratchpad/clutter, supports Inspector & Sess
   await expect(transcript).toContainText("Recovered summary from work log.");
   await expect(transcript).toContainText("Chief finished without posting an update.");
   await expect(transcript).not.toContainText("Open Activity to inspect");
-  await expect(transcript).toContainText("Auth lint failed on guard.rs");
+  await expect(transcript).toContainText("The worker couldn’t finish this task.");
+  await expect(transcript).not.toContainText("Auth lint failed on guard.rs");
 
   await expect(transcript.locator('[data-chief-message-kind="update"]')).toHaveCount(1);
   await expect(transcript.locator('[data-chief-message-kind="question"] [data-decision-pill="true"]')).toHaveText("Needs your decision");
@@ -249,7 +250,7 @@ test("Quiet Chief transcript hides scratchpad/clutter, supports Inspector & Sess
   await expect(page.getByRole("tab", { name: "Reviewer" })).toHaveAttribute("aria-selected", "true");
 });
 
-test("Forked ToolOnly thread keeps run_id=null history quiet, while Standard threads keep normal prose and tools", async ({ browser }) => {
+test("Forked ToolOnly thread keeps run_id=null history quiet", async ({ browser }) => {
   const forkPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await installThreadMock(forkPage, { events: buildForkedQuietEvents() });
   await forkPage.goto(`/__mock/scenario/crew?to=${encodeURIComponent(`/#/threads/${THREAD_ID}`)}`);
@@ -259,7 +260,9 @@ test("Forked ToolOnly thread keeps run_id=null history quiet, while Standard thr
   await expect(forkTranscript.locator(".work, .tc")).toHaveCount(0);
   await expect(forkTranscript).not.toContainText(/Read|tool call|Worked/i);
   await forkPage.close();
+});
 
+test("Standard threads keep normal prose and tools", async ({ browser }) => {
   const stdPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await installThreadMock(stdPage, { events: buildStandardEvents(), commsMode: "standard" });
   await stdPage.goto(`/__mock/scenario/crew?to=${encodeURIComponent(`/#/threads/${THREAD_ID}`)}`);
@@ -269,8 +272,8 @@ test("Forked ToolOnly thread keeps run_id=null history quiet, while Standard thr
   await stdPage.close();
 });
 
-test("Crew Settings and ThreadHeaderMenu persist Chief communication mode overrides cleanly", async ({ browser }) => {
-  // 1. Crew Settings: default Standard -> switch to Comms only -> Project override -> Inherit.
+test("Crew Settings persists the global Chief communication mode and project override", async ({ browser }) => {
+  // Crew Settings: default Standard -> switch to Comms only -> Project override -> Inherit.
   const settingsPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const settingsPuts: unknown[] = [];
   const projectPuts: unknown[] = [];
@@ -292,13 +295,21 @@ test("Crew Settings and ThreadHeaderMenu persist Chief communication mode overri
 
   await settingsPage.getByRole("button", { name: "Applying settings for" }).click();
   await settingsPage.getByRole("option", { name: /orbyn-engineering-app/i }).click();
-  await commsTabs.getByRole("tab", { name: "Standard" }).click();
+  const projectModes = settingsPage.getByRole("radiogroup", { name: "Chief communication" });
+  await expect(projectModes.getByRole("radio", { name: "Comms only" })).toBeChecked();
+  await projectModes.getByRole("radio", { name: "Standard" }).click();
+  await expect(projectModes.getByRole("radio", { name: "Standard" })).toBeChecked();
+  await settingsPage.getByRole("button", { name: "Save team setup", exact: true }).click();
   await expect.poll(() => projectPuts.at(-1)).toMatchObject({ chief_comms_mode: "standard" });
   await settingsPage.getByRole("button", { name: /Inherit \(Comms only\)/ }).click();
+  await settingsPage.getByRole("button", { name: "Save team setup", exact: true }).click();
   await expect.poll(() => projectPuts.at(-1)).toMatchObject({ chief_comms_mode: null });
+  await expect(projectModes.getByRole("radio", { name: "Comms only" })).toBeChecked();
   await settingsPage.close();
+});
 
-  // 2. ThreadHeaderMenu on Ready Team Chief thread toggles Quiet Chief (comms only) via PUT /comms-mode.
+test("ThreadHeaderMenu persists the Quiet Chief override and restores standard mode", async ({ browser }) => {
+  // ThreadHeaderMenu on Ready Team Chief thread toggles Quiet Chief (comms only) via PUT /comms-mode.
   const threadPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await installThreadMock(threadPage, { events: buildQuietChiefEvents(), commsMode: "standard" });
   await threadPage.goto(`/__mock/scenario/crew?to=${encodeURIComponent(`/#/threads/${THREAD_ID}`)}`);
@@ -323,14 +334,14 @@ test("Crew Settings and ThreadHeaderMenu persist Chief communication mode overri
   await threadPage.close();
 });
 
-test("Quiet Chief transcript and Work log fit 390px/640px/1440px across Light/Dark/Dim with reduced motion and Escape focus return", async ({ browser }) => {
-  const themes: Array<[string, Record<string, unknown>, string, string | null]> = [
-    ["light", { theme: "light", lightPreset: null }, "light", null],
-    ["dark", { theme: "dark", darkPreset: null }, "dark", null],
-    ["dim", { theme: "dark", darkPreset: "dim" }, "dark", "dim"],
-  ];
+const themes: Array<[string, Record<string, unknown>, string, string | null]> = [
+  ["light", { theme: "light", lightPreset: null }, "light", null],
+  ["dark", { theme: "dark", darkPreset: null }, "dark", null],
+  ["dim", { theme: "dark", darkPreset: "dim" }, "dark", "dim"],
+];
 
-  for (const [name, themePrefs, expectedTheme, expectedPreset] of themes) {
+for (const [name, themePrefs, expectedTheme, expectedPreset] of themes) {
+  test(`Quiet Chief transcript and Work log fit 390px/640px/1440px with reduced motion and Escape focus return (${name})`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     const page = await context.newPage();
     await installThreadMock(page, { events: buildQuietChiefEvents(), prefs: themePrefs });
@@ -382,5 +393,5 @@ test("Quiet Chief transcript and Work log fit 390px/640px/1440px across Light/Da
     await expect(workLog).toBeHidden();
     await expect(page.locator("[data-panel-toggle]")).toBeFocused();
     await context.close();
-  }
-});
+  });
+}

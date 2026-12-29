@@ -393,15 +393,6 @@ pub fn mode_env(id: &str, mode: PermissionMode) -> &'static [(&'static str, &'st
     }
 }
 
-pub fn npm_package(_id: &str) -> Option<&'static str> {
-    None
-}
-
-/// DeepSeek is an external npm CLI; its install plan and vendor page live with the other external engines.
-pub fn manual_hint(_id: &str) -> Option<&'static str> {
-    None
-}
-
 pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
     (id == "cline").then_some(&CLINE_THINKING)
 }
@@ -605,11 +596,6 @@ mod tests {
         let full = mode_env("deepseek", PermissionMode::FullAccess);
         assert_eq!(full, [("DSH_PERMISSION_MODE", "danger-full-access")]);
         assert!(mode_env("fx", PermissionMode::FullAccess).is_empty());
-        // External CLI install guidance lives in install.rs and vendor_pages.rs, not a manual npm hint.
-        assert!(npm_package("deepseek").is_none());
-        assert!(npm_package("fx").is_none());
-        assert!(manual_hint("deepseek").is_none());
-        assert!(manual_hint("fx").is_none());
     }
 
     #[test]

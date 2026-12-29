@@ -1,5 +1,5 @@
 import { AlertTriangle, Trash2 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { CrewDecision } from "../../../generated/CrewDecision";
 import type { CrewDecisionVersion } from "../../../generated/CrewDecisionVersion";
 import type { DecisionSaveKind } from "../../../generated/DecisionSaveKind";
@@ -131,28 +131,73 @@ export function SaveKindSelector({ value, disabled, onChange }: {
   );
 }
 
-export function ProjectDecisions({ decisions, busy, disconnected = false, error, onSupersede, onDelete }: {
+function isFocusLost(): boolean {
+  const active = document.activeElement;
+  return !active || active === document.body || active === document.documentElement || !active.isConnected;
+}
+
+export function ProjectDecisions({ decisions, busy, disconnected = false, error, fallbackFocusRef, onSupersede, onDelete }: {
   decisions: CrewDecision[];
   busy: boolean;
   disconnected?: boolean;
   error?: string;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   onSupersede(decisionId: string, body: SupersedeDecisionRequest): Promise<boolean>;
   onDelete(decisionId: string): void;
 }) {
   const [revisingId, setRevisingId] = useState<string | null>(null);
   const [draftSummary, setDraftSummary] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const reviseInputRef = useRef<HTMLInputElement>(null);
+  const keepBtnRef = useRef<HTMLButtonElement>(null);
+  const reviseBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const deleteBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const focusTargetRef = useRef<null | { kind: "revise-input" | "keep-btn" } | { kind: "revise-btn" | "delete-btn"; id: string }>(null);
+  const pendingDeleteRef = useRef<{ id: string; index: number; seenBusy: boolean } | null>(null);
 
   useEffect(() => {
     if (disconnected) setConfirmDeleteId(null);
   }, [disconnected]);
 
   const active = decisions.filter((decision) => !decision.deletedAt);
+  const activeIdsKey = active.map((decision) => decision.id).join("\0");
   const conflicts = findDecisionConflicts(active);
+
+  useEffect(() => {
+    const target = focusTargetRef.current;
+    if (!target || busy) return;
+    focusTargetRef.current = null;
+    if (!isFocusLost() && !sectionRef.current?.contains(document.activeElement)) return;
+    if (target.kind === "revise-input" && revisingId) reviseInputRef.current?.focus();
+    else if (target.kind === "revise-btn" && revisingId === null) reviseBtnRefs.current.get(target.id)?.focus();
+    else if (target.kind === "keep-btn" && confirmDeleteId) keepBtnRef.current?.focus();
+    else if (target.kind === "delete-btn" && confirmDeleteId === null) deleteBtnRefs.current.get(target.id)?.focus();
+  }, [revisingId, confirmDeleteId, busy]);
+
+  useEffect(() => {
+    const pending = pendingDeleteRef.current;
+    if (!pending) return;
+    if (busy) { pending.seenBusy = true; return; }
+    const ids = activeIdsKey ? activeIdsKey.split("\0") : [];
+    if (ids.includes(pending.id)) {
+      if (!pending.seenBusy) return;
+      pendingDeleteRef.current = null;
+      if (isFocusLost()) deleteBtnRefs.current.get(pending.id)?.focus();
+      return;
+    }
+    pendingDeleteRef.current = null;
+    if (!isFocusLost()) return;
+    const nextId = ids[Math.min(pending.index, ids.length - 1)];
+    if (nextId) reviseBtnRefs.current.get(nextId)?.focus();
+    else (headingRef.current ?? fallbackFocusRef?.current)?.focus();
+  }, [activeIdsKey, busy, fallbackFocusRef]);
 
   if (!error && active.length === 0) return null;
 
   const startRevise = (decision: CrewDecision, version?: CrewDecisionVersion) => {
+    focusTargetRef.current = { kind: "revise-input" };
     setConfirmDeleteId(null);
     setRevisingId(decision.id);
     setDraftSummary(version?.ruleSummary ?? "");
@@ -168,15 +213,16 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
       originRevision: version?.originRevision,
     });
     if (saved) {
+      focusTargetRef.current = { kind: "revise-btn", id: decision.id };
       setRevisingId(null);
       setDraftSummary("");
     }
   };
 
   return (
-    <section className="futures-decisions" aria-label="Project rules">
+    <section ref={sectionRef} className="futures-decisions" aria-label="Project rules">
       <div className="futures-line">
-        <h3>Project rules</h3>
+        <h3 tabIndex={-1} ref={headingRef}>Project rules</h3>
         {conflicts.length > 0 && <span className="futures-tag futures-tag-amber">Needs resolution</span>}
       </div>
       {error && <div role="alert">{error}</div>}
@@ -206,7 +252,7 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
                   <div>{version.ruleSummary}</div>
                   <small>{decision.domain} · Evidence: {ev.label}</small>
                   <div>
-                    <Button small disabled={busy} onClick={() => startRevise(decision, version)}>
+                    <Button small aria-label={`Revise rule ${decision.title}`} disabled={busy} onClick={() => startRevise(decision, version)}>
                       Revise rule
                     </Button>
                   </div>
@@ -216,7 +262,7 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
           </div>
         </div>
       ))}
-      {active.map((decision) => {
+      {active.map((decision, index) => {
         const version = currentDecisionVersion(decision);
         const ev = evidenceSummary(version);
         const isRevising = revisingId === decision.id;
@@ -242,6 +288,7 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
                 <Field label="Updated rule" hint="Supersedes the current version without erasing prior history.">
                   {(props) => (
                     <input
+                      ref={reviseInputRef}
                       {...props}
                       value={draftSummary}
                       maxLength={400}
@@ -251,8 +298,11 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
                   )}
                 </Field>
                 <div className="futures-actions">
-                  <Button small disabled={busy} onClick={() => setRevisingId(null)}>Cancel</Button>
-                  <Button small tone="primary" disabled={busy || !draftSummary.trim()}
+                  <Button small aria-label={`Cancel revising ${decision.title}`} disabled={busy} onClick={() => {
+                    focusTargetRef.current = { kind: "revise-btn", id: decision.id };
+                    setRevisingId(null);
+                  }}>Cancel</Button>
+                  <Button small tone="primary" aria-label={`Save revision for ${decision.title}`} disabled={busy || !draftSummary.trim()}
                     onClick={() => void submitRevise(decision, version)}>
                     Save revision
                   </Button>
@@ -262,8 +312,12 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
               <div className="futures-line">
                 <span>Delete this project rule permanently?</span>
                 <div className="futures-actions">
-                  <Button small disabled={busy} onClick={() => setConfirmDeleteId(null)}>Keep</Button>
-                  <Button small tone="danger" disabled={busy} onClick={() => {
+                  <Button ref={keepBtnRef} small aria-label={`Keep ${decision.title}`} disabled={busy} onClick={() => {
+                    focusTargetRef.current = { kind: "delete-btn", id: decision.id };
+                    setConfirmDeleteId(null);
+                  }}>Keep</Button>
+                  <Button small tone="danger" aria-label={`Delete permanently: ${decision.title}`} disabled={busy} onClick={() => {
+                    pendingDeleteRef.current = { id: decision.id, index, seenBusy: false };
                     setConfirmDeleteId(null);
                     onDelete(decision.id);
                   }}>
@@ -275,11 +329,11 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
               <div className="futures-line">
                 <small>{decision.domain}{version?.originRevision ? ` · Revision ${version.originRevision.slice(0, 12)}` : ""}</small>
                 <div className="futures-actions">
-                  <Button small tone="quiet" disabled={busy} onClick={() => startRevise(decision, version)}>
+                  <Button ref={(el) => { if (el) reviseBtnRefs.current.set(decision.id, el); else reviseBtnRefs.current.delete(decision.id); }} small tone="quiet" aria-label={`Revise rule ${decision.title}`} disabled={busy} onClick={() => startRevise(decision, version)}>
                     Revise rule
                   </Button>
-                  <Button small tone="quiet" icon={<Trash2 size={14} aria-hidden />} disabled={busy}
-                    onClick={() => { setRevisingId(null); setConfirmDeleteId(decision.id); }}>
+                  <Button ref={(el) => { if (el) deleteBtnRefs.current.set(decision.id, el); else deleteBtnRefs.current.delete(decision.id); }} small tone="quiet" aria-label={`Delete ${decision.title}`} icon={<Trash2 size={14} aria-hidden />} disabled={busy}
+                    onClick={() => { focusTargetRef.current = { kind: "keep-btn" }; setRevisingId(null); setConfirmDeleteId(decision.id); }}>
                     Delete
                   </Button>
                 </div>

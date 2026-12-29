@@ -532,3 +532,15 @@ fn a_failed_worker_with_a_reset_still_needs_reconciliation() {
     assert_eq!(saved.checkpoint_ref.as_deref(), Some("task-1"));
     assert!(saved.verified_evidence.is_empty());
 }
+
+#[test]
+fn latest_paused_checkpoint_propagates_store_error() {
+    let dir = TempDir::new();
+    let (core, project) = open_core(&dir);
+    let db_path = core.config.data_dir.join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TABLE crew_worker_checkpoints")
+        .unwrap();
+    assert!(core.latest_paused_checkpoint(&project, "builder").is_err());
+}

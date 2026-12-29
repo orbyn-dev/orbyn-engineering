@@ -109,7 +109,7 @@ export function useComposerCommands({
           return ignoreStaleConflict(api.removeQueued(oldest.id, oldest.prompt));
         }
         if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== oldest.id) {
-          return api.removeQueued(result.queued_message_id);
+          return ignoreStaleConflict(api.removeQueued(result.queued_message_id, oldest.prompt));
         }
         return undefined;
       })

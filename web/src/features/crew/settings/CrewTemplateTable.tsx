@@ -1,5 +1,7 @@
+import { useLayoutEffect, useRef } from "react";
 import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import {
   BotFaceStyleButton,
@@ -19,6 +21,7 @@ import {
   type CrewRoleConfig,
 } from "../home/crewProfileStore";
 import { CrewModelPicker } from "../home/picker/CrewModelPicker";
+import { reviewerOnlyBlockedReason } from "../home/picker/crewModelPickerModel";
 import { CrewEffortSelect } from "../home/selection/CrewEffortSelect";
 import type { CrewSelectionEffortOverrides } from "../home/selection/crewSelection";
 
@@ -47,7 +50,25 @@ export function CrewTemplateTable({
   selectionEfforts,
   onEffortChange,
 }: CrewTemplateTableProps) {
+  const engines = useWorkspace((state) => state.engines.data);
   const hasRemovableRole = roles.some((role) => !isCoreRoleId(role.id));
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const pendingRemoveFocusRef = useRef<{ removedId: string; fallbackId: string | null } | null>(null);
+
+  useLayoutEffect(() => {
+    const pending = pendingRemoveFocusRef.current;
+    if (!pending || roles.some((role) => role.id === pending.removedId)) return;
+    pendingRemoveFocusRef.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const targetRow = pending.fallbackId ? rowRefs.current.get(pending.fallbackId) : undefined;
+    const target =
+      targetRow?.querySelector<HTMLElement>('button[aria-label^="Remove "]:not(:disabled)') ??
+      targetRow?.querySelector<HTMLElement>(
+        'input:not(:disabled), button:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      );
+    target?.focus({ preventScroll: true });
+  }, [roles]);
 
   return (
     <div
@@ -64,7 +85,7 @@ export function CrewTemplateTable({
         <span role="columnheader" data-align="end">Enabled</span>
       </div>
 
-      {roles.map((roleEntry) => {
+      {roles.map((roleEntry, index) => {
         const roleLabel = roleEntry.name || roleEntry.role;
         const isCore = isCoreRoleId(roleEntry.id);
         const canIsolate = isWriterBotRole(roleEntry.role);
@@ -74,8 +95,17 @@ export function CrewTemplateTable({
         const canonicalRole = toCanonicalBotRole(roleEntry.role);
         const roleShape = normalizeBotSilhouette(roleEntry.savedFace?.face_shape, canonicalRole);
         const roleColor = resolveBotColor(roleEntry.savedFace?.face_color, canonicalRole);
+        const providerBlocked = reviewerOnlyBlockedReason(engines, roleEntry.provider, roleEntry.role);
         return (
-          <div key={roleEntry.id} className="crew-template-row" role="row">
+          <div
+            key={roleEntry.id}
+            ref={(node) => {
+              if (node) rowRefs.current.set(roleEntry.id, node);
+              else rowRefs.current.delete(roleEntry.id);
+            }}
+            className="crew-template-row"
+            role="row"
+          >
             <div className="crew-template-cell" role="cell" data-label="Role">
               <div className="crew-role-cell">
                 <BotFaceStyleButton
@@ -138,6 +168,7 @@ export function CrewTemplateTable({
                 providerOptions={providerOptions}
                 liveModelsFor={liveModelsFor}
                 ariaLabel={`Model for ${roleLabel}`}
+                roleType={roleEntry.role}
                 wrapperClassName="crew-model-combo"
                 compact
                 onSelect={(nextProvider, nextModel) => {
@@ -155,6 +186,7 @@ export function CrewTemplateTable({
                   });
                 }}
               />
+              {providerBlocked ? <p className="field-error" role="alert">{providerBlocked}</p> : null}
             </div>
 
             <div className="crew-template-cell" role="cell" data-label="Effort">
@@ -214,7 +246,11 @@ export function CrewTemplateTable({
                     size="sm"
                     variant="ghost"
                     aria-label={`Remove ${roleLabel}`}
-                    onClick={() => onRemoveRole(roleEntry.id)}
+                    onClick={() => {
+                      const fallbackId = roles[index + 1]?.id ?? roles[index - 1]?.id ?? null;
+                      pendingRemoveFocusRef.current = { removedId: roleEntry.id, fallbackId };
+                      onRemoveRole(roleEntry.id);
+                    }}
                   >
                     Remove
                   </NativeButton>

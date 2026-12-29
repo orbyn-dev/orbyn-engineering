@@ -51,17 +51,17 @@ it("lists the five trackers with the state and the one action that fits each", a
   expect(within(rowOf("GitHub")).getByText("Signed in")).toBeVisible();
   expect(within(rowOf("GitHub")).queryByRole("button")).toBeNull();
   expect(within(rowOf("GitLab")).getByText("Saved in your keychain · https://gitlab.com")).toBeVisible();
-  expect(within(rowOf("GitLab")).getByRole("button", { name: "Replace…" })).toBeVisible();
-  expect(within(rowOf("GitLab")).getByRole("button", { name: "Remove…" })).toBeVisible();
-  expect(within(rowOf("Azure DevOps")).getByRole("button", { name: "Add token…" })).toBeVisible();
+  expect(within(rowOf("GitLab")).getByRole("button", { name: /^Replace…/ })).toBeVisible();
+  expect(within(rowOf("GitLab")).getByRole("button", { name: /^Remove…/ })).toBeVisible();
+  expect(within(rowOf("Azure DevOps")).getByRole("button", { name: /^Add token…/ })).toBeVisible();
   expect(within(rowOf("Azure DevOps")).getByText("No connection yet.")).toBeVisible();
   expect(within(rowOf("Forgejo")).getByText("Needs attention")).toBeVisible();
-  expect(within(rowOf("Forgejo")).getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(within(rowOf("Forgejo")).getByRole("button", { name: /^Retry / })).toBeVisible();
   expect(screen.getByText("Orbyn could not reach git.orbyn.dev. Check the address, or try again.")).toBeVisible();
   expect(within(rowOf("Linear")).getByText("Needs attention")).toBeVisible();
   // The service says why, in its own words, as text.
   expect(screen.getByText("Linear did not accept the token.")).toBeVisible();
-  expect(within(rowOf("Linear")).getByRole("button", { name: "Replace…" })).toBeVisible();
+  expect(within(rowOf("Linear")).getByRole("button", { name: /^Replace…/ })).toBeVisible();
 });
 
 it("asks for the address each tracker needs, and Linear and GitHub for none", async () => {
@@ -69,20 +69,20 @@ it("asks for the address each tracker needs, and Linear and GitHub for none", as
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("GitLab")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("GitLab")).getByRole("button", { name: /^Add token…/ }));
   let dialog = await screen.findByRole("dialog", { name: "GitLab API token" });
   expect(within(dialog).getByLabelText("GitLab address")).toHaveValue("gitlab.com");
   expect(within(dialog).getByText("Leave gitlab.com, or enter your own server, for example gitlab.example.com.")).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: /^Add token…/ }));
   dialog = await screen.findByRole("dialog", { name: "Forgejo address and token" });
   expect(within(dialog).getByLabelText("Forgejo address")).toHaveValue("");
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await user.click(within(rowOf("Azure DevOps")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Azure DevOps")).getByRole("button", { name: /^Add token…/ }));
   dialog = await screen.findByRole("dialog", { name: "Azure DevOps organisation and token" });
   expect(within(dialog).getByLabelText("Organisation URL")).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: /^Add token…/ }));
   dialog = await screen.findByRole("dialog", { name: "Linear API token" });
   expect(within(dialog).queryByLabelText(/address|URL/i)).toBeNull();
 });
@@ -92,14 +92,14 @@ it("keeps Save off for GitLab until a token is pasted, and for Azure DevOps unti
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("GitLab")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("GitLab")).getByRole("button", { name: /^Add token…/ }));
   let dialog = await screen.findByRole("dialog", { name: "GitLab API token" });
   expect(within(dialog).getByLabelText("GitLab address")).toHaveValue("gitlab.com");
   expect(within(dialog).getByRole("button", { name: "Save token" })).toBeDisabled();
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
   expect(within(dialog).getByRole("button", { name: "Save token" })).toBeEnabled();
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await user.click(within(rowOf("Azure DevOps")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Azure DevOps")).getByRole("button", { name: /^Add token…/ }));
   dialog = await screen.findByRole("dialog", { name: "Azure DevOps organisation and token" });
   expect(within(dialog).getByLabelText("Organisation URL")).toHaveValue("");
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
@@ -113,7 +113,7 @@ it("keeps the token in a hidden, uncontrolled field that password managers are t
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: /^Add token…/ }));
   const field = within(await screen.findByRole("dialog")).getByLabelText("API token");
   expect(field).toHaveAttribute("type", "password");
   expect(field).toHaveAttribute("autocomplete", "new-password");
@@ -140,7 +140,7 @@ it("Save is one write however fast the clicks, the field is empty by then, and t
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("GitLab")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("GitLab")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog");
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
   const save = within(dialog).getByRole("button", { name: "Save token" });
@@ -165,7 +165,7 @@ it("Enter in the field is the same one save, and Save stays off until the token 
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog");
   const save = within(dialog).getByRole("button", { name: "Save token" });
   expect(save).toBeDisabled();
@@ -186,7 +186,7 @@ it("a tracker that rejects the token says so in the dialog, keeps nothing and as
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("GitLab")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("GitLab")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog");
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
   await user.click(within(dialog).getByRole("button", { name: "Save token" }));
@@ -203,7 +203,7 @@ it("an address that does not answer says so in the dialog, saves nothing and ask
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog");
   await user.type(within(dialog).getByLabelText("Forgejo address"), "git.orbyn.dev");
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
@@ -224,7 +224,7 @@ const echoes = (make: (token: string) => string) => async () => {
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog");
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
   await user.click(within(dialog).getByRole("button", { name: "Save token" }));
@@ -263,7 +263,7 @@ it("Replace keeps the address in view, asks for the new token only and writes on
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("GitLab")).getByRole("button", { name: "Replace…" }));
+  await user.click(within(rowOf("GitLab")).getByRole("button", { name: /^Replace…/ }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByLabelText("GitLab address")).toHaveValue("https://gitlab.example.com");
   expect(within(dialog).getByText(/The saved token stays until the new one is saved/)).toBeVisible();
@@ -279,12 +279,12 @@ it("Remove asks first, Cancel writes nothing, Remove token is one write and the 
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Remove…" }));
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: /^Remove…/ }));
   let dialog = await screen.findByRole("dialog", { name: "Remove Linear’s token from the keychain?" });
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mock.writes).toEqual([]);
-  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Remove…" }));
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: /^Remove…/ }));
   dialog = await screen.findByRole("dialog");
   await user.dblClick(within(dialog).getByRole("button", { name: "Remove token" }));
   await waitFor(() => expect(within(rowOf("Linear")).getByText("Not connected")).toBeVisible());
@@ -303,9 +303,9 @@ it("puts the needs-attention banner above the group with an alert icon", async (
   expect(alert.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(section).getByText("Saved in your keychain · https://api.linear.app")).toBeVisible();
   expect(within(rowOf("Linear")).getByText("Needs attention")).toBeVisible();
-  expect(within(rowOf("Linear")).getByRole("button", { name: "Retry" })).toBeVisible();
-  expect(within(rowOf("Linear")).getByRole("button", { name: "Replace…" })).toBeVisible();
-  expect(within(rowOf("Linear")).getByRole("button", { name: "Remove…" })).toBeVisible();
+  expect(within(rowOf("Linear")).getByRole("button", { name: /^Retry / })).toBeVisible();
+  expect(within(rowOf("Linear")).getByRole("button", { name: /^Replace…/ })).toBeVisible();
+  expect(within(rowOf("Linear")).getByRole("button", { name: /^Remove…/ })).toBeVisible();
 });
 
 it("draws the address dialogs wide and Linear's token-only dialog narrow", async () => {
@@ -313,13 +313,13 @@ it("draws the address dialogs wide and Linear's token-only dialog narrow", async
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("GitLab")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("GitLab")).getByRole("button", { name: /^Add token…/ }));
   expect(await screen.findByRole("dialog", { name: "GitLab API token" })).toHaveClass("trk-dialog-address");
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
-  await user.click(within(rowOf("Azure DevOps")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Azure DevOps")).getByRole("button", { name: /^Add token…/ }));
   expect(await screen.findByRole("dialog", { name: "Azure DevOps organisation and token" })).toHaveClass("trk-dialog-address");
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
-  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: /^Add token…/ }));
   const linear = await screen.findByRole("dialog", { name: "Linear API token" });
   expect(linear).not.toHaveClass("trk-dialog-address");
   await user.type(within(linear).getByLabelText("API token"), TOKEN);
@@ -332,7 +332,7 @@ it("saves Linear's token with its one fixed host, and the row says that host", a
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog", { name: "Linear API token" });
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
   await user.click(within(dialog).getByRole("button", { name: "Save token" }));
@@ -347,7 +347,7 @@ it("Linear's dialog takes a team key after the token: saved with the token as th
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog", { name: "Linear API token" });
   expect(within(dialog).getByText("Linear team key (e.g. ORB).")).toBeVisible();
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
@@ -368,7 +368,7 @@ it("only Linear's dialog has a Team key field", async () => {
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("GitLab")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("GitLab")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog", { name: "GitLab API token" });
   expect(within(dialog).queryByLabelText("Team key")).toBeNull();
 });
@@ -380,7 +380,7 @@ it("a keychain that cannot keep the token says so under the fields, keeps the ad
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog", { name: "Forgejo address and token" });
   await user.type(within(dialog).getByLabelText("Forgejo address"), "git.orbyn.dev");
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
@@ -400,7 +400,7 @@ it("a refused address says the service's words, keeps the address and asks for t
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("GitLab")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("GitLab")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog", { name: "GitLab API token" });
   const address = within(dialog).getByLabelText("GitLab address");
   await user.clear(address);
@@ -420,7 +420,7 @@ it("Remove on a stored Forgejo connection asks first with Cancel focused and wri
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: "Remove…" }));
+  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: /^Remove…/ }));
   const dialog = await screen.findByRole("dialog", { name: "Remove Forgejo’s token from the keychain?" });
   expect(within(dialog).getByText("Orbyn deletes the token it saved. Forgejo issues stop showing; linked threads stay.")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
@@ -442,7 +442,7 @@ it("Retry on a connection that is not working reads the trackers again and write
   render(<IssueTrackersSettings />);
   await table();
   const before = reads.mock.calls.length;
-  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: "Retry" }));
+  await user.click(within(rowOf("Forgejo")).getByRole("button", { name: /^Retry / }));
   await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
   expect(mock.writes).toEqual([]);
 });
@@ -453,7 +453,7 @@ it("Enter with an invalid Linear team key does not wipe the token or save", asyn
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
   await table();
-  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: /^Add token…/ }));
   const dialog = await screen.findByRole("dialog");
   const tokenInput = within(dialog).getByLabelText("API token") as HTMLInputElement;
   const teamInput = within(dialog).getByLabelText("Team key");

@@ -1,4 +1,4 @@
-use orbyn_contracts::{CrewError, Thread};
+use orbyn_contracts::CrewError;
 
 use crate::app::Core;
 use crate::crew::tool::invalid;
@@ -76,13 +76,5 @@ impl Core {
             Some((free, reason)) => Err(CrewError::disk_low(reason, free, floor_gb)),
             None => Ok(()),
         }
-    }
-
-    /// Refuses a start when the volume that holds the lead thread's folder has less free space than the
-    /// `crew_min_free_gb` preference (default 5 GB; a stored 0 from an old install is 5 GB now). A volume
-    /// that cannot be read does not block the start.
-    pub(super) async fn refuse_low_disk(&self, lead: &Thread) -> Result<(), CrewError> {
-        self.refuse_low_disk_at(std::path::Path::new(&lead.cwd), None)
-            .await
     }
 }

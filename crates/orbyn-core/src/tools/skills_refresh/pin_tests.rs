@@ -1,101 +1,27 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use orbyn_contracts::{
-    AgUiEvent, PermissionMode, Run, RunState, SkillDelivery, SkillReadState, Thread, WorkspaceSetup,
-};
+use orbyn_contracts::{Run, RunState, SkillReadState, Thread};
 use serde_json::{Value, json};
 
 use super::fetch::copy_tree;
 use super::*;
-use crate::app::{Core, CoreConfig};
-use crate::crew::fixtures;
 use crate::error::CoreError;
-use crate::governance::approvals::RunScope;
 use crate::source_control::git::{git, text};
-use crate::store::NewThread;
-use crate::testing::{TempDir, library, run_git};
-use crate::tools::mcp::McpBinding;
+use crate::testing::run_git;
+use crate::tools::skills_pin::test_support::{
+    Fixture, allowed_for as pin_allowed_for, custom_events, fixture_with, load, register, search,
+    thread_and_run as pin_thread_and_run,
+};
 use crate::util::sha256_hex;
 
-struct Fixture {
-    core: Arc<Core>,
-    project_id: String,
-    project_path: PathBuf,
-    lib_root: PathBuf,
-    upstream: PathBuf,
-    #[allow(dead_code)]
-    dir: TempDir,
-}
-
 async fn fixture() -> Fixture {
-    let dir = TempDir::new();
-    let lib_root = library(&dir.path().join("library"));
-    let mut config = CoreConfig::new(dir.path().to_owned(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    core.mcp.bind_host(&core);
-    core.workspace
-        .setup(WorkspaceSetup {
-            url: None,
-            adopt_path: Some(lib_root.to_string_lossy().into_owned()),
-        })
-        .await
-        .unwrap();
-    let project_path = dir.path().join("project");
-    std::fs::create_dir_all(&project_path).unwrap();
-    let project = fixtures::project(
-        &core,
-        project_path.to_str().unwrap(),
-        "Skills Refresh Project",
-        false,
-    );
-    core.store.trust_project(&project.id, "test").unwrap();
-    Fixture {
-        core,
-        project_id: project.id,
-        project_path,
-        lib_root: lib_root.clone(),
-        upstream: lib_root,
-        dir,
-    }
+    fixture_with("Skills Refresh Project", false).await
 }
 
 /// A Core whose workspace is a clone of a real upstream, so workspace updates can
 /// fetch and publish revisions through the real update path.
 async fn cloned_fixture() -> Fixture {
-    let dir = TempDir::new();
-    let upstream = library(&dir.path().join("upstream"));
-    let mut config = CoreConfig::new(dir.path().to_owned(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    core.mcp.bind_host(&core);
-    core.workspace
-        .setup(WorkspaceSetup {
-            url: Some(upstream.to_string_lossy().into_owned()),
-            adopt_path: None,
-        })
-        .await
-        .unwrap();
-    let project_path = dir.path().join("project");
-    std::fs::create_dir_all(&project_path).unwrap();
-    let project = fixtures::project(
-        &core,
-        project_path.to_str().unwrap(),
-        "Skills Refresh Update Project",
-        false,
-    );
-    core.store.trust_project(&project.id, "test").unwrap();
-    Fixture {
-        core,
-        project_id: project.id,
-        project_path,
-        lib_root: upstream.clone(),
-        upstream,
-        dir,
-    }
+    fixture_with("Skills Refresh Update Project", true).await
 }
 
 async fn upstream_head(upstream: &Path) -> String {
@@ -114,122 +40,17 @@ fn append_upstream_marker(upstream: &Path, marker: &str) {
 }
 
 fn remove_upstream_skill(upstream: &Path, name: &str) {
-    let _ = std::fs::remove_dir_all(upstream.join("skills").join(name));
-    for host in [
-        ".claude",
-        ".agents",
-        ".junie",
-        ".kiro",
-        ".cursor",
-        ".gemini",
-        ".opencode",
-        ".continue",
-    ] {
-        let _ = std::fs::remove_file(upstream.join(host).join("skills").join(name));
-    }
-    let catalog_path = upstream.join("skills/catalog.json");
-    let mut catalog: Value =
-        serde_json::from_str(&std::fs::read_to_string(&catalog_path).unwrap()).unwrap();
-    catalog["skills"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|entry| entry["name"] != name);
-    std::fs::write(&catalog_path, serde_json::to_string(&catalog).unwrap()).unwrap();
+    remove_library_skill(upstream, name);
     run_git(upstream, &["add", "."]);
     run_git(upstream, &["commit", "-q", "-m", "remove-skill"]);
 }
 
 async fn thread_and_run(f: &Fixture) -> (Thread, Run) {
-    let thread = f
-        .core
-        .store
-        .create_thread(NewThread {
-            project_id: f.project_id.clone(),
-            title: "Skills refresh".into(),
-            engine: "codex".into(),
-            model: None,
-            cwd: f.project_path.to_string_lossy().into_owned(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    let run = fixtures::admit_run(&f.core, &thread.id, "Check skills", "person");
-    (thread, run)
+    pin_thread_and_run(f, None).await
 }
 
 fn allowed_for(f: &Fixture) -> Vec<String> {
-    let route = f
-        .core
-        .skills
-        .route(&[SkillDelivery::McpSkillServer], None)
-        .unwrap();
-    f.core.skills.tool_selection(&route).unwrap()
-}
-
-fn register(f: &Fixture, run: &Run, thread: &Thread, allowed: Vec<String>) -> String {
-    f.core
-        .mcp
-        .register(McpBinding {
-            scope: RunScope {
-                run_id: run.id.clone(),
-                thread_id: thread.id.clone(),
-                project_id: f.project_id.clone(),
-                engine: "codex".into(),
-                family: "codex".into(),
-                write_scope: None,
-                mode: PermissionMode::Supervised,
-            },
-            permission_prompt: false,
-            skills: allowed,
-        })
-        .unwrap()
-}
-
-async fn load(core: &Core, token: &str, name: &str, file: Option<&str>) -> (String, bool) {
-    let mut arguments = json!({ "name": name });
-    if let Some(file) = file {
-        arguments["file"] = json!(file);
-    }
-    let call = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": { "name": "skill_load", "arguments": arguments }
-    });
-    let reply = core.mcp.handle(token, &call).await.unwrap().unwrap();
-    let text = reply["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    (text, reply["result"]["isError"].as_bool().unwrap_or(false))
-}
-
-async fn search(core: &Core, token: &str, arguments: Value) -> Value {
-    let call = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": { "name": "skill_search", "arguments": arguments }
-    });
-    let reply = core.mcp.handle(token, &call).await.unwrap().unwrap();
-    let text = reply["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default();
-    serde_json::from_str(text).unwrap_or_else(|_| json!({ "error": text }))
-}
-
-fn custom_events(core: &Core, thread_id: &str, name: &str) -> Vec<Value> {
-    core.store
-        .events_after(thread_id, 0, 500)
-        .unwrap()
-        .into_iter()
-        .filter_map(|record| match record.event {
-            AgUiEvent::Custom {
-                name: event_name,
-                value,
-            } if event_name == name => Some(value),
-            _ => None,
-        })
-        .collect()
+    pin_allowed_for(f, None)
 }
 
 fn remove_library_skill(root: &Path, name: &str) {
@@ -419,8 +240,8 @@ async fn an_active_run_blocks_update_and_a_refresh_revokes_a_removed_skill() {
 
     // Upstream publishes revision 2. While a run is active the update publishes nothing:
     // the current revision, the root and every pin stay on the old revision.
-    append_upstream_marker(&f.upstream, "REV-2");
-    let rev2 = upstream_head(&f.upstream).await;
+    append_upstream_marker(&f.lib_root, "REV-2");
+    let rev2 = upstream_head(&f.lib_root).await;
     let error = f.core.workspace.update(true).await.unwrap_err();
     assert!(matches!(error, CoreError::RunsActive), "{error:?}");
     assert_eq!(f.core.skills.status().await.unwrap().digest, old_revision);
@@ -477,10 +298,10 @@ async fn an_active_run_blocks_update_and_a_refresh_revokes_a_removed_skill() {
 
     // Revision 3 removes "how" from the catalog and the tree. A direct refresh can publish
     // it while the run is active; a complete current scan revokes it for old generations.
-    remove_upstream_skill(&f.upstream, "how");
+    remove_upstream_skill(&f.lib_root, "how");
     f.core
         .skills
-        .refresh_library(SkillLibraryRefresh::directory(&f.upstream, "rev-3"))
+        .refresh_library(SkillLibraryRefresh::directory(&f.lib_root, "rev-3"))
         .await
         .unwrap();
     assert_eq!(f.core.skills.status().await.unwrap().digest, "rev-3");

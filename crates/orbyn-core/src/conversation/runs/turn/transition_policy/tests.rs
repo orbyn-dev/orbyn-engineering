@@ -34,7 +34,6 @@ fn base_input(family: &str) -> TransitionInput {
         has_warm_process: false,
         previous_model: Some(Some("model-a".into())),
         target_model: Some("model-a".into()),
-        pending_handoff: None,
         target_watermark: None,
         current_through_seq: 10,
         is_retry: false,

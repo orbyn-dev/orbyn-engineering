@@ -10,16 +10,16 @@ beforeEach(() => {
     panelOpen: false,
     panelTab: null,
     sideChat: null,
-    panelTabOrder: ["diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices"],
-    panelTabsClosed: ["diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices"],
+    panelTabOrder: ["diff", "terminal", "browser", "review", "activity", "tools", "side-chat", "crew", "devices"],
+    panelTabsClosed: ["diff", "terminal", "browser", "review", "activity", "tools", "side-chat", "crew", "devices"],
   });
 });
 
-it("records the side chat id and navigates to the side chat thread", () => {
+it("records the side chat id without navigating away from the main chat", () => {
   showSideChat("side-1");
   const ui = useUi.getState();
   expect(ui.sideChat).toBe("side-1");
-  expect(parseRoute(window.location.hash)).toEqual({ name: "thread", id: "side-1" });
+  expect(parseRoute(window.location.hash)).toEqual({ name: "thread", id: "parent-1" });
   expect(ui.panelOpen).toBe(false);
   expect(ui.panelTabsClosed).toContain("diff");
 });

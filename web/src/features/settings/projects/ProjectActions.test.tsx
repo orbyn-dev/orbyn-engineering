@@ -252,3 +252,22 @@ it("leaves the dialog open when the service declines without a message", async (
   expect(within(dialog).queryByRole("alert")).toBeNull();
   expect(within(dialog).getByRole("button", { name: "Save action" })).toBeEnabled();
 });
+
+it("returns focus to the icon picker summary when Escape closes the open icon menu", async () => {
+  const user = userEvent.setup();
+  render(<Harness initial={[script()]} commit={edits([script()])} />);
+  await user.click(await screen.findByRole("button", { name: "Edit Build" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit Action" });
+  const summary = within(dialog).getByLabelText("Choose icon");
+  await user.click(summary);
+  const details = summary.closest("details");
+  expect(details?.open).toBe(true);
+  const iconChoice = within(dialog).getByRole("button", { name: "Test" });
+  iconChoice.focus();
+  expect(iconChoice).toHaveFocus();
+
+  await user.keyboard("{Escape}");
+  expect(details?.open).toBe(false);
+  expect(summary).toHaveFocus();
+  expect(screen.getByRole("dialog", { name: "Edit Action" })).toBeVisible();
+});

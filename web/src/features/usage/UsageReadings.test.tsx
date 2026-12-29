@@ -183,7 +183,7 @@ it("cost reading separates estimated, reported and unpriced requests and shows p
   expect(card("Reported")).toHaveTextContent("$0.0020");
   expect(card("Unpriced")).toHaveTextContent("100 tokens");
   expect(card("Unpriced")).toHaveTextContent("No rate or reported charge");
-  expect(screen.queryByText("Other currencies")).toBeNull();
+  expect(screen.queryByText("Currencies")).toBeNull();
 
   await userEvent.click(screen.getByText("Request breakdown"));
   const reported = screen.getByRole("row", { name: /req-reported/ });
@@ -457,6 +457,35 @@ it("session usage separates context occupancy from cumulative usage and never ad
   const silentRow = screen.getByRole("row", { name: /U4 · Researcher/ });
   expect(silentRow).toHaveTextContent("Unknown");
   expect(silentRow).not.toHaveTextContent("0");
+});
+
+it("keeps single-frame session totals when only the speed reading is missing", async () => {
+  server.setUsage(usageReport([engine({ models: [model()], days: [day(1200)] })]));
+  server.setRequests(page([]));
+  server.setSessions(sessionPage([
+    sessionRow({ speed_tokens_per_second: 3.5 }),
+    sessionRow({
+      thread_id: "t-single-frame",
+      session: "sess-single-frame",
+      title: "Single-frame call",
+      bot: "Builder",
+      turns: 1,
+      steps: 1,
+      speed_tokens_per_second: null,
+    }),
+  ]));
+  render(<UsagePage />);
+  await screen.findByRole("row", { name: /local-model/ });
+  await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
+
+  const single = await screen.findByRole("row", { name: /Single-frame call/ });
+  const speed = screen.getByRole("columnheader", { name: "Speed" });
+  const column = screen.getAllByRole("columnheader").indexOf(speed);
+  expect(within(single).getAllByRole("cell")[column]).toHaveTextContent(/^—$/);
+  expect(within(single).getByRole("cell", { name: "8,049,685" })).toBeVisible();
+  expect(within(single).getByRole("cell", { name: "34%" })).toBeVisible();
+  const timed = screen.getByRole("row", { name: /Chief of Staff/ });
+  expect(within(timed).getAllByRole("cell")[column]).toHaveTextContent(/^3\.5 tok\/s$/);
 });
 
 it("U1 to U3 rendered numbers: measured tokens, cache hit and an unknown split stay exact", async () => {

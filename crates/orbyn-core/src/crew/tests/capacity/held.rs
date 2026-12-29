@@ -4,74 +4,14 @@
 use std::sync::Arc;
 
 use orbyn_contracts as wire;
-use orbyn_contracts::{CrewId, CrewMember, CrewToken, ErrorCode};
+use orbyn_contracts::ErrorCode;
 use serde_json::json;
 
-use crate::crew::capacity::{CapacitySettings, PausedKind, PausedTrigger, Sampling};
+use super::api::{capacity_frees, launch_with, one, project, quiet, save, waiting};
+use crate::crew::capacity::{PausedKind, PausedTrigger};
 use crate::crew::fixtures::merge_record;
 use crate::crew::leases::timestamp;
-use crate::crew::stamp::Stamper;
-use crate::crew::start::{Launch, Links};
 use crate::crew::tests::support::harness::{Turn, World, brief, key, world};
-
-/// The one row a read returned, unpacked by pattern so a test never reads a place in the list: a read that returns
-/// none or several fails here with the rows attached.
-fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
-    match rows {
-        [row] => row,
-        [] => panic!("no {what}: {rows:?}"),
-        _ => panic!("{} {what}s where one is expected: {rows:?}", rows.len()),
-    }
-}
-
-fn project(w: &World) -> String {
-    w.core.store.thread(&w.lead).unwrap().project_id
-}
-
-async fn quiet() -> World {
-    world(true, Arc::new(|_, _| Turn::Hang)).await
-}
-
-async fn waiting(w: &World, n: usize) {
-    for i in 0..n {
-        let (answer, error) = w
-            .start(
-                brief(json!({ "files": [{ "path": format!("src/w{i}/**"), "mode": "write" }], "outcome": format!("Task {i}.") })),
-                key(),
-            )
-            .await;
-        assert!(!error, "{answer}");
-        let task = answer["task"].as_str().unwrap();
-        let mut merge = merge_record(task, "/repo", "main", "x");
-        merge.risk = "medium".into();
-        merge.crew_id = w.task(task).crew_id;
-        w.core.store.add_crew_merge(&merge).unwrap();
-    }
-}
-
-fn save(w: &World, limit: u32, pause: bool) {
-    w.core
-        .store
-        .set_crew_capacity_settings(
-            &project(w),
-            CapacitySettings {
-                limit,
-                sampling: Sampling::Off,
-                pause_enabled: pause,
-            },
-        )
-        .unwrap();
-}
-
-fn capacity_frees(w: &World) {
-    w.core
-        .store
-        .reader()
-        .execute_batch(
-            "UPDATE crew_merges SET review_state = 'looks_good' WHERE review_state = 'waiting'",
-        )
-        .unwrap();
-}
 
 /// A launch the way a fix makes it. The brief's time is fixed, so the same `path` is the same trigger (the same brief hash).
 async fn launch(
@@ -98,38 +38,7 @@ async fn launch_at(
     trigger: Option<PausedTrigger>,
     at: i64,
 ) -> Result<serde_json::Value, wire::CrewError> {
-    let lead = w.core.store.thread(&w.lead).unwrap();
-    let stamper = Stamper {
-        crew_id: CrewId::new(lead.id.clone()).unwrap(),
-        engine: CrewToken::new("alpha").unwrap(),
-        member: CrewMember::new("lead-01").unwrap(),
-        now: timestamp(at).unwrap(),
-    };
-    let brief = stamper
-        .brief(&brief(
-            json!({ "files": [{ "path": path, "mode": "write" }], "outcome": "A cleanup." }),
-        ))
-        .unwrap();
-    let key = stamper.answer_key(&key(), &brief.id).unwrap();
-    w.core
-        .launch_crew_task(Launch {
-            lead: &lead,
-            now: stamper.now,
-            brief,
-            key,
-            role: None,
-            lane: None,
-            lane_keeps_lead: false,
-            author_engine: None,
-            prefix: "worker",
-            prompt: None,
-            links: Links {
-                crew_started,
-                trigger,
-                ..Links::default()
-            },
-        })
-        .await
+    launch_with(w, path, crew_started, trigger, timestamp(at).unwrap()).await
 }
 
 #[tokio::test]

@@ -18,7 +18,7 @@ test.beforeAll(async () => {
   registry = createServer((_request, response) => {
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(CATALOG));
-  }).listen(REGISTRY_PORT);
+  }).listen(REGISTRY_PORT, "127.0.0.1");
   ({ service } = await startProject({ fakeEngines: true, registry: `http://127.0.0.1:${REGISTRY_PORT}/registry.json` }));
 });
 
@@ -29,8 +29,9 @@ test.afterAll(async () => {
 
 test("an agent is found, installed as a provider, kept in its history and removed", async ({ page }) => {
   await page.goto(`${service.page}#/settings/providers`);
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-  await page.getByRole("button", { name: "Browse", exact: true }).click();
+  await page.getByRole("button", { name: "Add provider", exact: true }).click();
+  const registryGroup = page.getByRole("rowgroup", { name: "ACP registry", exact: true });
+  await registryGroup.getByRole("button", { name: "Manage registry…", exact: true }).click();
   const section = page.getByRole("table", { name: "ACP registry" });
   await page.getByRole("textbox", { name: "Search the registry" }).fill("pal");
   await expect(section.getByText("Pal Agent")).toBeVisible();

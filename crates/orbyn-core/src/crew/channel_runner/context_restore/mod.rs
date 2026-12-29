@@ -80,7 +80,6 @@ pub(super) struct Collected {
     pub records: Vec<CandidateRecord>,
     /// Ids of secret-bearing recorded items omitted from `records` (never their text); read by
     /// the apply layer in the stacked apply PR to report `secret` unavailability.
-    #[allow(dead_code)]
     pub secret_ids: HashSet<String>,
     pub secret_omitted: u32,
 }
@@ -150,10 +149,6 @@ pub(super) fn preview(text: &str) -> String {
     short
 }
 
-fn reference(kind: &str, reference: String) -> String {
-    format!("{kind}:{reference}")
-}
-
 /// Where a recorded candidate came from: its recorded time (when any) and message/tool role.
 struct Origin {
     at: Option<String>,
@@ -176,7 +171,7 @@ fn candidate(
     if text.trim().is_empty() {
         return None;
     }
-    let id = reference(kind, reference_text.clone());
+    let id = format!("{kind}:{reference_text}");
     if find_secret(&json!(text)).is_some() {
         return Some(Err(id));
     }
@@ -508,12 +503,13 @@ pub(super) fn restore_event(row: &ThreadEvent) -> Option<&Value> {
     }
 }
 
-/// The latest selection state for `episode_seq`. A pending selection on an episode that is no longer
-/// the worker's latest completed compaction reads `superseded` (and apply writes that audit event).
+/// Read one selection for a command reply, or the latest selection for a session snapshot.
+/// Pending selections on older episodes read as `superseded` until apply records that event.
 pub(super) fn read_state_for_episode(
     events: &[ThreadEvent],
     episode_seq: i64,
     latest_compaction_seq: Option<i64>,
+    requested_id: Option<&str>,
 ) -> Option<SessionContextRestore> {
     let episode = episode_name(episode_seq);
     let mut latest: Option<(i64, &Value)> = None;
@@ -521,7 +517,10 @@ pub(super) fn read_state_for_episode(
         let Some(value) = restore_event(row) else {
             continue;
         };
-        if value.get("episode").and_then(Value::as_str) != Some(episode.as_str()) {
+        if value.get("episode").and_then(Value::as_str) != Some(episode.as_str())
+            || requested_id
+                .is_some_and(|id| value.get("selection_id").and_then(Value::as_str) != Some(id))
+        {
             continue;
         }
         if latest.is_none_or(|(seq, _)| row.seq >= seq) {
@@ -541,7 +540,8 @@ pub(super) fn read_state_for_episode(
         .iter()
         .filter_map(|row| restore_event(row).map(|value| (row, value)))
         .filter(|(_, value)| {
-            value.get("selection_id").and_then(Value::as_str) == Some(selection_id.as_str())
+            value.get("episode").and_then(Value::as_str) == Some(episode.as_str())
+                && value.get("selection_id").and_then(Value::as_str) == Some(selection_id.as_str())
                 && value.get("state").and_then(Value::as_str) == Some("requested")
         })
         .map(|(row, _)| row.ts.clone())

@@ -1,5 +1,56 @@
 use super::*;
 
+async fn channel_bot_fixture(
+    script: Script,
+    title: &str,
+) -> (TempDir, Arc<Core>, orbyn_contracts::Project, Thread) {
+    let dir = TempDir::new();
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.crew_preview = true;
+    let core = Arc::new(Core::open(config).unwrap());
+    core.runs.ensure_crew_bound(&core);
+    core.gate
+        .bind_review(Arc::new(crate::crew::GateReview(Arc::downgrade(&core))));
+    core.engines.register(Arc::new(ScriptDriver {
+        id: "script".into(),
+        family: "script".into(),
+        script,
+        capabilities: capabilities(),
+        warms: false,
+        update_script: "echo updated".into(),
+        probes: Default::default(),
+        start_failure: None,
+        steer_log: None,
+    }));
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project = core.new_project("project", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let bot_thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project.id.clone()),
+            engine: "script".into(),
+            model: None,
+            title: Some(title.into()),
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: std::collections::BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap();
+    (dir, core, project, bot_thread)
+}
+
 #[tokio::test]
 async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
     use crate::crew::channel_runner::ActiveChannelBotRun;
@@ -45,50 +96,8 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
         ("supervised_autopilot", PermissionMode::Supervised),
     ] {
         saw_permission_reply.store(false, Ordering::SeqCst);
-        let dir = TempDir::new();
-        let root = crate::testing::library(&dir.path().join("library"));
-        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-        config.engines.lookup_latest = false;
-        config.crew_preview = true;
-        let core = Arc::new(Core::open(config).unwrap());
-        core.runs.ensure_crew_bound(&core);
-        core.gate
-            .bind_review(Arc::new(crate::crew::GateReview(Arc::downgrade(&core))));
-        core.engines.register(Arc::new(ScriptDriver {
-            id: "script".into(),
-            family: "script".into(),
-            script: script.clone(),
-            capabilities: capabilities(),
-            warms: false,
-            update_script: "echo updated".into(),
-            probes: Default::default(),
-            start_failure: None,
-            steer_log: None,
-        }));
-        core.workspace
-            .setup(orbyn_contracts::WorkspaceSetup {
-                url: None,
-                adopt_path: Some(root.to_string_lossy().into_owned()),
-            })
-            .await
-            .unwrap();
-        let project = core.new_project("project", false, None).await.unwrap();
-        core.store.trust_project(&project.id, "t").unwrap();
-        let bot_thread = core
-            .create_thread(CreateThread {
-                project_id: Some(project.id.clone()),
-                engine: "script".into(),
-                model: None,
-                title: Some("Crew @review".into()),
-                worktree: None,
-                skill_profile: None,
-                base_branch: None,
-                effort: None,
-                options: std::collections::BTreeMap::new(),
-                branch_name_seed: None,
-            })
-            .await
-            .unwrap();
+        let (_dir, core, project, bot_thread) =
+            channel_bot_fixture(script.clone(), "Crew @review").await;
         core.store
             .update_thread(
                 &bot_thread.id,
@@ -285,50 +294,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
         })
     });
 
-    let dir = TempDir::new();
-    let root = crate::testing::library(&dir.path().join("library"));
-    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    config.crew_preview = true;
-    let core = Arc::new(Core::open(config).unwrap());
-    core.runs.ensure_crew_bound(&core);
-    core.gate
-        .bind_review(Arc::new(crate::crew::GateReview(Arc::downgrade(&core))));
-    core.engines.register(Arc::new(ScriptDriver {
-        id: "script".into(),
-        family: "script".into(),
-        script,
-        capabilities: capabilities(),
-        warms: false,
-        update_script: "echo updated".into(),
-        probes: Default::default(),
-        start_failure: None,
-        steer_log: None,
-    }));
-    core.workspace
-        .setup(orbyn_contracts::WorkspaceSetup {
-            url: None,
-            adopt_path: Some(root.to_string_lossy().into_owned()),
-        })
-        .await
-        .unwrap();
-    let project = core.new_project("project", false, None).await.unwrap();
-    core.store.trust_project(&project.id, "t").unwrap();
-    let bot_thread = core
-        .create_thread(CreateThread {
-            project_id: Some(project.id.clone()),
-            engine: "script".into(),
-            model: None,
-            title: Some("Crew @build".into()),
-            worktree: None,
-            skill_profile: None,
-            base_branch: None,
-            effort: None,
-            options: std::collections::BTreeMap::new(),
-            branch_name_seed: None,
-        })
-        .await
-        .unwrap();
+    let (_dir, core, project, bot_thread) = channel_bot_fixture(script, "Crew @build").await;
     core.store
         .update_thread(
             &bot_thread.id,
@@ -528,50 +494,8 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
 #[tokio::test]
 async fn channel_bot_child_run_sets_the_channel_bot_marker() {
     let seen: Arc<std::sync::Mutex<Vec<RunSpec>>> = Arc::default();
-    let dir = TempDir::new();
-    let root = crate::testing::library(&dir.path().join("library"));
-    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    config.crew_preview = true;
-    let core = Arc::new(Core::open(config).unwrap());
-    core.runs.ensure_crew_bound(&core);
-    core.gate
-        .bind_review(Arc::new(crate::crew::GateReview(Arc::downgrade(&core))));
-    core.engines.register(Arc::new(ScriptDriver {
-        id: "script".into(),
-        family: "script".into(),
-        script: recording(&seen),
-        capabilities: capabilities(),
-        warms: false,
-        update_script: "echo updated".into(),
-        probes: Default::default(),
-        start_failure: None,
-        steer_log: None,
-    }));
-    core.workspace
-        .setup(orbyn_contracts::WorkspaceSetup {
-            url: None,
-            adopt_path: Some(root.to_string_lossy().into_owned()),
-        })
-        .await
-        .unwrap();
-    let project = core.new_project("project", false, None).await.unwrap();
-    core.store.trust_project(&project.id, "t").unwrap();
-    let bot_thread = core
-        .create_thread(CreateThread {
-            project_id: Some(project.id.clone()),
-            engine: "script".into(),
-            model: None,
-            title: Some("Crew @build".into()),
-            worktree: None,
-            skill_profile: None,
-            base_branch: None,
-            effort: None,
-            options: std::collections::BTreeMap::new(),
-            branch_name_seed: None,
-        })
-        .await
-        .unwrap();
+    let (_dir, core, _project, bot_thread) =
+        channel_bot_fixture(recording(&seen), "Crew @build").await;
     core.crew
         .channel_runs
         .lock()

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
@@ -7,7 +7,7 @@ import { accountApi } from "./api";
 import { clearConnectRequest, requestConnect, takeConnectRequest } from "./changes";
 import { AccountSection } from "./AccountSection";
 import { ConnectChoice } from "./ConnectDialogs";
-import { SyncTitleButton, useSignedInAccount } from "./SyncLine";
+import { SyncFooter, SyncTitleButton, useSignedInAccount } from "./SyncLine";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -61,6 +61,43 @@ describe("an ask to connect settings that nobody took", () => {
   });
 });
 
+it("keeps Sync open when the sidebar finishes entering but closes it on a later resize", async () => {
+  mock.reset("account");
+  await fetch("/api/account/sign-in", { method: "POST", body: JSON.stringify({ email: "dev@example.com", password: "correct horse battery" }) });
+  const user = userEvent.setup();
+  const view = await accountApi.view();
+  render(<nav className="sidebar"><SyncFooter view={view} settingsCurrent={false} reload={vi.fn()} /></nav>);
+  const trigger = screen.getByRole("button", { name: "Account and sync: Synced" });
+  let rect = new DOMRect(12.775, 674, 166, 32);
+  vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => rect);
+  const settle = () => { rect = new DOMRect(14, 674, 166, 32); };
+  const unrelated = vi.fn();
+  Object.defineProperty(screen.getByRole("navigation"), "getAnimations", { value: () => [
+    { transitionProperty: "translate", finish: settle },
+    { transitionProperty: "opacity", finish: unrelated },
+  ] });
+  let notify!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { notify = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    await user.click(trigger);
+    // The first observer delivery can see the resting position after an earlier click.
+    settle();
+    act(notify);
+    expect(screen.getByRole("dialog", { name: "Sync" })).toHaveStyle({ left: "14px" });
+    expect(unrelated).not.toHaveBeenCalled();
+    rect = new DOMRect(14, 674, 192, 32);
+    act(notify);
+    expect(screen.queryByRole("dialog", { name: "Sync" })).toBeNull();
+    expect(trigger).toHaveFocus();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("the sync icon in the title bar", () => {
   it("is not there while the gate is off", async () => {
     render(<Narrow />);
@@ -96,6 +133,54 @@ describe("the sync icon in the title bar", () => {
     await user.click(within(popover).getByRole("button", { name: "Pause sync" }));
     await waitFor(() => expect(pauseSync).toHaveBeenCalledTimes(1));
     expect(await within(popover).findByText("Couldn’t change sync. Nothing was changed.")).toBeVisible();
+  });
+
+  it("UX-420: clamps SyncPopover horizontally within [8, viewportWidth - 8] on phones and restores focus on Escape", async () => {
+    mock.reset("account");
+    await fetch("/api/account/sign-in", { method: "POST", body: JSON.stringify({ email: "dev@example.com", password: "correct horse battery" }) });
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+    try {
+      const user = userEvent.setup();
+      render(<Narrow />);
+      const trigger = await screen.findByRole("button", { name: "Sync: Synced" });
+      vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+        x: 260, y: 8, width: 30, height: 30, top: 8, left: 260, right: 290, bottom: 38, toJSON: () => ({}),
+      });
+      await user.click(trigger);
+      const popover = await screen.findByRole("dialog", { name: "Sync" });
+      expect(popover.style.left).toBe("8px");
+      expect(popover.style.right).toBe("");
+      expect(popover.style.top).toBe("46px");
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sync" })).toBeNull());
+      expect(trigger).toHaveFocus();
+
+      // Near the right edge of a 390px viewport, clamp so left + 304 <= 390 - 8 (78px).
+      vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+        x: 358, y: 8, width: 30, height: 30, top: 8, left: 358, right: 388, bottom: 38, toJSON: () => ({}),
+      });
+      await user.click(trigger);
+      const rightClamped = await screen.findByRole("dialog", { name: "Sync" });
+      expect(rightClamped.style.left).toBe("78px");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sync" })).toBeNull());
+
+      // Under root CSS zoom: 1.25 on a 500px window (400px local width), divide rect coordinates by 1.25 and clamp to [8, 88].
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 500 });
+      document.documentElement.style.setProperty("zoom", "1.25");
+      vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+        x: 455, y: 10, width: 37.5, height: 40, top: 10, left: 455, right: 492.5, bottom: 50, toJSON: () => ({}),
+      });
+      await user.click(trigger);
+      const zoomed = await screen.findByRole("dialog", { name: "Sync" });
+      expect(zoomed.style.left).toBe("88px");
+      expect(zoomed.style.top).toBe("48px");
+    } finally {
+      document.documentElement.style.removeProperty("zoom");
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: prevWidth });
+    }
   });
 });
 

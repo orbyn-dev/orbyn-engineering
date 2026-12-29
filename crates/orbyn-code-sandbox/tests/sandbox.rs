@@ -120,19 +120,16 @@ async fn calls_a_tool_and_runs_calls_together() {
 
 #[tokio::test]
 async fn a_syntax_error_names_its_line() {
-    let error = match QuickJsExecutor
-        .prepare(
-            "const a = 1;\nconst = ;",
-            Limits::default(),
-            seed(),
-            Arc::new(Host { calls: 0.into() }),
-        )
-        .await
-    {
-        Ok(_) => failed(finish("const a = 1;\nconst = ;", Limits::default()).await),
-        Err(error) => error,
-    };
-    assert_eq!(error.kind, ErrorKind::Syntax);
+    // `break` outside a loop passes the type stripper, which skips early errors, so the engine
+    // reports its syntax error and the line from the exception's stack.
+    let error = failed(finish("const a = 1;\nbreak;", Limits::default()).await);
+    assert_eq!(error.kind, ErrorKind::Syntax, "{}", error.message);
+    assert_eq!(error.line, Some(2), "{}", error.message);
+    assert!(
+        error
+            .message
+            .contains("break must be inside loop or switch")
+    );
 }
 
 #[tokio::test]

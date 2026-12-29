@@ -1,8 +1,92 @@
 import { useCallback, useEffect, useId, useInsertionEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { captureFocusReturn, moveFocus, tabbables, watchOverlay, type CloseCause, type FocusReturn, type PopoverKind } from "./focusReturn";
 
-/** Active popover roots keyed by hook id, so nested-owner walks avoid document.querySelector. */
+export interface ViewportBounds {
+  /** Active root CSS `zoom` factor (`1` when unscaled). */
+  scale: number;
+  /** Visible viewport width in local (pre-zoom) CSS pixels. */
+  width: number;
+  /** Visible viewport height in local (pre-zoom) CSS pixels. */
+  height: number;
+}
+
+/**
+ * Visible viewport size in the local CSS pixel space of `position: fixed` overlays under root `zoom`.
+ * `getBoundingClientRect()` and pointer events report unzoomed viewport pixels, while `style.left`,
+ * `style.top`, `offsetWidth`, and `offsetHeight` operate in local pixels (`viewportPx / scale`).
+ */
+export function viewportBounds(root: HTMLElement | null = document.documentElement): ViewportBounds {
+  const raw =
+    root?.style.getPropertyValue("zoom").trim() ||
+    (root ? getComputedStyle(root).getPropertyValue("zoom").trim() : "");
+  const parsed =
+    !raw || raw === "normal"
+      ? 1
+      : raw.endsWith("%")
+        ? Number.parseFloat(raw) / 100
+        : Number.parseFloat(raw);
+  const scale = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  return {
+    scale,
+    width: window.innerWidth / scale,
+    height: window.innerHeight / scale,
+  };
+}
+
+/** Active popover and portal-owner roots keyed by hook id, so nested-owner walks avoid document.querySelector. */
 const popoverRoots = new Map<string, HTMLElement>();
+
+function ownedByRoot(rootId: string, start: HTMLElement | null): boolean {
+  let node = start;
+  for (let depth = 0; node && depth < 8; depth += 1) {
+    if (node.dataset.popoverRoot === rootId || node.dataset.portalOwner === rootId) return true;
+    const owner = node.dataset.popoverOwner;
+    if (!owner) return false;
+    if (owner === rootId) return true;
+    const known = popoverRoots.get(owner);
+    node = known?.isConnected && (known.dataset.popoverRoot === owner || known.dataset.portalOwner === owner)
+      ? known
+      : document.querySelector<HTMLElement>(`[data-popover-root="${CSS.escape(owner)}"], [data-portal-owner="${CSS.escape(owner)}"]`);
+  }
+  return false;
+}
+
+function releasePortalOwner(id: string, el: HTMLElement | null) {
+  if (el?.getAttribute("data-portal-owner") === id) el.removeAttribute("data-portal-owner");
+  if (popoverRoots.get(id) === el) popoverRoots.delete(id);
+}
+
+/** Registers a non-popover overlay container (such as a mobile sheet) as an owner for nested portalled popovers. */
+export function usePortalOwner(root: RefObject<HTMLElement | null>, active: boolean): string {
+  const id = useId();
+  const markedRoot = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const element = active ? root.current : null;
+    if (markedRoot.current !== element) {
+      releasePortalOwner(id, markedRoot.current);
+      markedRoot.current = element;
+    }
+    if (!element) { popoverRoots.delete(id); return; }
+    popoverRoots.set(id, element);
+    if (element.getAttribute("data-portal-owner") !== id) element.setAttribute("data-portal-owner", id);
+  });
+  useLayoutEffect(() => () => { releasePortalOwner(id, markedRoot.current); markedRoot.current = null; }, [id]);
+  return id;
+}
+
+/** True when `target` is inside a portalled popover owned (directly or transitively) by `ownerId`. */
+export function isOwnedPopoverTarget(ownerId: string, target: EventTarget | null): boolean {
+  return target instanceof Element && ownedByRoot(ownerId, target.closest<HTMLElement>("[data-popover-root]"));
+}
+
+/** True when any live portalled popover owned (directly or transitively) by `ownerId` is currently open. */
+export function hasOpenOwnedPopover(ownerId: string): boolean {
+  for (const [entryId, el] of popoverRoots) {
+    if (entryId !== ownerId && el.isConnected && !el.matches("[data-closing], [inert]") &&
+      el.hasAttribute("data-popover-root") && ownedByRoot(ownerId, el)) return true;
+  }
+  return false;
+}
 
 export interface PopoverStop {
   /** The stop's element. */
@@ -136,8 +220,9 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
     if (element.getAttribute("data-popover-root") !== id) {
       element.setAttribute("data-popover-root", id);
     }
-    // A popover opened from inside another names it, so only that one counts as inside it.
-    const owner = latest.current.trigger?.()?.closest<HTMLElement>("[data-popover-root]")?.dataset.popoverRoot;
+    // A popover opened from inside another overlay (popover or sheet) names it, so only that one counts as inside it.
+    const ownerElement = latest.current.trigger?.()?.closest<HTMLElement>("[data-popover-root], [data-portal-owner]");
+    const owner = ownerElement?.dataset.popoverRoot ?? ownerElement?.dataset.portalOwner;
     if (owner) {
       if (element.getAttribute("data-popover-owner") !== owner) {
         element.setAttribute("data-popover-owner", owner);

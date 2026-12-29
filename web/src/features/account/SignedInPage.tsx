@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { NativeButton } from "../../ui/native";
 import type { AccountView } from "../../generated/AccountView";
 import { navigate } from "../../product/state/route";
@@ -23,6 +23,9 @@ export function SignedInPage({
   onConnect,
   onSignOut,
   onSignOutEverywhere,
+  syncHeadingRef,
+  connectButtonRef,
+  manageDevicesRef,
 }: {
   view: AccountView;
   stale?: boolean;
@@ -33,6 +36,9 @@ export function SignedInPage({
   onConnect(): void;
   onSignOut(): void;
   onSignOutEverywhere(): void;
+  syncHeadingRef?: RefObject<HTMLHeadingElement | null>;
+  connectButtonRef?: RefObject<HTMLButtonElement | null>;
+  manageDevicesRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const session = view.session;
   const [busy, setBusy] = useState(false);
@@ -62,7 +68,7 @@ export function SignedInPage({
           <span>Signed in on this device · {session.device_name}</span>
         </div>
       </div>
-      <h2 className="ac-grp">Sync</h2>
+      <h2 ref={syncHeadingRef} tabIndex={syncHeadingRef ? -1 : undefined} className="ac-grp">Sync</h2>
       <div className="ac-row">
         <div>
           <b>Settings sync</b>
@@ -70,7 +76,7 @@ export function SignedInPage({
           {pause?.off && !stale ? <small>{pause.off}</small> : null}
         </div>
         {view.connect !== "connected" ? (
-          <NativeButton size="sm" disabled={stale} onClick={onConnect}>Connect settings</NativeButton>
+          <NativeButton ref={connectButtonRef} size="sm" disabled={stale} onClick={onConnect}>Connect settings</NativeButton>
         ) : pausedAny || (isSyncing(sync) && !stale) ? null : offline ? (
           <NativeButton size="sm" disabled>Waiting for a connection</NativeButton>
         ) : (
@@ -90,7 +96,7 @@ export function SignedInPage({
       </div>
       <h2 className="ac-grp">Devices{devices ? (devices.length > shown ? ` · ${shown} of ${devices.length}` : ` · ${devices.length}`) : ""}</h2>
       {devices ? <DeviceRows devices={devices.slice(0, shown)} syncedAt={deviceSyncedAt(view.sync)} /> : null}
-      <button type="button" className="ac-lnk ac-manage" onClick={onOpenDevices} disabled={stale}>Manage devices</button>
+      <button ref={manageDevicesRef} type="button" className="ac-lnk ac-manage" onClick={onOpenDevices} disabled={stale}>Manage devices</button>
       <DevicesNote platform={view.platform} />
       <h2 className="ac-grp">Account</h2>
       <div className="ac-row">

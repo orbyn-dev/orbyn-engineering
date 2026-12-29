@@ -126,6 +126,12 @@ impl SkillLibraryFetcher for GitFetcher {
             &[
                 "-c",
                 "core.symlinks=true",
+                // The digest covers exact bytes. Keep the runner's line-ending defaults
+                // out of staging while honoring explicit eol attributes in the commit.
+                "-c",
+                "core.autocrlf=false",
+                "-c",
+                "core.eol=lf",
                 "checkout",
                 "--quiet",
                 "--detach",

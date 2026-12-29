@@ -53,7 +53,7 @@ function observe(key: string, projectId: string, remove = false) {
 function open(): Promise<IDBDatabase | null> {
   if (database) return database;
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
-  database = new Promise<IDBDatabase | null>((resolve) => {
+  const pending: Promise<IDBDatabase | null> = new Promise<IDBDatabase | null>((resolve) => {
     let settled = false;
     const done = (value: IDBDatabase | null) => {
       if (settled) { value?.close(); return; }
@@ -67,17 +67,21 @@ function open(): Promise<IDBDatabase | null> {
       request.onblocked = () => done(null);
       request.onsuccess = () => {
         const db = request.result;
-        db.onversionchange = () => { db.close(); database = null; };
+        // A browser-forced close makes this connection unusable even without a version change.
+        const invalidate = () => { if (database === pending) database = null; };
+        db.onclose = invalidate;
+        db.onversionchange = () => { db.close(); invalidate(); };
         done(db);
       };
     } catch { done(null); }
   }).then((value) => {
     // Even synchronous failures settle after the promise is assigned, so the
     // next observation can retry optional storage rather than caching failure.
-    if (!value) database = null;
+    if (!value && database === pending) database = null;
     return value;
   });
-  return database;
+  database = pending;
+  return pending;
 }
 function finished(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {

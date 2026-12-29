@@ -53,41 +53,31 @@ pub(crate) mod workflows;
 mod workspace;
 pub mod workspaces;
 
+#[cfg(test)]
+pub(in crate::crew) use background::listeners as background_listeners;
 pub use background::triggers;
-#[allow(unused_imports)]
-pub(in crate::crew) use background::{
-    daily as background_daily, listeners as background_listeners, start as background_start, watch,
-};
-#[allow(unused_imports)]
-pub(in crate::crew) use check_kinds::{
-    accessibility, browser, budget, http_probe, licence, page_detail, preview, visual,
-};
+pub(in crate::crew) use background::{daily as background_daily, start as background_start, watch};
+pub(in crate::crew) use check_kinds::{browser, page_detail};
+#[cfg(test)]
+pub(in crate::crew) use check_kinds::{http_probe, licence};
 pub use ops::changes;
-#[allow(unused_imports)]
-pub(in crate::crew) use ops::{
-    channel_api, dashboard, lessons_person, needs_you, task_ledger, tool,
-};
+pub(in crate::crew) use ops::{channel_api, needs_you, tool};
 #[cfg(debug_assertions)]
 pub use ops::{dev_seed, dev_seed_merges};
 pub use ops::{lessons, lessons_view, proposals, rollback_rehearsal};
+#[cfg(test)]
+pub(in crate::crew) use routing::tier_settings;
 pub(crate) use routing::worker_process;
-#[allow(unused_imports)]
-pub(in crate::crew) use routing::{
-    filters, gather, router, score, tier_settings, tiers, view, workers, working,
-};
+pub(in crate::crew) use routing::{filters, gather, router, score, tiers, view, workers, working};
 pub(crate) use task_lifecycle::lifecycle;
-#[allow(unused_imports)]
-pub(in crate::crew) use task_lifecycle::{
-    cancel, close_lead, draft, persist, person_start, recover, report, resume, retry_start, stamp,
-    stop,
-};
-#[allow(unused_imports)]
-pub(in crate::crew) use verification::{
-    checks, person_check, prove_head, settle, task_checks, thread_gate, verify,
-};
-#[allow(unused_imports)]
+pub(in crate::crew) use task_lifecycle::{close_lead, draft, recover, stamp};
+#[cfg(test)]
+pub(in crate::crew) use task_lifecycle::{person_start, retry_start};
+#[cfg(test)]
+pub(in crate::crew) use verification::prove_head;
+pub(in crate::crew) use verification::{checks, settle, task_checks, verify};
 pub(in crate::crew) use workspace::{
-    artifact_retention, codex_homes, evidence_files, guard, index_flags, leases, protect, worktree,
+    artifact_retention, evidence_files, guard, index_flags, leases, protect, worktree,
 };
 
 #[cfg(test)]
@@ -162,9 +152,4 @@ pub use workflows::change_proposals::{
 };
 
 /// The wire spelling of an enum, such as `code_review`.
-pub(crate) fn wire_name<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
+pub(crate) use orbyn_crew::wire_name;

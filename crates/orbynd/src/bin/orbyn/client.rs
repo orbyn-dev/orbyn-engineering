@@ -16,6 +16,7 @@ pub(super) const START_LIMIT: Duration = Duration::from_secs(20);
 pub(super) const OPENER_VARIABLE: &str = "ORBYN_OPENER";
 
 /// A failure, with the exit code it ends in.
+#[derive(Debug)]
 pub(super) struct Failure {
     pub(super) message: String,
     pub(super) code: u8,
@@ -96,11 +97,14 @@ impl Service {
             .await
             .map_err(|_| Failure::not_running(" (the last one has stopped)"))?;
         let status = response.status();
+        if status.is_success() {
+            let text = response.text().await.map_err(|error| {
+                Failure::new(format!("Could not read the service's response: {error}"))
+            })?;
+            return parse_success_body(status, &text);
+        }
         let text = response.text().await.unwrap_or_default();
         let value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if status.is_success() {
-            return Ok(value);
-        }
         let message = value.get("message").and_then(Value::as_str);
         let mut failure = Failure::new(match (status, message) {
             (_, Some(message)) => message.to_owned(),
@@ -205,4 +209,123 @@ pub(super) async fn finished(service: &Service, thread: &str, wait: bool) -> Out
 
 pub(super) fn usage(message: impl Into<String>) -> Failure {
     Failure::with_code(2, message)
+}
+
+fn parse_success_body(status: StatusCode, text: &str) -> Outcome<Value> {
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(text).map_err(|error| {
+        Failure::new(format!(
+            "The service returned invalid JSON ({status}): {error}"
+        ))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    async fn serve_once(raw_response: Vec<u8>) -> (Service, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
+            socket.write_all(&raw_response).await.unwrap();
+            let _ = socket.shutdown().await;
+        });
+        let service = Service {
+            url: format!("http://{addr}"),
+            token: "test-token".to_owned(),
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+        };
+        (service, handle)
+    }
+
+    fn http_response(status_line: &str, content_type: &str, body: &str) -> Vec<u8> {
+        format!(
+            "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    #[tokio::test]
+    async fn call_returns_null_for_empty_204_response() {
+        let raw =
+            b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+        let (service, handle) = serve_once(raw).await;
+        let value = service
+            .call(Method::POST, "/api/diagnostics/repair", None)
+            .await
+            .unwrap();
+        handle.await.unwrap();
+        assert_eq!(value, Value::Null);
+    }
+
+    #[tokio::test]
+    async fn call_parses_valid_json_on_200_response() {
+        let raw = http_response("200 OK", "application/json", r#"{"ok":true}"#);
+        let (service, handle) = serve_once(raw).await;
+        let value = service.get("/api/info").await.unwrap();
+        handle.await.unwrap();
+        assert_eq!(value, json!({ "ok": true }));
+    }
+
+    #[tokio::test]
+    async fn call_rejects_malformed_json_on_200_response() {
+        let raw = http_response("200 OK", "text/html", "<html>not json</html>");
+        let (service, handle) = serve_once(raw).await;
+        let failure = service.get("/api/info").await.unwrap_err();
+        handle.await.unwrap();
+        assert_eq!(failure.code, 1);
+        assert!(
+            failure.message.contains("invalid JSON"),
+            "unexpected failure message: {}",
+            failure.message
+        );
+    }
+
+    #[tokio::test]
+    async fn call_rejects_truncated_body_on_200_response() {
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"partial\":"
+            .to_vec();
+        let (service, handle) = serve_once(raw).await;
+        let failure = service.get("/api/info").await.unwrap_err();
+        handle.await.unwrap();
+        assert_eq!(failure.code, 1);
+        assert!(
+            failure
+                .message
+                .contains("Could not read the service's response"),
+            "unexpected failure message: {}",
+            failure.message
+        );
+    }
+
+    #[tokio::test]
+    async fn call_preserves_status_error_for_non_json_500_response() {
+        let raw = http_response("500 Internal Server Error", "text/plain", "boom");
+        let (service, handle) = serve_once(raw).await;
+        let failure = service.get("/api/info").await.unwrap_err();
+        handle.await.unwrap();
+        assert_eq!(failure.code, 1);
+        assert_eq!(
+            failure.message,
+            "The service answered 500 Internal Server Error."
+        );
+    }
 }

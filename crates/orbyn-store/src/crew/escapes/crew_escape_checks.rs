@@ -156,7 +156,6 @@ fn stale(
 }
 
 /// An event written by a person's act (`decided_by` person) or by the core (`core`).
-#[allow(clippy::too_many_arguments)]
 fn event(
     tx: &Transaction<'_>,
     escape: &EscapeRecord,

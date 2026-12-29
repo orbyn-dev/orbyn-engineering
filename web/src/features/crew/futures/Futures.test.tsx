@@ -430,22 +430,22 @@ describe("Futures in a Team thread", () => {
     expect(screen.getByText("The restart check passed on the previous revision. The new format has not been checked.")).toBeVisible();
 
     const rulesSection = screen.getByRole("region", { name: "Project rules" });
-    const reviseButtons = within(rulesSection).getAllByRole("button", { name: "Revise rule" });
+    const reviseButtons = within(rulesSection).getAllByRole("button", { name: /^Revise rule / });
     await user.click(reviseButtons[0]!);
     const input = screen.getByLabelText("Updated rule");
     await user.clear(input);
     await user.type(input, "Preserve explicit choices with migration");
-    await user.click(screen.getByRole("button", { name: "Save revision" }));
+    await user.click(screen.getByRole("button", { name: /^Save revision for / }));
     expect(calls).toHaveBeenCalledWith("POST", `${decisionsBase}/dec-1/supersede`, expect.objectContaining({
       ruleSummary: "Preserve explicit choices with migration",
       choiceKind: "preserve",
     }));
     expect(await screen.findAllByText("v3 · Supersedes v2")).not.toHaveLength(0);
 
-    const deleteButtons = within(rulesSection).getAllByRole("button", { name: "Delete" });
+    const deleteButtons = within(rulesSection).getAllByRole("button", { name: /^Delete / });
     await user.click(deleteButtons[0]!);
     expect(screen.getByText("Delete this project rule permanently?")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Delete permanently" }));
+    await user.click(screen.getByRole("button", { name: /^Delete permanently: / }));
     expect(calls).toHaveBeenCalledWith("DELETE", `${decisionsBase}/dec-1`);
     expect(screen.queryByRole("status", { name: "Conflicting project rules" })).toBeNull();
   });
@@ -600,11 +600,11 @@ describe("Futures in a Team thread", () => {
 
     const user = await mount();
     const rulesSection = await screen.findByRole("region", { name: "Project rules" });
-    await user.click(within(rulesSection).getByRole("button", { name: "Revise rule" }));
+    await user.click(within(rulesSection).getByRole("button", { name: /^Revise rule / }));
     const input = screen.getByLabelText("Updated rule");
     await user.clear(input);
     await user.type(input, "Keep explicit choices even after policy sync");
-    await user.click(screen.getByRole("button", { name: "Save revision" }));
+    await user.click(screen.getByRole("button", { name: /^Save revision for / }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not save revision.");
     expect(screen.getByLabelText("Updated rule")).toHaveValue("Keep explicit choices even after policy sync");
   });

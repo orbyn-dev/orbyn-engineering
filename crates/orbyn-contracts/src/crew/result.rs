@@ -3,9 +3,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::common::{CrewError, CrewRole, Verdict, count, envelope, required, text, written_by};
+use super::common::{CrewError, CrewRole, Verdict, count, envelope, text, written_by};
 use super::evidence::CheckOutcome;
 use super::text::{CrewBranch, CrewCommit, CrewHash, CrewId, CrewShortText};
+use crate::serde_helpers::required;
 
 wire_enum! {
 /// `passed`, `stopped` and `cancelled` are final; `failed` and `needs_person` are interim.

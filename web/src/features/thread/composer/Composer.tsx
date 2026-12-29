@@ -1,4 +1,4 @@
-import { ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
+import { useSmartDictation, ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
 import {
   useCallback,
   useEffect,
@@ -31,11 +31,12 @@ import { useHarnessChatStatus } from "../harness/harnessStatus";
 import { ComposerBar } from "./ComposerBar";
 import { appendRoutinePrompt } from "./menu/composerQuickActions";
 import { ComposerContext } from "./ComposerContext";
-import { ComposerField } from "./ComposerField";
+import { ComposerField, composerHelpText, pendingDeclineNotice } from "./ComposerField";
 import {
   ComposerActionContributions,
   type ComposerActionContributionProps,
 } from "./contributions/composerActionContributions";
+import { ConfirmDialog } from "../../../ui/Dialog";
 import { useAttachments } from "./attachments/useAttachments";
 import { useComposerSnapshot } from "./attachments/useComposerSnapshot";
 import { NO_CHIPS, NO_STASHES, STYLED_CHARS, sizeComposerField } from "./composerConstants";
@@ -67,7 +68,7 @@ export function Composer({
   beforeSend,
   onSendFailed,
   showContext,
-  side = false,
+  side: inSidePanel = false,
   keepSession = false,
   fieldRef,
   actionContributions,
@@ -87,6 +88,7 @@ export function Composer({
   /** Optional override for composer bar action contributions (primarily for tests). */
   actionContributions?: readonly ContributionEntry<ComposerActionContributionProps>[];
 }) {
+  const side = inSidePanel || thread.lifecycle?.relation === "side_chat";
   const draft = useUi((state) => state.drafts[thread.id] ?? "");
   const setDraft = useUi((state) => state.setDraft);
   const defaultSteer = useUi((state) => state.followUpBehavior === "steer");
@@ -115,8 +117,8 @@ export function Composer({
   const mirror = useRef<HTMLDivElement>(null);
 
   const session = keepSession ? JSON.stringify([thread.project_id, thread.id]) : undefined;
-  const { attachments, setAttachments, filePicker, uploading, startUpload, upload, cancel } = useAttachments(thread, setError, session);
-  const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, setError, field);
+  const { attachments, setAttachments, getAttachments, filePicker, uploading, startUpload, upload, cancel } = useAttachments(thread, setError, session);
+  const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, field, side);
   const { transcripts, take, boxProps, layer } = useComposerDrop(thread, upload, (mentioned) => {
     setDraft(thread.id, `${draft.trimEnd()}${draft.trim() ? " " : ""}@${mentioned} `);
     field.current?.focus();
@@ -128,7 +130,7 @@ export function Composer({
   const history = useMemo(() => promptHistory(log?.items ?? []), [log]);
   const { stopping, stoppedRun, stop } = useStopRun(thread, setError);
   const busy = thread.active_run !== null;
-  const canSteer = engine?.capabilities.steer === true;
+  const canSteer = engine?.capabilities.steer === true && !attachments.some((file) => file.snapshot);
   const crew = useComposerCrew(thread, side, busy, setError);
   const gate = useEngineGate(thread, engine, setError);
   const outbound = useMemo(() => promptWithChips(draft, chips), [draft, chips]);
@@ -242,8 +244,10 @@ export function Composer({
   });
 
   const { runLocal, send } = useComposerSend({
+    inheritedModel: harness?.inheritedModel,
     thread, engine, side, draft, chips, busy, canSteer, ready, canSend, serviceDown, compacting, hostSendBlocked: hostLine.sendBlocked || harnessDisabled,
-    pendingHere, attachments, setAttachments, transcripts, routeChannelPost: crew.routeChannelPost, gate,
+    pendingHere, attachments, setAttachments, getAttachments, transcripts, routeChannelPost: crew.routeChannelPost, gate,
+    snapshotMode: side || thread.scratch || !thread.project_id ? undefined : crew.crewEnabled ? crew.mode : "solo",
     openGoal: goal.open, beforeSend, onSendFailed, reloadQueue, setSending, setError, setRecall, setLimitsOpen,
   });
 
@@ -373,7 +377,8 @@ export function Composer({
   }, []);
 
   const controls = useComposerControls({
-    side,
+    inheritedModel: harness?.inheritedModel,
+    side: inSidePanel,
     thread,
     engine,
     busy,
@@ -409,15 +414,9 @@ export function Composer({
     [thread.id, thread.project_id, busy, serviceDown, snapshot.button, crew.modeToggle, crew.crewActions],
   );
 
-  const insertDictatedTranscript = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const current = useUi.getState().drafts[thread.id] ?? "";
-    const next = current.trim() ? `${current.trimEnd()} ${trimmed}` : trimmed;
-    setDraft(thread.id, next);
-    caretAfterEdit.current = next.length;
-    field.current?.focus();
-  }, [field, setDraft, thread.id]);
+  const { insertDictatedTranscript, speechReview } = useSmartDictation({
+    id: thread.id, project: thread.project_id, engine: thread.engine, model: thread.model, field, caret: caretAfterEdit,
+  });
 
   return (
     <>
@@ -496,8 +495,10 @@ export function Composer({
               snapshotCapturing={snapshot.capturing}
               attachments={attachments}
               overBy={overBy}
+              pendingNotice={pendingDeclineNotice(pendingHere.length, Boolean(engine?.capabilities.decline_feedback))}
               voiceShelf={
                 <>
+                  {speechReview}
                   <ComposerDictationBar threadId={thread.id} onInsertTranscript={insertDictatedTranscript} />
                   <ComposerVoiceTray threadId={thread.id} setupOnly />
                 </>
@@ -509,11 +510,11 @@ export function Composer({
               cancelUpload={cancel}
               onRemoveSnapshotText={removeSnapshotText}
             />
-            <span id="composer-help" className="sr-only">
-              Enter to send, Shift+Enter for a new line
+            <span id={thread.lifecycle?.relation === "side_chat" ? "side-composer-help" : "composer-help"} className="sr-only">
+              {composerHelpText(pendingHere.length, Boolean(engine?.capabilities.decline_feedback))}
             </span>
             <ComposerBar
-              followUp={pendingHere.length ? "Decline and reply" : defaultSteer && canSteer ? "Steer" : "Queue"}
+              followUp={pendingHere.length > 1 ? "Review pending requests" : pendingHere.length === 1 ? "Decline and reply" : defaultSteer && canSteer ? "Steer" : "Queue"}
               field={
                 <ComposerField
                   field={field}
@@ -590,6 +591,7 @@ export function Composer({
             traits={controls.traits}
           />
           {controls.traits.menu}
+          {controls.effortReset && <ConfirmDialog {...controls.effortReset} />}
         </div>
       </form>
       {goal.dialog}

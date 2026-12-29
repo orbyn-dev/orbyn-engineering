@@ -236,6 +236,26 @@ describe("Boot waterfall parallelization", () => {
     expect([useWorkspace.getState().projects.loading, useWorkspace.getState().engines.loading]).toEqual([false, false]);
   });
 
+  it("keeps the signed-in workspace when an older request finally returns 401", async () => {
+    const mock = installMockFetch();
+    mock.reset("remote");
+    const user = userEvent.setup();
+    const held = holdEach("GET", "/api/skills");
+    render(<App />);
+    await screen.findByLabelText("Access key");
+    const pending = api.skills();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await user.type(screen.getByLabelText("Access key"), "orbyn-demo-key");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByRole("navigation", { name: "Workspace" });
+    await act(async () => {
+      held[0]!.release();
+      await expect(pending).rejects.toMatchObject({ status: 401 });
+    });
+    expect(screen.getByRole("navigation", { name: "Workspace" })).toBeVisible();
+    expect(screen.queryByLabelText("Access key")).toBeNull();
+  });
+
   it("aborts preflight on non-401 /api/info error and skips preflight on auxiliary routes", async () => {
     window.location.hash = "#/menubar";
     const paths: string[] = [];

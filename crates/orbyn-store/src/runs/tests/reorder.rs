@@ -17,6 +17,7 @@ fn reorder_persists_and_dispatches_each_id_with_its_attachments_once() {
     let other = thread(&store, &project, "codex", None);
     let mut expected = Vec::new();
     for n in 1..=8 {
+        crate::tests::seed_attachment(&store, &tid, &format!("file-{n}"));
         let item = store
             .enqueue(
                 &tid,

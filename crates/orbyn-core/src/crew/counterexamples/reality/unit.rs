@@ -90,12 +90,20 @@ fn gate_profile_validates_placeholders_and_cwd() {
     let mut bad = good.clone();
     bad.tests.args = vec!["{unknown}".into()];
     assert!(bad.validate().is_err());
-    let mut bad = good.clone();
-    bad.tests.cwd = Some("../outside".into());
-    assert!(bad.validate().is_err());
-    let mut bad = good.clone();
-    bad.tests.cwd = Some("/tmp".into());
-    assert!(bad.validate().is_err());
+    for cwd in [
+        "../outside",
+        "/tmp",
+        #[cfg(windows)]
+        r"\tmp",
+        #[cfg(windows)]
+        r"C:tmp",
+        #[cfg(windows)]
+        r"C:\tmp",
+    ] {
+        let mut bad = good.clone();
+        bad.tests.cwd = Some(cwd.into());
+        assert!(bad.validate().is_err(), "accepted cwd {cwd:?}");
+    }
     let mut bad = good.clone();
     bad.security.args = vec!["sk-abcdefghijklmnopqrstuvwxyz1234567890".into()];
     assert!(bad.validate().is_err());
@@ -147,11 +155,11 @@ fn binding_and_measurement_digests_change_with_identity_and_evidence() {
         spend_cents: 0,
         comparison_digest: "d".repeat(64),
     };
-    let digest = reality_binding_digest(&identity);
+    let digest = reality_binding_digest(&identity).unwrap();
     assert_eq!(digest.len(), 64);
     let mut changed = identity.clone();
     changed.elapsed_ms += 1;
-    assert_ne!(digest, reality_binding_digest(&changed));
+    assert_ne!(digest, reality_binding_digest(&changed).unwrap());
     let binding = RealityComparisonBinding {
         identity,
         state: RealityBindingState::Bound,
@@ -160,7 +168,7 @@ fn binding_and_measurement_digests_change_with_identity_and_evidence() {
         created_at: "2026-12-16T00:00:00Z".into(),
         updated_at: "2026-12-16T00:00:00Z".into(),
     };
-    let measurement = reality_measurement_digest(&binding, &"e".repeat(64), &[]);
+    let measurement = reality_measurement_digest(&binding, &"e".repeat(64), &[]).unwrap();
     assert_eq!(measurement.len(), 64);
     let mut ev = binding.clone();
     ev.evidence = Some(RealityBindingEvidence {
@@ -170,7 +178,7 @@ fn binding_and_measurement_digests_change_with_identity_and_evidence() {
     });
     assert_ne!(
         measurement,
-        reality_measurement_digest(&ev, &"e".repeat(64), &["g".repeat(64)])
+        reality_measurement_digest(&ev, &"e".repeat(64), &["g".repeat(64)]).unwrap()
     );
 }
 

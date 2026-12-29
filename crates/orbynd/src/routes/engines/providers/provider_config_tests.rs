@@ -1,85 +1,35 @@
-use std::path::PathBuf;
-use std::sync::Arc;
-
-use orbyn_core::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::super::fixture::{self, TempDir};
+use super::super::fixture::{self, ProviderServed};
 
-const KEY: &str = "the-key";
 const SECRET: &str = "sk-ant-very-secret-value";
 
-struct Served {
-    inner: fixture::Served,
-    provider_home: PathBuf,
+fn serve(name: &str, remote: bool) -> ProviderServed {
+    fixture::serve_provider(
+        &format!("orbynd-provider-config-{name}"),
+        remote,
+        false,
+        true,
+    )
 }
 
-async fn serve(name: &str, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-provider-config-{name}"));
-    let dir = folder.path().to_owned();
-    let provider_home = dir.join("provider-home");
-    std::fs::create_dir_all(&provider_home).unwrap();
-    let mut config = CoreConfig::new(dir, "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.provider_home = Some(provider_home.clone());
-    let memory = Arc::new(MemoryBackend::default());
-    let core = Arc::new(
-        Core::open(config)
-            .unwrap()
-            .with_credentials(Credentials::new(memory, DEV_SERVICE)),
-    );
-    let inner =
-        fixture::serve_with_core(core, folder, fixture::person_access(KEY), remote, "token");
-    Served {
-        inner,
-        provider_home,
-    }
-}
-
-impl Served {
-    async fn call(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-        person: bool,
-    ) -> (u16, Value, String) {
-        self.inner
-            .call_raw(
-                method,
-                path,
-                body,
-                Some("token"),
-                person.then_some(KEY),
-                None,
-            )
-            .await
-    }
-
-    fn codex_config(&self) -> PathBuf {
-        self.provider_home.join(".codex").join("config.toml")
-    }
-
-    fn temp_files(&self) -> Vec<String> {
-        let mut found = Vec::new();
-        let mut stack = vec![self.provider_home.clone()];
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else if entry.file_name().to_string_lossy().ends_with(".tmp") {
-                    found.push(path.to_string_lossy().into_owned());
-                }
+fn temp_files(s: &ProviderServed) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![s.provider_home.clone()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if entry.file_name().to_string_lossy().ends_with(".tmp") {
+                found.push(path.to_string_lossy().into_owned());
             }
         }
-        found
     }
+    found
 }
 
 const CODEX_FILE: &str = "# Codex profile, kept by hand.\n\
@@ -89,7 +39,7 @@ profile = \"work\"\n\
 custom_setting = true\n\n[profiles.work]\nmodel = \"gpt-6-mini\"\n";
 #[tokio::test]
 async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
-    let s = serve("codex", false).await;
+    let s = serve("codex", false);
     std::fs::create_dir_all(s.codex_config().parent().unwrap()).unwrap();
     std::fs::write(s.codex_config(), CODEX_FILE).unwrap();
 
@@ -179,7 +129,7 @@ async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
     assert!(after.contains("# Codex profile, kept by hand."), "{after}");
     assert!(after.contains("custom_setting = true"), "{after}");
     assert!(after.contains("model = \"gpt-6-max\""), "{after}");
-    assert!(s.temp_files().is_empty(), "{:?}", s.temp_files());
+    assert!(temp_files(&s).is_empty(), "{:?}", temp_files(&s));
 
     // Reset returns managed keys to defaults, keeping comments and unknown fields.
     let next = result["config"]["generation"].as_str().unwrap().to_owned();
@@ -214,7 +164,7 @@ async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
 }
 #[tokio::test]
 async fn claude_instance_config_preserves_unknown_fields_and_refuses_a_locked_value() {
-    let s = serve("claude", false).await;
+    let s = serve("claude", false);
     let config_dir = s.provider_home.join("claude-work");
     std::fs::create_dir_all(&config_dir).unwrap();
     let settings = config_dir.join("settings.json");
@@ -311,7 +261,7 @@ async fn claude_instance_config_preserves_unknown_fields_and_refuses_a_locked_va
 }
 #[tokio::test]
 async fn unsupported_providers_report_reopen_native_and_refuse_edits() {
-    let s = serve("unsupported", false).await;
+    let s = serve("unsupported", false);
     let (code, deepseek, raw) = s
         .call("GET", "/api/engines/deepseek/config", None, false)
         .await;
@@ -370,7 +320,7 @@ async fn unsupported_providers_report_reopen_native_and_refuse_edits() {
 }
 #[tokio::test]
 async fn remote_writes_are_refused_and_an_unreadable_profile_is_reported() {
-    let remote = serve("remote", true).await;
+    let remote = serve("remote", true);
     std::fs::create_dir_all(remote.codex_config().parent().unwrap()).unwrap();
     std::fs::write(remote.codex_config(), CODEX_FILE).unwrap();
     let (code, body, raw) = remote
@@ -384,7 +334,7 @@ async fn remote_writes_are_refused_and_an_unreadable_profile_is_reported() {
     assert_eq!(code, 403, "{raw}");
     assert_eq!(body["code"], "local_only");
 
-    let local = serve("unreadable", false).await;
+    let local = serve("unreadable", false);
     std::fs::create_dir_all(local.codex_config().parent().unwrap()).unwrap();
     std::fs::write(local.codex_config(), "model = [not valid").unwrap();
     let (code, view, raw) = local
@@ -416,7 +366,7 @@ async fn remote_writes_are_refused_and_an_unreadable_profile_is_reported() {
 }
 #[tokio::test]
 async fn a_previous_version_is_shown_restored_and_refused_when_stale_or_unsupported() {
-    let s = serve("restore", false).await;
+    let s = serve("restore", false);
     std::fs::create_dir_all(s.codex_config().parent().unwrap()).unwrap();
     std::fs::write(s.codex_config(), CODEX_FILE).unwrap();
     let (code, before, raw) = s
@@ -476,7 +426,7 @@ async fn a_previous_version_is_shown_restored_and_refused_when_stale_or_unsuppor
         .await;
     assert_eq!(code, 403, "{raw}");
     assert_eq!(body["code"], "person_required");
-    let remote = serve("restore-remote", true).await;
+    let remote = serve("restore-remote", true);
     std::fs::create_dir_all(remote.codex_config().parent().unwrap()).unwrap();
     std::fs::write(remote.codex_config(), CODEX_FILE).unwrap();
     let (code, body, raw) = remote
@@ -567,7 +517,7 @@ async fn a_previous_version_is_shown_restored_and_refused_when_stale_or_unsuppor
 }
 #[tokio::test]
 async fn a_codex_connection_endpoint_is_noted_in_config_readback() {
-    let s = serve("codex-endpoint", false).await;
+    let s = serve("codex-endpoint", false);
     std::fs::create_dir_all(s.codex_config().parent().unwrap()).unwrap();
     std::fs::write(s.codex_config(), CODEX_FILE).unwrap();
     let (code, _, raw) = s

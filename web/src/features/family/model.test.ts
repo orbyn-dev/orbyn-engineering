@@ -33,6 +33,13 @@ describe("familyRows", () => {
     expect(familyRows(tree, "c").map((row) => [row.thread.id, row.depth])).toEqual([["a", 0], ["b", 1], ["c", 2], ["d", 1]]);
   });
 
+  it("identifies a writable side chat in the tree", () => {
+    const root = make("a", null, null);
+    const child = make("b", "a", "side_chat");
+    expect(familyRows(family([root, child]), "b")[1]).toMatchObject({ relation: "side_chat", depth: 1 });
+    expect(relationLabel(child.lifecycle?.relation)).toBe("Side chat");
+  });
+
   it("marks the root and the open thread", () => {
     const rows = familyRows(tree, "c");
     expect(rows.map((row) => row.root)).toEqual([true, false, false, false]);

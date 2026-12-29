@@ -1,48 +1,14 @@
 //! Consecutive Chief wake ceiling: independent default, one-time legacy migration and saves.
 
-use std::sync::Arc;
-
 use orbyn_contracts::{
-    AuthState, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, DEFAULT_CHIEF_WAKE_CEILING,
-    ProjectCrewProfile, ProjectCrewProfileState,
+    AuthState, DEFAULT_CHIEF_WAKE_CEILING, ProjectCrewProfile, ProjectCrewProfileState,
 };
 
 use super::super::ProjectCrewStore;
-use super::fake_engine;
+use super::{codex_bot, fake_engine, open_project};
 use crate::error::CoreError;
 use crate::store::Store;
 use crate::testing::TempDir;
-
-fn open_project(dir: &TempDir) -> (Arc<Store>, String) {
-    let store = Arc::new(Store::open(&dir.path().join("state.db"), "test-epoch").unwrap());
-    let project = store
-        .add_project(crate::store::NewProject {
-            path: &dir.path().to_string_lossy(),
-            name: "Demo",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    (store, project.id)
-}
-
-fn codex_bot() -> CrewBotConfig {
-    CrewBotConfig {
-        id: "builder".to_owned(),
-        name: "Builder".to_owned(),
-        role: CrewBotRole::Builder,
-        face_shape: BotFaceShape::Squircle,
-        face_style: Default::default(),
-        face_color: "#4F8EF7".to_owned(),
-        provider: "codex".to_owned(),
-        model: "default".to_owned(),
-        effort: BotEffort::Medium,
-        worktree_isolated: false,
-        enabled: true,
-        skill_profile: None,
-    }
-}
 
 /// A stored legacy profile: no `chief_wake_ceiling` field, fixed `turn_budget`.
 fn legacy_profile(project_id: &str, turn_budget: u32) -> ProjectCrewProfile {

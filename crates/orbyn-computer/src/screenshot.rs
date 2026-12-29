@@ -47,7 +47,7 @@ pub fn encode_rgba_jpeg(
     }
 
     let mut rgb = Vec::with_capacity(pixel_count * 3);
-    for px in rgba[..expected].chunks_exact(4) {
+    for px in rgba[..expected].as_chunks::<4>().0 {
         rgb.extend_from_slice(&px[..3]);
     }
 
@@ -104,7 +104,7 @@ pub fn encode_bgra_jpeg(
     for row in 0..h {
         let start = row * stride_bytes;
         let row_slice = &bgra[start..start + row_bytes];
-        for px in row_slice.chunks_exact(4) {
+        for px in row_slice.as_chunks::<4>().0 {
             rgb.push(px[2]); // R
             rgb.push(px[1]); // G
             rgb.push(px[0]); // B
@@ -156,6 +156,43 @@ mod tests {
     fn encode_rgba_jpeg_rejects_short_buffer() {
         let err = encode_rgba_jpeg(&[0u8; 8], 4, 4, DEFAULT_JPEG_QUALITY).unwrap_err();
         assert!(matches!(err, ComputerError::ImageError(_)));
+    }
+
+    #[test]
+    fn jpeg_encoders_preserve_rgb_order_and_ignore_alpha_and_padding() {
+        let rgb = [220, 30, 10, 20, 180, 60, 40, 70, 240, 210, 160, 50];
+        let rgba = [
+            220, 30, 10, 0, 20, 180, 60, 255, 40, 70, 240, 80, 210, 160, 50, 130,
+        ];
+        let bgra = [
+            10, 30, 220, 255, 60, 180, 20, 0, 91, 92, 93, // three padding bytes
+            240, 70, 40, 11, 50, 160, 210, 42,
+        ];
+        // Encode known RGB directly so a matching channel swap in both helpers still fails.
+        let mut expected = Vec::new();
+        JpegEncoder::new_with_quality(&mut expected, DEFAULT_JPEG_QUALITY)
+            .encode(&rgb, 2, 2, ExtendedColorType::Rgb8)
+            .unwrap();
+        assert_eq!(
+            encode_rgba_jpeg(&rgba, 2, 2, DEFAULT_JPEG_QUALITY).unwrap(),
+            expected
+        );
+        assert_eq!(
+            encode_bgra_jpeg(&bgra, 2, 2, 11, DEFAULT_JPEG_QUALITY).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn bgra_requires_the_last_pixel_but_no_final_row_padding() {
+        let stride = 12;
+        let bgra = [0; 12 + 8];
+        assert!(encode_bgra_jpeg(&bgra, 2, 2, stride, DEFAULT_JPEG_QUALITY).is_ok());
+        let truncated = &bgra[..bgra.len() - 1];
+        assert!(matches!(
+            encode_bgra_jpeg(truncated, 2, 2, stride, DEFAULT_JPEG_QUALITY),
+            Err(ComputerError::ImageError(_))
+        ));
     }
 
     #[test]

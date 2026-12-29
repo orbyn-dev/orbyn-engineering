@@ -148,6 +148,22 @@ impl Core {
                             "Read-only Crew bot tool name could not be verified.".into(),
                         );
                     };
+                    // A path-titled OpenCode read is still scoped, even in FullAccess.
+                    if scope.engine == "opencode"
+                        && tool_name.eq_ignore_ascii_case("read")
+                        && ask.detail.get("toolCall").is_some()
+                        && !scope.write_scope.as_ref().is_some_and(|write| {
+                            is_safe_read_only_tool(
+                                read_only_tool_paths(ask).as_ref(),
+                                &write.engine_cwd,
+                                &write.checkout,
+                            )
+                        })
+                    {
+                        return Review::Deny(
+                            "Cannot verify the Crew read inside its checkout.".into(),
+                        );
+                    }
                     if !is_allowed_read_only_tool(tool_name) {
                         return Review::Deny(format!(
                             "Read-only Crew bot cannot invoke tool '{tool_name}'."
@@ -183,13 +199,11 @@ impl Core {
             ));
         }
 
-        let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.clone()) else {
+        let Some(write_scope) = scope.write_scope.as_ref() else {
             return Review::Pass;
         };
-        let lease_base = scope
-            .write_scope
-            .as_ref()
-            .map_or_else(|| worktree.clone(), |w| w.engine_cwd.clone());
+        let worktree = write_scope.checkout.clone();
+        let lease_base = write_scope.engine_cwd.clone();
         let write_lease = parse_channel_write_lease(&active_owned_paths);
 
         let ground = Ground::read(self, &worktree, None).await;

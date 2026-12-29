@@ -12,7 +12,7 @@ use crate::crew::tests::support::harness::{KEY_MARKER, Turn, bind};
 
 /// The review task of the one lane a test asks for. A review answer lists its lanes in start order, not in a
 /// fixture's order, and a lane a repo rule adds must not become the lane the test waits on.
-fn one_lane(mut lanes: Vec<String>) -> String {
+pub(super) fn one_lane(mut lanes: Vec<String>) -> String {
     assert_eq!(
         lanes.len(),
         1,
@@ -23,7 +23,7 @@ fn one_lane(mut lanes: Vec<String>) -> String {
 
 /// The status row of the lane called `lane`, found by name: the status orders its lanes by name, so an index is not
 /// the lane the test asked for, and a lane a repo rule adds must not stand in for it.
-fn lane_row<'a>(status: &'a serde_json::Value, lane: &str) -> &'a serde_json::Value {
+pub(super) fn lane_row<'a>(status: &'a serde_json::Value, lane: &str) -> &'a serde_json::Value {
     status["lanes"]
         .as_array()
         .expect("the review status lists its lanes")
@@ -33,7 +33,7 @@ fn lane_row<'a>(status: &'a serde_json::Value, lane: &str) -> &'a serde_json::Va
 }
 
 /// The status row of the finding with this id, found by id so a reordered findings list cannot stand in for it.
-fn finding_row<'a>(status: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+pub(super) fn finding_row<'a>(status: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
     status["findings"]
         .as_array()
         .expect("the review status lists its findings")
@@ -256,7 +256,7 @@ async fn the_same_place_twice_stops_the_loop() {
     })
     .await;
     let status = w.status(&subject);
-    // The re-review files the reworded claim at the same place, so its row is the one that is not the first finding.
+    assert_eq!(finding_row(&status, &first)["own_check"], "confirmed");
     let again = status["findings"]
         .as_array()
         .expect("the review status lists its findings")
@@ -264,6 +264,7 @@ async fn the_same_place_twice_stops_the_loop() {
         .find(|row| row["id"].as_str() != Some(first.as_str()))
         .unwrap_or_else(|| panic!("the re-review's new finding"));
     assert_eq!(again["status"], "open");
+    assert_eq!(again["own_check"], "unchecked");
     assert_eq!(
         again["check"], "confirmed",
         "the confirmation of the same finding carries"
@@ -767,9 +768,7 @@ async fn a_second_review_that_agrees_confirms_a_finding() {
     }
 }
 
-/// #1864: a lane run's cost is read from the usage its stored result carries, so the second blind lane's cost
-/// can be stated from the record instead of assumed absent. The numbers here are a fake engine's; a real engine
-/// is what reports real tokens, and `tokens_reported` keeps a test's numbers from passing for a measurement.
+/// #1864: the fake engine tests stored usage coverage, not real provider spend.
 #[tokio::test]
 async fn the_second_blind_lane_reports_the_cost_its_runs_recorded() {
     let (w, subject, second) = second_review(6).await;
@@ -783,6 +782,7 @@ async fn the_second_blind_lane_reports_the_cost_its_runs_recorded() {
     let status = w.status(&subject);
     let cost = &status["cost"]["second_lane"];
     assert_eq!(cost["runs"], 1, "{status}");
+    assert_eq!(cost["reported_runs"]["turns"], 1);
     assert_eq!(cost["turns"], json!(stored.usage.turns));
     assert_eq!(cost["minutes"], json!(stored.usage.minutes));
     assert_eq!(cost["tokens_in"], json!(stored.usage.tokens_in));

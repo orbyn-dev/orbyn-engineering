@@ -108,6 +108,29 @@ it("draws every iOS step name 1 to 12 with no repeated-size note", async () => {
   }
 });
 
+it("shows visible Latitude and Longitude labels and explains choosing None for manual entry", async () => {
+  renderDrawer("location", "ios", {
+    location: { place: "London", latitude: null, longitude: null, places: ["Cupertino", "London"] },
+  });
+  expect(await screen.findByText("Latitude")).toBeVisible();
+  expect(screen.getByText("Longitude")).toBeVisible();
+  expect(screen.getByText("Choose None in Place to enter coordinates.")).toBeVisible();
+  const lat = screen.getByLabelText("Latitude");
+  const lng = screen.getByLabelText("Longitude");
+  expect(lat).toBeDisabled();
+  expect(lng).toBeDisabled();
+
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Place" }));
+  await user.click(screen.getByRole("option", { name: "None" }));
+  await waitFor(() => expect(lat).toBeEnabled());
+  expect(lng).toBeEnabled();
+  expect(screen.queryByText("Choose None in Place to enter coordinates.")).toBeNull();
+  await user.type(lat, "91");
+  await user.type(lng, "0");
+  expect(screen.getByRole("button", { name: "Set" })).toBeDisabled();
+});
+
 it("shows the location empty state with both fields empty and Set disabled", async () => {
   renderDrawer("location", "ios", {
     location: { place: null, latitude: null, longitude: null, places: ["Cupertino", "London"] },

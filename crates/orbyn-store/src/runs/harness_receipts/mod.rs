@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use crate::Store;
 use crate::error::{CoreError, Result};
@@ -162,14 +162,14 @@ fn row_to_receipt(row: &Row<'_>) -> rusqlite::Result<StoredHarnessStepReceipt> {
 }
 
 fn fetch_in_tx(
-    tx: &Transaction<'_>,
+    conn: &Connection,
     key: &HarnessReceiptKey,
 ) -> Result<Option<StoredHarnessStepReceipt>> {
     let sql = format!(
         "SELECT {SELECT_COLUMNS} FROM harness_step_receipts \
          WHERE run_id = ?1 AND step_index = ?2 AND call_id = ?3"
     );
-    Ok(tx
+    Ok(conn
         .query_row(
             &sql,
             params![key.run_id, i64::from(key.step_index), key.call_id],
@@ -178,12 +178,12 @@ fn fetch_in_tx(
         .optional()?)
 }
 
-fn list_in_tx(tx: &Transaction<'_>, run_id: &str) -> Result<Vec<StoredHarnessStepReceipt>> {
+fn list_in_tx(conn: &Connection, run_id: &str) -> Result<Vec<StoredHarnessStepReceipt>> {
     let sql = format!(
         "SELECT {SELECT_COLUMNS} FROM harness_step_receipts \
          WHERE run_id = ?1 ORDER BY step_index ASC, call_id ASC"
     );
-    let mut stmt = tx.prepare(&sql)?;
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
         .query_map([run_id], row_to_receipt)?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -399,30 +399,12 @@ impl Store {
         key: &HarnessReceiptKey,
     ) -> Result<Option<StoredHarnessStepReceipt>> {
         let reader = self.reader();
-        let sql = format!(
-            "SELECT {SELECT_COLUMNS} FROM harness_step_receipts \
-             WHERE run_id = ?1 AND step_index = ?2 AND call_id = ?3"
-        );
-        Ok(reader
-            .query_row(
-                &sql,
-                params![key.run_id, i64::from(key.step_index), key.call_id],
-                row_to_receipt,
-            )
-            .optional()?)
+        fetch_in_tx(&reader, key)
     }
 
     pub fn list_harness_receipts(&self, run_id: &str) -> Result<Vec<StoredHarnessStepReceipt>> {
         let reader = self.reader();
-        let sql = format!(
-            "SELECT {SELECT_COLUMNS} FROM harness_step_receipts \
-             WHERE run_id = ?1 ORDER BY step_index ASC, call_id ASC"
-        );
-        let mut stmt = reader.prepare(&sql)?;
-        let rows = stmt
-            .query_map([run_id], row_to_receipt)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
+        list_in_tx(&reader, run_id)
     }
 
     /// Atomically moves `dispatched -> unknown` for `run_id`, leaving verified terminal

@@ -25,16 +25,7 @@ async fn a_saved_codex_session_imports_once_into_its_trusted_project() {
         ..Options::default()
     };
     let (service, _thread) = setup(&dir, options, "codex").await;
-    let projects = service.json("/api/projects").await;
-    let project = projects
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|project| project["scratch"] != true)
-        .unwrap()["path"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let project = super::earlier::project_path(&service).await;
     let rollout = codex_home.join("sessions/2026/11/06/rollout-a.jsonl");
     std::fs::create_dir_all(rollout.parent().unwrap()).unwrap();
     let lines = [
@@ -97,16 +88,7 @@ async fn a_saved_pi_session_is_listed_and_imports_once_resuming_its_session_file
         ..Options::default()
     };
     let (service, _thread) = setup(&dir, options, "codex").await;
-    let projects = service.json("/api/projects").await;
-    let project = projects
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|project| project["scratch"] != true)
-        .unwrap()["path"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let project = super::earlier::project_path(&service).await;
     let id = "019b0000-0000-7000-8000-0000000000aa";
     let file = pi_dir.join(format!(
         "sessions/--pi-work--/2026-12-05T10-00-00-000Z_{id}.jsonl"

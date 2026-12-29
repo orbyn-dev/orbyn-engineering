@@ -1,6 +1,7 @@
 //! A person may assign one exact revision and step to a formal Crew task.
 //! Never materialize the source document or constraints in a brief or audit row.
 mod acceptance;
+mod follow_up;
 
 use orbyn_contracts::{CrewPlanStepRef, SessionPlanAssignment};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -273,6 +274,7 @@ mod tests {
     use orbyn_contracts::{SessionPlan, SessionPlanStep, UpdateSessionPlan};
 
     include!("acceptance_tests.rs");
+    include!("follow_up_tests.rs");
 
     const TASK: &str = "sha256:plan-task";
 

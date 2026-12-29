@@ -56,9 +56,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use orbyn_contracts::{
-    CounterexampleFinding, CounterexampleProject, CounterexampleRetentionReport,
-    CounterexampleRetentionRequest, CounterexampleRun, CounterexampleRunReport,
-    CounterexampleRunnerStatus, CounterexampleScenario, RunnerCapabilities,
+    CounterexampleProject, CounterexampleRetentionReport, CounterexampleRetentionRequest,
+    CounterexampleRunnerStatus, RunnerCapabilities,
 };
 
 use crate::app::Core;
@@ -66,18 +65,6 @@ use crate::error::Result;
 
 /// How long a verified capability list is reused. A runner restart or update is re-probed after this.
 const CAPABILITIES_TTL: Duration = Duration::from_secs(30);
-
-impl Core {
-    /// Proposes a counterexample finding for a finished run without writing to storage.
-    pub fn propose_counterexample_finding(
-        &self,
-        scenario: &CounterexampleScenario,
-        run: &CounterexampleRun,
-        report: &CounterexampleRunReport,
-    ) -> Option<CounterexampleFinding> {
-        finding_from_run(scenario, run, report)
-    }
-}
 
 /// Runner, pinned digest and monotonic generation updated together so an in-flight capability
 /// probe always compares against its own pinned digest and never overwrites a newer runner's cache.

@@ -59,6 +59,7 @@ pub(crate) fn activity_event(approval: &Approval) -> Result<AgUiEvent> {
 /// An approval with its stored target.
 pub(crate) fn approval_row(row: &Row<'_>) -> rusqlite::Result<(Approval, String)> {
     let detail: String = row.get("detail")?;
+    let via: Option<String> = row.get("via")?;
     Ok((
         Approval {
             id: row.get("id")?,
@@ -71,9 +72,7 @@ pub(crate) fn approval_row(row: &Row<'_>) -> rusqlite::Result<(Approval, String)
             decided_by: row.get("decided_by")?,
             decided_at: row.get("decided_at")?,
             created_at: row.get("created_at")?,
-            via: row
-                .get::<_, Option<String>>("via")?
-                .and_then(|text| serde_json::from_str(&text).ok()),
+            via: via.as_deref().map(|t| parse_json(13, t)).transpose()?,
         },
         row.get("target")?,
     ))

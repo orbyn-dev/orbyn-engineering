@@ -20,6 +20,12 @@
 .tasks-page .tasks-body {
   padding-block: 6px 24px;
 }
+.tasks-page > .tasks-missing {
+  padding-top: calc(var(--titlebar-h) + 16px);
+}
+.shell[data-layout="phone"] .tasks-page > .tasks-missing {
+  padding-top: 16px;
+}
 .tasks-page > .set-back {
   padding: calc(var(--titlebar-h) + 8px) 32px 12px;
 }
@@ -98,6 +104,10 @@
   font-size: var(--text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.task-name .task-scope-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .task-last {
   display: inline-flex;

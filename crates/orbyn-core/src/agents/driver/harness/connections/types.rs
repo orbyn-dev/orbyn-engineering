@@ -34,6 +34,8 @@ pub enum HarnessConnectionError {
     CredentialUnavailable,
     #[error("the keychain refused for now; unlock it and try again")]
     CredentialBlocked,
+    #[error("{}", crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE)]
+    KeychainAccessDenied,
     #[error("the keychain could not be used; try again")]
     CredentialStoreFailed,
     #[error("credential for harness profile '{profile_id}' has been revoked")]
@@ -75,6 +77,10 @@ pub struct UpsertProfileSpec {
     /// `model_id` is always ensured to be included.
     #[serde(default)]
     pub allowed_models: Option<Vec<String>>,
+    #[serde(default)]
+    pub model_settings: Option<BTreeMap<String, super::HarnessModelSettings>>,
+    #[serde(default)]
+    pub clear_context_limit: bool,
     #[serde(default)]
     pub explicit_local_trust: bool,
     #[serde(default)]
@@ -144,6 +150,12 @@ pub struct ManagedProviderProfile {
     pub has_credential: bool,
     pub model_id: String,
     pub allowed_models: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_settings: BTreeMap<String, super::HarnessModelSettings>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_evidence: BTreeMap<String, super::ModelEvidence>,
+    #[serde(default)]
+    pub(in crate::agents::driver::harness) probe_generation: String,
     pub extra_headers: BTreeMap<String, String>,
     pub verification: VerificationState,
     pub capabilities: CapabilitySnapshot,
@@ -153,6 +165,15 @@ pub struct ManagedProviderProfile {
 }
 
 impl ManagedProviderProfile {
+    pub(crate) fn allows_model(&self, id: &str) -> bool {
+        !id.trim().is_empty()
+            && if self.allowed_models.is_empty() {
+                self.model_id == id
+            } else {
+                self.allowed_models.iter().any(|model| model == id)
+            }
+    }
+
     /// Returns `true` when this profile can currently serve requests (not revoked
     /// or restricted, and backed by a bound credential when `auth_mode` requires one).
     pub fn is_usable(&self) -> bool {
@@ -275,6 +296,7 @@ pub struct EffectiveModelSelection {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileConnectionTestResult {
+    pub model_id: String,
     pub profile: ManagedProviderProfile,
     pub status: String,
     pub error: Option<String>,
@@ -282,6 +304,8 @@ pub struct ProfileConnectionTestResult {
     pub models_probe_url: Option<String>,
     pub metered_tokens_sent: bool,
     pub discovered_models: Vec<String>,
+    #[serde(default)]
+    pub model_details: Vec<orbyn_harness::HarnessModelDetails>,
     pub manual_model_fallback: bool,
     pub verification: VerificationState,
     pub capabilities: CapabilitySnapshot,

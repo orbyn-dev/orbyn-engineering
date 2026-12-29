@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AccountView } from "../../generated/AccountView";
 import { accountApi } from "./api";
 import { BackLink, Failure } from "./Card";
@@ -12,10 +12,18 @@ import { useVisibilityPoll } from "./useCountdown";
 import { useShellLive } from "../../lib/dataRefresh";
 
 type Dialog = "sign-out" | "everywhere" | null;
+type ReturnFocusTarget = "devices" | "connect" | "sync" | null;
 
 /** Everything shown while signed in: the Account page, its Devices page and the sign-out dialogs. */
-export function SignedInSection({ view, stale, reload, onSignedOut }: { view: AccountView; stale: boolean; reload(): void; onSignedOut(notice: string): void }) {
+export function SignedInSection({ view, stale, reload, focusOnEnter = false, onFocusEntered, onSignedOut }: { view: AccountView; stale: boolean; reload(): void; focusOnEnter?: boolean; onFocusEntered?(): void; onSignedOut(notice: string): void }) {
   const [page, setPage] = useState<"account" | "devices">("account");
+  const returnFocusRef = useRef<ReturnFocusTarget>(null);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const syncHeadingRef = useRef<HTMLHeadingElement>(null);
+  const connectButtonRef = useRef<HTMLButtonElement>(null);
+  const manageDevicesRef = useRef<HTMLButtonElement>(null);
+  const onFocusEnteredRef = useRef(onFocusEntered);
+  onFocusEnteredRef.current = onFocusEntered;
   const [dialog, setDialog] = useState<Dialog>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // Opened by hand after "Not now"; the first time the service asks by itself.
@@ -38,10 +46,32 @@ export function SignedInSection({ view, stale, reload, onSignedOut }: { view: Ac
   useVisibilityPoll(waitingForSummary && !live, 2000, () => reloadRef.current());
   const devices = useDevices();
 
+  const showConnectChoice = view.connect !== "connected" && !joined && (choosing || view.connect === "needed");
+  const showConnectProgress = view.connect === "connected" && connecting && !view.connect_summary;
+  const hasModal = showConnectChoice || showConnectProgress || Boolean(view.connect_summary) || dialog !== null;
+
+  useLayoutEffect(() => {
+    if (page !== "account") return;
+    if (hasModal) { if (focusOnEnter) onFocusEnteredRef.current?.(); return; }
+    const targetKind = returnFocusRef.current;
+    const active = document.activeElement;
+    if (targetKind !== null) {
+      returnFocusRef.current = null;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      const target = targetKind === "devices" ? manageDevicesRef.current : targetKind === "connect" ? connectButtonRef.current : null;
+      (target && !target.disabled ? target : syncHeadingRef.current)?.focus();
+      return;
+    }
+    if (!focusOnEnter) return;
+    onFocusEnteredRef.current?.();
+    if (active && active !== document.body && active !== document.documentElement && !(sectionRef.current?.contains(active) ?? false)) return;
+    syncHeadingRef.current?.focus();
+  }, [page, hasModal, focusOnEnter]);
+
   if (page === "devices") {
     return (
       <>
-        <BackLink onClick={() => setPage("account")} />
+        <BackLink onClick={() => { returnFocusRef.current = "devices"; setPage("account"); }} />
         <DevicesPage view={view} />
       </>
     );
@@ -49,7 +79,7 @@ export function SignedInSection({ view, stale, reload, onSignedOut }: { view: Ac
   return (
     <>
       {problem ? <Failure>{problem}</Failure> : null}
-      <div className="ac-last" data-stale={stale || undefined}>
+      <div ref={sectionRef} className="ac-last" data-stale={stale || undefined}>
         <SignedInPage
           view={view}
           stale={stale}
@@ -60,14 +90,17 @@ export function SignedInSection({ view, stale, reload, onSignedOut }: { view: Ac
           onConnect={() => setChoosing(true)}
           onSignOut={() => setDialog("sign-out")}
           onSignOutEverywhere={() => setDialog("everywhere")}
+          syncHeadingRef={syncHeadingRef}
+          connectButtonRef={connectButtonRef}
+          manageDevicesRef={manageDevicesRef}
         />
       </div>
-      {view.connect !== "connected" && !joined && (choosing || view.connect === "needed") ? (
-        <ConnectChoice onClose={() => { setChoosing(false); reload(); }} onConnected={() => { setChoosing(false); setJoined(true); setConnecting(true); reload(); }} />
+      {showConnectChoice ? (
+        <ConnectChoice onClose={() => { returnFocusRef.current = "connect"; setChoosing(false); reload(); }} onConnected={() => { setChoosing(false); setJoined(true); setConnecting(true); reload(); }} />
       ) : null}
-      {view.connect === "connected" && connecting && !view.connect_summary ? <ConnectProgress onDismiss={() => setConnecting(false)} /> : null}
+      {showConnectProgress ? <ConnectProgress onDismiss={() => { returnFocusRef.current = "sync"; setConnecting(false); }} /> : null}
       {view.connect_summary ? (
-        <ConnectDone synced={view.connect_summary.synced} onDone={() => { setConnecting(false); void accountApi.connectSeen().then(reload, reload); }} />
+        <ConnectDone synced={view.connect_summary.synced} onDone={() => { returnFocusRef.current = "sync"; setConnecting(false); void accountApi.connectSeen().then(reload, reload); }} />
       ) : null}
       {dialog === "sign-out" ? (
         <SignOutDialog

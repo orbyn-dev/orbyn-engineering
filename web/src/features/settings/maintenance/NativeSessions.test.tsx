@@ -110,7 +110,7 @@ async function showedSessions(held: { method: string; path: RegExp }) {
 it("cancels an import the person walks away from, so the agent is freed", async () => {
   const { view, slow } = await showedSessions({ method: "POST", path: /\/native-sessions\/import$/ });
   await act(async () => {
-    screen.getByRole("button", { name: "Import" }).click();
+    screen.getByRole("button", { name: "Import First chat" }).click();
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(slow.signals.map((signal) => signal.aborted)).toEqual([false]);
@@ -121,7 +121,7 @@ it("cancels an import the person walks away from, so the agent is freed", async 
 it("cancels a delete the person walks away from, so the agent is freed", async () => {
   const { view, slow } = await showedSessions({ method: "POST", path: /\/native-sessions\/delete$/ });
   await act(async () => {
-    screen.getByRole("button", { name: "Delete" }).click();
+    screen.getByRole("button", { name: "Delete First chat" }).click();
     await vi.advanceTimersByTimeAsync(0);
   });
   await act(async () => {

@@ -20,6 +20,8 @@ function capTail(value: string, max: number): string {
 }
 
 function matchesSubagent(agent: SubagentActivity, id: string, parentToolCallId: string | null): boolean {
+  // An activity id can equal a sibling's call id. Explicit parent links win.
+  if (parentToolCallId && agent.parentToolCallId) return agent.parentToolCallId === parentToolCallId;
   if (agent.id === id) return true;
   if (parentToolCallId !== null) {
     return agent.parentToolCallId === parentToolCallId || agent.id === parentToolCallId;
@@ -38,14 +40,18 @@ export function applySubagentActivity(
   const id = readText(body, "id") ?? parentToolCallId;
   if (!id) return [...list];
 
-  const at = list.findIndex((agent) => matchesSubagent(agent, id, parentToolCallId));
+  const rawAgentThreadId = readText(body, "agentThreadId");
+  const at = list.findIndex((agent) => {
+    // Neither a reused activity id nor a shared call may rebind a known child.
+    if (rawAgentThreadId && agent.agentThreadId && agent.agentThreadId !== rawAgentThreadId) return false;
+    return matchesSubagent(agent, id, parentToolCallId);
+  });
   const prev = at >= 0 ? list[at] : undefined;
 
   const kind = readText(body, "kind");
   const rawTool = readText(body, "tool");
   const rawStatus = readText(body, "status");
   const rawAgentPath = readText(body, "agentPath");
-  const rawAgentThreadId = readText(body, "agentThreadId");
   const rawModel = readText(body, "model");
   const rawEffort = readText(body, "effort") ?? readText(body, "reasoningEffort");
   const rawTranscriptPath = readText(body, "transcriptPath");
@@ -118,7 +124,7 @@ export function settleSubagentForTool(
 ): SubagentActivity[] {
   let changed = false;
   const next = list.map((agent) => {
-    if (agent.parentToolCallId !== toolCallId && agent.id !== toolCallId) return agent;
+    if ((agent.parentToolCallId ?? agent.id) !== toolCallId) return agent;
     if (status === "completed" && agent.status && TERMINAL_STATUS.test(agent.status)) return agent;
     if (agent.status === status) return agent;
     changed = true;
@@ -132,5 +138,12 @@ export function findSubagentForCall(
   list: readonly SubagentActivity[] | undefined,
   callId: string,
 ): SubagentActivity | undefined {
-  return list?.find((agent) => agent.parentToolCallId === callId || agent.id === callId);
+  if (!callId.trim()) return undefined;
+  let match: SubagentActivity | undefined;
+  for (const agent of list ?? []) {
+    if ((agent.parentToolCallId ?? agent.id) !== callId) continue;
+    if (match) return undefined;
+    match = agent;
+  }
+  return match;
 }

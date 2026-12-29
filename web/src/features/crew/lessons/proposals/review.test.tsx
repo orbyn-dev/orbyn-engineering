@@ -1,11 +1,12 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { useConnection } from "../../../../product/state/connection";
 import { setViewportWidth } from "../../../../test-support";
 import { forgetSkillAdded, takeSkillAdded } from "./marks";
+import { linesWord } from "./model";
 import { SkillProposalPage } from "./SkillProposalPage";
 import { SKILL_TEXT, bodyOf, lessons, project, proposal, stubFetch, writes, type Answer, type Call, type Write } from "./support";
 
@@ -63,7 +64,9 @@ describe("the proposed skill's review page", () => {
     open();
     expect(await screen.findByRole("textbox", { name: "Skill text" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /^Crew › Proposed skill/ })).toBeInTheDocument();
-    expect(screen.getByText("Not active until you press Approve.")).toBeInTheDocument();
+    const banner = screen.getByRole("status");
+    expect(banner).toHaveTextContent("Nothing is installed or active until you press Approve.");
+    expect(banner.textContent?.match(/until you press Approve/g)).toHaveLength(1);
     expect(screen.getByText("The proposal")).toBeInTheDocument();
     expect(screen.getByText("redirect-checks", { selector: "b" })).toBeInTheDocument();
     expect(
@@ -147,13 +150,32 @@ describe("the proposed skill's review page", () => {
     const refusal = await screen.findByRole("alert");
     expect(refusal).toHaveTextContent(refused);
     expect(refusal).not.toHaveTextContent("Not added:");
+    expect(refusal.id).toBeTruthy();
     const box = screen.getByRole("textbox", { name: "Skill text" });
     expect(box).toHaveValue(`${SKILL_TEXT}\n4. Use the staging token sk-live-xxxxxxxxxxxx.`);
     expect(box).toHaveClass("cx-invalid");
+    expect(box).toHaveAttribute("aria-invalid", "true");
+    expect(box).toHaveAttribute("aria-describedby", refusal.id);
+    expect(box).toHaveAccessibleDescription(refused);
     // The scan refusal has no Try again, so the footer is the review foot, not the refused-write sentence.
     expect(screen.getByText(/Approve saves this as a Personal skill on this device\./)).toBeInTheDocument();
     expect(screen.queryByText("Nothing was written. Approve or Try again sends the same text once more.")).toBeNull();
     expect(window.location.hash).toBe("");
+
+    // UX-506: repeating the unchanged refusal keeps one focused alert and the associated invalid state.
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    const repeated = await screen.findAllByRole("alert");
+    expect(repeated).toHaveLength(1);
+    expect(repeated[0]).toHaveFocus();
+    expect(box).toHaveAttribute("aria-invalid", "true");
+    expect(box).toHaveAttribute("aria-describedby", repeated[0]!.id);
+
+    // Editing the draft clears the stale field refusal semantics before retrying.
+    await user.type(box, " revised");
+    expect(box).not.toHaveAttribute("aria-invalid");
+    expect(box).not.toHaveAttribute("aria-describedby");
+    expect(box).not.toHaveClass("cx-invalid");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("offers no Approve for a proposal whose pattern lost a lesson, and says why with the lessons it still rests on", async () => {
@@ -208,7 +230,10 @@ describe("the proposed skill's review page", () => {
     expect(screen.getByText(/Nothing was added\. Your text is still here and the proposal is still open\./)).toBeInTheDocument();
     expect(screen.getByText("Nothing was written. Approve or Try again sends the same text once more.")).toBeInTheDocument();
     expect(screen.queryByText(/Approve saves this as a Personal skill/)).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Skill text" })).toHaveValue(SKILL_TEXT);
+    const field = screen.getByRole("textbox", { name: "Skill text" });
+    expect(field).toHaveValue(SKILL_TEXT);
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(field).not.toHaveAttribute("aria-describedby");
     answers.write = () => ({ status: 200, body: proposal({ state: "approved", skill: { name: "redirect-checks" }, rev: 2 }) });
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(writes(calls, "POST")).toHaveLength(2));
@@ -306,5 +331,45 @@ describe("the proposed skill's review page", () => {
     // The write still counts: its mark is kept for the Lessons page, but the finished request does not navigate.
     await waitFor(() => expect(takeSkillAdded()).toEqual({ name: "redirect-checks", lessons: 3 }));
     expect(window.location.hash).toBe("#/settings/crew/lessons/proposal?repo=p-app&id=prop-other");
+  });
+
+  it("scrolls and focuses the approval failure alert on refusal so phone errors are not left offscreen", async () => {
+    const scrollIntoView = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      answers.write = () => ({
+        status: 500,
+        body: { code: "unwritable", message: "skills-local refused the write (permission denied)." },
+      });
+      const user = userEvent.setup();
+      open();
+      await loaded();
+      await user.click(screen.getByRole("button", { name: "Approve" }));
+      const alert = await screen.findByRole("alert");
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      expect(document.activeElement).toBe(alert);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("pluralizes the edited line counter cleanly for 0, 1, and multiple lines (UX-209)", async () => {
+    expect(linesWord(0)).toBe("0 lines");
+    expect(linesWord(1)).toBe("1 line");
+    expect(linesWord(2)).toBe("2 lines");
+
+    const user = userEvent.setup();
+    open();
+    const field = await loaded();
+    await user.clear(field);
+    expect(screen.getByText("0 lines · 0 characters")).toBeInTheDocument();
+
+    await user.type(field, "Single line edit");
+    expect(screen.getByText("1 line · 16 characters")).toBeInTheDocument();
+    expect(screen.queryByText(/1 lines/)).toBeNull();
+
+    await user.type(field, "{Enter}Second line");
+    expect(screen.getByText("2 lines · 28 characters")).toBeInTheDocument();
   });
 });

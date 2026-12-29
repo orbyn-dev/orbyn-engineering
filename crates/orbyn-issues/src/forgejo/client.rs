@@ -2,21 +2,22 @@ use super::parse::{
     LABEL_PAGE, MAX_ACTIVITY, MAX_ASSIGNEES, MAX_BODY_BYTES, MAX_LABEL_PAGES, MAX_LABELS,
     MAX_REACTION_PAGES, PAGE_LIMIT, StoredClipped, activity, parse_value, reaction_counts, text,
 };
-use crate::host::{tracker_origin_override, validate_host};
+use crate::host::{
+    build_client as build_http_client, shared_client as shared_http_client,
+    tracker_origin_override, validate_host,
+};
 use crate::query::AssigneeFilter;
 use orbyn_contracts::{IssueActivity, IssueCounts, IssueReactionCount};
 use orbyn_util::error::{CoreError, Result};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use reqwest::{Client, Method, StatusCode, Url, redirect};
+use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
-use std::sync::OnceLock;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
 pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 /// The most one answer may hold. A longer one is refused, not cut.
 pub(super) const MAX_RESPONSE: usize = 2 * 1024 * 1024;
-const MAX_REDIRECTS: usize = 3;
 const ACTIVITY_PAGES: u32 = 4;
 pub struct Forgejo {
     /// `https://host[/prefix]`, validated, no trailing slash.
@@ -34,11 +35,6 @@ impl std::fmt::Debug for Forgejo {
     }
 }
 
-/// The header Forgejo reads a personal or OAuth2 token from; the value carries the literal `token ` prefix.
-pub(super) fn token_header() -> HeaderName {
-    HeaderName::from_static("authorization")
-}
-
 pub(super) fn unavailable() -> CoreError {
     CoreError::TrackerUnavailable("Forgejo did not answer.".into())
 }
@@ -51,40 +47,12 @@ pub(super) fn too_big() -> CoreError {
     CoreError::TrackerUnavailable("Forgejo answered more than we read.".into())
 }
 
-pub(super) fn same_origin(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme()
-        && a.host_str() == b.host_str()
-        && a.port_or_known_default() == b.port_or_known_default()
-}
-
-/// No proxy, no referer and no redirect to another origin: the token header would follow it.
 pub(super) fn build_client(https_only: bool) -> Result<Client> {
-    Client::builder()
-        .https_only(https_only)
-        .no_proxy()
-        .referer(false)
-        .redirect(redirect::Policy::custom(|attempt| {
-            let same = attempt
-                .previous()
-                .first()
-                .is_some_and(|first| same_origin(first, attempt.url()));
-            if same && attempt.previous().len() <= MAX_REDIRECTS {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
-        .build()
-        .map_err(|_| unavailable())
+    build_http_client(https_only, unavailable)
 }
 
 pub(super) fn shared_client() -> Result<Client> {
-    static CLIENT: OnceLock<Client> = OnceLock::new();
-    if let Some(client) = CLIENT.get() {
-        return Ok(client.clone());
-    }
-    let client = build_client(true)?;
-    Ok(CLIENT.get_or_init(|| client).clone())
+    shared_http_client(unavailable)
 }
 
 impl Forgejo {
@@ -148,7 +116,7 @@ impl Forgejo {
             .client
             .request(method, format!("{}{path}", self.host))
             .query(query)
-            .header(token_header(), token)
+            .header(reqwest::header::AUTHORIZATION, token)
             .header(reqwest::header::ACCEPT, "application/json")
             .timeout(self.timeout);
         if let Some(body) = body {
@@ -531,10 +499,7 @@ impl Forgejo {
     }
 }
 
-pub(super) struct Fetched {
-    pub(super) headers: HeaderMap,
-    pub(super) body: Vec<u8>,
-}
+pub(super) use crate::shared::{Fetched, wait_words};
 
 /// A failed status in the service's own words. The tracker's body is never passed on.
 pub(super) fn failure(status: StatusCode, headers: &HeaderMap, what: &str) -> CoreError {
@@ -561,13 +526,4 @@ pub(super) fn retry_after(headers: &HeaderMap) -> Option<u64> {
         .trim()
         .parse::<u64>()
         .ok()
-}
-
-pub(super) fn wait_words(seconds: Option<u64>) -> String {
-    match seconds.map(|s| s.min(24 * 60 * 60)) {
-        None => "in a minute".to_owned(),
-        Some(0 | 1) => "in a second".to_owned(),
-        Some(s) if s < 120 => format!("in {s} seconds"),
-        Some(s) => format!("in {} minutes", s.div_ceil(60)),
-    }
 }

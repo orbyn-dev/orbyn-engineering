@@ -21,7 +21,7 @@ const project: Project = {
 
 const continuous: CrewPolicyRead = {
   saved_policy: { mode: "continuous", version: 1 }, effective_policy: { mode: "continuous", version: 1 },
-  fallback: false, turn_budget: 20, chief_wake_ceiling: 4,
+  chief_wake_ceiling: 4,
 };
 
 const session = {

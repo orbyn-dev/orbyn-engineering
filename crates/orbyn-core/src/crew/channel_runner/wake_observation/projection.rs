@@ -214,12 +214,6 @@ pub(super) struct AuthorityGather {
     permission_digest: String,
     approvals_digest: String,
 }
-struct LeaseGather {
-    digest: String,
-}
-struct BudgetGather {
-    digest: String,
-}
 fn permission_name(thread: &Thread) -> String {
     thread
         .lifecycle
@@ -267,12 +261,12 @@ impl Core {
             no_markers_digest(&dependency),
         );
         fingerprint.set(WakeObservedField::Approvals, authority.approvals_digest);
-        fingerprint.set(WakeObservedField::Leases, leases.digest);
+        fingerprint.set(WakeObservedField::Leases, leases);
         fingerprint.set(
             WakeObservedField::PermissionMode,
             authority.permission_digest,
         );
-        fingerprint.set(WakeObservedField::Budget, budget.digest);
+        fingerprint.set(WakeObservedField::Budget, budget);
         fingerprint.set(WakeObservedField::DeliveredResults, delivered);
         let work_active =
             !active.markers.is_empty() || active.pending_batches || active.live_goal_attempts;
@@ -468,11 +462,7 @@ impl Core {
             approvals_digest,
         })
     }
-    fn gather_leases(
-        &self,
-        goal: Option<&CrewGoal>,
-        channel_scope: &[String],
-    ) -> Option<LeaseGather> {
+    fn gather_leases(&self, goal: Option<&CrewGoal>, channel_scope: &[String]) -> Option<String> {
         let mut markers: Vec<String> = channel_scope.to_vec();
         let mut count = 0usize;
         if let Some(goal) = goal {
@@ -510,22 +500,18 @@ impl Core {
                 }
             }
         }
-        Some(LeaseGather {
-            digest: no_markers_digest(&sorted_json_markers(markers)),
-        })
+        Some(no_markers_digest(&sorted_json_markers(markers)))
     }
-    fn gather_budget(&self, project_id: &str, turn_budgets: &[u32]) -> Option<BudgetGather> {
+    fn gather_budget(&self, project_id: &str, turn_budgets: &[u32]) -> Option<String> {
         let profile = ProjectCrewStore::new(self.store.clone())
             .profile(project_id)
             .ok()?;
         let cap = self.max_consecutive_wakes_for_project(project_id);
         let budgets: Vec<String> = turn_budgets.iter().map(u32::to_string).collect();
-        Some(BudgetGather {
-            digest: digest(&[
-                cap.to_string(),
-                profile.turn_budget.to_string(),
-                budgets.join(","),
-            ]),
-        })
+        Some(digest(&[
+            cap.to_string(),
+            profile.turn_budget.to_string(),
+            budgets.join(","),
+        ]))
     }
 }

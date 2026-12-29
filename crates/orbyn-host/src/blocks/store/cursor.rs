@@ -11,17 +11,11 @@ pub(super) fn line_count(text: &str) -> usize {
     text.matches('\n').count() + usize::from(!text.ends_with('\n'))
 }
 
-/// The one place the rule set is applied to block text. The command and every
-/// output page go through here; nothing else calls the Redactor for blocks.
-pub(super) fn redact(redactor: &Redactor, text: &str) -> String {
-    redactor.dotted(text)
-}
-
 /// Redacts `text` whole, cuts the result to `max_chars` characters, and counts
 /// the values hidden at least partly inside the cut. A value wholly past the cut
 /// is not counted; one the cut lands inside is, because its dots are partly kept.
 pub(super) fn redacted_head(redactor: &Redactor, text: &str, max_chars: usize) -> (String, usize) {
-    let stored: String = redact(redactor, text).chars().take(max_chars).collect();
+    let stored: String = redactor.dotted(text).chars().take(max_chars).collect();
     // Redaction swaps each hidden character for one bullet, so both strings have
     // the same character count; the cut's byte offset comes from the source text.
     let cut = text

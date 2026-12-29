@@ -7,7 +7,8 @@
     "icons": "tauri icon app-icon.png",
     "prepare-bundle": "node ../scripts/prepare-bundle.mjs",
     "dev": "npm run prepare-bundle -- --dev && tauri dev",
-    "build": "npm run prepare-bundle && tauri build"
+    "build": "npm run prepare-bundle && tauri build",
+    "build:macos": "node ../scripts/macos/build-local-app.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.6"

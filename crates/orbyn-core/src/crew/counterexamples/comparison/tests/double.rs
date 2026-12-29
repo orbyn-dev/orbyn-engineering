@@ -118,17 +118,15 @@ impl VariantRunner {
         })
     }
 
-    pub(super) fn with_real_trees(mut self: Arc<Self>, trees: RealTrees) -> Arc<Self> {
+    pub(super) fn with_real_trees(self: Arc<Self>, trees: RealTrees) -> Arc<Self> {
         // Only called before the runner is shared with a comparison; use a fresh Arc.
-        let mut runner = VariantRunner {
+        let runner = VariantRunner {
             mode: self.mode,
             variants: self.variants,
             calls: Mutex::new(HashMap::new()),
             fixture_digest: self.fixture_digest.clone(),
             real_trees: Some(trees),
         };
-        let _ = &mut self;
-        let _ = &mut runner;
         Arc::new(runner)
     }
 

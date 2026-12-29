@@ -65,7 +65,9 @@ test("a page opens, streams, takes input under control, and tabs close", async (
   await page.goto(`${service.page}#/threads/${threadId}`);
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
   await openPanelTab(page, "Browser");
-  await expect(page.getByText("No preview yet")).toBeVisible();
+  const browser = page.getByRole("region", { name: "Browser panel", exact: true });
+  const emptyPreview = browser.getByRole("heading", { name: "No preview open", exact: true });
+  await expect(emptyPreview).toBeVisible();
 
   const address = page.getByRole("combobox", { name: "Search or enter URL" });
   await address.fill(`localhost:${SITE_PORT}/one`);
@@ -106,8 +108,14 @@ test("a page opens, streams, takes input under control, and tabs close", async (
   await frame.click();
   await expect.poll(() => clicks, { timeout: 10_000 }).toBeGreaterThan(0);
 
-  await page.getByRole("button", { name: "Close tab" }).click();
-  await expect(page.getByText("No preview yet")).toBeVisible();
+  // A single preview hides the tab strip. Opening a draft exposes the live tab's close button.
+  await browser.getByRole("button", { name: "New tab", exact: true }).click();
+  const tabs = browser.getByRole("tablist", { name: "Browser tabs", exact: true });
+  await tabs.locator(".surface-tab").getByRole("button", { name: /^Close / }).click();
+  // The draft already shows the empty heading, so also verify the preview actually closed.
+  await expect(tabs.getByRole("tab")).toHaveCount(0);
+  await expect.poll(() => service.api<unknown[]>("GET", `/api/threads/${threadId}/previews`)).toHaveLength(0);
+  await expect(emptyPreview).toBeVisible();
   await expect(page.getByRole("list", { name: "Recent pages" })).toContainText("/one");
 });
 

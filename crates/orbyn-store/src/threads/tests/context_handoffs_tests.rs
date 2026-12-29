@@ -1,36 +1,14 @@
 //! Migration 160, structured handoff ledger, session watermarks, and effective handoff event tests.
 
+mod side_chat;
+
+use crate::migrations;
+use crate::tests::{admit, fixture, legacy_db_at};
+use crate::{AuditRecord, Store};
 use orbyn_contracts::{
     AgUiEvent, ContextHandoff, ContextHandoffStrategy, HandoffStatus, HistoricalItem,
     HistoricalItemKind, ModelSelection, ProviderThreadSessionWatermark, RunState,
 };
-use rusqlite::Connection;
-
-use crate::migrations;
-use crate::testing::TempDir;
-use crate::tests::{admit, fixture};
-use crate::{AuditRecord, Store};
-
-fn database_at(dir: &TempDir, through: i64) -> (std::path::PathBuf, Connection) {
-    let path = dir.path().join("legacy-159.sqlite3");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS
-        .iter()
-        .filter(|(version, _)| *version <= through)
-    {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
-    (path, conn)
-}
 
 pub(super) fn sample_handoff(id: &str, thread_id: &str, created_at: &str) -> ContextHandoff {
     ContextHandoff {
@@ -85,7 +63,12 @@ fn append_text_turn(store: &Store, run_id: &str, message_id: &str, role: &str, t
         .unwrap();
 }
 
-fn append_custom(store: &Store, thread_id: &str, name: &str, value: serde_json::Value) -> i64 {
+pub(super) fn append_custom(
+    store: &Store,
+    thread_id: &str,
+    name: &str,
+    value: serde_json::Value,
+) -> i64 {
     store
         .commit(|tx, appended| {
             let record = crate::insert_event(
@@ -128,8 +111,7 @@ fn migration_160_creates_tables_on_fresh_and_upgraded_databases() {
     drop(conn);
 
     // Upgrade from migration 159 preserves threads and enables cascade-deleted handoffs/watermarks.
-    let dir = TempDir::new();
-    let (path, legacy) = database_at(&dir, 159);
+    let (_dir, path, legacy) = legacy_db_at("legacy-159.sqlite3", 159, false);
     legacy
         .execute_batch(
             "INSERT INTO projects (id, name, path, trusted, is_git, created_at)
@@ -464,6 +446,21 @@ fn effective_handoff_events_and_handoff_text_filter_clear_rewind_and_cancelled_r
         .finish_run(&r3.id, RunState::Completed, None)
         .unwrap();
 
+    for engine in ["codex", "claude"] {
+        f.store
+            .upsert_provider_session_watermark(&ProviderThreadSessionWatermark {
+                thread_id: f.thread.clone(),
+                engine: engine.into(),
+                engine_session: Some(format!("{engine}-discarded")),
+                last_seen_run_ordinal: 3,
+                last_seen_seq: keep_through + 1,
+                last_used_tokens: None,
+                last_max_tokens: None,
+                auto_compact_threshold: None,
+                updated_at: "2026-12-21T00:00:05Z".into(),
+            })
+            .unwrap();
+    }
     f.store
         .record_rewind(
             &f.thread,
@@ -483,6 +480,13 @@ fn effective_handoff_events_and_handoff_text_filter_clear_rewind_and_cancelled_r
             false,
         )
         .unwrap();
+
+    assert!(
+        f.store
+            .list_provider_session_watermarks(&f.thread)
+            .unwrap()
+            .is_empty()
+    );
 
     // Run 4: cancelled run -> excluded automatically.
     let r4 = admit(&f.store, &f.thread).unwrap();

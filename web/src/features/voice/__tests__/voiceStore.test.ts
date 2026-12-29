@@ -149,6 +149,10 @@ describe("useVoiceStore", () => {
     const stopPromise = useVoiceStore.getState().stopListening({ send: true });
     await vi.waitFor(() => expect(startRunSpy).toHaveBeenCalledTimes(1));
     expect(useVoiceStore.getState().phase).toBe("thinking");
+    for (const session_id of ["other", ""]) {
+      useVoiceStore.getState().handleTranscriptEvent({ session_id, source: "native", text: "Late speech", is_final: true, vad_active: false });
+    }
+    expect(startRunSpy).toHaveBeenCalledTimes(1);
 
     resolveRun({
       id: "r-1",
@@ -415,6 +419,12 @@ describe("useVoiceStore", () => {
 
     // Native abort cancel ({ send: false } -> voice_cancel).
     expect(await useVoiceStore.getState().startListening("t-own")).toBe(true);
+    // A second native failure must not be mistaken for an unknown owner and sent to HTTP.
+    invoke.mockRejectedValueOnce(new Error("Busy")).mockRejectedValueOnce(new Error("Still busy"));
+    await useVoiceStore.getState().pause();
+    await useVoiceStore.getState().pause();
+    expect(httpStop).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState()).toMatchObject({ activeSessionId: "vs-native-1", error: "Still busy" });
     await useVoiceStore.getState().stopListening({ send: false });
     expect(invoke).toHaveBeenCalledWith("voice_cancel", undefined);
 
@@ -546,7 +556,7 @@ describe("useVoiceStore", () => {
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke };
     await startVoiceSession({ thread_id: "t-manual", manual_stop: true });
     expect(invoke).toHaveBeenCalledWith("voice_start", {
-      options: { thread_id: "t-manual", manual_stop: true },
+      options: { thread_id: "t-manual", manual_stop: true, startup_id: expect.any(Number) },
     });
   });
 

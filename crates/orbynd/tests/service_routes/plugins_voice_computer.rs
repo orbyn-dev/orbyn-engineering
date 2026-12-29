@@ -4,7 +4,9 @@ use crate::support;
 
 use reqwest::Method;
 use serde_json::{Value, json};
-use support::{Options, Service, TempDir, setup};
+#[cfg(unix)]
+use support::setup;
+use support::{Options, Service, TempDir};
 
 async fn send_json(service: &Service, method: Method, path: &str, body: Value) -> (u16, Value) {
     let mut request = service
@@ -137,12 +139,21 @@ async fn computer_config_permissions_grants_and_voice_endpoints_round_trip() {
     assert_eq!(cu_cfg["pointer_pause"], false);
     assert_eq!(service.json("/api/computer/config").await, cu_cfg);
 
-    // Permissions
-    let perms = service.json("/api/computer/permissions").await;
-    assert_eq!(perms["platform"], std::env::consts::OS);
-    assert_eq!(perms["accessibility"], false);
-    assert_eq!(perms["screen_recording"], false);
-    assert_eq!(perms["microphone"], false);
+    // macOS reports the current grants. Windows provides both desktop capabilities,
+    // and unsupported platforms and unavailable helpers fail closed.
+    let perms: orbyn_contracts::SystemPermissionStatus =
+        serde_json::from_value(service.json("/api/computer/permissions").await).unwrap();
+    assert_eq!(perms.platform, std::env::consts::OS);
+    if !cfg!(target_os = "macos") {
+        assert_eq!(perms.helper_running, None);
+        assert_eq!(perms.accessibility, cfg!(windows));
+        assert_eq!(perms.screen_recording, cfg!(windows));
+    } else if perms.helper_running == Some(false) {
+        assert!(!perms.accessibility && !perms.screen_recording);
+    }
+    if perms.helper_running != Some(true) {
+        assert!(!perms.microphone);
+    }
 
     // Grants CRUD
     assert_eq!(service.json("/api/computer/grants").await, json!([]));
@@ -345,8 +356,8 @@ async fn voice_runtime_start_stop_stream_and_person_key_enforcement() {
     );
     let key = service.person_key.clone().expect("person key enabled");
 
-    // 1. POST /api/voice/start and /api/voice/stop reject missing person key with 403.
-    for path in ["/api/voice/start", "/api/voice/stop"] {
+    // 1. Voice mutations reject missing person key with 403.
+    for path in ["/api/voice/start", "/api/voice/stop", "/api/voice/refine"] {
         let resp = service
             .client
             .post(format!("{}{path}", service.url))

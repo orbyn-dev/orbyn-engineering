@@ -22,12 +22,11 @@ impl Core {
         Ok(wire::CrewPreviewState { enabled: true })
     }
 
-    pub(super) fn saved_default(&self) -> Option<Mode> {
-        self.store
-            .crew_autopilot_mode_of("default")
-            .ok()
-            .flatten()
-            .and_then(|text| Mode::parse(&text))
+    pub(super) fn saved_default(&self) -> Result<Option<Mode>> {
+        Ok(self
+            .store
+            .crew_autopilot_mode_of("default")?
+            .and_then(|text| Mode::parse(&text)))
     }
 
     /// The modes the person has saved.
@@ -62,9 +61,10 @@ impl Core {
                 })
             })
             .collect();
+        let saved = self.saved_default()?;
         Ok(wire::AutopilotModes {
-            confirmed: self.saved_default().is_some(),
-            effective_default: mode_wire(self.saved_default().unwrap_or_default()),
+            confirmed: saved.is_some(),
+            effective_default: mode_wire(saved.unwrap_or_default()),
             entries,
             truncated,
         })
@@ -113,7 +113,34 @@ impl Core {
     /// The person keeps the default as it is: it is saved, so the first-run banner is done. It changes no mode.
     pub fn autopilot_confirm(&self) -> Result<()> {
         self.crew_preview_only()?;
-        let mode = self.saved_default().unwrap_or_default();
+        let mode = self.saved_default()?.unwrap_or_default();
         self.set_crew_autopilot_mode(&ModeScope::Default, mode)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::scrub::Scrubs;
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn saved_default_and_scrubs_of_propagate_store_errors() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.crew_preview = true;
+        let core = Core::open(config).unwrap();
+        let db_path = core.config.data_dir.join("orbyn.sqlite3");
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute_batch("DROP TABLE crew_autopilot_modes; DROP TABLE crew_answer_keys;")
+            .unwrap();
+
+        assert!(core.saved_default().is_err());
+        assert!(core.autopilot_confirm().is_err());
+        assert!(core.held_needles("task-1").is_err());
+        let mut scrubs = Scrubs::new(&core).unwrap();
+        assert!(scrubs.of("task-1").is_err());
     }
 }

@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { desktopPerson } from "./desktop-person";
 import { openDetails, openExplorer, openPanelTab, send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /** Smaller flows that cross the UI and the service: presets, servers, scripts, editors, stops. */
@@ -42,7 +43,7 @@ function standInEditor(): string {
 }
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ fakeEngines: true, forge: true }));
+  ({ service, projectId } = await startProject({ fakeEngines: true, forge: true, parentStdin: true }));
   engine = (await service.api<{ id: string }[]>("GET", "/api/engines")).find((entry) => entry.id === "codex")?.id ?? "";
 });
 test.afterAll(() => service.stop());
@@ -55,8 +56,11 @@ test("a snooze preset joins the thread menu, and a message wakes a snoozed threa
     ...current,
     snooze_presets: [...current.snooze_presets, { label: "After lunch", minutes: 90 }],
   });
+  // The context menu snapshots the presets when it opens.
+  const settings = page.waitForResponse(response => new URL(response.url()).pathname === "/api/settings" && response.ok());
   await page.goto(`${service.page}#/threads/${made.id}`);
-  await page.reload();
+  const loaded = await settings;
+  expect((await loaded.json()).snooze_presets).toContainEqual({ label: "After lunch", minutes: 90 });
   await row(page, "Snoozy").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Snooze" }).click();
   await page.getByRole("menuitem", { name: "After lunch" }).click();
@@ -127,7 +131,7 @@ test("a project script runs in its own terminal, and a watch-only terminal sends
 });
 
 test("Rescan asks the hosts again, and shows the signed-in state", async ({ page }) => {
-  await page.goto(`${service.page}#/settings/source-control`);
+  await page.goto(`${service.page}#/settings/source-control?tab=forges`);
   // Every host's command line is asked, and a missing one can take a while to say so.
   await expect(page.locator(".set-host").filter({ hasText: "GitHub" })).toContainText("Signed in", { timeout: 25_000 });
   const before = service.ghCalls().filter((call) => call[0] === "auth").length;
@@ -180,6 +184,7 @@ test("the editor menu lists what's installed and opens the chosen one", async ({
 
 test("a Code file opens in the chosen editor and attaches to the current Chat draft by menu or drop", async ({ page }) => {
   const log = standInEditor();
+  await desktopPerson(page, service.personKey ?? "");
   const made = await thread("File menu");
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${made.id}`);
@@ -188,7 +193,7 @@ test("a Code file opens in the chosen editor and attaches to the current Chat dr
   const tree = await openExplorer(page, service.repo);
   const file = tree.locator('.code-row[title="README.md"]');
   await file.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Open in an outside editor" }).click();
+  await page.getByRole("menuitem", { name: "Open in editor" }).click();
   await expect.poll(() => (existsSync(log) ? readFileSync(log, "utf8") : "")).toContain("README.md");
   await file.focus();
   await file.press("Shift+F10");
@@ -242,7 +247,7 @@ test("a local ACP command becomes a provider", async ({ page }) => {
   await page.goto(`${service.page}#/settings/providers`);
   await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   await expect(page.getByRole("switch", { name: "Check providers for updates" })).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Prefer saved login" })).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "Prefer saved logins", exact: true })).toBeVisible();
 });
 
 test("a new project starts with a README and a first commit", async ({ page }) => {

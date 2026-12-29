@@ -52,7 +52,7 @@ describe("provider instance dialog", () => {
   it("keeps Save off until something changes, then saves through environment CAS and keeps peers", async () => {
     const user = userEvent.setup(); render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
-    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: Claude Code · Work" }));
     const dialog = await screen.findByRole("dialog", { name: /Edit/ });
     const held = read();
     const save = within(dialog).getByRole("button", { name: "Save" });
@@ -70,7 +70,7 @@ describe("provider instance dialog", () => {
   it("saves a Claude auto-compact window only inside its range", async () => {
     const user = userEvent.setup(); render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
-    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: Claude Code · Work" }));
     const dialog = await screen.findByRole("dialog");
     const field = within(dialog).getByRole("textbox", { name: "Auto-compact window" });
     await user.type(field, "99999");
@@ -83,7 +83,7 @@ describe("provider instance dialog", () => {
   it("saves Claude config directory and router base URL with URL validation", async () => {
     const user = userEvent.setup(); render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
-    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: Claude Code · Work" }));
     const dialog = await screen.findByRole("dialog");
     const configDir = within(dialog).getByRole("textbox", { name: "Config directory" });
     const baseUrl = within(dialog).getByRole("textbox", { name: "Router base URL" });
@@ -111,7 +111,7 @@ describe("provider instance dialog", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
-    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: Claude Code · Work" }));
     const dialog = await screen.findByRole("dialog");
     const path = within(dialog).getByRole("textbox", { name: "Binary path" });
     await user.clear(path); await user.type(path, "/opt/claude");
@@ -126,7 +126,7 @@ describe("provider instance dialog", () => {
   const openPath = async (user: ReturnType<typeof userEvent.setup>) => {
     render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
-    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: Claude Code · Work" }));
     const dialog = await screen.findByRole("dialog");
     return { dialog, path: within(dialog).getByRole("textbox", { name: "Binary path" }), save: () => within(dialog).getByRole("button", { name: "Save" }) };
   };
@@ -172,8 +172,8 @@ describe("provider instance dialog", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
-    await screen.findByRole("button", { name: "Edit Claude Code · Work" });
-    expect(screen.queryByRole("button", { name: "Edit Claude Code" })).toBeNull();
+    await screen.findByRole("button", { name: "Edit account: Claude Code · Work" });
+    expect(screen.queryByRole("button", { name: "Edit account: Claude Code" })).toBeNull();
   });
 });
 
@@ -345,7 +345,9 @@ describe("local ACP command removal", () => {
     await seedLocalAcp();
     render(<ProvidersSection />);
     await openAccounts(user, "Custom ACP");
-    const edit = await screen.findByRole("button", { name: "Edit Custom ACP" });
+    const edit = await screen.findByRole("button", { name: "Edit account: Custom ACP" });
+    expect(edit).toHaveTextContent("Edit account");
+    expect(edit.getAttribute("aria-label")?.startsWith("Edit account")).toBe(true);
     const remove = screen.getByRole("button", { name: "Remove Custom ACP" });
     expect(remove).toHaveTextContent("Remove…");
     expect(remove).toHaveClass("set-remove");
@@ -446,7 +448,7 @@ describe("extended instance editor fields", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
-    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: Claude Code · Work" }));
     const dialog = await screen.findByRole("dialog");
 
     await user.click(within(dialog).getByRole("button", { name: "Add variable" }));
@@ -470,7 +472,7 @@ describe("extended instance editor fields", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
-    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: Claude Code · Work" }));
     const dialog = await screen.findByRole("dialog");
 
     const keyInput = await within(dialog).findByRole("textbox", { name: "Secret key name" });
@@ -513,7 +515,7 @@ describe("extended instance editor fields", () => {
     });
     render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
-    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: Claude Code · Work" }));
     const dialog = await screen.findByRole("dialog");
 
     await user.click(within(dialog).getByRole("checkbox", { name: "App Repo" }));
@@ -538,7 +540,7 @@ describe("extended instance editor fields", () => {
     await openAccounts(user, "OpenCode");
 
     // OpenCode: server_url validation + launch_args
-    await user.click(await screen.findByRole("button", { name: "Edit OpenCode · Team" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: OpenCode · Team" }));
     let dialog = await screen.findByRole("dialog");
     const serverUrl = within(dialog).getByRole("textbox", { name: "Server URL" });
     await user.type(serverUrl, "https://user:pass@opencode.internal");
@@ -557,7 +559,7 @@ describe("extended instance editor fields", () => {
     // Antigravity: auth_method, gcp_project, gcp_location
     await user.click(screen.getByRole("button", { name: "All providers" }));
     await openAccounts(user, "Antigravity");
-    await user.click(await screen.findByRole("button", { name: "Edit Antigravity · Enterprise" }));
+    await user.click(await screen.findByRole("button", { name: "Edit account: Antigravity · Enterprise" }));
     dialog = await screen.findByRole("dialog");
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Auth method" }), "vertex");
     await user.type(within(dialog).getByRole("textbox", { name: "GCP project" }), "acme-prod");
@@ -568,5 +570,29 @@ describe("extended instance editor fields", () => {
       gcp_project: "acme-prod",
       gcp_location: "us-central1",
     }));
+  });
+
+  it("pluralizes credential alias copy in the rebind dialog when multiple aliases are saved", async () => {
+    const user = userEvent.setup();
+    seedPreference(mock, "provider_instances", [
+      { id: "oc_team", driver: "opencode", name: "Team", enabled: true, server_url: "https://old.example.com/v1" },
+    ]);
+    mock.handle("PUT", "/api/settings/provider-instances/oc_team/secrets/OPENAI_API_KEY", { value: "k1" });
+    mock.handle("PUT", "/api/settings/provider-instances/oc_team/secrets/ANTHROPIC_API_KEY", { value: "k2" });
+    await report([
+      engine({ id: "opencode", name: "OpenCode", tier: "acp", path: "/opt/opencode" }),
+      engine({ id: "oc_team", name: "OpenCode · Team", tier: "acp", path: "/opt/opencode", instance_of: "opencode" }),
+    ]);
+    render(<ProvidersSection />);
+    await openAccounts(user, "OpenCode");
+    await user.click(await screen.findByRole("button", { name: "Change endpoint: OpenCode · Team" }));
+    const editor = await screen.findByRole("dialog", { name: "Edit OpenCode · Team" });
+    const url = within(editor).getByRole("textbox", { name: "Server URL" });
+    await user.clear(url);
+    await user.type(url, "https://new.example.com/v1");
+    await user.click(within(editor).getByRole("button", { name: "Save" }));
+    const bind = await screen.findByRole("dialog", { name: /Send .* to a new endpoint\?/ });
+    expect(within(bind).getByText("Credential aliases")).toBeVisible();
+    expect(bind.textContent).toMatch(/The credentials .* are bound to old\.example\.com\.[\s\S]*will not send the credentials[\s\S]*until you bind them explicitly\./);
   });
 });

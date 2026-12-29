@@ -38,7 +38,14 @@ async fn update_is_refused_during_a_run_and_admission_during_an_update() {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_updater_that_changed_nothing_is_a_failed_update() {
-    let f = fixture_with(finished(), "echo no change", Duration::from_secs(30)).await;
+    let f = fixture_opts(
+        finished(),
+        FixtureOpts {
+            update: "echo no change".into(),
+            ..Default::default()
+        },
+    )
+    .await;
     match f.core.engines.update("script", "t").await {
         Err(CoreError::UpdateFailed(message)) => assert!(message.contains("1.0.0"), "{message}"),
         other => panic!("{:?}", other.map(|status| status.version)),
@@ -59,13 +66,12 @@ async fn until_warm(core: &Core, thread: &str, wanted: bool) {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_update_ends_the_process_kept_for_the_next_turn() {
-    let f = fixture_full(
+    let f = fixture_opts(
         finished(),
-        "echo updated",
-        Duration::from_secs(30),
-        None,
-        capabilities(),
-        true,
+        FixtureOpts {
+            warms: true,
+            ..Default::default()
+        },
     )
     .await;
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
@@ -115,10 +121,12 @@ async fn install_recommended_needs_a_signed_recommendation() {
 #[cfg(unix)]
 #[tokio::test]
 async fn failed_update_keeps_its_output_and_clears_the_lock() {
-    let f = fixture_with(
+    let f = fixture_opts(
         finished(),
-        "echo broken registry >&2; exit 3",
-        Duration::from_secs(30),
+        FixtureOpts {
+            update: "echo broken registry >&2; exit 3".into(),
+            ..Default::default()
+        },
     )
     .await;
     let failed = f.core.engines.update("script", "t").await;
@@ -138,7 +146,15 @@ async fn hung_update_is_stopped_at_its_timeout_with_its_children() {
     let dir = TempDir::new();
     let pid_file = dir.path().join("pid");
     let script = format!("{} wait", crate::testing::setsid_sleeper(&pid_file, false));
-    let f = fixture_with(finished(), &script, Duration::from_millis(250)).await;
+    let f = fixture_opts(
+        finished(),
+        FixtureOpts {
+            update: script,
+            update_timeout: Duration::from_millis(250),
+            ..Default::default()
+        },
+    )
+    .await;
     let timed_out = f.core.engines.update("script", "t").await;
     match timed_out {
         Err(CoreError::UpdateFailed(output)) => assert!(output.contains("in time")),
@@ -151,19 +167,33 @@ async fn hung_update_is_stopped_at_its_timeout_with_its_children() {
 #[cfg(unix)]
 #[tokio::test]
 async fn admission_is_refused_while_an_update_runs() {
-    let f = fixture_with(finished(), "sleep 1", Duration::from_secs(30)).await;
+    let f = fixture(finished()).await;
+    // begin_update sets the admission marker and notifies subscribers before
+    // waiting for this lock. Keep the marker live until both assertions finish.
+    let installer = f.core.engines.installer_lock("script");
+    let guard = installer.lock().await;
+    let mut changes = f.core.engines.subscribe_changes();
     let engines = f.core.engines.clone();
     let updating = tokio::spawn(async move { engines.update("script", "t").await });
-    crate::testing::poll_until_async(Duration::from_secs(4), || async {
-        let statuses = f.core.engines.statuses(false).await.unwrap();
-        statuses.iter().any(|status| status.updating).then_some(())
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            changes.changed().await.unwrap();
+            if matches!(
+                f.core.engines.admit_with("script", || Ok(())),
+                Err(CoreError::EngineBusy(_))
+            ) {
+                break;
+            }
+        }
     })
-    .await;
+    .await
+    .expect("the updater did not acquire the admission marker");
     assert!(matches!(
         f.core.runs.admit(&f.thread, "go", "t"),
         Err(CoreError::EngineBusy(_))
     ));
     assert_eq!(f.core.store.latest_seq(&f.thread).unwrap(), 0);
+    drop(guard);
     assert!(updating.await.unwrap().is_ok());
     assert!(f.core.runs.admit(&f.thread, "go", "t").is_ok());
     f.core.runs.shutdown().await;

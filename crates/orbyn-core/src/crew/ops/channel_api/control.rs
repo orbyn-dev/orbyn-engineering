@@ -114,12 +114,7 @@ impl Core {
             return Err(CoreError::Invalid("Retry this goal step through the lead to keep its dependencies and attempt budget.".into()));
         }
         self.store.project(project_id)?;
-        let statuses = self.engines.statuses(false).await?;
-        let crew_store = self.project_crew_store();
-        let stored = crew_store.profile(project_id)?;
-        let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
-        let profile = crew_store
-            .profile_with_staleness_and_models(project_id, &statuses, &models, &custom)?;
+        let (profile, _) = self.load_profile_with_statuses(project_id).await?;
         if profile.state != ProjectCrewProfileState::Ready {
             return Err(CoreError::Invalid(format!(
                 "Project Crew profile is {:?}; cannot retry failed task until Ready",
@@ -130,7 +125,7 @@ impl Core {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(failed_bot_id);
-        let global = crew_store.global_settings()?;
+        let global = self.project_crew_store().global_settings()?;
         let target_bot = profile
             .roster
             .iter()
@@ -181,17 +176,9 @@ impl Core {
         self.crew
             .channels
             .merge_persisted_bots(thread_id, persisted);
-        let global = self.project_crew_store().global_settings()?;
-        let statuses = self.engines.statuses(false).await?;
         let crew_store = self.project_crew_store();
-        let stored = crew_store.profile(&request.project_id)?;
-        let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
-        let mut profile = crew_store.profile_with_staleness_and_models(
-            &request.project_id,
-            &statuses,
-            &models,
-            &custom,
-        )?;
+        let global = crew_store.global_settings()?;
+        let (mut profile, statuses) = self.load_profile_with_statuses(&request.project_id).await?;
         let effective_mode = request
             .mode
             .or(profile.default_thread_mode)

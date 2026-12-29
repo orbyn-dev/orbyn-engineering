@@ -44,7 +44,7 @@ fn valid_scenarios_and_fixture_ids_are_stable() {
     );
     assert_eq!(FixtureKind::IssuesSwitchIdentity.version(), "1");
     assert_eq!(FixtureKind::ReviewsSwitchIdentityFixture.version(), "1");
-    // The allowlist is closed and ordered: the calibration fixture is the third entry and each
+    // The allowlist is closed and ordered: the calibration fixture is the fifth entry and each
     // wire value round-trips through serde and parse.
     assert_eq!(
         FixtureKind::ALL.map(FixtureKind::id),
@@ -101,7 +101,7 @@ fn valid_scenarios_and_fixture_ids_are_stable() {
 
 #[test]
 fn calibration_fixture_contract_shape_and_aliases() {
-    // The third closed fixture is the calibration fixture (the hand-authored broken Reviews page);
+    // The fifth closed fixture is the calibration fixture (the hand-authored broken Reviews page);
     // its contract wire value and dotted aliases deserialize to the same FixtureKind.
     let contract_shape = r##"{
         "title": "Switching reviews keeps the selected row and its details in sync",

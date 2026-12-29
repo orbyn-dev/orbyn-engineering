@@ -8,8 +8,9 @@ test("exact setting search reveals its row and saves through the real service", 
     await page.goto(`${service.page}#/settings/general`);
     const search = page.getByRole("combobox", { name: "Search settings" });
     await search.fill("Branch prefix"); // Neither this label nor 'prefix' occurred in the old section keywords.
-    await page.getByRole("option", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
-    await expect(page).toHaveURL(/#\/settings\/source-control\/branch-prefix$/);
+    await page.getByRole("option", { name: "Branch prefix · Providers & Models", exact: true }).click();
+    await expect(page).toHaveURL(/#\/settings\/providers\/branch-prefix$/);
+    await expect(page.getByRole("tab", { name: "Worktrees" })).toHaveAttribute("aria-selected", "true");
     const row = page.locator("#source-control-branch-prefix");
     await expect(row).toBeVisible();
     await expect(row).toBeFocused();
@@ -21,14 +22,16 @@ test("exact setting search reveals its row and saves through the real service", 
     await page.screenshot({ path: info.outputPath("settings-search-desktop.png") });
     await page.reload();
     await search.fill("Branch prefix");
-    await page.getByRole("option", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
+    await page.getByRole("option", { name: "Branch prefix · Providers & Models", exact: true }).click();
     await expect(prefix).toHaveValue("search-proof");
     await expect(row).toBeFocused();
     await page.setViewportSize({ width: 720, height: 480 });
+    await page.getByRole("button", { name: "Search settings", exact: true }).click();
+    await expect(search).toBeFocused();
     await search.fill("Command line tool");
-    await expect(page.getByLabel("Search results").getByRole("status")).toHaveText("No settings found");
+    await expect(page.getByLabel("Search results").getByRole("status").getByText("No settings found", { exact: true })).toBeVisible();
     await search.fill("Branch prefix");
-    await page.getByRole("option", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
+    await page.getByRole("option", { name: "Branch prefix · Providers & Models", exact: true }).click();
     await expect(row).toBeFocused();
     await page.screenshot({ path: info.outputPath("settings-search-narrow.png") });
   } finally {

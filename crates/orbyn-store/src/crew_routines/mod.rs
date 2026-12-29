@@ -6,10 +6,11 @@ use orbyn_contracts::{
     CrewRoutineChain, CrewRoutineReceipt, RoutineActionKind, RoutineReceiptStatus,
     RoutineTriggerKind, RoutineTriggerOutcome,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use serde_json::json;
 
-use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
+use super::{AuditRecord, Store, insert_audit};
+use crate::crew_always_on::check_trusted_conn;
 pub mod dag;
 use crate::error::{CoreError, Result};
 use crate::util::parse_time;
@@ -47,7 +48,6 @@ pub struct CreateRoutineChainParams<'a> {
     pub now_ts: &'a str,
 }
 
-/// Parameters for atomically evaluating and recording a conditional routine trigger.
 /// Deterministic action details recorded with one dispatch receipt audit.
 pub struct RoutineExecutionAudit<'a> {
     pub project_id: &'a str,
@@ -70,38 +70,6 @@ pub struct EvaluateRoutineTriggerParams<'a> {
     pub now_ts: &'a str,
     pub cutoff_ts: &'a str,
     pub retention_secs: i64,
-}
-
-fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
-    let owner = tx
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(tx, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
-}
-
-fn check_trusted_conn(conn: &Connection, project_id: &str) -> Result<()> {
-    let owner = conn
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(conn, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
 }
 
 fn audit(
@@ -273,7 +241,7 @@ impl Store {
         p: CreateRoutineChainParams<'_>,
     ) -> Result<CrewRoutineChain> {
         self.commit(|tx, _| {
-            check_trusted(tx, p.project_id)?;
+            check_trusted_conn(tx, p.project_id)?;
             let existing = list_chains_in_conn(tx, p.project_id)?;
             if existing.len() >= MAX_ROUTINES_PER_PROJECT {
                 return Err(CoreError::Invalid(format!(
@@ -336,7 +304,7 @@ impl Store {
         updated_at: &str,
     ) -> Result<CrewRoutineChain> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             fetch_chain(tx, project_id, routine_id)?;
             if let Some(next_id) = next_routine_id {
                 fetch_chain(tx, project_id, next_id)?;
@@ -374,7 +342,7 @@ impl Store {
         actor: &str,
     ) -> Result<()> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             fetch_chain(tx, project_id, routine_id)?;
             audit(
                 tx,
@@ -447,7 +415,7 @@ impl Store {
             ));
         }
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let existing = fetch_receipt_in_conn(tx, project_id, routine_id, source_revision)?
                 .ok_or_else(|| CoreError::NotFound("routine_receipt".into()))?;
             audit(
@@ -485,7 +453,7 @@ impl Store {
         actor: &str,
     ) -> Result<()> {
         self.commit(|tx, _| {
-            check_trusted(tx, p.project_id)?;
+            check_trusted_conn(tx, p.project_id)?;
             audit(
                 tx,
                 p.project_id,
@@ -509,7 +477,7 @@ impl Store {
         p: &EvaluateRoutineTriggerParams<'_>,
     ) -> Result<RoutineTriggerOutcome> {
         self.commit(|tx, _| {
-            check_trusted(tx, p.project_id)?;
+            check_trusted_conn(tx, p.project_id)?;
             let chain = fetch_chain(tx, p.project_id, p.routine_id)?;
             if !chain.enabled {
                 return Ok(RoutineTriggerOutcome::Disabled);

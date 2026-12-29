@@ -65,10 +65,6 @@ impl Store {
         Ok((rows, total))
     }
 
-    /// The newest tasks of one project whose worker could own live work now, newest first, with the state of the task's
-    /// latest fix: the KC3 dashboard's Working count (docs/crew-dashboard.md). A task is here when its own state is a live
-    /// turn or when its latest fix has not finished; a queued, waiting, passed or stopped one is not. One query, bounded:
-    /// the caller says whether the bound cut rows, never the count.
     /// Whether this repository ever ran a Crew task: the line between a quiet crew (idle) and one with no workers yet.
     pub fn crew_project_has_tasks(&self, project: &str) -> Result<bool> {
         Ok(self.reader().query_row(
@@ -81,6 +77,10 @@ impl Store {
         )?)
     }
 
+    /// The newest tasks of one project whose worker could own live work now, newest first, with the state of the task's
+    /// latest fix: the KC3 dashboard's Working count (docs/crew-dashboard.md). A task is here when its own state is a live
+    /// turn or when its latest fix has not finished; a queued, waiting, passed or stopped one is not. One query, bounded:
+    /// the caller says whether the bound cut rows, never the count.
     pub fn crew_live_workers_of_project(
         &self,
         project: &str,

@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::serde_helpers::default_true;
+
 wire_enum! {
 /// A source-control forge provider.
 pub enum ForgeProvider {
@@ -51,10 +53,6 @@ pub struct UpsertForgeIdentityRule {
     #[ts(optional)]
     pub origin_id: Option<String>,
 }
-}
-
-fn default_true() -> bool {
-    true
 }
 
 wire! {

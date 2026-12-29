@@ -109,7 +109,6 @@ pub(super) fn build_fixture(
     );
     let combined = git(&repo, &["rev-parse", "HEAD"]);
     git(&repo, &["checkout", "-q", "main"]);
-    let tree = |commit: &str| git(&repo, &["rev-parse", &format!("{commit}^{{tree}}")]);
     let base_wt = dir.path().join("wt-base");
     let a_wt = dir.path().join("wt-a");
     let b_wt = dir.path().join("wt-b");
@@ -164,7 +163,6 @@ pub(super) fn build_fixture(
             "person",
         )
         .unwrap();
-    let _ = (tree, &base_wt, &combined_wt);
     Fixture {
         _dir: dir,
         core,

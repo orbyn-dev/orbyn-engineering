@@ -150,6 +150,7 @@ class FakeObjectStore {
 
 class FakeDatabase {
   onversionchange: (() => void) | null = null;
+  onclose: (() => void) | null = null;
   closed = false;
   private readonly stores = new Map<string, Map<string, unknown>>();
 
@@ -166,6 +167,7 @@ class FakeDatabase {
   }
 
   transaction(name: string, _mode: string): FakeTransaction {
+    if (this.closed) throw new DOMException("The connection is closed.", "InvalidStateError");
     this.store(name);
     const transaction = new FakeTransaction(this, this.refuseTransactions);
     this.owner.transactions.push(transaction);
@@ -356,6 +358,22 @@ describe("bounded project image persistence", () => {
     database?.versionChange();
     expect(database?.closed).toBe(true);
     expect(await readStoredProjectImage("k1", "p1")).not.toBeNull();
+    expect(fake.opens).toBe(2);
+  });
+
+  it("reopens after an unexpected browser close so a project purge can still finish", async () => {
+    const { fake, storeProjectImage, purgeStoredProjectImages, readStoredProjectImage } = await load();
+    expect(await storeProjectImage(item())).toBe(true);
+    expect(await storeProjectImage(item({ key: "k2", project_id: "p2" }))).toBe(true);
+    const connection = fake.ensure();
+    const close = connection.onclose;
+    connection.close();
+    close?.();
+
+    expect(await purgeStoredProjectImages("p1")).toBe(true);
+    expect(fake.raw().has("k1")).toBe(false);
+    close?.(); // A late notification for the old handle must not evict its replacement.
+    expect(await readStoredProjectImage("k2", "p2")).toMatchObject({ data_url: DATA });
     expect(fake.opens).toBe(2);
   });
 

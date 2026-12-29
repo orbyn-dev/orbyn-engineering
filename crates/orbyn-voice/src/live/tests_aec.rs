@@ -54,7 +54,7 @@ fn gemini_and_openai_setup_encode_locale_clamped_rate_and_turn_end_silence() {
         locale: "fr-FR".to_owned(),
         voice_name: Some("coral".to_owned()),
         tts_rate: Some(0.4),
-        turn_end_silence_ms: Some(1_200),
+        turn_end_silence_ms: Some(3_000),
         turn_detection: LiveTurnDetectionMode::ServerVad,
         ..LiveTalkerConfig::default()
     };
@@ -71,7 +71,7 @@ fn gemini_and_openai_setup_encode_locale_clamped_rate_and_turn_end_silence() {
     );
     assert_eq!(
         oa["session"]["audio"]["input"]["turn_detection"]["silence_duration_ms"],
-        900
+        2_500
     );
 
     let gm = gemini::encode_setup_message("gemini-2.5-flash-native-audio-preview-12-2025", &cfg);

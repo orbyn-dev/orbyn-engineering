@@ -13,6 +13,7 @@ use super::context::latest_context;
 use super::motion::{attempt_number, elapsed_secs, verified_candidates, worker_motion};
 use crate::app::Core;
 use crate::crew::plan_restore::{PLAN_RECOVERY_NOTE, plan_recovery};
+use crate::error::Result;
 
 /// Facts from the latest attempt's own task: brief outcome, declared write scope and recorded
 /// candidate revision. Goal steps do not persist a planned owner or per-step acceptance.
@@ -30,7 +31,7 @@ pub(super) fn task_facts(
     goal: &CrewGoal,
     step: &CrewGoalStep,
     profile_checks: &[String],
-) -> TaskFacts {
+) -> Result<TaskFacts> {
     let latest_attempt = goal.attempts.iter().rev().find(|a| a.step_id == step.id);
     let brief = latest_attempt.and_then(|a| core.store.crew_brief(&a.task_id).ok().flatten());
     let brief_outcome = brief.as_ref().map(|b| b.outcome.clone());
@@ -49,9 +50,7 @@ pub(super) fn task_facts(
     {
         write_scope = core
             .store
-            .crew_leases(&attempt.task_id)
-            .ok()
-            .unwrap_or_default()
+            .crew_leases(&attempt.task_id)?
             .into_iter()
             .filter(|lease| {
                 lease.mode == LeaseMode::Write
@@ -82,13 +81,13 @@ pub(super) fn task_facts(
     } else {
         Vec::new()
     };
-    TaskFacts {
+    Ok(TaskFacts {
         brief: brief_outcome,
         write_scope,
         candidate_revision,
         planned_role,
         acceptance_checks,
-    }
+    })
 }
 
 /// Fill each worker's motion fields: its own plan, pending approval/question, failure marker,
@@ -101,7 +100,7 @@ pub(super) fn annotate_workers(
     events_by_thread: &BTreeMap<String, Vec<ThreadEvent>>,
     project_id: &str,
     parent_cwd: &str,
-) {
+) -> Result<()> {
     let verified = goal.map(verified_candidates).unwrap_or_default();
     let now_secs = crate::util::unix_now();
     for worker in workers {
@@ -134,14 +133,16 @@ pub(super) fn annotate_workers(
             worker.last_known_at = worker.last_activity_at.clone();
             worker.approval_id = core
                 .store
-                .pending_for_thread(worker_id)
-                .ok()
-                .and_then(|rows| rows.into_iter().next().map(|row| row.id));
+                .pending_for_thread(worker_id)?
+                .into_iter()
+                .next()
+                .map(|row| row.id);
             worker.question_id = core
                 .store
-                .list_questions(Some(worker_id), Some(QuestionState::Pending))
-                .ok()
-                .and_then(|rows| rows.into_iter().next().map(|row| row.id));
+                .list_questions(Some(worker_id), Some(QuestionState::Pending))?
+                .into_iter()
+                .next()
+                .map(|row| row.id);
         }
         if let Some(goal) = goal {
             let attempt = worker
@@ -197,6 +198,7 @@ pub(super) fn annotate_workers(
             worker.attempt_id = worker.task_id.clone();
         }
     }
+    Ok(())
 }
 
 /// Derives an isolated code workspace lease from stored run or worker-thread worktree facts.
@@ -278,4 +280,93 @@ pub(super) fn environment(
 pub(super) fn goal_acceptance(goal: Option<&CrewGoal>) -> Option<String> {
     goal.map(|g| g.plan.acceptance.clone())
         .filter(|acceptance| !acceptance.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::{CrewGoalAttempt, CrewGoalPlan, SessionWorker};
+
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn task_facts_and_annotate_workers_propagate_store_errors() {
+        let dir = TempDir::new();
+        let core = Core::open(CoreConfig::new(
+            dir.path().join("data"),
+            "http://127.0.0.1:1".into(),
+        ))
+        .unwrap();
+        let db_path = core.config.data_dir.join("orbyn.sqlite3");
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute_batch("DROP TABLE crew_leases; DROP TABLE approvals;")
+            .unwrap();
+
+        let step = CrewGoalStep {
+            id: "work-1".into(),
+            title: "Build".into(),
+            kind: "work".into(),
+            ..Default::default()
+        };
+        let goal = CrewGoal {
+            id: "goal-1".into(),
+            plan: CrewGoalPlan {
+                objective: "obj".into(),
+                acceptance: "acc".into(),
+                delivery: "patch".into(),
+                steps: vec![step.clone()],
+            },
+            baseline_head: "abc".into(),
+            baseline_branch: None,
+            origin: None,
+            checks: Vec::new(),
+            state: "active".into(),
+            attempts: vec![CrewGoalAttempt {
+                task_id: "task-1".into(),
+                step_id: "work-1".into(),
+                bot_id: "builder".into(),
+                bot_name: "Builder".into(),
+                reason: "work".into(),
+                state: "running".into(),
+                queued_at: "2026-01-01T00:00:00Z".into(),
+                started_at: None,
+                ended_at: None,
+                attempt_number: Some(1),
+                evidence: None,
+                superseded_at: None,
+                writer_head: None,
+                wait_reason: None,
+                provider: None,
+                model: None,
+                effort: None,
+            }],
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            summary: None,
+        };
+        assert!(task_facts(&core, &goal, &step, &[]).is_err());
+
+        let mut worker: SessionWorker = serde_json::from_value(serde_json::json!({
+            "bot_id": "builder",
+            "bot_name": "Builder",
+            "group": "running",
+            "status_label": "Working",
+            "queue_depth": 0,
+            "source": "channel",
+            "worker_thread_id": "thread-w1"
+        }))
+        .unwrap();
+        let res = annotate_workers(
+            &core,
+            std::slice::from_mut(&mut worker),
+            None,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            "proj-1",
+            "/tmp",
+        );
+        assert!(res.is_err());
+    }
 }

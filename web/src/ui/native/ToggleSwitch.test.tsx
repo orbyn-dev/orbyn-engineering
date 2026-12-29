@@ -23,4 +23,16 @@ describe("ToggleSwitch", () => {
     fireEvent.click(sw);
     expect(onChange).toHaveBeenCalledWith(false);
   });
+
+  it("forwards explicit ariaDescribedBy even when hideLabel is true", () => {
+    render(
+      <>
+        <ToggleSwitch checked={false} disabled onChange={vi.fn()} label="Enable Point and Chat" ariaDescribedBy="reason-id" hideLabel />
+        <span id="reason-id">Desktop app required</span>
+      </>,
+    );
+    const sw = screen.getByRole("switch", { name: "Enable Point and Chat" });
+    expect(sw).toHaveAttribute("aria-describedby", "reason-id");
+    expect(sw).toHaveAccessibleDescription("Desktop app required");
+  });
 });

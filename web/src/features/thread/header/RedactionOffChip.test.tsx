@@ -7,11 +7,9 @@ import { installMockFetch } from "../../../test-support";
 import { changeSecretProject, changeSecretSurfaces } from "../../settings/api";
 import { TopBar } from "../view/ThreadTopBar";
 
-vi.mock("./GitControl", () => ({ GitActions: () => null, BranchShortcut: () => null }));
 vi.mock("./ThreadHeaderMenu", () => ({ ThreadHeaderMenu: () => null }));
 vi.mock("./PullChip", () => ({ PullChip: () => null }));
 vi.mock("../../issues", () => ({ IssueChip: () => null }));
-vi.mock("../../repos", () => ({ ReposChip: () => null }));
 vi.mock("../../family", () => ({ FamilyChip: () => null, FamilyLine: () => null }));
 
 const makeThread = (projectId = "p-app"): Thread =>
@@ -54,7 +52,7 @@ describe("redact-off-indicator", () => {
     expect(screen.queryByText("Redaction off")).toBeNull();
   });
 
-  it("shows a neutral Redaction off chip beside the branch when redaction is off for that project, and navigates to Settings › Secrets › Manage", async () => {
+  it("shows a neutral Redaction off link in the thread title and opens the project settings", async () => {
     const user = userEvent.setup();
     await changeSecretProject("p-app", false);
     draw();
@@ -71,6 +69,10 @@ describe("redact-off-indicator", () => {
     expect([...row.children].map((node) => node.textContent?.trim())).toEqual([
       "Redaction off",
     ]);
+    expect(chip.closest("[data-topbar-slot]")).toHaveAttribute("data-topbar-slot", "title");
+    const branch = screen.getByText("fix/login");
+    expect(branch).toBeVisible();
+    expect(branch.closest("[data-topbar-slot]")).toHaveAttribute("data-topbar-slot", "branch-diff");
 
     await user.click(chip);
     expect(window.location.hash).toBe("#/settings/secrets/projects-off");

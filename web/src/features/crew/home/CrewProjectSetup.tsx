@@ -35,6 +35,7 @@ import {
 } from "./crewProfileStore";
 import { getBotSelection } from "./crewChannelApi";
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
+import { reviewerOnlyBlockedReason } from "./picker/crewModelPickerModel";
 import {
   fetchProjectProfileForRollback,
   rollbackSetupSelections,
@@ -309,6 +310,7 @@ export function CrewProjectSetupForm({
     selection.chooseEffort(id, effortId);
   };
 
+  const addRoleBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focusRow.current === null) return;
     table.current?.querySelectorAll<HTMLInputElement>(".ch-role-name-input")[focusRow.current]?.focus();
@@ -358,10 +360,7 @@ export function CrewProjectSetupForm({
     if (isCoreRoleId(id)) return;
     setAnnouncement("");
     userEditedRef.current = true;
-    setDraft((current) => ({
-      ...current,
-      roles: current.roles.filter((role) => role.id !== id),
-    }));
+    setDraft((current) => ({ ...current, roles: current.roles.filter((role) => role.id !== id) }));
   };
 
   const patchDraft = (update: (current: ProjectCrewProfile) => ProjectCrewProfile) => {
@@ -417,10 +416,11 @@ export function CrewProjectSetupForm({
     setSavedNotice(false);
     setSaveFailed(false);
     setSelectionBlocked("");
-    // Only enabled bots can run; the backend validates only those, so a disabled bot must not
-    // block the rest of the team from saving.
+    // Only enabled bots can run; disabled bots never block saving.
     const enabledRoles = draft.roles.filter((role) => role.enabled);
-    const blocked = selectionSaveBlock(enabledRoles, selection, byEngine, liveModelsFor);
+    const blocked =
+      enabledRoles.map((role) => reviewerOnlyBlockedReason(engines, role.provider, role.role)).find(Boolean)
+      ?? selectionSaveBlock(enabledRoles, selection, byEngine, liveModelsFor);
     if (blocked) {
       setSelectionBlocked(blocked);
       return;
@@ -462,6 +462,7 @@ export function CrewProjectSetupForm({
         applied,
         selection.views,
         previousProfile,
+        saved,
       );
       if (mounted.current) {
         const reason =
@@ -550,7 +551,7 @@ export function CrewProjectSetupForm({
                   disabled={locked}
                   onChange={(value) => setNewRoleType(value as HomeBotRole)}
                 />
-                <NativeButton variant="ghost" size="sm" onClick={() => handleAddRole(effectiveNewRoleType)}>
+                <NativeButton ref={addRoleBtnRef} variant="ghost" size="sm" onClick={() => handleAddRole(effectiveNewRoleType)}>
                   + Add role
                 </NativeButton>
               </div>
@@ -572,6 +573,7 @@ export function CrewProjectSetupForm({
                 liveModelsFor={liveModelsFor}
                 onUpdateRole={updateRole}
                 onRemoveRole={handleRemoveRole}
+                addRoleBtnRef={addRoleBtnRef}
                 selectionViews={selection.views}
                 selectionEfforts={selection.efforts}
                 onEffortChange={handleEffortChange}

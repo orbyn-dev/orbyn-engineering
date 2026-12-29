@@ -136,7 +136,6 @@ fn dep_view(goal: &CrewGoal, step_id: &str) -> DepView {
         match latest.map(|a| a.state.as_str()) {
             Some("running") => "running",
             Some("queued") => "queued",
-            Some("failed" | "cancelled" | "interrupted") => "failed",
             Some(_) => "failed",
             None => "missing",
         }

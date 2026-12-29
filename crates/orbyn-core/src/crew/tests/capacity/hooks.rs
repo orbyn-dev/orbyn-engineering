@@ -6,9 +6,9 @@ use std::sync::Arc;
 use orbyn_contracts::ErrorCode;
 use serde_json::json;
 
+use super::api::{one, project, quiet, save, waiting};
 use crate::crew::capacity::{
-    Author, CapacitySettings, NOTE_REF, Priority, Sampling, record_at_merge, record_provenance,
-    retry_provenance,
+    Author, NOTE_REF, Priority, record_at_merge, record_provenance, retry_provenance,
 };
 use crate::crew::fixtures::merge_record;
 use crate::crew::tests::forge::merge_queue::{gitq, merging, passed};
@@ -18,44 +18,8 @@ use crate::store::{AutopilotEvent, MergeRecord, StoredHunk};
 
 const NOW: i64 = 1_800_000_000;
 
-fn project(w: &World) -> String {
-    w.core.store.thread(&w.lead).unwrap().project_id
-}
-
-/// Starts `n` tasks and stores one waiting Medium merge for each, so `n` merges wait in the lead's project.
-async fn waiting(w: &World, n: usize) {
-    for i in 0..n {
-        let (answer, error) = w
-            .start(
-                brief(json!({ "files": [{ "path": format!("src/w{i}/**"), "mode": "write" }], "outcome": format!("Task {i}.") })),
-                key(),
-            )
-            .await;
-        assert!(!error, "{answer}");
-        let task = answer["task"].as_str().unwrap();
-        let mut merge = merge_record(task, "/repo", "main", "x");
-        merge.risk = "medium".into();
-        merge.crew_id = w.task(task).crew_id;
-        w.core.store.add_crew_merge(&merge).unwrap();
-    }
-}
-
 fn limit(w: &World, n: u32) {
-    w.core
-        .store
-        .set_crew_capacity_settings(
-            &project(w),
-            CapacitySettings {
-                limit: n,
-                sampling: Sampling::Off,
-                pause_enabled: true,
-            },
-        )
-        .unwrap();
-}
-
-async fn quiet() -> World {
-    world(true, Arc::new(|_, _| Turn::Hang)).await
+    save(w, n, true);
 }
 
 #[tokio::test]
@@ -150,16 +114,6 @@ async fn failures_of(w: &World, task: &str) -> Vec<AutopilotEvent> {
     .unwrap_or_default()
 }
 
-/// The one row a read returned, unpacked by pattern so a test never reads a place in the list. A read that returns
-/// none or several fails here with the rows attached.
-fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
-    match rows {
-        [row] => row,
-        [] => panic!("no {what}: {rows:?}"),
-        _ => panic!("{} {what}s where one is expected: {rows:?}", rows.len()),
-    }
-}
-
 /// The stored hunk for `path`, found by the path it records: a merge can write more than one hunk, and the tests here
 /// name the file they mean rather than its place in the read's path-then-line order.
 fn hunk_at<'a>(hunks: &'a [StoredHunk], path: &str) -> &'a StoredHunk {
@@ -243,7 +197,7 @@ async fn a_failing_provenance_write_is_recorded_in_the_ledger_and_does_not_fail_
     // Every hunk insert aborts, so the provenance write fails after the merge row is stored.
     m.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         )
@@ -388,7 +342,7 @@ async fn a_failure_row_has_a_fixed_reason_and_no_path_and_the_merge_reads_as_not
     let m = merging(Mode::On, |_| vec![("src/feature.txt", "feature\n")]).await;
     m.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused /secret/place'); END;",
         )
@@ -438,7 +392,7 @@ async fn a_failed_record_is_retried_once_the_cause_is_gone_and_is_then_marked_re
     let merge = one_link(&chained_merges(&w, 1).await);
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         )
@@ -476,7 +430,7 @@ async fn a_failed_record_is_retried_once_the_cause_is_gone_and_is_then_marked_re
     assert_eq!(retried.body["attempt"], 1, "the first retry");
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TRIGGER no_hunks;")
         .unwrap();
     retry_provenance(&w.core.store).await;
@@ -522,7 +476,7 @@ async fn a_failure_is_retried_three_times_then_left_so_it_cannot_hold_back_newer
         .expect("the other chain merge");
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         )
@@ -627,7 +581,7 @@ async fn a_retry_failure_row_never_copies_the_why_of_an_old_style_row() {
         .unwrap();
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         )

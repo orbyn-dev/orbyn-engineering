@@ -151,18 +151,25 @@ async fn acp_auth_env_var_is_write_only_and_never_leaks() {
     assert!(log_text.contains("\"hasKeyEnv\":true"));
     assert!(!log_text.contains(TEST_SECRET));
 
-    // Verify no file under data_dir (SQLite DB, WAL, receipts, etc.) contains the secret.
-    for entry in std::fs::read_dir(dir.path().join("data")).unwrap() {
+    let assert_no_secret = |path: &std::path::Path| {
+        let bytes = std::fs::read(path)
+            .unwrap_or_else(|error| panic!("could not inspect {}: {error}", path.display()));
+        assert!(
+            !bytes
+                .windows(TEST_SECRET.len())
+                .any(|w| w == TEST_SECRET.as_bytes()),
+            "data file {} must never store ACP env_var secret values",
+            path.display()
+        );
+    };
+    // Scan the live database and WAL before logout or shutdown can change them.
+    // Windows blocks reads of the owner lock until Core releases it below.
+    let data_dir = dir.path().join("data");
+    let owner_lock = data_dir.join("orbynd.lock");
+    for entry in std::fs::read_dir(&data_dir).unwrap() {
         let path = entry.unwrap().path();
-        if path.is_file() {
-            let bytes = std::fs::read(&path).unwrap();
-            assert!(
-                !bytes
-                    .windows(TEST_SECRET.len())
-                    .any(|w| w == TEST_SECRET.as_bytes()),
-                "data file {} must never store ACP env_var secret values",
-                path.display()
-            );
+        if path.metadata().unwrap().is_file() && !(cfg!(windows) && path == owner_lock) {
+            assert_no_secret(&path);
         }
     }
 
@@ -176,6 +183,11 @@ async fn acp_auth_env_var_is_write_only_and_never_leaks() {
 
     let post_status = core.acp_agent_auth_status("demo").await.unwrap();
     assert!(post_status.saved_secret_keys.is_empty());
+
+    drop(core);
+    if cfg!(windows) {
+        assert_no_secret(&owner_lock);
+    }
 }
 
 #[tokio::test]

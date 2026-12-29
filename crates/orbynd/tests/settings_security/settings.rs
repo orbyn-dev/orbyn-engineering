@@ -18,7 +18,7 @@ fn value(views: &Value, key: &str) -> Value {
         .clone()
 }
 
-async fn put(service: &Service, path: &str, body: Value) -> (u16, Value) {
+pub(super) async fn put(service: &Service, path: &str, body: Value) -> (u16, Value) {
     let url = format!("{}{path}", service.url);
     let res = service
         .client

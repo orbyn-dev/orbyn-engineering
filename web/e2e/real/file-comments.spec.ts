@@ -2,15 +2,16 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { send, settled, startProject, type Service } from "./service";
+import { desktopPerson } from "./desktop-person";
 import { tabMenuAction } from "../support/workspacePanel";
 
 let service: Service;
 let projectId: string;
-test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true })); });
+test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true, parentStdin: true })); });
 test.afterAll(async () => { await service?.stop(); });
 
-/** A plain text file of the checkout, opened from the palette into the editor whose gutter carries line comments. */
-async function openEditor(page: Page, name: string, text: string) {
+/** A plain text file of the checkout, opened from the palette into the read-only viewer. */
+async function openViewer(page: Page, name: string, text: string) {
   writeFileSync(join(service.repo, name), text);
   const thread = await service.api<{ id: string }>("POST", "/api/threads", {
     project_id: projectId, engine: "codex", model: null, title: "Editor review", worktree: null, skill_profile: null,
@@ -22,8 +23,10 @@ async function openEditor(page: Page, name: string, text: string) {
   await palette.getByRole("combobox", { name: "Search" }).fill(name);
   await palette.getByRole("option", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
   const viewer = page.locator(".files-viewer");
-  const code = viewer.getByRole("textbox", { name: `Edit ${name}` });
-  await expect(code).toHaveValue(text);
+  const code = viewer.getByRole("region", { name: `Read ${name}` });
+  await expect(code).toBeVisible();
+  await expect.poll(async () => (await code.locator(".fv-txt").allTextContents()).join("")).toBe(text);
+  await expect(viewer.getByRole("textbox")).toHaveCount(0);
   return { viewer, code };
 }
 
@@ -41,7 +44,7 @@ test("file ranges become editable review chips and reach the persisted prompt", 
   await palette.getByRole("combobox", { name: "Search" }).fill("review-source.md");
   await palette.getByRole("option", { name: /review-source\.md/ }).first().click();
   const viewer = page.locator(".files-viewer");
-  // A Markdown file opens as its preview; its source is where lines are commented on. Plain text files open in the editor (Engineer Designs v106), whose line threads are not built yet.
+  // A Markdown file opens as its preview; its source is where lines are commented on.
   await viewer.getByRole("radio", { name: "Source" }).click();
   await viewer.getByRole("button", { name: "Comment on line 3", exact: true }).click();
   await viewer.getByRole("button", { name: "Comment on line 1", exact: true }).click({ modifiers: ["Shift"] });
@@ -95,25 +98,10 @@ test("file ranges become editable review chips and reach the persisted prompt", 
   await expect(page.getByRole("list", { name: "Context chips" })).toHaveCount(0);
 });
 
-test("a plain text file takes line comments from the editor's gutter, as the same chips", async ({ page }) => {
+test("a read-only text file takes range comments without changing the file", async ({ page }) => {
   const original = "first line\n<script>captured text</script>\nlast line\n";
-  writeFileSync(join(service.repo, "editor-source.txt"), original);
-  const thread = await service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId, engine: "codex", model: null, title: "Editor review", worktree: null, skill_profile: null,
-  });
-  await page.goto(`${service.page}#/threads/${thread.id}`);
-  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+p");
-  const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByRole("combobox", { name: "Search" }).fill("editor-source.txt");
-  await palette.getByRole("option", { name: /editor-source\.txt/ }).first().click();
-  const viewer = page.locator(".files-viewer");
-  await expect(viewer.getByRole("textbox", { name: "Edit editor-source.txt" })).toHaveValue(original);
-  const gutter = viewer.locator(".ed-gutw");
-  const overLine = (line: number) => gutter.hover({ position: { x: 20, y: 4 + (line - 1) * 19 + 8 } });
-  await overLine(3);
+  const { viewer } = await openViewer(page, "editor-source.txt", original);
   await viewer.getByRole("button", { name: "Comment on line 3", exact: true }).click();
-  await overLine(1);
   await viewer.getByRole("button", { name: "Comment on line 1", exact: true }).click({ modifiers: ["Shift"] });
   await viewer.getByRole("textbox", { name: "File comment" }).fill("Please check this range");
   await viewer.getByRole("button", { name: "Add comment", exact: true }).click();
@@ -123,17 +111,15 @@ test("a plain text file takes line comments from the editor's gutter, as the sam
   await expect(details.locator("pre")).toHaveText(original.trimEnd());
   await details.getByRole("button", { name: "Remove comment" }).click();
   await expect(chip).toHaveCount(0);
+  expect(readFileSync(join(service.repo, "editor-source.txt"), "utf8")).toBe(original);
 });
 
 test("a commented line's dot opens one peek card over the code, flipping when there is no room", async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1500, height: 950 });
   const text = Array.from({ length: 80 }, (_, index) => `line ${index + 1}`).join("\n");
-  const { viewer, code } = await openEditor(page, "peek-source.txt", text);
-  const gutter = viewer.locator(".ed-gutw");
-  const overLine = (line: number) => gutter.hover({ position: { x: 20, y: 4 + (line - 1) * 19 + 8 } });
+  const { viewer, code } = await openViewer(page, "peek-source.txt", text);
   const addComment = async (line: number, comment: string) => {
-    await overLine(line);
     await viewer.getByRole("button", { name: `Comment on line ${line}`, exact: true }).click();
     await viewer.getByRole("textbox", { name: "File comment" }).fill(comment);
     await viewer.getByRole("button", { name: "Add comment", exact: true }).click();
@@ -154,16 +140,16 @@ test("a commented line's dot opens one peek card over the code, flipping when th
   await expect(card).toBeFocused();
   await expect(card.getByText("You", { exact: true })).toBeVisible();
   await expect(card.getByText("Why line two?", { exact: true })).toBeVisible();
-  // The same comment stays in the list under the editor while the card is open.
+  // The same comment stays in the list under the viewer while the card is open.
   await expect(viewer.getByRole("list", { name: "File comments" })).toContainText("Why line two?");
   await expect(card).toHaveCSS("position", "absolute");
   await expect.poll(async () => {
     const shown = await card.boundingBox();
-    const host = await viewer.locator(".ed-body").boundingBox();
+    const host = await viewer.locator(".fv-review-body").boundingBox();
     return !!shown && !!host && Math.abs(shown.x - host.x - 16) < 1;
   }).toBe(true);
   const narrow = await card.boundingBox();
-  const bodyAtOpen = await viewer.locator(".ed-body").boundingBox();
+  const bodyAtOpen = await viewer.locator(".fv-review-body").boundingBox();
   expect(Math.abs(narrow!.width - (bodyAtOpen!.width - 32))).toBeLessThanOrEqual(1);
   // Opening the card changes no line's position: it sits over the code.
   expect((await dot2.boundingBox())!.y).toBeCloseTo(dotAtOpen!.y, 0);
@@ -199,19 +185,17 @@ test("a commented line's dot opens one peek card over the code, flipping when th
 
   // The last line has no room below it: the card flips above the line.
   const last = text.split("\n").length;
-  await code.click();
-  await page.keyboard.press("ControlOrMeta+End");
+  await code.evaluate((node) => { node.scrollTop = node.scrollHeight; });
   await expect(viewer.getByRole("button", { name: `Comment on line ${last}`, exact: true })).toBeVisible();
   await viewer.getByRole("button", { name: `Comment on line ${last}`, exact: true }).click();
   await viewer.getByRole("textbox", { name: "File comment" }).fill("The last line");
   await viewer.getByRole("button", { name: "Add comment", exact: true }).click();
   const dotLast = viewer.locator(`.ed-dot[data-line="${last}"]`);
   await expect(dotLast).toBeVisible();
-  await code.click();
-  await page.keyboard.press("ControlOrMeta+End");
+  await code.evaluate((node) => { node.scrollTop = node.scrollHeight; });
   await expect.poll(async () => {
     const dot = await dotLast.boundingBox();
-    const host = await viewer.locator(".ed-body").boundingBox();
+    const host = await code.boundingBox();
     return !!dot && !!host && dot.y > host.y + host.height - 40;
   }).toBe(true);
   const dotLastAtOpen = await dotLast.boundingBox();
@@ -231,22 +215,21 @@ test("a commented line's dot opens one peek card over the code, flipping when th
   // Maximised, the panel is wider than 488 px: the card starts at the code's edge and stops at 420 px.
   await tabMenuAction(page, "Maximise panel");
   await expect(page.getByRole("complementary", { name: "Thread context" })).toHaveAttribute("data-maximized", "true");
-  await code.click();
-  await page.keyboard.press("ControlOrMeta+End");
+  await code.evaluate((node) => { node.scrollTop = node.scrollHeight; });
   await expect.poll(async () => {
     const dot = await dotLast.boundingBox();
-    const host = await viewer.locator(".ed-body").boundingBox();
+    const host = await code.boundingBox();
     return !!dot && !!host && dot.y > host.y + host.height - 40;
   }).toBe(true);
   await dotLast.click();
   await expect(lastCard).toBeVisible();
   await expect.poll(async () => {
     const shown = await lastCard.boundingBox();
-    const host = await viewer.locator(".ed-body").boundingBox();
+    const host = await viewer.locator(".fv-review-body").boundingBox();
     return !!shown && !!host && Math.abs(shown.x - host.x - 44) < 1;
   }).toBe(true);
   const wide = await lastCard.boundingBox();
-  const wideBody = await viewer.locator(".ed-body").boundingBox();
+  const wideBody = await viewer.locator(".fv-review-body").boundingBox();
   expect(wideBody!.width).toBeGreaterThan(488);
   expect(Math.abs(wide!.width - 420)).toBeLessThanOrEqual(1);
   await page.keyboard.press("Escape");
@@ -258,21 +241,24 @@ test("an out-of-date comment's peek card shows Out of date and Was its old line"
   await page.setViewportSize({ width: 1500, height: 950 });
   const original = "first line\nexport const LIMIT = 25\nlast line";
   const edited = "first line\nexport const LIMIT = 30\nlast line";
-  const { viewer, code } = await openEditor(page, "stale-source.txt", original);
-  const gutter = viewer.locator(".ed-gutw");
-  await gutter.hover({ position: { x: 20, y: 4 + 19 + 8 } });
+  await desktopPerson(page, service.personKey ?? "");
+  const { viewer } = await openViewer(page, "stale-source.txt", original);
   await viewer.getByRole("button", { name: "Comment on line 2", exact: true }).click();
   await viewer.getByRole("textbox", { name: "File comment" }).fill("Why 25?");
   await viewer.getByRole("button", { name: "Add comment", exact: true }).click();
   const dot = viewer.locator('.ed-dot[data-line="2"]');
   await expect(dot).toBeVisible();
-  // The editor's Save is the real service writing the disk; its remap keeps the comment with its text or marks it stale.
-  // An outside write alone is not watched, and a reload leaves the comment on its old revision, so this is the reachable disk edit.
-  await code.fill(edited);
-  await expect(page.locator(".ed-end")).toHaveText("Unsaved");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.locator(".ed-end")).toHaveText("Saved");
-  expect(readFileSync(join(service.repo, "stale-source.txt"), "utf8")).toBe(edited);
+  // The file is read-only in Chat. A save through Code must preserve the original comment.
+  await viewer.getByRole("button", { name: "Edit in Code", exact: true }).click();
+  const editor = page.getByRole("region", { name: "Code workspace" }).getByRole("textbox", { name: "stale-source.txt" });
+  await expect(editor).toBeVisible({ timeout: 20_000 });
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(edited);
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(() => readFileSync(join(service.repo, "stale-source.txt"), "utf8")).toBe(edited);
+  await page.getByRole("button", { name: "Back to Chat" }).click();
+  await expect(viewer.getByRole("region", { name: "Read stale-source.txt" })).toContainText("LIMIT = 30");
   await expect(dot).toBeVisible();
   await dot.click();
   const card = page.getByRole("dialog", { name: "Comment on line 2", exact: true });

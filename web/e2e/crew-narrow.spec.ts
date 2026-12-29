@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
  * #1006: the 640 px sweep's three shared narrow rules were only ever seen by eye on Settings and the
@@ -122,13 +122,23 @@ for (const { name, route, scenario, wideColumns, wraps } of PAGES) {
 }
 
 /**
- * Legacy `#/crew/review/dashboard` redirects to the 3-tab Crew Home Activity tab filtered to Reviewer;
+ * Legacy `#/crew/review/dashboard` opens the dashboard subview. Return to Activity to see its filters;
  * verify the filter, Reviewer ledger, and zero horizontal overflow across narrow and wide viewports.
  */
-test(`legacy #/crew/review/dashboard opens Activity filtered to Reviewer without sideways scroll at ${NARROW}px, 480px, and ${WIDE}px`, async ({ page }) => {
+test(`legacy #/crew/review/dashboard opens the dashboard and reaches Reviewer without sideways scroll at ${NARROW}px, 480px, and ${WIDE}px`, async ({ page }) => {
   await page.setViewportSize({ width: NARROW, height: 900 });
   await openCrew(page, "#/crew/review/dashboard?repo=p-app", "crew");
   await expect(page).toHaveURL(/#\/crew\/activity\?filter=reviewer&view=dashboard&project=p-app$/);
+  const dashboard = page.getByRole("region", { name: "Crew dashboard" });
+  for (const width of [NARROW, 480, WIDE]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(dashboard).toBeVisible();
+    const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(sideways, `dashboard overflow at ${width}px`).toBeLessThanOrEqual(0);
+  }
+  await page.getByRole("button", { name: /Back to Activity/ }).click();
+  await expect(page).toHaveURL(/#\/crew\/activity\?project=p-app$/);
+  await page.getByRole("button", { name: "Reviewer", exact: true }).click();
   await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Reviewer", exact: true })).toHaveAttribute("aria-pressed", "true");
 
@@ -292,6 +302,9 @@ test("keyboard navigation reaches Crew activity, Inbox and the team", async ({ p
   await expect(nav.getByRole("link", { name: "Activity", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/crew\/activity\?project=p-app$/);
+  const reviewer = page.getByRole("button", { name: "Reviewer", exact: true });
+  await reviewer.press("Enter");
+  await expect(reviewer).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
   await nav.getByRole("link", { name: /^Inbox/ }).press("Enter");
   await expect(page).toHaveURL(/#\/crew\/inbox$/);
@@ -308,7 +321,10 @@ test("changes Settings -> Crew thread mode with the keyboard and the setting sti
   const team = modeTabs.getByRole("tab", { name: "Chief of Staff (Team)" });
   const solo = modeTabs.getByRole("tab", { name: "Solo" });
   await expect(team).toHaveAttribute("aria-selected", "true");
+  // The settings fieldset is disabled until the profile finishes loading.
+  await expect(team).toBeEnabled();
   await team.focus();
+  await expect(team).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(solo).toHaveAttribute("aria-selected", "true");
   await page.reload();
@@ -329,6 +345,14 @@ test("returning to a draft after Inbox leaves the keyboard in the composer", asy
   await expect(composer).toHaveValue("Review the change today");
 });
 
+async function expectControlFits(control: Locator) {
+  await control.click({ trial: true });
+  expect(await control.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+  })).toBe(true);
+}
+
 for (const width of [320, 375, 1440]) {
   test(`Direct bot controls fit a long recipient name at ${width}px`, async ({ page }) => {
     const name = "ReleaseReadinessAndAccessibilityReviewerForDesktop";
@@ -346,18 +370,22 @@ for (const width of [320, 375, 1440]) {
     await bots.getByRole("button", { name: /Building app/ }).first().click();
     await bots.getByRole("button", { name: /Open .* session · Building app/ }).click();
     const panel = page.getByRole("region", { name: name + " bot session" });
-    const direct = panel.getByRole("radio", { name: "Message " + name + " direct" });
-    await expect(direct).toBeChecked();
-    await panel.getByRole("radio", { name: /Ask Chief/ }).click();
-    await direct.click();
-    await panel.getByRole("textbox", { name: "Message " + name }).fill("Keep this draft");
+    const direct = panel.getByRole("textbox", { name: "Message " + name, exact: true });
+    await expect(direct).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    for (const control of [direct, panel.getByRole("button", { name: "Queue for " + name }), panel.getByRole("button", { name: "Steer " + name })]) {
-      await control.click({ trial: true });
-      expect(await control.evaluate((el) => {
-        const box = el.getBoundingClientRect();
-        return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
-      })).toBe(true);
-    }
+    await panel.getByRole("button", { name: "Ask Chief instead" }).click();
+    await expect(panel.getByRole("textbox", { name: "Ask Chief about " + name })).toBeVisible();
+    const switchBack = panel.getByRole("button", { name: "Message " + name, exact: true });
+    await expectControlFits(switchBack);
+    await switchBack.click();
+    await direct.fill("Keep this draft");
+    await expectControlFits(panel.getByRole("button", { name: "Send — Steer " + name }));
+
+    // The single action changes from Steer to Queue when the draft carries a file.
+    const picker = page.waitForEvent("filechooser");
+    await panel.getByRole("button", { name: "Attach files" }).click();
+    await (await picker).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Review notes") });
+    await expectControlFits(panel.getByRole("button", { name: "Queue for " + name }));
+    await expect(direct).toHaveValue("Keep this draft");
   });
 }

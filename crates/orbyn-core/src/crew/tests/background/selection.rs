@@ -4,7 +4,6 @@
 //! person, and inherit the new-thread account defaults when no roster selection exists.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use orbyn_contracts::{
     AgUiEvent, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewTaskFromBrief,
@@ -13,54 +12,19 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 
+use super::listeners::{crew_with, good, project, task_of};
+use super::review::run_of;
 use crate::agents::defaults::save_account_default;
-use crate::crew::tests::support::harness::{Script, Turn, World, report, world, world_tiered};
-
-fn project(w: &World) -> String {
-    w.core.store.thread(&w.lead).unwrap().project_id
-}
-
-async fn crew_with(w: &World, name: &str, trigger: Value, turns: u32, minutes: u32) -> String {
-    let body: orbyn_contracts::BackgroundCrewCreate = serde_json::from_value(json!({
-        "project_id": project(w), "name": name, "template": "fix_failing_ci",
-        "trigger": trigger, "budget": { "turns": turns, "minutes": minutes },
-        "daily": { "runs": 100, "turns": 1000 }, "utc_offset_minutes": 600
-    }))
-    .unwrap();
-    let crew = w.core.background_create(&body).await.unwrap();
-    w.core.background_set_enabled(&crew.id, true).unwrap();
-    crew.id
-}
+use crate::crew::tests::support::harness::{World, world, world_tiered};
 
 async fn crew(w: &World) -> String {
     crew_with(
         w,
         "Fix CI",
         json!({ "kind": "ci_failure", "branch": "main" }),
-        10,
-        30,
+        true,
     )
     .await
-}
-
-fn good() -> Script {
-    Arc::new(|n, root| {
-        std::fs::write(root.join(format!("src/fix-{n}.txt")), "fixed\n").unwrap();
-        Turn::Say(report("done"))
-    })
-}
-
-fn task_of(w: &World, run: &orbyn_contracts::BackgroundRun) -> String {
-    let mut tasks = w.core.store.crew_tasks_in_crew(&run.id).unwrap();
-    assert_eq!(tasks.len(), 1, "one task per run");
-    tasks.pop().expect("the run's one task").0.id
-}
-
-fn run_of(w: &World, crew: &str) -> orbyn_contracts::BackgroundRun {
-    let page = crate::crew::Page::new(None, None).unwrap();
-    let mut runs = w.core.background_runs(crew, page).unwrap().runs;
-    assert_eq!(runs.len(), 1, "the crew has one run: {runs:?}");
-    runs.pop().expect("the crew's run")
 }
 
 fn bot(id: &str, name: &str, role: CrewBotRole, model: &str, isolate: bool) -> CrewBotConfig {
@@ -182,8 +146,7 @@ async fn a_scheduled_run_forwards_the_roster_bots_v2_selection() {
         &w,
         "Scheduled CI",
         json!({ "kind": "schedule", "every_hours": 1 }),
-        10,
-        30,
+        true,
     )
     .await;
     let run = w

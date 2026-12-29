@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { FlowCell } from "../../../generated/FlowCell";
+import type { FlowLane } from "../../../generated/FlowLane";
 import type { FlowStage } from "../../../generated/FlowStage";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
 import { useActivityReconnect, visibleTaskWrite } from "../writes/useActivityReconnect";
@@ -10,6 +11,7 @@ import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, IconButton } from "../../../ui/controls";
+import { tabbables } from "../../../ui/focusReturn";
 import { BotFace, type BotFaceStyle, type BotRole as CanonicalBotRole } from "../bot-faces";
 import { ReviewConsents } from "../flow/live/ReviewConsent";
 import { taskFinal } from "../flow/live/model";
@@ -36,6 +38,7 @@ export interface CrewTaskDetailDrawerProps {
   botFaceStyle?: BotFaceStyle;
   botName?: string;
   triggerEl?: HTMLElement | null;
+  fallbackFocus?: (taskId: string | null) => HTMLElement | null;
   onClose(): void;
   onReload?(): void;
 }
@@ -72,58 +75,51 @@ function plainStatusForDetail(detail: FlowTaskDetail): PlainStatusKey {
   return "working";
 }
 
-function stageToneAndCopy(cell: FlowCell): {
-  tone: PlainStatusKey;
-  label: string;
-} {
-  const checksSummary =
-    cell.stage === "checks" && cell.passed != null && cell.of != null
-      ? `${cell.passed} of ${cell.of}`
-      : null;
-  if (cell.state === "failed") {
-    return {
-      tone: "failed",
-      label: checksSummary ? `Failed (${checksSummary})` : "Failed",
-    };
+function stageToneAndCopy(cell: FlowCell): { tone: PlainStatusKey; label: string } {
+  const checksSummary = cell.stage === "checks" && cell.passed != null && cell.of != null ? `${cell.passed} of ${cell.of}` : null;
+  if (cell.state === "failed") return { tone: "failed", label: checksSummary ? `Failed (${checksSummary})` : "Failed" };
+  if (cell.state === "needs_you" || cell.state === "review_waiting") return { tone: "waiting", label: "Waiting on you" };
+  if (cell.state === "running") return { tone: "working", label: checksSummary ? `Working (${checksSummary})` : "Working" };
+  return { tone: "done", label: checksSummary ? `${checksSummary} passed` : "Done" };
+}
+
+function sameEngineAuthLabel(allowedBy: FlowLane["same_engine_allowed_by"] | string | null | undefined): string {
+  if (allowedBy === "person_once") return "Allowed once by you";
+  if (allowedBy === "autopilot_full") return "Allowed by full autopilot";
+  return typeof allowedBy === "string" && allowedBy.trim() ? `Authorization unknown (${allowedBy.trim()})` : "Authorization unknown";
+}
+
+function sameEngineStageNote(detail: FlowTaskDetail, stage: FlowStage): string | null {
+  if (stage !== "code" && stage !== "security") return null;
+  const matching = detail.lanes.filter((lane) => lane.same_engine === true && (lane.group === stage || lane.lane === stage));
+  if (matching.length > 0) {
+    const sources = [...new Set(matching.map((lane) => sameEngineAuthLabel(lane.same_engine_allowed_by)))];
+    return `Same engine as author · ${sources.join(" · ")}`;
   }
-  if (cell.state === "needs_you" || cell.state === "review_waiting") {
-    return { tone: "waiting", label: "Waiting on you" };
-  }
-  if (cell.state === "running") {
-    return {
-      tone: "working",
-      label: checksSummary ? `Working (${checksSummary})` : "Working",
-    };
-  }
-  return {
-    tone: "done",
-    label: checksSummary ? `${checksSummary} passed` : "Done",
-  };
+  return stage === "security" && detail.same_engine_security_high === true ? `Same engine as author · ${sameEngineAuthLabel(null)}` : null;
+}
+
+function usableFocusTarget(element: HTMLElement | null | undefined): element is HTMLElement {
+  return Boolean(
+    element && element.isConnected && element !== document.body && element !== document.documentElement
+    && element.tagName !== "MAIN" && !element.matches(":disabled") && !element.closest("[inert], [hidden]"),
+  );
 }
 
 function detailNotice(detail: FlowTaskDetail, status: PlainStatusKey): string | null {
   const needsPerson = formatScrubbedError(detail.you?.needs_person);
   if (needsPerson) return needsPerson;
-  if (detail.row.stop_detail === "worker_stopped_twice") {
-    return "Worker stopped again after resuming once.";
-  }
-  if (detail.row.could_not_start) {
-    return "Task could not start on the routed engine.";
-  }
+  if (detail.row.stop_detail === "worker_stopped_twice") return "Worker stopped again after resuming once.";
+  if (detail.row.could_not_start) return "Task could not start on the routed engine.";
   if (status === "failed") {
     if (taskFinal(detail.row.state)) {
-      const gateReason = detail.gates.find(
-        (gate) => gate.reason && (gate.decision === "fail" || gate.decision === "confirmed"),
-      )?.reason;
+      const gateReason = detail.gates.find((gate) => gate.reason && (gate.decision === "fail" || gate.decision === "confirmed"))?.reason;
       const scrubbed = formatScrubbedError(gateReason);
       if (scrubbed) return scrubbed;
     }
     return "Task stopped before completing.";
   }
-  if (detail.you?.review_state === "waiting") {
-    return "Merged and waiting for your review.";
-  }
-  return null;
+  return detail.you?.review_state === "waiting" ? "Merged and waiting for your review." : null;
 }
 
 export function CrewTaskDetailDrawer({
@@ -134,6 +130,7 @@ export function CrewTaskDetailDrawer({
   botFaceStyle,
   botName,
   triggerEl,
+  fallbackFocus,
   onClose,
   onReload,
 }: CrewTaskDetailDrawerProps): JSX.Element | null {
@@ -160,16 +157,30 @@ export function CrewTaskDetailDrawer({
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const restoreTargetRef = useRef<HTMLElement | null>(null);
+  const openedTaskIdRef = useRef<string | null>(null);
+  const fallbackFocusRef = useRef(fallbackFocus);
+  fallbackFocusRef.current = fallbackFocus;
   const wasOpenRef = useRef(false);
   const consentReloadRef = useRef(false);
 
   const restoreFocus = useCallback(() => {
     const target = restoreTargetRef.current;
+    const closedTaskId = openedTaskIdRef.current;
     restoreTargetRef.current = null;
+    openedTaskIdRef.current = null;
     wasOpenRef.current = false;
-    if (target && target.isConnected) {
+    if (usableFocusTarget(target) && !drawerRef.current?.contains(target)) {
       target.focus();
+      return;
     }
+    const fallback = fallbackFocusRef.current?.(closedTaskId) ?? null;
+    if (fallback && fallback.isConnected && !fallback.closest("[inert], [hidden]") && !fallback.matches(":disabled")) {
+      fallback.focus();
+      return;
+    }
+    const heading = Array.from(document.querySelectorAll<HTMLElement>("[data-page-title]"))
+      .find((element) => !element.closest("[inert], [hidden]"));
+    heading?.focus();
   }, []);
 
   const handleClose = useCallback(() => {
@@ -179,12 +190,14 @@ export function CrewTaskDetailDrawer({
     onClose();
   }, [onClose, restoreFocus]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (taskId) {
+      openedTaskIdRef.current = taskId;
       if (!wasOpenRef.current) {
         wasOpenRef.current = true;
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         restoreTargetRef.current =
-          triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+          triggerEl ?? (usableFocusTarget(active) && !drawerRef.current?.contains(active) ? active : null);
         closeBtnRef.current?.focus();
       } else if (triggerEl) {
         restoreTargetRef.current = triggerEl;
@@ -217,10 +230,35 @@ export function CrewTaskDetailDrawer({
   useEffect(() => {
     if (!taskId) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      if (confirmRetry) return;
-      event.preventDefault();
-      handleClose();
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === "Escape") {
+        if (confirmRetry) return;
+        event.preventDefault();
+        handleClose();
+        return;
+      }
+      if (event.key !== "Tab" || confirmRetry) return;
+      const drawer = drawerRef.current;
+      if (!drawer) return;
+      const nestedDialog = event.target instanceof Element ? event.target.closest("dialog[open]") : null;
+      if (nestedDialog) return;
+      const items = tabbables(drawer);
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !drawer.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !drawer.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -295,6 +333,7 @@ export function CrewTaskDetailDrawer({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        data-keep-route-focus=""
       >
         <header className="ch-drawer-head">
           <div className="ch-drawer-title-group">
@@ -322,6 +361,7 @@ export function CrewTaskDetailDrawer({
           <IconButton
             ref={closeBtnRef}
             label="Close"
+            data-autofocus=""
             onClick={handleClose}
           >
             <X size={16} aria-hidden />
@@ -440,11 +480,17 @@ export function CrewTaskDetailDrawer({
                   <ul className="ch-drawer-stages">
                     {meaningfulCells.map((cell) => {
                       const stageInfo = stageToneAndCopy(cell);
+                      const sameEngineNote = sameEngineStageNote(detail, cell.stage);
                       return (
                         <li key={cell.stage} className="ch-drawer-stage">
-                          <span className="ch-drawer-stage-name">
-                            {STAGE_LABEL[cell.stage]}
-                          </span>
+                          <div className="ch-drawer-stage-main">
+                            <span className="ch-drawer-stage-name">
+                              {STAGE_LABEL[cell.stage]}
+                            </span>
+                            {sameEngineNote ? (
+                              <span className="ch-drawer-stage-note">{sameEngineNote}</span>
+                            ) : null}
+                          </div>
                           <span
                             className="ch-status-pill"
                             data-tone={stageInfo.tone}

@@ -39,12 +39,26 @@ function ShortcutRecorder({
   }, []);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
     if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
       onCancel();
       return;
     }
+    const hasChordModifier = event.metaKey || event.ctrlKey || event.altKey;
+    if (event.key === "Tab" && !hasChordModifier) {
+      return;
+    }
+    const targetButton = event.target instanceof HTMLElement ? event.target.closest("button") : null;
+    if (
+      targetButton
+      && !hasChordModifier
+      && (event.key === "Enter" || event.key === " " || event.code === "Space")
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
     if (MODIFIER_KEYS.has(event.key)) return;
     const mod = platform === "macos" ? event.metaKey : event.ctrlKey;
     const shift = event.shiftKey;
@@ -104,8 +118,22 @@ export function QuickLauncherSettingsSection() {
   const shortcut = useUi((user) => user.quickLauncherShortcut);
   const setPrefs = useUi((user) => user.setPrefs);
   const [recording, setRecording] = useState(false);
+  const changeButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (!recording && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      changeButtonRef.current?.focus();
+    }
+  }, [recording]);
 
   if (status !== "ready" || !state?.supported) return null;
+
+  const stopRecording = () => {
+    restoreFocusRef.current = true;
+    setRecording(false);
+  };
 
   return (
     <section className="setting-group">
@@ -123,9 +151,9 @@ export function QuickLauncherSettingsSection() {
               platform={state.platform}
               onDone={(next) => {
                 setPrefs({ quickLauncherShortcut: next });
-                setRecording(false);
+                stopRecording();
               }}
-              onCancel={() => setRecording(false)}
+              onCancel={stopRecording}
             />
           </Row>
         ) : (
@@ -142,7 +170,7 @@ export function QuickLauncherSettingsSection() {
             {!state.shortcut_registered ? (
               <Button small onClick={() => void retryShortcut()}>Try again</Button>
             ) : null}
-            <Button small tone="quiet" onClick={() => setRecording(true)}>Change</Button>
+            <Button ref={changeButtonRef} small tone="quiet" onClick={() => setRecording(true)}>Change</Button>
           </Row>
         )}
       </div>

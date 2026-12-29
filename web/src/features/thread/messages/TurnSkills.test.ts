@@ -1,4 +1,5 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { createElement } from "react";
 import { expect, it } from "vitest";
 import { invoiceSkillsLog, projects, threads } from "../../../../mock/fixtures";
 import type { JsonValue, WireThreadEvent } from "../../../api/types";
@@ -7,7 +8,7 @@ import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { arrangeTimeline } from "../../../product/timeline/timeline";
-import { turnSkills, useTurnSkills } from "./TurnSkills";
+import { TurnSkills, turnSkills, useTurnSkills } from "./TurnSkills";
 
 const thread = "t-done";
 const run = "r-export";
@@ -133,4 +134,24 @@ it("reuses the load index during tool streaming and rebuilds it for late receipt
   expect(rewound.skillEvents).not.toBe(caughtUp.skillEvents);
   expect(turnSkills(rewound.skillEvents!, thread).size).toBe(0);
   expect(rewound.events).toContainEqual(late);
+});
+
+it("starts each skill's Activity button accessible name with its visible See in Activity label", () => {
+  const { container } = render(createElement(TurnSkills, {
+    threadId: thread,
+    runId: "r-a11y",
+    before: false,
+    skills: [
+      { id: "invoice-export", source: "Library", revision, digest: payload.digest, seq: 13 },
+      { id: "csv-review", source: "Device", revision: null, digest: "8b".repeat(32), seq: 24 },
+    ],
+  }));
+  const details = container.querySelector("details") as HTMLDetailsElement;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  for (const id of ["invoice-export", "csv-review"]) {
+    const button = screen.getByRole("button", { name: `See in Activity: ${id}` });
+    expect(button).toHaveTextContent("See in Activity");
+    expect(button.getAttribute("aria-label")?.startsWith("See in Activity")).toBe(true);
+  }
 });

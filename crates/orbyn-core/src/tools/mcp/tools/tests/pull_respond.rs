@@ -377,7 +377,7 @@ fn azure_respond_replies_to_the_root_comment_of_the_selected_thread() {
 }
 
 #[test]
-fn a_forge_without_review_threads_says_it_cannot_reply() {
+fn bitbucket_refuses_a_scoped_reply_before_calling_the_forge() {
     let runtime = forge_runtime();
     let w = runtime.block_on(issue_world_at(false, "https://bitbucket.org/org/app.git"));
     let calls: RecordedForgeCalls = Arc::new(Mutex::new(Vec::new()));
@@ -390,10 +390,7 @@ fn a_forge_without_review_threads_says_it_cannot_reply() {
         .await
     });
     assert!(error, "{text}");
-    assert_eq!(
-        text,
-        "Bitbucket cannot reply to a review thread from Orbyn."
-    );
+    assert_eq!(text, "Bitbucket does not support scoped forge identities.");
     assert!(calls.lock().unwrap().is_empty(), "the forge was reached");
 }
 

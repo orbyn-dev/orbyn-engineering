@@ -98,35 +98,45 @@ pub enum PageDetail {
 impl PageDetail {
     /// Checks the caps the core applies before it stores a detail.
     pub fn validate(&self) -> Verdict {
-        let texts = |what: &str, items: &[String], max: usize, chars: usize| -> Verdict {
+        fn check_texts<'a>(
+            what: &str,
+            mut items: impl ExactSizeIterator<Item = &'a str>,
+            max: usize,
+            chars: usize,
+        ) -> Verdict {
             if items.len() > max {
                 return Err(super::common::CrewError::invalid(format!(
                     "page.{what}: at most {max}"
                 )));
             }
-            if items.iter().any(|item| item.chars().count() > chars) {
+            if items.any(|item| item.chars().count() > chars) {
                 return Err(super::common::CrewError::invalid(format!(
                     "page.{what}: each at most {chars} characters"
                 )));
             }
             Ok(())
-        };
+        }
         match self {
             Self::Preview { first_errors, .. } => {
-                texts(
+                check_texts(
                     "first_errors",
-                    first_errors,
+                    first_errors.iter().map(String::as_str),
                     PAGE_ERRORS_MAX,
                     PAGE_ERROR_CHARS,
                 )?;
             }
             Self::Accessibility { rules, .. } => {
-                texts("rules", rules, PAGE_RULES_MAX, PAGE_RULE_CHARS)?;
+                check_texts(
+                    "rules",
+                    rules.iter().map(String::as_str),
+                    PAGE_RULES_MAX,
+                    PAGE_RULE_CHARS,
+                )?;
             }
             Self::Performance { metric, unit, .. } => {
-                texts(
+                check_texts(
                     "metric and unit",
-                    &[metric.clone(), unit.clone()],
+                    [metric.as_str(), unit.as_str()].into_iter(),
                     2,
                     PAGE_LABEL_CHARS,
                 )?;

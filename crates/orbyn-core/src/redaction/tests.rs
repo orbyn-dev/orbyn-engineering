@@ -975,7 +975,7 @@ fn redaction_ledger_exposes_crew_and_settings_entries_without_raw_secrets() {
 
     let task_id = format!("sha256:{}", "a".repeat(64));
     core.store
-        .reader()
+        .writer_for_test()
         .execute(
             "INSERT INTO crew_tasks (id, crew_id, run_id, created_at, updated_at)
              VALUES (?1, 'crew-1', 'run-1', '2026-11-07T14:00:00Z', '2026-11-07T14:00:00Z')",

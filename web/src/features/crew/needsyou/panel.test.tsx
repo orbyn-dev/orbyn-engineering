@@ -1,8 +1,10 @@
 import { act, render, screen, within } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
+import { HELD } from "../autopilot/approvals/copy";
+import { inApp } from "../autopilot/approvals/test-support";
 import { NeedsYouInbox } from "./NeedsYouInbox";
 
 /**
@@ -15,6 +17,10 @@ beforeEach(() => {
   useConnection.setState({ remote: false });
   window.location.hash = "";
   window.localStorage.clear();
+});
+afterEach(async () => {
+  await inApp(false);
+  vi.unstubAllGlobals();
 });
 
 const urls = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
@@ -90,4 +96,29 @@ it("reads the inbox again every 30 seconds while the window is visible, and not 
     vi.useRealTimers();
   }
   expect(writes()).toHaveLength(0);
+});
+
+it("UX-425: renders disabled approval reason visibly in wide rows and narrow cards, deduplicated, and hides it when enabled", async () => {
+  mock.reset("crew-held");
+  const wide = render(<NeedsYouInbox />);
+  const wideRow = (await screen.findByText(/DELETE FROM orders/)).closest("li") as HTMLElement;
+  expect(within(wideRow).getByText(HELD.desktopOnly)).toBeVisible();
+  expect(within(wideRow).getByRole("button", { name: /^Approve/ })).toHaveAttribute("aria-description", HELD.desktopOnly);
+  expect(within(wideRow).getByRole("button", { name: /^Deny/ })).toBeEnabled();
+  wide.unmount();
+
+  panelWidth(320);
+  useConnection.setState({ remote: true });
+  const narrow = render(<NeedsYouInbox />);
+  const narrowCard = (await screen.findByText(/DELETE FROM orders/)).closest("li") as HTMLElement;
+  expect(within(narrowCard).getAllByText(HELD.remote)).toHaveLength(1);
+  expect(within(narrowCard).getByText(HELD.remote)).toBeVisible();
+  narrow.unmount();
+
+  useConnection.setState({ remote: false });
+  await inApp(true, vi.fn());
+  render(<NeedsYouInbox />);
+  const desktopCard = (await screen.findByText(/DELETE FROM orders/)).closest("li") as HTMLElement;
+  expect(within(desktopCard).getByRole("button", { name: /^Approve/ })).toBeEnabled();
+  expect(desktopCard.querySelector(".ny-reason")).toBeNull();
 });

@@ -253,6 +253,32 @@ describe("product/terminal xtermHost & theme", () => {
     expect(host.isFontsReady()).toBe(false);
   });
 
+  it("releases the terminal and theme subscription if opening the renderer fails", () => {
+    const failure = new Error("renderer unavailable");
+    const open = vi.spyOn(FakeTerminal.prototype, "open").mockImplementationOnce(() => { throw failure; });
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    try {
+      expect(() => mountXtermHost({ modules, mountElement: makeBox(500, 240) })).toThrow(failure);
+      expect(FakeTerminal.instances[0]!.disposed).toBe(1);
+      expect(pendingFrames.size).toBe(0);
+      expect(disconnect).toHaveBeenCalledOnce();
+    } finally {
+      open.mockRestore();
+      disconnect.mockRestore();
+    }
+  });
+
+  it("disconnects resize observation when the first synchronous fit throws", () => {
+    Object.defineProperty(document, "fonts", { configurable: true, value: undefined });
+    const onFit = () => { throw new Error("fit failed"); };
+    expect(() => mountXtermHost({
+      modules, mountElement: makeBox(500, 240), waitForFonts: true, onFit,
+    })).toThrow("fit failed");
+    expect(FakeTerminal.instances[0]!.disposed).toBe(1);
+    expect(FakeResizeObserver.instances[0]!.disconnected).toBe(1);
+    expect(pendingFrames.size).toBe(0);
+  });
+
   it("updates theme on root attribute mutations and cleanly disposes everything once", async () => {
     const el = makeBox(500, 240);
     const host = mountXtermHost({ modules, mountElement: el });
@@ -285,6 +311,7 @@ describe("product/terminal xtermHost & theme", () => {
 
     expect(ro.disconnected).toBe(1);
     expect(term.disposed).toBe(1);
+    ro.fire(); // A late resize delivery cannot queue another frame.
     expect(pendingFrames.size).toBe(0);
 
     // Post-dispose search calls are ignored safely.

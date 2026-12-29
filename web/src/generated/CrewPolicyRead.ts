@@ -16,14 +16,6 @@ saved_policy?: CrewExecutionPolicy | null,
  */
 effective_policy: CrewExecutionPolicy, 
 /**
- * Legacy fallback indicator; always `false` under continuous-only execution.
- */
-fallback: boolean, 
-/**
- * Legacy per-task turn budget value kept for backward-compatible profile reads.
- */
-turn_budget: number, 
-/**
  * Effective consecutive Chief-of-Staff wake ceiling (explicit positive value, else the
  * legacy effective cap, else the default).
  */

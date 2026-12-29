@@ -387,9 +387,9 @@ it("keeps a review request beside a failed check and only reads that check on ex
   expect(checks).not.toHaveBeenCalled();
   expect(within(row()).getByText("Review requested")).toBeInTheDocument();
   expect(within(row()).getByText("2 approvals")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "View failed checks" }));
+  fireEvent.click(screen.getByRole("button", { name: "View failed checks for #1" }));
   await settle();
-  expect(screen.getByRole("link", { name: "Open check" })).toHaveAttribute("href", "https://github.com/o/r/actions/runs/10");
+  expect(screen.getByRole("link", { name: "Open check: Web tests" })).toHaveAttribute("href", "https://github.com/o/r/actions/runs/10");
   expect(screen.getByText("Lint")).toBeInTheDocument();
   expect(files).not.toHaveBeenCalled();
 });

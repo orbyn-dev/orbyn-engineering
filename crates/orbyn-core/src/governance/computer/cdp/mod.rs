@@ -253,10 +253,10 @@ fn keep_event(kept: &mut Vec<Value>, event: Value) {
         return;
     }
     if method == "Browser.downloadProgress" {
-        let guid = event.pointer("/params/guid").cloned();
+        let guid = event.pointer("/params/guid");
         kept.retain(|old| {
             old.get("method").and_then(Value::as_str) != Some(method)
-                || old.pointer("/params/guid").cloned() != guid
+                || old.pointer("/params/guid") != guid
         });
     }
     if kept.len() >= MAX_KEPT {

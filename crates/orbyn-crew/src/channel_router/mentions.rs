@@ -56,9 +56,6 @@ fn matches_case_insensitive_phrase(rest: &str, phrase: &str) -> Option<usize> {
         return None;
     }
     let phrase_words: Vec<&str> = phrase_trimmed.split_whitespace().collect();
-    if phrase_words.is_empty() {
-        return None;
-    }
     let mut cursor = 0usize;
     for (idx, word) in phrase_words.iter().enumerate() {
         if idx > 0 {
@@ -203,7 +200,7 @@ pub fn resolve_mentioned_bots<'a>(
                 if first_matches.next().is_none() {
                     Some(first)
                 } else {
-                    // Ambiguous first word across multiple bots: match first only if exact prefix; avoid misrouting.
+                    // Ambiguous first word across multiple bots: decline to guess to avoid misrouting.
                     None
                 }
             })

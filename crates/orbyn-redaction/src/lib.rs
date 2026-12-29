@@ -7,7 +7,6 @@ pub mod changes;
 pub mod crew_scrub;
 pub mod custom;
 pub mod ledger;
-pub mod literal;
 mod prefilter;
 pub mod redactor;
 pub mod settings;
@@ -27,6 +26,6 @@ pub use custom::{
     MAX_SAMPLE_CHARS, Problem, compile,
 };
 pub use ledger::redaction_ledger;
-pub use literal::LiteralMasker;
+pub use orbyn_util::util::primitives::literal_masker::LiteralMasker;
 pub use redactor::{Custom, Redactor, Span, count_hidden_in_value, cut_safely};
 pub use settings::{Stored, StoredPattern, Surface};

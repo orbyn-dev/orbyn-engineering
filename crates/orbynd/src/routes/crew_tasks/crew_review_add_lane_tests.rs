@@ -5,7 +5,7 @@ use std::ops::Deref;
 use orbyn_contracts as wire;
 use orbyn_core::crew::Stamper;
 use orbyn_core::crew::fixtures::{self, ThreadSeed};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::fixture;
 use crate::http::access::Access;
@@ -32,10 +32,6 @@ async fn serve(name: &str, preview: bool, remote: bool, access: Access) -> Serve
 }
 
 impl Served {
-    async fn post(&self, path: &str, body: Value, person_key: Option<&str>) -> (u16, Value) {
-        self.inner.post_json_person(path, body, person_key).await
-    }
-
     fn seed_work_task(&self) -> String {
         let repo = self.dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -98,7 +94,7 @@ async fn flow_lanes_writes_enforce_preview_remote_person_key_and_return_201_400_
         "/api/crew/flow/tasks/task-1/lanes/cancel",
     ] {
         let (status, _) = off
-            .post(
+            .post_json_person(
                 path,
                 json!({ "role": "accessibility" }),
                 Some("person-secret"),
@@ -120,7 +116,7 @@ async fn flow_lanes_writes_enforce_preview_remote_person_key_and_return_201_400_
         "/api/crew/flow/tasks/task-1/lanes/cancel",
     ] {
         let (status, body) = remote
-            .post(
+            .post_json_person(
                 path,
                 json!({ "role": "accessibility" }),
                 Some("person-secret"),
@@ -151,7 +147,7 @@ async fn flow_lanes_writes_enforce_preview_remote_person_key_and_return_201_400_
     // Missing x-orbyn-person -> 403.
     for path in [&lanes_path, &cancel_path] {
         let (status, body) = local
-            .post(path, json!({ "role": "accessibility" }), None)
+            .post_json_person(path, json!({ "role": "accessibility" }), None)
             .await;
         assert_eq!(status, 403, "{path}: {body}");
     }
@@ -163,14 +159,14 @@ async fn flow_lanes_writes_enforce_preview_remote_person_key_and_return_201_400_
         json!({ "role": "security", "tier": "standard" }),
     ] {
         let (status, body) = local
-            .post(&lanes_path, bad.clone(), Some("person-secret"))
+            .post_json_person(&lanes_path, bad.clone(), Some("person-secret"))
             .await;
         assert_eq!(status, 400, "{bad}: {body}");
     }
 
     // 409 Conflict when `when: "now"` on unpassed task (`task_not_passed`).
     let (status, body) = local
-        .post(
+        .post_json_person(
             &lanes_path,
             json!({ "role": "accessibility", "when": "now" }),
             Some("person-secret"),
@@ -181,7 +177,7 @@ async fn flow_lanes_writes_enforce_preview_remote_person_key_and_return_201_400_
 
     // 201 Created when queued with `when: "next_round"`.
     let (status, added) = local
-        .post(
+        .post_json_person(
             &lanes_path,
             json!({
                 "role": "accessibility",
@@ -198,7 +194,7 @@ async fn flow_lanes_writes_enforce_preview_remote_person_key_and_return_201_400_
 
     // 409 Conflict on duplicate queued lane (`lane_already_queued`).
     let (status, body) = local
-        .post(
+        .post_json_person(
             &lanes_path,
             json!({ "role": "accessibility", "when": "next_round" }),
             Some("person-secret"),
@@ -214,7 +210,7 @@ async fn flow_lanes_writes_enforce_preview_remote_person_key_and_return_201_400_
 
     // 200 OK on cancel.
     let (status, cancelled) = local
-        .post(
+        .post_json_person(
             &cancel_path,
             json!({ "role": "accessibility" }),
             Some("person-secret"),
@@ -233,7 +229,7 @@ async fn flow_lanes_writes_enforce_preview_remote_person_key_and_return_201_400_
 
     // Cancelling a non-added lane returns 404.
     let (status, _) = local
-        .post(
+        .post_json_person(
             &cancel_path,
             json!({ "role": "correctness" }),
             Some("person-secret"),

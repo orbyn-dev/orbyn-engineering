@@ -437,6 +437,35 @@ pub fn unobserved(description: String, reason: &str, started: Instant) -> Ran {
     result
 }
 
+/// Outcome of requesting a page from the browser host under a timeout.
+pub(crate) enum PageLoad {
+    Report(PageReport),
+    Unobserved(Ran),
+}
+
+/// Runs `page.host.page(request)` with `timeout`, mapping host failures into an unobserved `Ran`
+/// and timeouts into an error message.
+pub(crate) async fn load_page(
+    page: &PageHost,
+    request: PageRequest,
+    timeout: Duration,
+    description: &str,
+    started: Instant,
+) -> Result<PageLoad, String> {
+    match tokio::time::timeout(timeout, page.host.page(request)).await {
+        Ok(Ok(report)) => Ok(PageLoad::Report(report)),
+        Ok(Err(HostFailure(why))) => Ok(PageLoad::Unobserved(
+            unobserved(
+                description.to_owned(),
+                "The browser could not load the page.",
+                started,
+            )
+            .with_log(why),
+        )),
+        Err(_) => Err("The browser ran out of time and was stopped.".into()),
+    }
+}
+
 impl Ran {
     pub fn with_log(mut self, log: String) -> Self {
         self.log = log;

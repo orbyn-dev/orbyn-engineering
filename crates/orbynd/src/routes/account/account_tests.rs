@@ -65,11 +65,6 @@ impl Served {
             .await
     }
 
-    /// The data folder this service runs on.
-    pub(super) fn dir(&self) -> &std::path::Path {
-        self.inner.dir()
-    }
-
     /// Every route under `/api/account`, in sorted order.
     pub(super) fn account_routes(&self) -> Vec<(String, String)> {
         self.routes
@@ -102,18 +97,6 @@ impl Served {
                 "POST",
                 "/api/account/confirm",
                 json!({ "password": SECRET, "action": action, "device_id": device, "policy": policy }),
-            )
-            .await;
-        assert_eq!(status, 200);
-        body["nonce"].as_str().unwrap().to_owned()
-    }
-
-    pub(super) async fn nonce_for_policy(&self, policy: &str) -> String {
-        let (status, body) = self
-            .call(
-                "POST",
-                "/api/account/confirm",
-                json!({ "password": SECRET, "action": "connect_settings", "policy": policy }),
             )
             .await;
         assert_eq!(status, 200);

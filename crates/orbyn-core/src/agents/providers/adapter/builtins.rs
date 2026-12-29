@@ -48,7 +48,7 @@ impl ProviderAdapter for StaticProviderAdapter {
         self.family
     }
     fn capabilities(&self, status: &EngineStatus) -> ProviderControlDeclaration {
-        let mut row = capabilities::declaration(self.family, Some(status.tier));
+        let mut row = capabilities::declaration(self.family);
         if !status.id.is_empty() {
             row.engine = status.id.clone();
         }
@@ -69,6 +69,8 @@ impl ProviderAdapter for StaticProviderAdapter {
 }
 
 const FIRST_CLASS: &[StaticProviderAdapter] = &[
+    StaticProviderAdapter::external("orbyn.provider.codex", "codex"),
+    StaticProviderAdapter::external("orbyn.provider.claude", "claude"),
     StaticProviderAdapter::external("orbyn.provider.opencode", "opencode").opencode_flags(),
     StaticProviderAdapter::external("orbyn.provider.deepseek", "deepseek"),
     StaticProviderAdapter::external("orbyn.provider.antigravity", "antigravity").history_fallback(),

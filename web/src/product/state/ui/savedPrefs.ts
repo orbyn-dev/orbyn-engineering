@@ -58,10 +58,15 @@ function retainLegacyModelPrefs(raw: Partial<Prefs>): Partial<Prefs> {
   const order = modelKeys(record.modelOrder);
   if (hidden.length > 0 || order.length > 0) {
     const earlier = pendingLegacyModelPrefs();
-    writeJson(LEGACY_MODEL_PREFS_KEY, {
-      hidden: [...new Set([...(earlier?.hidden ?? []), ...hidden])],
-      order: earlier && earlier.order.length > 0 ? earlier.order : order,
-    });
+    try {
+      localStorage.setItem(LEGACY_MODEL_PREFS_KEY, JSON.stringify({
+        hidden: [...new Set([...(earlier?.hidden ?? []), ...hidden])],
+        order: earlier && earlier.order.length > 0 ? earlier.order : order,
+      }));
+    } catch {
+      // Keep the original fields until a later load can stage them for the service.
+      return raw;
+    }
   }
   delete record.modelHidden;
   delete record.modelOrder;
@@ -141,6 +146,9 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   confirmArchive: state.confirmArchive,
   confirmDelete: state.confirmDelete,
   lastModel: state.lastModel,
+  // An unrelated save must not discard a failed model migration.
+  ...("modelHidden" in state && { modelHidden: state.modelHidden }),
+  ...("modelOrder" in state && { modelOrder: state.modelOrder }),
   draftProject: state.draftProject,
   pullLinksInApp: state.pullLinksInApp,
   detailsHidden: state.detailsHidden,
@@ -221,8 +229,14 @@ const LEGACY_SNAPSHOT_DEFAULT: Prefs["snapshotShortcut"] = {
  * shortcut split. Migrates uncustomized legacy defaults while preserving custom chords and avoiding collisions.
  */
 function migrateShortcutSplitPrefs(saved: Partial<Prefs>): Partial<Prefs> {
+  // Profiles predating Quick Launcher can already use its new default for Point & Chat.
+  // The original split could mark those profiles complete without saving a launcher chord.
+  const snapUsesNewQl = chordsEqual(saved.snapshotShortcut, defaults.quickLauncherShortcut);
+  const missingLauncher = !("quickLauncherShortcut" in saved) && snapUsesNewQl;
+  let migrated: boolean;
   try {
-    if (localStorage.getItem(SHORTCUT_SPLIT_MIGRATED_KEY) === "1") return saved;
+    migrated = localStorage.getItem(SHORTCUT_SPLIT_MIGRATED_KEY) === "1";
+    if (migrated && !missingLauncher) return saved;
   } catch {
     return saved;
   }
@@ -230,8 +244,10 @@ function migrateShortcutSplitPrefs(saved: Partial<Prefs>): Partial<Prefs> {
   let changed = false;
   const qlWasLegacy = chordsEqual(saved.quickLauncherShortcut, LEGACY_QUICK_LAUNCHER_DEFAULT);
   const snapWasLegacy = chordsEqual(saved.snapshotShortcut, LEGACY_SNAPSHOT_DEFAULT);
-  const snapUsesNewQl = chordsEqual(saved.snapshotShortcut, defaults.quickLauncherShortcut);
-  if (qlWasLegacy && !snapUsesNewQl) {
+  if (missingLauncher) {
+    next.quickLauncherShortcut = { ...LEGACY_QUICK_LAUNCHER_DEFAULT };
+    changed = true;
+  } else if (qlWasLegacy && !snapUsesNewQl) {
     next.quickLauncherShortcut = { ...defaults.quickLauncherShortcut };
     changed = true;
   }
@@ -243,7 +259,7 @@ function migrateShortcutSplitPrefs(saved: Partial<Prefs>): Partial<Prefs> {
   }
   try {
     if (changed) localStorage.setItem(PREFS_KEY, JSON.stringify(next));
-    localStorage.setItem(SHORTCUT_SPLIT_MIGRATED_KEY, "1");
+    if (!migrated) localStorage.setItem(SHORTCUT_SPLIT_MIGRATED_KEY, "1");
   } catch {
     return saved;
   }
@@ -476,7 +492,8 @@ function cleanSnapshotPrefs(saved: Partial<Prefs>): Pick<Prefs,
     : [];
   return {
     snapshotEnabled: saved.snapshotEnabled !== false,
-    snapshotShortcut: shortcut,
+    // Older macOS recordings stored Option+Space as a nonbreaking space.
+    snapshotShortcut: shortcut.key === "\u00a0" ? { ...shortcut, key: " " } : shortcut,
     snapshotIncludeAccessibility: saved.snapshotIncludeAccessibility === true,
     snapshotPlaySound: saved.snapshotPlaySound !== false,
     snapshotSound: saved.snapshotSound === "camera-shutter" ? "camera-shutter" : "soft-pop",

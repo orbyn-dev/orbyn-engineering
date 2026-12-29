@@ -115,6 +115,10 @@ describe("session panel model", () => {
     expect(rows[4]!.detail).toBe("Ready until dispatch confirmed");
     expect(verificationCopyOf("unknown").label).toBe("Completed · Verification unknown");
     expect(verificationCopyOf("pending").label).toBe("Checklist complete · Verification pending");
+    expect(verificationCopyOf("pending", "in_progress").label).toBe("Verification pending");
+    expect(verificationCopyOf("unknown", "in_progress").label).toBe("Verification unknown");
+    expect(verificationCopyOf("verified", "in_progress").label).toBe("Verification pending");
+    expect(verificationCopyOf("pending", "completed").label).toBe("Checklist complete · Verification pending");
     expect(verificationCopyOf("verified").label).toBe("Verified");
     expect(verificationCopyOf("not_required").label).toBe("Not required");
   });

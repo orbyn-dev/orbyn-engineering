@@ -18,14 +18,12 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{CrewError, ErrorCode};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::app::Core;
 use crate::crew::leases::internal;
-use crate::crew::start::Caller;
+use crate::crew::lifecycle;
 use crate::crew::tool::invalid;
-use crate::crew::{lifecycle, valid_id};
 use crate::error::CoreError;
 use crate::store::{CrewTask, Lane, lane};
 use crate::tools::mcp::McpBinding;
@@ -38,17 +36,6 @@ fn resume_prompt() -> String {
      do not see them. Do not widen \
      your changes beyond the paths you were given."
         .to_owned()
-}
-
-/// `crew_resume`'s arguments: the task, and nothing else.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ResumeRequest {
-    task: String,
-}
-
-fn no_task_in_crew(id: &str) -> CrewError {
-    invalid(format!("{id}: no such task in this crew"))
 }
 
 impl Core {
@@ -68,44 +55,7 @@ impl Core {
         args: &Value,
         send: impl Fn(&CrewTask, &str) -> Result<(), CrewError>,
     ) -> Result<Value, CrewError> {
-        if !self.crew_enabled() {
-            return Err(CrewError::new(ErrorCode::UnknownTool, "crew_resume"));
-        }
-        // Only the lead resumes a task. A worker's token is refused before the task is read.
-        if !matches!(self.crew_caller(binding)?, Caller::Lead) {
-            return Err(CrewError::new(
-                ErrorCode::NotAuthorized,
-                "only the lead resumes a task",
-            ));
-        }
-        let request: ResumeRequest =
-            serde_json::from_value(args.clone()).map_err(|why| invalid(why.to_string()))?;
-        valid_id(&request.task).map_err(internal)?;
-        let owner = binding.scope.thread_id.as_str();
-        // The task must be this crew's, and this thread must be the one that leads it.
-        let task = self
-            .store
-            .crew_task(&request.task)
-            .map_err(internal)?
-            .filter(|task| task.crew_id == owner)
-            .ok_or_else(|| no_task_in_crew(&request.task))?;
-        let run = self
-            .store
-            .crew_run(&task.id)
-            .map_err(internal)?
-            .ok_or_else(|| no_task_in_crew(&task.id))?;
-        // Defence in depth: a task's crew id and its run's lead thread are written from the same lead thread, so this cannot
-        // fire today, but the lead that resumes a task is the lead the run names, not merely a thread of the crew.
-        if run.lead_thread_id != owner {
-            return Err(CrewError::new(
-                ErrorCode::NotAuthorized,
-                "only the lead that leads this task resumes it",
-            ));
-        }
-        // A member tool refuses once the run has ended (H7).
-        if lifecycle::is_final(&task.state) {
-            return Err(CrewError::new(ErrorCode::RunEnded, "this task has ended"));
-        }
+        let (task, run) = self.lead_live_task(binding, args, "crew_resume", "resumes")?;
         if task.state != "needs_person" {
             return Err(CrewError::new(
                 ErrorCode::InvalidTransition,

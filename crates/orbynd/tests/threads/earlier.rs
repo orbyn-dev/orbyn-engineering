@@ -4,7 +4,7 @@
 
 use crate::support;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir, setup};
@@ -26,7 +26,7 @@ fn claude_user(project: &str, session: &str, text: &str) -> Value {
     })
 }
 
-async fn project_path(service: &Service) -> String {
+pub(super) async fn project_path(service: &Service) -> String {
     service
         .json("/api/projects")
         .await
@@ -77,14 +77,10 @@ fn counts(data: &Path) -> (i64, i64, i64, i64) {
     )
 }
 
-fn claude_home(dir: &TempDir, name: &str) -> PathBuf {
-    dir.path().join(name)
-}
-
 #[tokio::test]
 async fn an_imported_claude_thread_pages_its_history_without_writing() {
     let dir = TempDir::new();
-    let home = claude_home(&dir, "claude-home");
+    let home = dir.path().join("claude-home");
     let options = Options {
         env: vec![(
             "CLAUDE_CONFIG_DIR".into(),
@@ -160,7 +156,7 @@ async fn an_imported_claude_thread_pages_its_history_without_writing() {
 #[tokio::test]
 async fn the_read_maps_roles_tools_thinking_images_and_redacts_text() {
     let dir = TempDir::new();
-    let home = claude_home(&dir, "claude-home");
+    let home = dir.path().join("claude-home");
     let options = Options {
         env: vec![(
             "CLAUDE_CONFIG_DIR".into(),
@@ -282,7 +278,7 @@ async fn a_codex_thread_reads_event_messages_and_tool_calls_without_their_argume
 #[tokio::test]
 async fn a_missing_file_or_a_thread_with_no_import_record_is_refused() {
     let dir = TempDir::new();
-    let home = claude_home(&dir, "claude-home");
+    let home = dir.path().join("claude-home");
     let options = Options {
         env: vec![(
             "CLAUDE_CONFIG_DIR".into(),

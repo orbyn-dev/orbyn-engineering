@@ -1,9 +1,9 @@
 import { ArrowLeft } from "lucide-react";
 import { useLayoutWidth, isWide } from "../../../lib/useLayout";
 import { allows, hostLink, openHostLabel } from "./pullHost";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PullRequestDetail } from "../../../api/types";
-import type { ApiFailure } from "../../../api/client";
+import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../api";
 import type { useConnectionKind } from "../../../product/state/connection";
 import { Button } from "../../../ui/controls";
@@ -11,7 +11,7 @@ import type { MenuItem } from "../../../ui/Menu";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { PageBar } from "../../../product/ui/PageBar";
 import { baseChangeAllowed } from "../model/pullModel";
-import { PullDetailBlocksSkeleton, SignedOutBlock, UnreachableBlock } from "./PullDetailBlocks";
+import { MissingPullBlock, PullDetailBlocksSkeleton, SignedOutBlock, UnreachableBlock } from "./PullDetailBlocks";
 import { navigate, routeHref } from "../../../product/state/route";
 
 export type Tab = "summary" | "guide" | "timeline" | "code" | "checks" | "run";
@@ -115,19 +115,29 @@ export function TitleForm({
   setEditing(title: string | null): void;
   update(change: Parameters<typeof pullsApi.update>[2], done: string): Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { input.current?.focus(); }, []);
+  const cancel = () => { if (!busy && !saving.current) setEditing(null); };
+  const save = async () => {
+    if (saving.current || !(editing ?? "").trim()) return;
+    saving.current = true;
+    setBusy(true);
+    try { await update({ title: editing ?? "" }, "Title saved"); setEditing(null); } catch { /* keep form open */ }
+    finally { saving.current = false; setBusy(false); }
+  };
   return (
     <form
       className="pull-title-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void update({ title: editing ?? "" }, "Title saved").then(() => setEditing(null));
-      }}
+      onSubmit={(event) => { event.preventDefault(); void save(); }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); } }}
     >
-      <input aria-label="Title" value={editing ?? ""} autoFocus onChange={(event) => setEditing(event.target.value)} />
-      <Button small tone="primary" type="submit" disabled={!(editing ?? "").trim()}>
+      <input ref={input} aria-label="Title" value={editing ?? ""} disabled={busy} autoFocus onChange={(event) => setEditing(event.target.value)} />
+      <Button small tone="primary" type="submit" busy={busy} disabled={!(editing ?? "").trim()}>
         Save
       </Button>
-      <Button small onClick={() => setEditing(null)}>
+      <Button small disabled={busy} onClick={cancel}>
         Cancel
       </Button>
     </form>
@@ -191,7 +201,11 @@ export function pullDetailLoading({ page, number, pageHead, topNotice }: { page:
   );
 }
 
-/** The pull request when its first read failed: sign-in or retry on the page, an error row in the panel. */
+export function isMissingPullFailure(failure: ApiFailure): boolean {
+  return failure.status === 404 || failure.status === 410 || failure.code === "not_found" || failure.code === "http_404";
+}
+
+/** The pull request when its first read failed: sign-in, missing-or-inaccessible notice, or retry on the page; an error row in the panel. */
 export function pullDetailError({
   page,
   number,
@@ -201,6 +215,7 @@ export function pullDetailError({
   forgeLabel,
   failure,
   onRetry,
+  onBack,
 }: {
   page: boolean;
   number: number;
@@ -210,7 +225,9 @@ export function pullDetailError({
   forgeLabel: string;
   failure: ApiFailure;
   onRetry(): void;
+  onBack?(): void;
 }) {
+  const missing = isMissingPullFailure(failure);
   if (page) {
     return (
       <article className="pull-page" aria-label={`Pull request #${number}`}>
@@ -222,13 +239,19 @@ export function pullDetailError({
         {topNotice}
         {signedOut ? (
           <SignedOutBlock forge={forgeLabel} number={number} onSignIn={() => navigate({ name: "settings", section: "source-control", tab: "forges" })} onLater={() => (window.history.length > 1 ? window.history.back() : navigate({ name: "pulls" }))} />
+        ) : missing ? (
+          <MissingPullBlock number={number} onBack={onBack} onRetry={onRetry} />
         ) : (
-          <UnreachableBlock onRetry={onRetry} />
+          <UnreachableBlock onRetry={onRetry} onBack={onBack} />
         )}
       </article>
     );
   }
   return (
-    <ErrorState title="Couldn't load this pull request" failure={failure} onRetry={onRetry} />
+    <ErrorState
+      title={missing ? "Pull request unavailable" : "Couldn't load this pull request"}
+      failure={missing ? new ApiFailure(failure.code, `Pull request #${number} couldn\u2019t be found or you don\u2019t have access to it.`, failure.status) : failure}
+      onRetry={onRetry}
+    />
   );
 }

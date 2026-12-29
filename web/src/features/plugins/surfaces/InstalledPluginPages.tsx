@@ -12,6 +12,7 @@ import { api } from "../api";
 import { usePluginsStore } from "../state/pluginsStore";
 import { PluginBadge } from "../ui/PluginBadge";
 import { PluginDetailChrome, PluginErrorBanner as OverviewErrorBanner } from "../ui/PluginDetailChrome";
+import { ConnectorsStatusCard } from "./ConnectorsStatusCard";
 
 const EMPTY_PLUGINS: PluginDescriptor[] = [];
 
@@ -168,7 +169,6 @@ export function ConnectorsPluginsPage() {
   const connectors = plugins.filter(
     (plugin) => plugin.source === "connector" || plugin.id.startsWith("connector:"),
   );
-  const providersHref = routeHref({ name: "settings", section: "providers" });
 
   return (
     <PluginDetailChrome
@@ -176,24 +176,13 @@ export function ConnectorsPluginsPage() {
       title="Connectors"
       description="Account-linked issue trackers and external service protocols (such as Linear or AG-UI) managed per provider."
       badge="Connector"
-      headerExtra={
-        <LinkButton
-          small
-          href={providersHref}
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            navigate({ name: "settings", section: "providers" });
-          }}
-        >
-          Settings → Providers
-        </LinkButton>
-      }
     >
       <OverviewErrorBanner
         message={storeError?.message}
         onRetry={() => void loadOverview()}
       />
+
+      <ConnectorsStatusCard />
 
       <section className="plugins-detail-card" aria-label="Installed connectors">
         <h2>Installed connectors</h2>

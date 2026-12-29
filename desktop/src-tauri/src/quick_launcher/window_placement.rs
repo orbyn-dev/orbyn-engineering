@@ -123,6 +123,52 @@ pub fn active_screen_bounds_appkit(
     Some(appkit_rect_to_logical_bounds(hit, primary_height))
 }
 
+/// Physical rectangle `(x, y, width, height)` in global physical pixels (e.g. tray icon bounds).
+#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhysicalRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Computes the global physical `(x, y)` position for the menu-bar popover on a single monitor
+/// using that monitor's own DPI scale factor so mixed-DPI moves never inherit the old monitor's scale.
+#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
+pub fn popover_position_for_physical_monitor(
+    monitor: PhysicalMonitor,
+    tray: Option<PhysicalRect>,
+    is_macos: bool,
+) -> (i32, i32) {
+    let scale = if monitor.scale_factor.is_finite() && monitor.scale_factor > 0.0 {
+        monitor.scale_factor
+    } else {
+        1.0
+    };
+    let local_bounds = LogicalBounds {
+        x: 0.0,
+        y: 0.0,
+        width: monitor.width / scale,
+        height: monitor.height / scale,
+    };
+    let (local_x, local_y) = if let Some(tray) = tray {
+        let local_tray = LogicalBounds {
+            x: (tray.x - monitor.x) / scale,
+            y: (tray.y - monitor.y) / scale,
+            width: tray.width / scale,
+            height: tray.height / scale,
+        };
+        popover_position_in_bounds(local_tray, local_bounds, is_macos)
+    } else {
+        ((local_bounds.width - MENUBAR_WIDTH - 16.0).max(8.0), 32.0)
+    };
+    (
+        (monitor.x + local_x * scale).round() as i32,
+        (monitor.y + local_y * scale).round() as i32,
+    )
+}
+
 /// Computes the global physical `(x, y)` position for the quick launcher on a single monitor
 /// using that monitor's own DPI scale factor so mixed-DPI moves never inherit the old monitor's scale.
 #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
@@ -269,6 +315,7 @@ fn monitor_for_rect(app: &AppHandle, rect: Option<&Rect>) -> Option<tauri::Monit
     app.primary_monitor().ok().flatten()
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn position_menubar_window(app: &AppHandle, window: &WebviewWindow, rect: Option<Rect>) {
     let monitor = monitor_for_rect(app, rect.as_ref());
     let scale = monitor.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
@@ -282,7 +329,47 @@ pub(super) fn position_menubar_window(app: &AppHandle, window: &WebviewWindow, r
             width: size.width,
             height: size.height,
         };
-        popover_position_in_bounds(tray, mon, cfg!(target_os = "macos"))
+        popover_position_in_bounds(tray, mon, true)
+    } else {
+        (
+            (mon.x + mon.width - MENUBAR_WIDTH - 16.0).max(mon.x + 8.0),
+            mon.y + 32.0,
+        )
+    };
+    let _ = window.set_position(LogicalPosition::new(x, y));
+}
+
+/// Places the menu-bar popover using global physical pixels on Windows/Linux so mixed-DPI moves
+/// never scale by the previous monitor's DPI.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn position_menubar_window(app: &AppHandle, window: &WebviewWindow, rect: Option<Rect>) {
+    if let Some(monitor) = monitor_for_rect(app, rect.as_ref()) {
+        let phys_mon = physical_monitor_of(&monitor);
+        let tray = rect.map(|r| {
+            let pos = r.position.to_physical::<f64>(phys_mon.scale_factor);
+            let size = r.size.to_physical::<f64>(phys_mon.scale_factor);
+            PhysicalRect {
+                x: pos.x,
+                y: pos.y,
+                width: size.width,
+                height: size.height,
+            }
+        });
+        let (x, y) = popover_position_for_physical_monitor(phys_mon, tray, false);
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+        return;
+    }
+    let mon = monitor_logical_bounds(None);
+    let (x, y) = if let Some(rect) = rect {
+        let pos = rect.position.to_logical::<f64>(1.0);
+        let size = rect.size.to_logical::<f64>(1.0);
+        let tray = LogicalBounds {
+            x: pos.x,
+            y: pos.y,
+            width: size.width,
+            height: size.height,
+        };
+        popover_position_in_bounds(tray, mon, false)
     } else {
         (
             (mon.x + mon.width - MENUBAR_WIDTH - 16.0).max(mon.x + 8.0),
@@ -304,7 +391,7 @@ pub fn launcher_collection_behavior() -> objc2_app_kit::NSWindowCollectionBehavi
 /// Applies canonical floating window level, full-screen Space behavior, and screen-capture
 /// exclusion (`NSWindowSharingType::None`) to the quick launcher / menu-bar overlay window.
 #[cfg(target_os = "macos")]
-pub(super) fn configure_window(window: &WebviewWindow) {
+pub(crate) fn configure_window(window: &WebviewWindow) {
     use objc2_app_kit::{NSWindow, NSWindowSharingType};
 
     if let Ok(raw) = window.ns_window()
@@ -319,7 +406,7 @@ pub(super) fn configure_window(window: &WebviewWindow) {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn configure_window(_window: &WebviewWindow) {}
+pub(crate) fn configure_window(_window: &WebviewWindow) {}
 
 #[cfg(test)]
 mod tests {
@@ -428,6 +515,56 @@ mod tests {
         );
         assert!(
             launcher_position_in_physical_monitors(&one_x_then_two_x, (-50.0, -50.0)).is_none()
+        );
+    }
+
+    #[test]
+    fn popover_position_physical_places_menubar_in_global_physical_pixels_across_mixed_dpi() {
+        // 2x secondary monitor to the right of a 1x primary (1920..4800 x 1800, scale 2.0 -> 1440x900 logical).
+        let secondary_2x = PhysicalMonitor {
+            x: 1920.0,
+            y: 0.0,
+            width: 2880.0,
+            height: 1800.0,
+            scale_factor: 2.0,
+        };
+        // Bottom-right tray icon on 2x secondary: local logical (1340, 860, 24, 40) ->
+        // local popover (1092, 372) -> global physical (1920 + 1092*2, 0 + 372*2) = (4104, 744).
+        let tray_bottom_2x = PhysicalRect {
+            x: 1920.0 + 1340.0 * 2.0,
+            y: 860.0 * 2.0,
+            width: 48.0,
+            height: 80.0,
+        };
+        assert_eq!(
+            popover_position_for_physical_monitor(secondary_2x, Some(tray_bottom_2x), false),
+            (4104, 744)
+        );
+        // Fallback without tray rect on 2x secondary: local logical (1084, 32) -> physical (4088, 64).
+        assert_eq!(
+            popover_position_for_physical_monitor(secondary_2x, None, false),
+            (4088, 64)
+        );
+
+        // 1x secondary monitor to the right of a 2x primary (2880..4800 x 1080, scale 1.0).
+        let secondary_1x = PhysicalMonitor {
+            x: 2880.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            scale_factor: 1.0,
+        };
+        // Top-right taskbar tray icon on 1x secondary: local logical (1700, 0, 24, 40) ->
+        // local popover (1542, 48) -> global physical (2880 + 1542, 48) = (4422, 48).
+        let tray_top_1x = PhysicalRect {
+            x: 2880.0 + 1700.0,
+            y: 0.0,
+            width: 24.0,
+            height: 40.0,
+        };
+        assert_eq!(
+            popover_position_for_physical_monitor(secondary_1x, Some(tray_top_1x), false),
+            (4422, 48)
         );
     }
 

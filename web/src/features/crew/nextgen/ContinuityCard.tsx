@@ -98,6 +98,7 @@ export function ContinuityCard({
               <button
                 type="button"
                 className="cng-btn cng-btn-primary"
+                aria-label={`Resume checkpoint ${checkpoint.id}`}
                 disabled={disabled || !onResumeCheckpoint}
                 onClick={() => onResumeCheckpoint?.(checkpoint)}
               >
@@ -106,6 +107,7 @@ export function ContinuityCard({
               <button
                 type="button"
                 className="cng-btn cng-btn-danger"
+                aria-label={`Abandon checkpoint ${checkpoint.id}`}
                 disabled={disabled || !onAbandonCheckpoint}
                 onClick={() => onAbandonCheckpoint?.(checkpoint)}
               >
@@ -114,6 +116,7 @@ export function ContinuityCard({
               <button
                 type="button"
                 className="cng-btn"
+                aria-label={`Inspect checkpoint ${checkpoint.id}`}
                 disabled={disabled}
                 aria-expanded={open}
                 onClick={() => {
@@ -226,6 +229,7 @@ export function ContinuityCard({
                   <button
                     type="button"
                     className="cng-btn"
+                    aria-label={`Clear hold: ${hold.provider} ${hold.model}`}
                     disabled={disabled || !onClearHold}
                     onClick={() => onClearHold?.(hold)}
                   >

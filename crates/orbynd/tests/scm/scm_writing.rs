@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use support::{Options, Service, TempDir, run_git};
 
-fn git(cwd: &Path, args: &[&str]) -> String {
+pub(super) fn git(cwd: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .args(args)
         .current_dir(cwd)
@@ -19,7 +19,7 @@ async fn fixture(engine: &str) -> (TempDir, Service, String, std::path::PathBuf)
     fixture_with_head(engine, true).await
 }
 
-async fn fixture_with_head(
+pub(super) async fn fixture_with_head(
     engine: &str,
     committed: bool,
 ) -> (TempDir, Service, String, std::path::PathBuf) {
@@ -461,7 +461,7 @@ fn feature_with_commit(cwd: &Path) {
     run_git(cwd, &["commit", "-qam", "feature work"]);
 }
 
-async fn pull_titles(service: &Service, thread: &str) -> Vec<String> {
+pub(super) async fn pull_titles(service: &Service, thread: &str) -> Vec<String> {
     service
         .audit(thread)
         .await

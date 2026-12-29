@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { useWorkspace } from "../workspace";
-import { readJson, writeJson } from "../../../lib/storage";
+import { isRecord, readJson, writeJson } from "../../../lib/storage";
 import {
   DEFAULT_SIDEBAR_WIDTH,
   DRAFT_LAYOUT,
@@ -9,6 +9,7 @@ import {
   isDynamicTab,
   isFileTab,
   withTab,
+  type BotTab,
   type ContextTab,
   type PaletteStart,
   type Prefs,
@@ -35,6 +36,13 @@ export function syncReduceMotionAttr(panelAnimationMs: number): void {
   else delete document.documentElement.dataset.reduceMotion;
 }
 const DRAFTS_KEY = "orbyn.drafts.v1";
+
+function savedDrafts(): Record<string, string> {
+  const raw = readJson<unknown>(DRAFTS_KEY);
+  if (!isRecord(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
 /** How many closed panel tabs Reopen closed tab remembers for one thread. */
 export const CLOSED_TABS_KEPT = 20;
 /** The tabs closed last, newest at the end, per thread layout. Kept for this run only, never saved. */
@@ -42,10 +50,15 @@ const closedTabs = new Map<string, RightTab[]>();
 /** Forgets every remembered closed tab; for tests. */
 export const forgetClosedTabs = () => closedTabs.clear();
 const rememberClosed = (layoutKey: string, tabs: RightTab[]) => {
+  const { recoveryTab } = useUi.getState();
+  if (recoveryTab) tabs = tabs.filter((id) => id !== recoveryTab);
   if (tabs.length === 0) return;
   const kept = [...(closedTabs.get(layoutKey) ?? []).filter((id) => !tabs.includes(id)), ...tabs];
   closedTabs.set(layoutKey, kept.slice(-CLOSED_TABS_KEPT));
 };
+
+/** Shell requests can precede the route change that mounts their destination panel. */
+type PreviewRequest = string | { tabId: string; threadId?: string };
 
 interface UiState extends Prefs {
   /** True while the integrated web IDE workspace owns the file editor and terminal panes. Never persisted. */
@@ -92,6 +105,10 @@ interface UiState extends Prefs {
   togglePanel(tab: ContextTab): void;
   /** Takes a surface out of this thread's tab row; closing the open one opens its neighbour, and the last one leaves the panel empty. */
   closePanelTab(tab: RightTab): void;
+  recoveryTab?: BotTab;
+  recoveryReturnTab?: RightTab | null;
+  openRecoveryTab(tab: BotTab): void;
+  retireRecoveryTab(): void;
   /** Closes every tab but this one, which opens. */
   closeOtherPanelTabs(tab: RightTab): void;
   /** Closes every tab: the panel stays open, empty. */
@@ -107,8 +124,11 @@ interface UiState extends Prefs {
   /** The default order. Which tabs are open stays as it is. */
   resetPanelTabs(): void;
   /** A URL to open, or an existing tab to reveal in the Browser panel. */
-  previewRequest: string | { tabId: string } | null;
-  showInBrowser(url: string | { tabId: string } | null): void;
+  previewRequest: PreviewRequest | null;
+  /** Captured at enqueue time, before another thread can mount its browser. */
+  previewThreadId: string | null;
+  showInBrowser(url: PreviewRequest | null): void;
+  consumePreview(threadId: string, request: PreviewRequest): boolean;
   closePanel(): void;
   setPanelOpen(open: boolean): void;
   /** On a phone-width window the panel starts closed and what happens there is not remembered. */
@@ -135,8 +155,18 @@ interface UiState extends Prefs {
 
 export const useUi = create<UiState>((set, get) => {
   let navigationNonce = 0;
+  const recoverySibling = () => {
+    const { recoveryReturnTab: tab, recoveryTab, panelTabOrder, panelTabsClosed } = get();
+    return tab && tab !== recoveryTab && panelTabOrder.includes(tab)
+      && (isDynamicTab(tab) || !panelTabsClosed.includes(tab)) ? tab : null;
+  };
   const savePrefs = () => {
-    const state = get();
+    // A failed attempt is authorized by the live roster only. Never persist its bot-only tab.
+    const { recoveryTab, ...state } = get();
+    if (recoveryTab) {
+      state.panelTabOrder = state.panelTabOrder.filter((id) => id !== recoveryTab);
+      if (state.panelTab === recoveryTab) state.panelTab = recoverySibling();
+    }
     const layouts = withLayout(state.layouts, state.layoutKey, currentLayout(state));
     set({ layouts });
     writeJson(PREFS_KEY, prefsOf({ ...state, layouts }));
@@ -167,7 +197,7 @@ export const useUi = create<UiState>((set, get) => {
       }));
       savePrefs();
     },
-    drafts: readJson<Record<string, string>>(DRAFTS_KEY) ?? {},
+    drafts: savedDrafts(),
     palette: null,
     setPalette(palette) {
       set({ palette });
@@ -265,14 +295,24 @@ export const useUi = create<UiState>((set, get) => {
       set((state) => state.fileReveal?.nonce === nonce ? { fileReveal: null } : state);
     },
     previewRequest: null,
+    previewThreadId: null,
+    consumePreview(threadId, request) {
+      const { previewRequest, previewThreadId } = get();
+      if (previewRequest !== request || (previewThreadId !== null && previewThreadId !== threadId)) return false;
+      set({ previewRequest: null, previewThreadId: null });
+      return true;
+    },
     showInBrowser(url) {
       if (url === null) {
-        set({ previewRequest: null });
+        set({ previewRequest: null, previewThreadId: null });
         return;
       }
+      const state = get();
+      const destination = typeof url === "object" ? url.threadId : undefined;
       set({
         previewRequest: url,
-        ...focusTabFields(get(), "browser"),
+        previewThreadId: destination ?? state.layoutKey,
+        ...focusTabFields(state, "browser"),
       });
     },
     togglePanel(tab) {
@@ -286,6 +326,23 @@ export const useUi = create<UiState>((set, get) => {
             },
       );
       savePrefs();
+    },
+    openRecoveryTab(tab) {
+      get().retireRecoveryTab();
+      const { layoutKey } = get();
+      closedTabs.set(layoutKey, (closedTabs.get(layoutKey) ?? []).filter((id) => id !== tab));
+      set({ ...focusTabFields(get(), tab), recoveryTab: tab, recoveryReturnTab: get().panelTab });
+      savePrefs();
+    },
+    retireRecoveryTab() {
+      const { recoveryTab } = get();
+      if (!recoveryTab) return;
+      // Automatic retirement restores the previous choice. Explicit tab closes
+      // still follow the neighbouring tab selected by keyboard focus handling.
+      const sibling = recoverySibling();
+      if (sibling && get().panelTab === recoveryTab) set({ panelTab: sibling });
+      get().closePanelTab(recoveryTab);
+      set({ recoveryTab: undefined, recoveryReturnTab: undefined });
     },
     closePanelTab(tab) {
       const { panelTabOrder, panelTabsClosed, panelTab } = get();
@@ -383,8 +440,9 @@ export const useUi = create<UiState>((set, get) => {
       savePrefs();
     },
     setLayoutKey(key) {
+      if (key === get().layoutKey) return;
+      get().retireRecoveryTab();
       const state = get();
-      if (key === state.layoutKey) return;
       const layouts = withLayout(state.layouts, state.layoutKey, currentLayout(state));
       const next = layouts[key] ?? layoutDefaults;
       set({ layouts, layoutKey: key, ...next });
@@ -400,6 +458,7 @@ export const useUi = create<UiState>((set, get) => {
       set({
         layouts: hasFiles ? withLayout(others, DRAFT_LAYOUT, currentLayout(state)) : others,
         layoutKey: threadId,
+        ...(state.previewThreadId === DRAFT_LAYOUT ? { previewThreadId: threadId } : {}),
         ...(hasFiles ? {
           panelTabOrder: state.panelTabOrder.filter((id) => !isFileTab(id)),
           panelTab: isFileTab(state.panelTab) ? null : state.panelTab,

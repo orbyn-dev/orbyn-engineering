@@ -56,16 +56,15 @@ impl Core {
                 let mode = sem_find_mode(args)?;
                 let file = optional_text(args, "file")?;
                 let checkout = mcp_sem_checkout(binding, own);
-                let res = self
-                    .sem_find_in(checkout, query, mode, file.as_deref())
-                    .await?;
+                let res =
+                    crate::vcs::sem::sem_find_in(checkout, query, mode, file.as_deref()).await?;
                 serde_json::to_value(res).map_err(|e| CoreError::Internal(e.to_string()))?
             }
             "sem_diff" => {
                 let range = optional_text(args, "range")?;
                 let staged = optional_bool(args, "staged")?;
                 let checkout = mcp_sem_checkout(binding, own);
-                let res = self.sem_diff_in(checkout, range.as_deref(), staged).await?;
+                let res = crate::vcs::sem::sem_diff_in(checkout, range.as_deref(), staged).await?;
                 serde_json::to_value(res).map_err(|e| CoreError::Internal(e.to_string()))?
             }
             "sem_impact" => {
@@ -74,15 +73,14 @@ impl Core {
                 let file = optional_text(args, "file")?;
                 let tests = optional_bool(args, "tests")?;
                 let checkout = mcp_sem_checkout(binding, own);
-                let res = self
-                    .sem_impact_in(
-                        checkout,
-                        target.as_deref(),
-                        diff.as_deref(),
-                        file.as_deref(),
-                        tests,
-                    )
-                    .await?;
+                let res = crate::vcs::sem::sem_impact_in(
+                    checkout,
+                    target.as_deref(),
+                    diff.as_deref(),
+                    file.as_deref(),
+                    tests,
+                )
+                .await?;
                 if res.available
                     && !res.affected_files.is_empty()
                     && let Err(error) =
@@ -95,7 +93,7 @@ impl Core {
             "sem_certify" => {
                 let range = optional_text(args, "range")?;
                 let checkout = mcp_sem_checkout(binding, own);
-                let res = self.sem_certify_in(checkout, range.as_deref()).await?;
+                let res = crate::vcs::sem::sem_certify_in(checkout, range.as_deref()).await?;
                 serde_json::to_value(res).map_err(|e| CoreError::Internal(e.to_string()))?
             }
             other => return Err(CoreError::NotFound(format!("tool {other}"))),

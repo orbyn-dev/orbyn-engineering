@@ -3,6 +3,7 @@
 # without replacing the destination directory inode. Keeping the directory inode stable ensures macOS Dock
 # `persistent-apps` bookmarks stay valid and never spawn duplicate Dock icons across rebuilds.
 #
+# A signed Computer Use helper is mirrored beside the desktop app.
 # Usage:
 #   scripts/macos/install-local-app.sh [options] [src_app] [dest_app]
 #
@@ -229,9 +230,82 @@ verify_bundle() {
   done
 }
 
+embedded_helper() {
+  local app
+  for app in "$1/Contents/Resources/helpers/$HELPER_APP_NAME" "$1/Contents/Helpers/$HELPER_APP_NAME"; do
+    if [ -e "$app" ] || [ -L "$app" ]; then
+      printf '%s' "$app"
+      return
+    fi
+  done
+}
+
+verify_helper() {
+  local app="$1" plist="$1/Contents/Info.plist" links
+  links="$(find "$app" -type l -print -quit)"
+  if [ -n "$links" ] || [ ! -x "$app/Contents/MacOS/orbyn-computer-use" ] ||
+     [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" != "$HELPER_BUNDLE_ID" ] ||
+     [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" != "orbyn-computer-use" ]; then
+    echo "install-local-app: refusing unrecognized helper: $app" >&2
+    exit 1
+  fi
+  codesign --verify --deep --strict "$app"
+}
+
+install_helper() {
+  mkdir -p "$(dirname "$dest")"
+  stage="$(mktemp -d "$(dirname "$dest")/.orbyn-install.XXXXXXXX")"
+  trap 'rm -rf -- "$stage"' EXIT
+  ditto "$helper_src" "$stage/$HELPER_APP_NAME"
+  verify_helper "$stage/$HELPER_APP_NAME"
+  diff -qr "$helper_src" "$stage/$HELPER_APP_NAME"
+  # Publish the whole signed bundle. Never merge trees or replace a new arrival.
+  /usr/bin/python3 - "$stage/$HELPER_APP_NAME" "$helper_dest" "$previous" <<'PYTHON'
+import ctypes, os, subprocess, sys
+source, target, previous = sys.argv[1:]
+flags = 0x4  # RENAME_EXCL
+if previous:
+    if os.path.islink(target):
+        sys.exit("install-local-app: helper became a symlink")
+    subprocess.run(["/usr/bin/diff", "-qr", previous, target], check=True)
+    flags = 0x2  # RENAME_SWAP
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.renamex_np(os.fsencode(source), os.fsencode(target), flags):
+    sys.exit("install-local-app: " + os.strerror(ctypes.get_errno()))
+PYTHON
+  rm -rf -- "$stage"
+  trap - EXIT
+}
+
 # 1. Verify the source bundle (and nested helper app if present) BEFORE quitting or modifying destination.
 echo "Verifying source bundle: $src"
 verify_bundle "$src"
+
+helper_src="$(embedded_helper "$src")"
+helper_dest="$(dirname "$dest")/$HELPER_APP_NAME"
+previous=""
+if [ -n "$helper_src" ]; then
+  verify_helper "$helper_src"
+  if [ "$helper_dest" = "$dest" ] || [ -L "$helper_dest" ]; then
+    echo "install-local-app: unsafe helper destination: $helper_dest" >&2
+    exit 1
+  fi
+  if [ -e "$helper_dest" ]; then
+    verify_helper "$helper_dest"
+    if diff -qr "$helper_src" "$helper_dest" >/dev/null; then
+      helper_src=""
+    else
+      # A matching name or bundle identifier alone does not establish ownership.
+      previous="$(embedded_helper "$dest")"
+      if [ -z "$previous" ] || ! diff -qr "$previous" "$helper_dest" >/dev/null; then
+        echo "install-local-app: refusing to replace unmanaged helper: $helper_dest" >&2
+        exit 1
+      fi
+      verify_bundle "$dest"
+      verify_helper "$previous"
+    fi
+  fi
+fi
 
 # 2. Gracefully quit running Orbyn Engineering (and helper if requested).
 if [ "$no_quit" -eq 0 ]; then
@@ -241,11 +315,16 @@ if [ "$no_quit" -eq 0 ]; then
   fi
 fi
 
+if [ -n "$helper_src" ]; then
+  install_helper
+  echo "Installed and verified: $helper_dest"
+fi
+
 # 3. Install or update in-place, preserving destination directory inode when updating.
 if [ -d "$dest" ]; then
   inode_before="$(stat -f '%i' "$dest")"
   echo "Destination inode before update: ${inode_before} (${dest})"
-  rsync -a --delete "${src}/" "${dest}/"
+  rsync -a --checksum --delete "${src}/" "${dest}/"
   touch "$dest"
   inode_after="$(stat -f '%i' "$dest")"
   echo "Destination inode after update:  ${inode_after} (${dest})"

@@ -157,6 +157,7 @@ fn mk_transport(route: &str, model: &str, tools: bool) -> OpenAiResponsesTranspo
 
 fn input(prompt: &str) -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: "run-r".into(),
         thread_id: "thr-r".into(),
         user_prompt: prompt.into(),
@@ -402,4 +403,59 @@ async fn continuation_is_route_model_scoped_redacted_and_survives_compaction() {
     assert!(body_str(3).contains("compacted state v1"));
     assert!(!body_str(4).contains("TOP_SECRET_REASONING"));
     assert!(reqs.iter().all(|r| r.body["store"] == json!(false)));
+}
+
+#[tokio::test]
+async fn settings_follow_the_recorded_request_and_only_the_completed_reply() {
+    let (route, requests) = start_server(vec![
+        sse_resp(vec![
+            r#"data: {"type":"response.completed","response":{"model":"served-v2","reasoning":{"effort":"low"},"usage":{"model":"irrelevant"}}}
+
+"#,
+        ]),
+        sse_resp(vec![
+            r#"data: {"type":"response.completed","response":{"usage":{"model":"fake","effort":"high"}}}
+
+"#,
+        ]),
+        sse_resp(vec![
+            r#"data: {"type":"response.completed","response":{"model":"sk-test-secret"}}
+
+"#,
+        ]),
+        MockResp::Status(403, "denied".into()),
+    ]).await;
+    let tr = Arc::new(
+        mk_transport(&route, "sent-alias", false).with_reasoning_effort(Some("high".into())),
+    );
+    let host = Arc::new(RecordingHost::default());
+    for index in 0..3 {
+        let events = run("private prompt", &tr, &host).await;
+        assert!(matches!(
+            events.last(),
+            Some(HarnessEvent::Finished(TurnOutcome::Completed))
+        ));
+        let settings = tr.take_settings().unwrap();
+        let seen = requests.lock().unwrap();
+        let body = &seen[index].body;
+        assert_eq!(settings.sent.model.as_deref(), body["model"].as_str());
+        assert_eq!(
+            settings.sent.effort.as_deref(),
+            body["reasoning"]["effort"].as_str()
+        );
+        assert_eq!(settings.sent.model.as_deref(), Some("sent-alias"));
+        assert_eq!(settings.sent.effort.as_deref(), Some("high"));
+        if index == 0 {
+            assert_eq!(settings.reported.model.as_deref(), Some("served-v2"));
+            assert_eq!(settings.reported.effort.as_deref(), Some("low"));
+        } else {
+            assert_eq!(json!(settings.reported), json!({}));
+        }
+    }
+    let events = run("refused", &tr, &host).await;
+    assert!(matches!(
+        events.last(),
+        Some(HarnessEvent::Finished(TurnOutcome::Failed(_)))
+    ));
+    assert!(tr.take_settings().is_none());
 }

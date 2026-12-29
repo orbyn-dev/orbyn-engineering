@@ -24,37 +24,40 @@ async function expectReviewInset(page: Page, heading: string) {
   expect(notice!.x - rail!.x - rail!.width).toBeGreaterThanOrEqual(16);
 }
 
-test("Chat, Work, Inbox and preferences fit the active desktop and phone theme", async ({ page }, info) => {
-  test.setTimeout(150_000);
-  const { service, projectId } = await startProject({ fakeEngines: true, builtUi: true, issues: true });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await githubAccount(page, true);
-    const trackers: TrackerRow[] = [
-      { tracker: "github", connected: false }, { tracker: "gitlab", connected: false },
-      { tracker: "azure_devops", connected: false }, { tracker: "forgejo", connected: false },
-      { tracker: "linear", connected: false },
-    ];
-    await page.route("**/api/issues/trackers", (route) => route.fulfill({ json: trackers }));
-    await page.goto(`${service.page}#/new/${projectId}`);
-    await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
-    // The shell and the loading announcement can be present before the
-    // route chunk or its fixture data. Wait for each screen's own content.
-    const themes = page.getByRole("radiogroup", { name: "Theme", exact: true });
-    const screens = [
-      ["preferences", "settings/appearance", themes],
-      ["chat", "new/" + projectId, page.getByRole("textbox", { name: "Message", exact: true })],
-      ["crew", "crew/team", page.getByRole("heading", { name: "Project Crew", exact: true })],
-      ["inbox", "crew/inbox?project=" + projectId, page.getByRole("button", { name: "View activity", exact: true })],
-      ["scheduled", "tasks", page.getByRole("button", { name: "New task", exact: true })],
-      ["reviews", "pulls", page.getByRole("region", { name: "Pull requests list" }).getByText("No open pull requests", { exact: true })],
-      ["issues", "issues", page.getByRole("heading", { name: "Connect a tracker", exact: true })],
-    ] as const;
-    for (const theme of ["Light", "Dark", "Dim"]) {
+for (const theme of ["Light", "Dark", "Dim"]) {
+  test(`Chat, Work, Inbox and preferences fit the ${theme} theme on desktop and phone`, async ({ page }, info) => {
+    test.setTimeout(150_000);
+    const { service, projectId } = await startProject({ fakeEngines: true, builtUi: true, issues: true });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    try {
+      await githubAccount(page, true);
+      const trackers: TrackerRow[] = [
+        { tracker: "github", connected: false }, { tracker: "gitlab", connected: false },
+        { tracker: "azure_devops", connected: false }, { tracker: "forgejo", connected: false },
+        { tracker: "linear", connected: false },
+      ];
+      await page.route("**/api/issues/trackers", (route) => route.fulfill({ json: trackers }));
+      await page.goto(`${service.page}#/new/${projectId}`);
+      await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+      // The shell and the loading announcement can be present before the
+      // route chunk or its fixture data. Wait for each screen's own content.
+      const themes = page.getByRole("radiogroup", { name: "Theme", exact: true });
+      const screens = [
+        ["preferences", "settings/appearance", themes],
+        ["chat", "new/" + projectId, page.getByRole("textbox", { name: "Message", exact: true })],
+        ["crew", "crew/team", page.getByRole("heading", { name: "Project Crew", exact: true })],
+        ["inbox", "crew/inbox?project=" + projectId, page.getByRole("button", { name: "View activity", exact: true })],
+        ["scheduled", "tasks", page.getByRole("button", { name: "New task", exact: true })],
+        ["reviews", "pulls", page.getByRole("region", { name: "Pull requests list" }).getByText("No open pull requests", { exact: true })],
+        ["issues", "issues", page.getByRole("heading", { name: "Connect a tracker", exact: true })],
+      ] as const;
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`${service.page}#/settings/appearance`);
-      await themes.getByRole("radio", { name: theme, exact: true }).click();
+      const mode = themes.getByRole("radio", { name: theme === "Dim" ? "Dark" : theme, exact: true });
+      const dim = page.getByRole("radiogroup", { name: "Dark theme", exact: true }).getByRole("radio", { name: "Dim", exact: true });
+      await mode.click();
+      if (theme === "Dim") await dim.click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme === "Light" ? "light" : "dark");
       if (theme === "Dim") await expect(page.locator("html")).toHaveAttribute("data-preset", "dim");
       for (const width of [1440, 390]) {
@@ -63,8 +66,11 @@ test("Chat, Work, Inbox and preferences fit the active desktop and phone theme",
           await page.goto(`${service.page}#/${route}`);
           await expect(content, label).toBeVisible();
           await expect(content, label).toBeInViewport();
-          if (label === "preferences") await expect(themes.getByRole("radio", { name: theme, exact: true })).toBeChecked();
-          if (label === "issues") await expect(page.getByRole("button", { name: "Connect", exact: true })).toHaveCount(trackers.length);
+          if (label === "preferences") {
+            await expect(mode).toBeChecked();
+            if (theme === "Dim") await expect(dim).toBeChecked();
+          }
+          if (label === "issues") await expect(page.getByRole("button", { name: /^Connect / })).toHaveCount(trackers.length);
           if (label === "chat") await expect(content).toBeEnabled();
           if (label === "crew") await expect(page.getByRole("button", { name: "Set up with Chief of Staff" })).toBeVisible();
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme === "Light" ? "light" : "dark");
@@ -85,12 +91,12 @@ test("Chat, Work, Inbox and preferences fit the active desktop and phone theme",
           await page.screenshot({ path: info.outputPath(`${theme}-${width}-${label}.png`), animations: "disabled" });
         }
       }
+      expect(errors).toEqual([]);
+    } finally {
+      await service.stop();
     }
-    expect(errors).toEqual([]);
-  } finally {
-    await service.stop();
-  }
-});
+  });
+}
 
 test("Reviews offers GitHub sign-in in the desktop detail and on the phone", async ({ page }) => {
   const { service } = await startProject({ fakeEngines: true, builtUi: true });
@@ -111,7 +117,8 @@ test("Reviews offers GitHub sign-in in the desktop detail and on the phone", asy
     await expect(page.getByRole("button", { name: "Not now" })).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await action.click();
-    await expect(page).toHaveURL(/#\/settings\/source-control$/);
+    await expect(page).toHaveURL(/#\/settings\/source-control\?tab=forges$/);
+    await expect(page.getByRole("tab", { name: "Forges & Accounts" })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
   } finally {
     await service.stop();
   }

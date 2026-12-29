@@ -735,17 +735,6 @@ fn full(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn repository_with_file(path: &std::path::Path, file: &str, content: &str) {
-    std::fs::create_dir_all(path).unwrap();
-    run_git(path, &["init", "-q", "-b", "main"]);
-    run_git(path, &["config", "user.email", "t@example.com"]);
-    run_git(path, &["config", "user.name", "T"]);
-    run_git(path, &["config", "maintenance.auto", "false"]);
-    std::fs::write(path.join(file), content).unwrap();
-    run_git(path, &["add", "."]);
-    run_git(path, &["commit", "-q", "-m", "first"]);
-}
-
 /// A service with the multi-repository beta on and a thread in two repositories, each on
 /// its own worktree of the thread's folder. Both worktrees hold `same.png` with different
 /// bytes: the primary's is `primary` and the other repository's is `other`.
@@ -779,10 +768,10 @@ async fn repo_thread_with(extra_env: Vec<(String, String)>) -> RepoThread {
         },
     );
     let main = dir.path().join("main");
-    repository_with_file(&main, "same.png", "primary");
+    repository(&main, &[("same.png", "primary")]);
     let project = service.project(&main, true).await;
     let other = dir.path().join("other");
-    repository_with_file(&other, "same.png", "other");
+    repository(&other, &[("same.png", "other")]);
     let (status, row) = service
         .send(
             &format!("/api/projects/{project}/repos/add-folder"),

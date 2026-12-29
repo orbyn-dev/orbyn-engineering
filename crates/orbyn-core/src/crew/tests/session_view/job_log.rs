@@ -50,7 +50,7 @@ fn ended(w: &World, thread: &str, task_id: &str) {
     );
 }
 
-fn worker_thread(w: &World, title: &str) -> String {
+pub(super) fn worker_thread(w: &World, title: &str) -> String {
     let parent = w.core.store.thread(&w.lead).unwrap();
     w.core
         .store

@@ -30,15 +30,27 @@ class BootBaselineTests(unittest.TestCase):
             self.assertFalse(Path(logs[0]["argv"][logs[0]["argv"].index("--data-dir") + 1]).exists())
             return data, logs
 
-    def test_end_to_end_and_timeout(self) -> None:
+    def test_end_to_end(self) -> None:
         d1, l1 = self._run_stub(["--no-login-shell"], {})
         self.assertTrue(d1["no_login_shell"] and all(x["env"] == "1" for x in l1))
         for k in ("binary", "binary_sha256", "git_rev", "cold_ms", "warm_ms", "warm_median_ms", "warm_p95_ms", "warm_min_ms", "warm_max_ms"): self.assertIn(k, d1)
         d2, l2 = self._run_stub([], {"ORBYN_NO_LOGIN_SHELL": "1"})
         self.assertFalse(d2["no_login_shell"] or any(x["env"] is not None for x in l2) or len(d2["warm_ms"]) != 2)
+
+    def test_timeout_stops_the_measured_process(self) -> None:
+        # The packaged daemon is one native process. A Windows .cmd launcher
+        # leaves its Python child holding stdout after the launcher is stopped.
         with tempfile.TemporaryDirectory() as tmp:
-            wrapper, t0 = _make_stub(Path(tmp), "import time\ntime.sleep(5)\n"), time.monotonic()
-            with self.assertRaises(RuntimeError): MOD.measure_boot(wrapper, Path(tmp), os.environ.copy(), timeout_s=0.2)
-            self.assertLess(time.monotonic() - t0, 1.5)
+            root = Path(tmp)
+            (root / "serve").write_text("import time\ntime.sleep(5)\n", encoding="utf-8")
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                start = time.monotonic()
+                with self.assertRaisesRegex(RuntimeError, "orbynd timed out"):
+                    MOD.measure_boot(Path(sys.executable), root, os.environ.copy(), timeout_s=0.2)
+                self.assertLess(time.monotonic() - start, 1.5)
+            finally:
+                os.chdir(previous)
 
 if __name__ == "__main__": unittest.main()

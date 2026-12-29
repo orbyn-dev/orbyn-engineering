@@ -217,10 +217,7 @@ fn extract_word_version(word: &str) -> Option<String> {
 }
 
 pub(crate) use super::fx_probe;
-#[allow(unused_imports)]
-pub(crate) use super::kiro_probe::{
-    self, has_kiro_api_key, parse_kiro_whoami, parse_kiro_whoami_with, probe_kiro_auth,
-};
+pub(crate) use super::kiro_probe::{self, probe_kiro_auth};
 
 /// The symlink-free path used for ownership checks.
 pub(crate) fn real_path(path: &Path) -> PathBuf {

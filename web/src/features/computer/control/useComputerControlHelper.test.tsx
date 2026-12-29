@@ -95,6 +95,123 @@ describe("useComputerControl cold-launch helper safety bootstrap", () => {
     tauri.cleanup();
   });
 
+  it("rearms pointer pause once with current settings when the helper releases active control", () => {
+    const tauri = installMockTauri();
+    const store = useComputerControlStore.getState();
+    setComputerSafetyHelperOwned(true);
+    const config = { enabled: true, mode: "controlled" as const, pointer_pause: false, double_esc_abort: true };
+    store.syncConfig(config);
+    store.setActiveApp({ appName: "Finder" });
+    store.syncConfig({ ...config, pointer_pause: true, double_esc_abort: false });
+    const starts = () => tauri.invokeCalls.filter((call) => call.command === "computer_safety_start");
+    expect(starts()).toHaveLength(0);
+    setComputerSafetyHelperOwned(false);
+    expect(starts().map((call) => call.args)).toEqual([{ pointerPause: true, doubleEscAbort: false }]);
+    setComputerSafetyHelperOwned(false);
+    store.setActiveApp({ appName: "Finder" });
+    expect(starts()).toHaveLength(1);
+    setComputerSafetyHelperOwned(true);
+    expect(tauri.invokeCalls.filter((call) => call.command === "computer_safety_stop")).toHaveLength(1);
+    tauri.cleanup();
+  });
+
+  it.each(["off", "idle", "paused", "guide_only"])("leaves the monitor off on %s handoff", (mode) => {
+    const tauri = installMockTauri();
+    const store = useComputerControlStore.getState();
+    setComputerSafetyHelperOwned(true);
+    store.syncConfig({
+      enabled: mode !== "off", mode: mode === "guide_only" || mode === "off" ? mode : "controlled",
+      pointer_pause: true, double_esc_abort: true,
+    });
+    if (mode !== "idle") store.setActiveApp({ appName: "Finder" });
+    if (mode === "paused") useComputerControlStore.setState({ pausedByHuman: true });
+    setComputerSafetyHelperOwned(false);
+    expect(tauri.invokeCalls.map((call) => call.command)).not.toContain("computer_safety_start");
+    tauri.cleanup();
+  });
+
+  it.each([true, false])("keeps a newer helper status (%s) over a late launch probe", async (owned) => {
+    const tauri = installMockTauri();
+    type Perm = Awaited<ReturnType<typeof api.computerPermissions>>;
+    let resolve!: (value: Perm) => void;
+    vi.spyOn(api, "computerPermissions").mockReturnValue(new Promise<Perm>((done) => { resolve = done; }));
+    vi.spyOn(api, "computerConfig").mockResolvedValue({
+      enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true,
+    });
+    render(<ComputerControlBar />);
+    await act(async () => { await Promise.resolve(); });
+    act(() => {
+      setComputerSafetyHelperOwned(owned);
+      useComputerControlStore.getState().setActiveApp({ appName: "Finder" });
+    });
+    const previous = tauri.invokeCalls.length;
+    await act(async () => {
+      resolve({
+        platform: "macos", accessibility: true, screen_recording: true, microphone: false,
+        helper_installed: !owned, helper_running: !owned,
+      });
+    });
+    expect(isComputerSafetyHelperOwned()).toBe(owned);
+    expect(tauri.invokeCalls.slice(previous).filter((c) => c.command.startsWith("computer_safety_"))).toEqual([]);
+    tauri.cleanup();
+  });
+
+  it.each([true, false])("follows a helper change to %s while resuming", async (owned) => {
+    const tauri = installMockTauri();
+    const store = useComputerControlStore.getState();
+    const config = { enabled: true, mode: "controlled" as const, pointer_pause: true, double_esc_abort: true };
+    store.syncConfig(config);
+    const save = vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
+    await store.pause();
+    setComputerSafetyHelperOwned(!owned);
+    save.mockImplementationOnce(async (cfg) => {
+      setComputerSafetyHelperOwned(owned);
+      return cfg;
+    });
+    const previous = tauri.invokeCalls.length;
+    await store.resume();
+    expect(useComputerControlStore.getState().operating).toBe(true);
+    expect(tauri.invokeCalls.slice(previous).map((c) => c.command)).toEqual(
+      owned ? ["computer_safety_start", "computer_safety_stop"] : ["computer_safety_start"],
+    );
+    tauri.cleanup();
+  });
+
+  it("does not treat clearing plugin data as a helper release and stops the monitor on control reset", () => {
+    const tauri = installMockTauri();
+    const store = useComputerControlStore.getState();
+    setComputerSafetyHelperOwned(true);
+    store.syncConfig({ enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true });
+    store.setActiveApp({ appName: "Finder" });
+    resetPluginsStore();
+    expect(isComputerSafetyHelperOwned()).toBe(true);
+    setComputerSafetyHelperOwned(false);
+    store.reset();
+    expect(tauri.invokeCalls.map((c) => c.command)).toEqual(["computer_safety_start", "computer_safety_stop"]);
+    tauri.cleanup();
+  });
+
+  it("rolls back resume when the desktop monitor cannot take over from the helper", async () => {
+    const tauri = installMockTauri({ onInvoke(command) {
+      if (command === "computer_safety_start") throw new Error("Monitor unavailable");
+    } });
+    const store = useComputerControlStore.getState();
+    store.syncConfig({ enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true });
+    const save = vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
+    await store.pause();
+    setComputerSafetyHelperOwned(true);
+    save.mockImplementationOnce(async (cfg) => {
+      setComputerSafetyHelperOwned(false);
+      return cfg;
+    });
+    await store.resume();
+    expect(save.mock.calls.map(([cfg]) => cfg.mode)).toEqual(["off", "controlled", "off"]);
+    expect(useComputerControlStore.getState()).toMatchObject({
+      operating: false, pausedByHuman: true, config: { enabled: false }, error: expect.stringMatching(/\S/),
+    });
+    tauri.cleanup();
+  });
+
   it("keeps Tauri safety active on cold mount when daemon reports helper_installed=false", async () => {
     const tauri = installMockTauri();
     vi.spyOn(api, "computerConfig").mockResolvedValue({

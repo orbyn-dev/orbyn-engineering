@@ -295,22 +295,39 @@ impl Core {
         crate::repos::asked_repo().unwrap_or_else(|| project_id.to_owned())
     }
 
+    async fn read_pull_cached<V, F, Fut>(
+        &self,
+        cache: &Swr<V>,
+        project_id: &str,
+        number: u64,
+        refresh: bool,
+        read: F,
+    ) -> Result<V>
+    where
+        V: Clone + PartialEq + Send + Sync + 'static,
+        F: FnOnce(Forge, PathBuf) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<V>> + Send + 'static,
+    {
+        let project = self.repo_project(project_id)?;
+        let disabled = self.disabled_source_control_hosts()?;
+        read_pull(cache, project, number, refresh, disabled, read).await
+    }
+
     pub(super) async fn cached_detail(
         &self,
         project_id: &str,
         number: u64,
         refresh: bool,
     ) -> Result<PullRequestDetail> {
-        let project = self.repo_project(project_id)?;
-        let disabled = self.disabled_source_control_hosts()?;
-        read_pull(
+        self.read_pull_cached(
             &self.scm_reads.detail,
-            project,
+            project_id,
             number,
             refresh,
-            disabled,
             move |forge, cwd| async move {
-                crate::source_control::forge::pull_detail(forge, &cwd, number).await
+                crate::source_control::forge::pull_detail(forge, &cwd, number)
+                    .await
+                    .map_err(|error| map_missing_pull(forge, error))
             },
         )
         .await
@@ -322,14 +339,11 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullCheck>> {
-        let project = self.repo_project(project_id)?;
-        let disabled = self.disabled_source_control_hosts()?;
-        read_pull(
+        self.read_pull_cached(
             &self.scm_reads.checks,
-            project,
+            project_id,
             number,
             refresh,
-            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::pull_checks(forge, &cwd, number).await
             },
@@ -472,14 +486,11 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullRevision>> {
-        let project = self.repo_project(project_id)?;
-        let disabled = self.disabled_source_control_hosts()?;
-        read_pull(
+        self.read_pull_cached(
             &self.scm_reads.revisions,
-            project,
+            project_id,
             number,
             refresh,
-            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::pull_revisions(forge, &cwd, number).await
             },
@@ -493,14 +504,11 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<PullStack> {
-        let project = self.repo_project(project_id)?;
-        let disabled = self.disabled_source_control_hosts()?;
-        read_pull(
+        self.read_pull_cached(
             &self.scm_reads.stack,
-            project,
+            project_id,
             number,
             refresh,
-            disabled,
             move |forge, cwd| async move {
                 let filter = crate::source_control::forge::PullFilter {
                     state: "open".into(),
@@ -541,5 +549,38 @@ impl Core {
                 }
             })
             .await
+    }
+}
+
+/// Maps a forge CLI's missing-pull-request failure to `NotFound`; other failures pass through.
+pub(super) fn map_missing_pull(forge: Forge, error: CoreError) -> CoreError {
+    match error {
+        CoreError::Git(message) if crate::source_control::forge::no_such_pull(forge, &message) => {
+            CoreError::NotFound("pull request".into())
+        }
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod pulls_detail_tests {
+    use super::*;
+
+    #[test]
+    fn missing_pulls_map_to_not_found() {
+        for (forge, msg) in [
+            (Forge::GitHub, "Could not resolve to a PullRequest with the number of 999"),
+            (Forge::GitLab, "GET /merge_requests/999: 404 Not Found"),
+            (Forge::Azure, "TF401180: The requested pull request was not found."),
+        ] {
+            assert!(matches!(
+                map_missing_pull(forge, CoreError::Git(msg.into())),
+                CoreError::NotFound(kind) if kind == "pull request"
+            ));
+        }
+        assert!(matches!(
+            map_missing_pull(Forge::GitHub, CoreError::Git("connection reset".into())),
+            CoreError::Git(_)
+        ));
     }
 }

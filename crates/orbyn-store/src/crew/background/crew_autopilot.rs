@@ -22,6 +22,26 @@ pub struct AutopilotEvent {
     pub at: String,
 }
 
+fn read_autopilot_events(
+    statement: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<AutopilotEvent>> {
+    let mut rows = statement.query(params)?;
+    let mut events = Vec::new();
+    while let Some(row) = rows.next()? {
+        let body: String = row.get(4)?;
+        events.push(AutopilotEvent {
+            id: row.get(0)?,
+            crew_id: row.get(1)?,
+            task_id: row.get(2)?,
+            kind: row.get(3)?,
+            body: serde_json::from_str(&body)?,
+            at: row.get(5)?,
+        });
+    }
+    Ok(events)
+}
+
 /// The kinds a row may have.
 pub const EVENT_KINDS: [&str; 30] = [
     "approval_started",
@@ -108,30 +128,7 @@ impl Store {
             AND NOT EXISTS(SELECT 1 FROM crew_autopilot_events r
                 WHERE r.kind IN ('second_engine_dismissed','second_engine_resolved') AND json_extract(r.body,'$.notice')=e.id)
             ORDER BY e.id DESC LIMIT ?2")?;
-        let rows = statement
-            .query_map(params![before, limit], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(|(id, crew_id, task_id, kind, body, at)| {
-                Ok(AutopilotEvent {
-                    id,
-                    crew_id,
-                    task_id,
-                    kind,
-                    body: serde_json::from_str(&body)?,
-                    at,
-                })
-            })
-            .collect()
+        read_autopilot_events(&mut statement, params![before, limit])
     }
 
     /// Idempotently ends one notice; dismissal and sign-in resolution compete
@@ -349,30 +346,7 @@ impl Store {
                      AND json_extract(r.body, '$.revert') = json_extract(f.body, '$.revert'))
              ORDER BY id DESC LIMIT ?1",
         )?;
-        let rows = statement
-            .query_map([limit], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(|(id, crew_id, task_id, kind, body, at)| {
-                Ok(AutopilotEvent {
-                    id,
-                    crew_id,
-                    task_id,
-                    kind,
-                    body: serde_json::from_str(&body)?,
-                    at,
-                })
-            })
-            .collect()
+        read_autopilot_events(&mut statement, [limit])
     }
 
     /// How many rows of each kind were written at or after `since` (RFC 3339, UTC).
@@ -393,30 +367,7 @@ impl Store {
             "SELECT id, crew_id, task_id, kind, body, at FROM crew_autopilot_events
              WHERE task_id = ?1 ORDER BY id",
         )?;
-        let rows = statement
-            .query_map([task_id], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(|(id, crew_id, task_id, kind, body, at)| {
-                Ok(AutopilotEvent {
-                    id,
-                    crew_id,
-                    task_id,
-                    kind,
-                    body: serde_json::from_str(&body)?,
-                    at,
-                })
-            })
-            .collect()
+        read_autopilot_events(&mut statement, [task_id])
     }
 
     /// The ledger rows of these kinds for every task in `task_ids`, oldest first within a task,
@@ -446,29 +397,10 @@ impl Store {
             "SELECT id, crew_id, task_id, kind, body, at FROM crew_autopilot_events
              WHERE task_id IN ({task_marks}) AND kind IN ({kind_marks}) ORDER BY id"
         ))?;
-        let rows = statement
-            .query_map(rusqlite::params_from_iter(args.iter()), |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut events: BTreeMap<String, Vec<AutopilotEvent>> = BTreeMap::new();
-        for (id, crew_id, task_id, kind, body, at) in rows {
-            let event = AutopilotEvent {
-                id,
-                crew_id,
-                task_id: task_id.clone(),
-                kind,
-                body: serde_json::from_str(&body)?,
-                at,
-            };
-            events.entry(task_id).or_default().push(event);
+        for event in read_autopilot_events(&mut statement, rusqlite::params_from_iter(args.iter()))?
+        {
+            events.entry(event.task_id.clone()).or_default().push(event);
         }
         Ok(events)
     }

@@ -242,6 +242,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "changing voice capture and hotkey settings alters local audio configuration",
     ),
     (
+        "PUT",
+        "/api/voice/config/chief",
+        "changing Voice Agent configuration on services supporting guarded calls",
+    ),
+    (
         "POST",
         "/api/voice/live/audio",
         "streaming external microphone PCM16 audio into an active live talker session",
@@ -263,13 +268,43 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/live/start-session",
+        "opening a Chief microphone session with an explicit owner",
+    ),
+    (
+        "POST",
         "/api/voice/live/stop",
         "stopping an active full-duplex live talker session",
     ),
     (
         "POST",
+        "/api/voice/live/stop-session",
+        "stopping only the specified live talker session",
+    ),
+    (
+        "POST",
         "/api/voice/live/transcript",
         "injecting externally captured user speech transcripts into an active live talker session",
+    ),
+    (
+        "POST",
+        "/api/voice/live/tts-pause",
+        "tentatively pausing live talker TTS playback during adaptive barge-in detection",
+    ),
+    (
+        "POST",
+        "/api/voice/live/tts-resume",
+        "resuming tentatively paused live talker TTS playback after a false-interrupt backchannel",
+    ),
+    (
+        "POST",
+        "/api/voice/models/download",
+        "downloading a local voice model pack writes verified files into the user's models directory",
+    ),
+    (
+        "POST",
+        "/api/voice/refine",
+        "refining dictation can send speech text to a selected provider",
     ),
     (
         "POST",

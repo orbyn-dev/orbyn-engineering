@@ -8,7 +8,7 @@ async function openTool(page: Page, tool: string) {
   await expect(panel(page).getByRole("tablist", { name: "Panel tabs" }).getByRole("tab", { name: tool })).toHaveAttribute("aria-selected", "true");
 }
 
-test("panel-workflow: review, edit, check Terminal and Browser, then recover the diff and unsaved file", async ({ page }) => {
+async function openDiffFile(page: Page) {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true, projectFolders: true })));
@@ -16,23 +16,26 @@ test("panel-workflow: review, edit, check Terminal and Browser, then recover the
   await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, (route) => route.fulfill({
     json: [
       { path: "src/first.ts", patch: "@@ -0,0 +1 @@\n+first\n", status: "added", additions: 1, deletions: 0 },
-      { path: "src/second.ts", patch, status: "added", additions: 120, deletions: 0 },
+      { path: "src/main.rs", patch, status: "added", additions: 120, deletions: 0 },
     ],
   }));
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
   await openTool(page, "Changes");
-  const changed = panel(page).getByRole("button", { name: /^Added src\/second\.ts/ });
+  const changed = panel(page).getByRole("button", { name: /^Added src\/main\.rs/ });
   await changed.click();
   const main = panel(page).locator(".x2main");
   await main.evaluate((element) => { element.scrollTop = 300; });
   await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(300);
-  const actions = panel(page).getByRole("button", { name: "Actions for src/second.ts" });
+  const actions = panel(page).getByRole("button", { name: "Actions for src/main.rs" });
   await actions.click();
   await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(300);
   await page.getByRole("menuitem", { name: "Open in tab" }).click();
-  const editor = panel(page).getByRole("textbox", { name: "Edit src/second.ts" });
-  await editor.fill("unsaved draft");
-  await expect(panel(page).getByRole("tab", { name: "second.ts, unsaved changes" })).toBeVisible();
+  await expect(panel(page).getByRole("region", { name: "Read src/main.rs" })).toBeVisible();
+  return { changed, main };
+}
+
+test("panel-workflow: recover the diff and file after checking Terminal and Browser", async ({ page }) => {
+  const { changed, main } = await openDiffFile(page);
   await openTool(page, "Terminal");
   await expect(panel(page).locator(".terminal-drawer-body")).toBeVisible();
   await openTool(page, "Browser");
@@ -56,17 +59,41 @@ test("panel-workflow: review, edit, check Terminal and Browser, then recover the
   })).toBeGreaterThanOrEqual(0);
   await find.press("Escape");
   const plus = panel(page).getByRole("button", { name: "Open a tab" });
-  await expect(plus).toHaveAccessibleDescription(/Attention needed/);
+  // Files in Chat are read-only. Unsaved state belongs to the Code editor.
+  await expect(plus).not.toHaveAccessibleDescription(/Attention needed/);
   await plus.press("Enter");
-  const file = page.getByRole("menuitem", { name: "second.ts, unsaved changes" });
-  await expect(file).toContainText("Unsaved");
+  const file = page.getByRole("menuitem", { name: /main\.rs/ });
+  await expect(file).toContainText("Open");
   await file.press("Enter");
-  await expect(editor).toHaveValue("unsaved draft");
-  const tab = panel(page).getByRole("tab", { name: "second.ts, unsaved changes" });
-  await tab.press("Delete");
-  const dialog = page.getByRole("dialog", { name: "Save changes to second.ts?" });
+  await expect(panel(page).getByRole("tab", { name: "main.rs" })).toHaveAttribute("aria-selected", "true");
+  await expect(panel(page).getByRole("region", { name: "Read src/main.rs" })).toBeVisible();
+});
+
+test("panel-workflow: Edit in Code keeps the draft across workspace changes and cancelled close", async ({ page }) => {
+  await openDiffFile(page);
+  const mode = page.getByRole("group", { name: "Workspace mode" });
+  const code = page.getByRole("region", { name: "Code workspace" });
+  const editor = code.getByRole("textbox", { name: "src/main.rs", exact: true });
+  await expect(panel(page).getByRole("region", { name: "Read src/main.rs" })).toBeVisible();
+  await panel(page).getByRole("button", { name: "Edit in Code" }).click();
+  await editor.press("Control+a");
+  await page.keyboard.insertText("unsaved draft");
+  const dirty = code.getByRole("button", { name: "Close src/main.rs, unsaved changes" });
+  await expect(dirty).toBeVisible();
+  await mode.getByRole("button", { name: "Chat", exact: true }).click();
+  await expect(panel(page).getByRole("button", { name: "Edit in Code" })).toBeVisible();
+  await openTool(page, "Terminal");
+  await expect(panel(page).locator(".terminal-drawer-body")).toBeVisible();
+  await openTool(page, "Browser");
+  await expect(panel(page).getByLabel("Search or enter URL")).toBeVisible();
+  await mode.getByRole("button", { name: "Code", exact: true }).click();
+  await expect(editor).toContainText("unsaved draft");
+  await expect(dirty).toBeVisible();
+  await code.getByRole("tab", { name: "main.rs" }).press("Delete");
+  const dialog = page.getByRole("dialog", { name: "Save main.rs before closing?" });
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(editor).toHaveValue("unsaved draft");
+  await expect(editor).toContainText("unsaved draft");
+  await expect(dirty).toBeVisible();
 });
 
 const themes = [
@@ -93,7 +120,7 @@ for (const [name, theme] of themes) {
       await context.screenshot({ path, animations: "disabled" });
       await info.attach(`${name}-${state}`, { path, contentType: "image/png" });
     };
-    await expect(context.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
+    await expect(context.getByRole("heading", { name: "No open tabs" })).toBeVisible();
     await capture("empty");
     for (const tool of ["Terminal", "Tools", "Activity", "Review", "Browser", "Changes"]) await openTool(page, tool);
     await expect(context.getByRole("group", { name: "Patch" })).toBeVisible();
@@ -138,6 +165,11 @@ for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
     await toggle.press("Enter");
     await expect(panel(page)).toHaveAttribute("data-mode", mode);
     const plus = panel(page).getByRole("button", { name: "Open a tab" });
+    if (mode === "sheet") {
+      await expect(panel(page).getByRole("heading", { level: 1 })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(plus).toBeFocused();
+    }
     await plus.press("Enter");
     await expect(page.getByRole("menu", { name: "Open a tab" })).toBeVisible();
     await page.keyboard.press("Escape");
@@ -191,7 +223,7 @@ test("Git actions stay anchored when opened during docked panel dismissal", asyn
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true })));
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
   await expect(panel(page)).toHaveAttribute("data-mode", "docked");
-  const git = page.getByRole("button", { name: "Git", exact: true });
+  const git = page.getByRole("button", { name: /^Git(:|$)/ });
   const menu = page.getByRole("menu", { name: "Git actions" });
   const toggle = page.getByRole("button", { name: "Show side panel" });
   // One browser turn avoids a round trip that can outlast the closing animation.
@@ -216,4 +248,25 @@ test("Git actions stay anchored when opened during docked panel dismissal", asyn
   await page.setViewportSize({ width: 1300, height: 900 });
   await expect(menu).toBeHidden();
   await expect(git).toBeFocused();
+});
+
+test("a narrow terminal panel keeps the wrapped menu above the output", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true })));
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  await openTool(page, "Terminal");
+  const drawer = panel(page).locator(".terminal-drawer-body");
+  await drawer.getByRole("button", { name: "New terminal", exact: true }).click();
+  await expect(drawer.getByRole("tab", { selected: true })).toBeVisible();
+  const menu = drawer.getByRole("button", { name: "Terminal menu" });
+  await page.screenshot({ path: test.info().outputPath("terminal.png") });
+  await expect.poll(() => drawer.evaluate((body) => {
+    const tab = body.querySelector('.term-head [role="tab"][aria-selected="true"]')!.getBoundingClientRect();
+    const menu = body.querySelector('[aria-label="Terminal menu"]')!.getBoundingClientRect();
+    const output = body.querySelector(".terminal-splits")!.getBoundingClientRect();
+    return menu.top >= tab.bottom && menu.bottom <= output.top;
+  })).toBe(true);
+  await menu.click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Watch only" })).toBeVisible();
 });

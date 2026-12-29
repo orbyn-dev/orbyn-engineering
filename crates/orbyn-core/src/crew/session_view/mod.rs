@@ -18,8 +18,7 @@ use serde_json::Value;
 use crate::app::Core;
 use crate::crew::channel_runner::checkpoint::session_checkpoint;
 use crate::crew::policy_read::{
-    launch_read, project_policy, worker_policy, worker_stall_cause, worker_stop_code,
-    worker_turns_used,
+    launch_read, worker_policy, worker_stall_cause, worker_stop_code, worker_turns_used,
 };
 use crate::crew::profile::ProjectCrewStore;
 use crate::error::{CoreError, Result};
@@ -58,14 +57,14 @@ pub(crate) use monitoring::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS
 use monitoring::{clean_record_text, monitoring_records};
 use notices::{NoticeInputs, collect_notices};
 use questions::question_outline;
-#[allow(unused_imports)]
-pub(crate) use redistribute::{Redistribution, eligible_work, role_label};
+#[cfg(test)]
+pub(crate) use redistribute::eligible_work;
 use tasks::session_shared_tasks;
 #[allow(unused_imports)]
 pub(crate) use tasks::task_verification;
 use workers::{attempt_group, bot_role, channel_group, group_rank, mode_of};
-#[allow(unused_imports)]
-pub(crate) use writes::{WriteConflict, WriteScope, overlapping_writes};
+#[cfg(test)]
+pub(crate) use writes::{WriteScope, overlapping_writes};
 
 /// How many events of each thread the read folds. A longer history keeps its newest page.
 const EVENT_TAIL: u32 = 5_000;
@@ -373,7 +372,7 @@ impl Core {
             &events_by_thread,
             &thread.project_id,
             &thread.cwd,
-        );
+        )?;
         workers.sort_by(|a, b| {
             group_rank(&a.group)
                 .cmp(&group_rank(&b.group))
@@ -388,7 +387,7 @@ impl Core {
             profile.as_ref(),
             &task_workers,
             &checkpoints,
-        );
+        )?;
         progress::apply(self, &mut workers, &mut shared_tasks, &task_workers);
         let stats = stats::apply(self, thread_id, &events_by_thread, &mut workers);
 
@@ -444,7 +443,7 @@ impl Core {
             delegated_work: Some(delegated_work),
             context: latest_context(selected_events),
             questions: question_outline(self, thread_id, &threads_to_read, &task_workers),
-            deliverables: deliverable_rows(self, &thread, goal.as_ref()),
+            deliverables: deliverable_rows(self, &thread, goal.as_ref())?,
             environment: environment(&project, &thread, goal.as_ref(), engine_status.as_ref()),
             workers,
             shared_tasks,
@@ -454,7 +453,9 @@ impl Core {
             wake_suppressed: (!wake_suppressed.is_empty()).then_some(wake_suppressed),
             skill_inventory: skills::latest_skill_inventory(selected_events),
             stats,
-            policy: profile.as_ref().map(project_policy),
+            policy: profile
+                .as_ref()
+                .map(orbyn_contracts::ProjectCrewProfile::policy_read),
         };
         let fingerprint = session_view_fingerprint(
             &view,

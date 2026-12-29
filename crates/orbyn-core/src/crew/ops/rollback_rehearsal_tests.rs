@@ -487,7 +487,7 @@ fn rollback_rehearsal_during_two_concurrent_jobs_drains_cleanly_and_reconciles_a
     let mut drained_jobs = 0usize;
     for (g, tok) in [(&g1, &t1), (&g2, &t2)] {
         if guests
-            .teardown_guest(&pid, &g.workspace_id, "rollback")
+            .teardown_guest(&pid, &g.workspace_id)
             .unwrap()
             .lease_released
         {

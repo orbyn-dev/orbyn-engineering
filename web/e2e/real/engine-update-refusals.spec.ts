@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { FROM, LINES, startUpdateFixture, type UpdateFixture } from "./engine-update-fixture";
+import { expect, test } from "@playwright/test";
+import { FROM, LINES, openUpdateDialog, startUpdateFixture } from "./engine-update-fixture";
 
 /**
  * An engine update that does not go through, from the providers page against a real `orbynd`, with the same stand-ins as engine-update.spec.ts
@@ -16,17 +16,6 @@ test.setTimeout(90_000);
 
 const UPDATE = "/api/engines/claude/update";
 const isUpdate = (response: { request(): { method(): string }; url(): string }) => response.request().method() === "POST" && new URL(response.url()).pathname === UPDATE;
-
-async function openUpdateDialog(page: Page, fixture: UpdateFixture) {
-  await expect.poll(async () => (await fixture.status())?.version, { timeout: 30_000 }).toBe(FROM);
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto(`${fixture.service.page}#/settings/providers`);
-  await page.getByRole("table", { name: "Providers" }).getByRole("button", { name: "Open Claude Code", exact: true }).click();
-  await page.getByRole("button", { name: "Update", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Update Claude Code?" });
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
 
 test("a failing installer leaves the engine on its version and the dialog says why", async ({ page }) => {
   const fixture = await startUpdateFixture({ fail: true });

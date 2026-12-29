@@ -150,7 +150,7 @@ where
     }
 
     let semaphore = Arc::new(Semaphore::new(max_parallel.max(1)));
-    let mut join_set: JoinSet<(usize, ToolResult)> = JoinSet::new();
+    let mut join_set: JoinSet<(usize, ToolOutcome)> = JoinSet::new();
     let mut fallback_meta: Vec<(String, String, serde_json::Value)> = Vec::with_capacity(batch_len);
 
     for (idx, proposal) in batch.into_iter().enumerate() {
@@ -165,18 +165,14 @@ where
         let task_cancel = cancel.child_token();
 
         join_set.spawn(async move {
-            let call_id = proposal.call_id.clone();
-            let name = proposal.name.clone();
-            let arguments = proposal.arguments.clone();
-
             let permit = tokio::select! {
                 biased;
                 _ = task_cancel.cancelled() => {
-                    return (idx, cancelled_result(call_id, name, arguments));
+                    return (idx, ToolOutcome::Cancelled);
                 }
                 acquired = sem_ref.acquire_owned() => match acquired {
                     Ok(permit) => permit,
-                    Err(_) => return (idx, cancelled_result(call_id, name, arguments)),
+                    Err(_) => return (idx, ToolOutcome::Cancelled),
                 },
             };
 
@@ -187,19 +183,11 @@ where
             };
             drop(permit);
 
-            (
-                idx,
-                ToolResult {
-                    call_id,
-                    name,
-                    arguments: Some(arguments),
-                    outcome,
-                },
-            )
+            (idx, outcome)
         });
     }
 
-    let mut ordered_slots: Vec<Option<ToolResult>> = vec![None; batch_len];
+    let mut ordered_slots: Vec<Option<ToolOutcome>> = vec![None; batch_len];
     let mut cancelled = false;
 
     while !join_set.is_empty() {
@@ -211,10 +199,10 @@ where
                 break;
             }
             joined = join_set.join_next() => {
-                if let Some(Ok((idx, result))) = joined
+                if let Some(Ok((idx, outcome))) = joined
                     && let Some(slot) = ordered_slots.get_mut(idx)
                 {
-                    *slot = Some(result);
+                    *slot = Some(outcome);
                 }
             }
         }
@@ -224,21 +212,22 @@ where
     ordered_slots
         .into_iter()
         .zip(fallback_meta)
-        .map(|(maybe_res, (call_id, name, arguments))| {
-            maybe_res.unwrap_or_else(|| {
+        .map(|(maybe_outcome, (call_id, name, arguments))| {
+            let outcome = maybe_outcome.unwrap_or_else(|| {
                 if is_cancelled {
-                    cancelled_result(call_id, name, arguments)
+                    ToolOutcome::Cancelled
                 } else {
-                    ToolResult {
-                        call_id,
-                        name,
-                        arguments: Some(arguments),
-                        outcome: ToolOutcome::Failed {
-                            reason: "parallel read task failed".into(),
-                        },
+                    ToolOutcome::Failed {
+                        reason: "parallel read task failed".into(),
                     }
                 }
-            })
+            });
+            ToolResult {
+                call_id,
+                name,
+                arguments: Some(arguments),
+                outcome,
+            }
         })
         .collect()
 }

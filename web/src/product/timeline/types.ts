@@ -156,6 +156,8 @@ export interface BotResultItem extends ItemBase {
   summary: string | null;
   error: string | null;
   fallbackMessageId: string | null;
+  /** Safe, read-only failure copy, classified once when folding the event. */
+  failure?: { cause: string; detail?: string };
   /** Core-owned review state is separate from completion of the bot turn and its raw summary. */
   reviewRequired?: boolean;
   reviewerBotId?: string | null;
@@ -257,8 +259,24 @@ export interface TimelineEntry {
   call?: string;
 }
 
+export interface RoutingChoice {
+  model?: string;
+  effort?: string;
+}
+
+export interface TurnRoute {
+  attempt: 1 | 2;
+  requested: RoutingChoice;
+  driver: RoutingChoice;
+  fallback?: "model_unavailable";
+  responsesSettings?: true;
+  sent?: RoutingChoice;
+  reported?: RoutingChoice;
+}
+
 /** One turn's span and how it ended, read from its own events. */
 export interface RunSpan {
+  routing?: readonly TurnRoute[];
   startedAt: string;
   endedAt: string | null;
   outcome: "success" | "cancelled" | "failed" | null;

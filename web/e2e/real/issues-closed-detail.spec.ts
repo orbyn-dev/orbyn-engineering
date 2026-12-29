@@ -58,7 +58,7 @@ test("a closed issue shows when it was closed in the Facts card and the list, an
   await frameEvidence(page, "t3gap-issue-detail-closed");
 
   await page.goto(`${service.page}#/issues`);
-  await page.getByRole("button", { name: /^Closed · \d+/ }).click();
+  await page.getByRole("group", { name: "State", exact: true }).getByRole("button", { name: "Closed 2", exact: true }).click();
   await expect(page.locator(".iss-rows > li").filter({ hasText: "Retry the queue" }).locator(".iss-sub")).toHaveText(new RegExp(`· ${AGO.source}`));
 });
 
@@ -71,7 +71,7 @@ test("a closed issue with no close date draws no closed line and no Closed row",
   await expect(page.locator(".page-sub")).not.toContainText(/ ago/);
   // The list row of the same issue is in the Closed list, with its state and no close line.
   await page.goto(`${service.page}#/issues`);
-  await page.getByRole("button", { name: /^Closed · \d+/ }).click();
+  await page.getByRole("group", { name: "State", exact: true }).getByRole("button", { name: "Closed 2", exact: true }).click();
   const row = page.locator(".iss-rows > li").filter({ hasText: "Retry the queue" });
   await expect(row).toHaveCount(1);
   await expect(row.locator(".iss-state")).toHaveText("Closed as not planned");

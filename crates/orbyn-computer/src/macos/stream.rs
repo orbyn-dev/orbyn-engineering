@@ -24,7 +24,7 @@ use super::cf::screen_recording_granted;
 use crate::screenshot::{downscale_dimensions, encode_bgra_jpeg};
 use crate::stream::{
     CapturedFrame, FrameRing, StreamConfig, StreamStats, compute_luma_thumb_bgra,
-    is_excluded_overlay_window, is_excluded_stream_app, is_protected_stream_app,
+    is_protected_stream_app,
 };
 use crate::types::ComputerError;
 
@@ -43,19 +43,12 @@ fn epoch_ms() -> u64 {
 }
 
 fn should_exclude_window(window: &SCWindow) -> bool {
-    if is_excluded_overlay_window(window.title().as_deref()) {
-        return true;
-    }
-    if let Some(app) = window.owning_application() {
-        let bundle = app.bundle_identifier();
-        let name = app.application_name();
-        let bundle_opt = (!bundle.trim().is_empty()).then_some(bundle.as_str());
-        let name_opt = (!name.trim().is_empty()).then_some(name.as_str());
-        if is_excluded_stream_app(bundle_opt, name_opt) {
-            return true;
-        }
-    }
-    false
+    let (bundle, name) = super::capture::window_owner(window);
+    super::capture::should_exclude_from_display(
+        window.title().as_deref(),
+        bundle.as_deref(),
+        name.as_deref(),
+    )
 }
 
 /// Queries the currently frontmost macOS app's `(pid, is_protected)` without blocking.
@@ -71,7 +64,7 @@ fn frontmost_app_status() -> Option<(i32, bool)> {
     })
 }
 
-fn build_display_filter(
+pub(super) fn build_display_filter(
     display_id: Option<u32>,
 ) -> Result<(SCDisplay, SCContentFilter), ComputerError> {
     let content = SCShareableContent::get()

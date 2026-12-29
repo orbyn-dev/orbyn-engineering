@@ -30,14 +30,17 @@ impl Core {
             Vec::new()
         });
         for project in projects {
-            let (crews, _) = self
-                .store
-                .background_crews_page(
-                    Some(&project.id),
-                    crate::store::BACKGROUND_PER_PROJECT_MAX,
-                    0,
-                )
-                .unwrap_or((Vec::new(), 0));
+            let (crews, _) = match self.store.background_crews_page(
+                Some(&project.id),
+                crate::store::BACKGROUND_PER_PROJECT_MAX,
+                0,
+            ) {
+                Ok(page) => page,
+                Err(error) => {
+                    tracing::warn!(%error, project = %project.id, "could not read background crews for file pass");
+                    continue;
+                }
+            };
             if !crews.iter().any(|crew| crew.enabled) {
                 continue;
             }

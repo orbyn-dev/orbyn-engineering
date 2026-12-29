@@ -7,7 +7,7 @@ import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
+import { fireAltGr, installMockFetch } from "../../../test-support";
 import { TitleBar } from "../../../app/TitleBar";
 import { Shell } from "../../../app/shell/Shell";
 import { useIdeMode } from "../ideModeStore";
@@ -304,7 +304,7 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
       expect(document.documentElement.dataset.platform).toBe("macos");
     });
 
-    const pill = screen.getByRole("button", { name: "Atlas · feat/nav" });
+    const pill = screen.getByRole("button", { name: "Atlas · feat/nav · feat-nav" });
     expect(pill).toBeVisible();
     expect((pill.textContent?.match(/Atlas/g) ?? []).length).toBe(1);
 
@@ -335,7 +335,7 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     expect(container.querySelector(".titlebar")).not.toHaveAttribute("data-code");
     expect(dragLayer).not.toHaveAttribute("data-hot");
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Atlas · feat/nav" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Atlas · feat/nav · feat-nav" })).toBeNull();
 
     // Returning to Code restores data-hot on the drag layer and clears any stale Chat tooltip.
     dragLayer.title = "Switch to Code";
@@ -344,15 +344,31 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     expect(dragLayer.title).toBe("");
   });
 
+  it("saves the current dock width on each arrow press without moving focus", async () => {
+    useIdeMode.setState({ localMode: "ide" });
+    const { container } = render(<Shell />);
+    const splitter = await screen.findByRole("separator", { name: "Resize docked chat" });
+    splitter.focus();
+    fireEvent.keyDown(splitter, { key: "ArrowLeft" });
+    expect(container.querySelector(".ide-thread-pane")).toHaveStyle({ width: "396px" });
+    expect(localStorage.getItem("orbyn.ide.threadDockWidth")).toBe("396");
+    fireEvent.keyDown(splitter, { key: "ArrowRight", shiftKey: true });
+    expect(localStorage.getItem("orbyn.ide.threadDockWidth")).toBe("348");
+    expect(splitter).toHaveFocus();
+  });
+
   it("keeps live RouteView mounted across Chat -> Code -> Chat, toggles ideIntegrated, inherits Chat project/worktree, and gates FloatingVoicePill", async () => {
+    const visit = (hash: string) => {
+      act(() => {
+        window.location.hash = hash;
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+    };
     window.location.hash = "#/pulls";
     const { container } = render(<Shell />);
     expect(screen.getByTestId("floating-voice-pill")).toBeInTheDocument();
 
-    act(() => {
-      window.location.hash = "#/threads/t-chat";
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
-    });
+    visit("#/threads/t-chat");
     const routeView = await screen.findByTestId("live-route-view");
     const composer = screen.getByLabelText("Docked thread composer");
     fireEvent.change(composer, { target: { value: "keep this live draft" } });
@@ -371,16 +387,13 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
 
     // Inherits active Chat project & worktree automatically (zero stacked .code-title, zero Launchpad).
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Atlas · feat/nav" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Atlas · feat/nav · feat-nav" })).toBeVisible();
     });
     expect(container.querySelector(".code-title")).toBeNull();
     expect(screen.queryByText("What are we working on today?")).toBeNull();
 
     // FloatingVoicePill is gated off in Code mode even on non-thread underlying routes.
-    act(() => {
-      window.location.hash = "#/pulls";
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
-    });
+    visit("#/pulls");
     expect(screen.queryByTestId("floating-voice-pill")).toBeNull();
     expect(screen.getByTestId("voice-runtime")).toBeInTheDocument();
 
@@ -390,6 +403,8 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     fireEvent.click(threadToggle);
     expect(threadToggle).toHaveAttribute("aria-pressed", "false");
     expect(container.querySelector(".ide-thread-pane")).toHaveAttribute("hidden");
+    expect(fireAltGr("{", "KeyB").defaultPrevented).toBe(false);
+    expect(threadToggle).toHaveAttribute("aria-pressed", "false");
     fireEvent.keyDown(window, { key: "b", ctrlKey: true, altKey: true });
     expect(threadToggle).toHaveAttribute("aria-pressed", "true");
     expect(container.querySelector(".ide-thread-pane")).not.toHaveAttribute("hidden");
@@ -406,20 +421,14 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
 
     // Settings over Code resets TitleBar code={false} while keeping useUi.ideIntegrated true
     // so hidden ThreadView's PanelHost/useEscapeClose stay suppressed behind Settings.
-    act(() => {
-      window.location.hash = "#/settings";
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
-    });
+    visit("#/settings");
     await waitFor(() => {
       expect(container.querySelector(".titlebar")).not.toHaveAttribute("data-code");
       expect(useUi.getState().ideIntegrated).toBe(true);
     });
 
     // Return to Chat: RouteView never unmounted and ideIntegrated resets cleanly.
-    act(() => {
-      window.location.hash = "#/threads/t-chat";
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
-    });
+    visit("#/threads/t-chat");
     await act(async () => {
       await useIdeMode.getState().setMode("ade");
     });

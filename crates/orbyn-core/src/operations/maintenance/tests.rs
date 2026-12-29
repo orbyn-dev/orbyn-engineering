@@ -1,5 +1,5 @@
 use super::DAY;
-use super::cleanup::{PARTIAL_NOTICE, REPORT_SETTING, tree_size, with_partial_notice};
+use super::cleanup::{REPORT_SETTING, tree_size};
 use super::repair::otlp_endpoint;
 use super::sync::map_refspec;
 use crate::error::CoreError;
@@ -132,13 +132,6 @@ async fn the_preview_counts_and_sizes_what_a_run_would_remove_and_removes_nothin
         core.cleanup_report().unwrap().is_none(),
         "no report is kept"
     );
-}
-
-#[test]
-fn a_partial_measurement_keeps_the_rule_reason() {
-    let reason = with_partial_notice("Merged into main");
-    assert!(reason.starts_with("Merged into main"));
-    assert!(reason.ends_with(PARTIAL_NOTICE));
 }
 
 fn cleanup_core(dir: &TempDir) -> Core {
@@ -448,7 +441,7 @@ async fn reset_app_data_stops_live_voice_capture_and_resets_computer_overlay_mod
     use orbyn_voice::vad::EnergyVad;
 
     let dir = TempDir::new();
-    let core = cleanup_core(&dir);
+    let core = std::sync::Arc::new(cleanup_core(&dir));
     core.workspace.provision().await.unwrap();
 
     let (lines, mut sent) = tokio::sync::mpsc::unbounded_channel();
@@ -485,8 +478,15 @@ async fn reset_app_data_stops_live_voice_capture_and_resets_computer_overlay_mod
     assert!(started.listening);
     assert!(core.voice_status().unwrap().listening);
 
+    let (backend, _) =
+        orbyn_voice::FakeLiveTalkerBackend::new(orbyn_voice::LiveTalkerProvider::LocalHybrid);
+    core.start_live_talker_with_backend(Default::default(), Box::new(backend))
+        .await
+        .unwrap();
+    assert!(core.voice.is_live_active());
     let result = core.reset_app_data().await.unwrap();
     assert!(result.reset);
+    assert!(!core.voice.is_live_active());
 
     assert!(
         !core.voice_status().unwrap().listening,

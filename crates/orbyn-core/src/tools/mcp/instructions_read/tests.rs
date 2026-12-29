@@ -476,3 +476,31 @@ async fn a_file_changed_after_discovery_is_omitted_not_served_stale() {
     assert!(!delivery.text.contains("changed after discovery"));
     assert!(!delivery.text.contains("Nested src rule"));
 }
+
+#[tokio::test]
+async fn default_scope_read_fails_closed_when_crew_worker_lookup_errors() {
+    let f = fixture().await;
+    let binding = McpBinding {
+        scope: RunScope {
+            run_id: "run-1".into(),
+            thread_id: f.thread.clone(),
+            project_id: f.project_id.clone(),
+            engine: "codex".into(),
+            family: "codex".into(),
+            write_scope: None,
+            mode: PermissionMode::Supervised,
+        },
+        permission_prompt: false,
+        skills: Vec::new(),
+    };
+    f.core
+        .store
+        .writer_for_test()
+        .execute_batch("DROP TABLE crew_runs")
+        .unwrap();
+    let outcome = super::read(&f.core, &binding, None).await;
+    assert!(
+        matches!(outcome, super::ReadOutcome::Refused(_)),
+        "store error in crew_task_for_worker must fail closed"
+    );
+}

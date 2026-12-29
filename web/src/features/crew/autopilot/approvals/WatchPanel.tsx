@@ -1,4 +1,5 @@
 import { ChevronLeft } from "lucide-react";
+import type { RefObject } from "react";
 import { isCrewTaskId, routeHref } from "../../../../product/state/route";
 import { Button, LinkButton } from "../../../../ui/controls";
 import type { BackgroundCrew as WireCrew } from "../../../../generated/BackgroundCrew";
@@ -25,10 +26,10 @@ export function WatchChanges({ view }: { view: WatchChangesView }) {
         </div>
         {view.rows.map((row) => (
           <div key={row.id} className="ap-bg-row" role="row">
-            <span role="cell" className="ap-clip">{row.when}</span>
-            <span role="cell">{row.change}</span>
-            <span role="cell" className="ap-mono">{row.exit}</span>
-            <span role="cell">{row.did}</span>
+            <span role="cell" className="ap-clip" data-label="When">{row.when}</span>
+            <span role="cell" data-label="Change">{row.change}</span>
+            <span role="cell" className="ap-mono" data-label="Exit">{row.exit}</span>
+            <span role="cell" data-label="What it did">{row.did}</span>
           </div>
         ))}
       </div>
@@ -58,15 +59,17 @@ export interface WatchPanelProps {
   onOpenRun?(): void;
   /** Fallback Flow task id from the started run when the change row carries none. */
   taskId?: string | null;
+  /** Optional ref to the detail root for return-focus guards. */
+  sectionRef?: RefObject<HTMLElement | null>;
 }
 
-export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNeeds, onOpenRun, taskId }: WatchPanelProps) {
+export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNeeds, onOpenRun, taskId, sectionRef }: WatchPanelProps) {
   const view = watchView(crew, watch.status, watch.changes, new Date(), repo);
   const changed = view.chip.tone === "am" || view.chip.tone === "no";
   const flowTaskId = view.banner.taskId ?? taskId ?? null;
   const flowHref = flowTaskId && isCrewTaskId(flowTaskId) ? routeHref({ name: "crew", tab: "flow", task: flowTaskId }) : null;
   return (
-    <section className="ap-page ap-watch" aria-label={crew.name + " watch"}>
+    <section ref={sectionRef} className="ap-page ap-watch" aria-label={crew.name + " watch"}>
       <header className="ap-set-head ap-watch-head">
         <button type="button" className="ap-watch-back" onClick={onBack}>
           <ChevronLeft size={14} aria-hidden />
@@ -91,7 +94,7 @@ export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNe
         {view.banner.action === "run" && (onOpenRun || flowHref) ? (
           <div className="ap-acts">
             {onOpenRun ? <Button small onClick={onOpenRun}>Open the run</Button> : null}
-            {flowHref ? <LinkButton small href={flowHref}>Open in Flow</LinkButton> : null}
+            {flowHref ? <LinkButton small href={flowHref}>Open in Activity</LinkButton> : null}
           </div>
         ) : null}
       </div>

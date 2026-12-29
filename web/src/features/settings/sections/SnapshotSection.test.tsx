@@ -5,8 +5,16 @@ import { createSnapshotMock } from "../../../../mock/snapshot";
 import { useUi } from "../../../product/state/ui";
 import { installSnapshotTransport } from "../../snapshot/shell";
 import { resetSnapshotRuntimeForTests, useSnapshot } from "../../snapshot/runtime";
-import { SnapshotRuntime, SnapshotSettingsSection } from "../../snapshot";
-import { DEFAULT_SETTINGS, macState } from "../../snapshot/snapshotFixture.test-support";
+import { SnapshotDraftChip, SnapshotRuntime, SnapshotSettingsSection } from "../../snapshot";
+import { DEFAULT_SETTINGS, macState, sourceOf } from "../../snapshot/snapshotFixture.test-support";
+
+import { searchSettings } from "../settingsSearch";
+
+it("finds Screen Recording under Point and Chat and its capture aliases", () => {
+  for (const query of ["Point and Chat", "snapshot", "snap shot", "screenshot", "screen capture"]) {
+    expect(searchSettings(query, true)[0]?.id).toBe("general-screen-recording");
+  }
+});
 
 let mock: ReturnType<typeof createSnapshotMock>;
 
@@ -24,11 +32,11 @@ afterEach(() => {
 });
 
 describe("when the shell is not there", () => {
-  it("draws no Snap Shot section, no Planned label and no disabled row", async () => {
+  it("draws no Point and Chat section, no Planned label and no disabled row", async () => {
     installSnapshotTransport(null);
     view();
     await waitFor(() => expect(useSnapshot.getState().status).toBe("hidden"));
-    expect(screen.queryByText("Snap Shot")).toBeNull();
+    expect(screen.queryByText("Point and Chat")).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
   });
 
@@ -36,7 +44,7 @@ describe("when the shell is not there", () => {
     mock.setState({ supported: false });
     view();
     await waitFor(() => expect(useSnapshot.getState().status).toBe("hidden"));
-    expect(screen.queryByText("Snap Shot")).toBeNull();
+    expect(screen.queryByText("Point and Chat")).toBeNull();
   });
 
   it("draws nothing when snapshot_state throws", async () => {
@@ -50,7 +58,7 @@ describe("when the shell is not there", () => {
     });
     view();
     await waitFor(() => expect(useSnapshot.getState().status).toBe("hidden"));
-    expect(screen.queryByText("Snap Shot")).toBeNull();
+    expect(screen.queryByText("Point and Chat")).toBeNull();
   });
 });
 
@@ -58,7 +66,7 @@ describe("the settings, off and on", () => {
   it("starts enabled by default with the Alt+Space chord and hides shortcut when switched off", async () => {
     const user = userEvent.setup();
     view();
-    const snap = await screen.findByRole("switch", { name: "Snap Shot" });
+    const snap = await screen.findByRole("switch", { name: "Point and Chat" });
     expect(snap).toBeChecked();
     expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
     expect(useUi.getState().snapshotEnabled).toBe(true);
@@ -75,15 +83,15 @@ describe("the settings, off and on", () => {
     useUi.getState().setPrefs({ snapshotEnabled: false });
     const user = userEvent.setup();
     view();
-    const snap = await screen.findByRole("switch", { name: "Snap Shot" });
+    const snap = await screen.findByRole("switch", { name: "Point and Chat" });
     await user.click(snap);
     await waitFor(() => expect(mock.configured.at(-1)?.snapshot_enabled).toBe(true));
     expect(Object.keys(mock.configured.at(-1)!).sort()).toEqual(Object.keys(DEFAULT_SETTINGS).sort());
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(useSnapshot.getState().setupOpen).toBe(true);
     expect(mock.calls.some((call) => call.command === "snapshot_setup")).toBe(false);
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
-    expect(await screen.findByRole("button", { name: "Set up Snap Shot…" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Set up Point and Chat…" })).toBeVisible();
   });
 
   it("does not offer an Allow Accessibility action", async () => {
@@ -91,7 +99,7 @@ describe("the settings, off and on", () => {
     useUi.getState().setPrefs({ snapshotEnabled: true, snapshotIncludeAccessibility: true });
     view();
     expect(await screen.findByText(/Accessibility is not allowed for Orbyn/)).toBeVisible();
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(screen.queryByRole("button", { name: "Allow Accessibility" })).toBeNull();
     expect(within(dialog).queryByText("Accessibility")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Turn off the text" })).toBeNull();
@@ -154,6 +162,18 @@ describe("the shortcut recorder", () => {
     expect(screen.queryByRole("group", { name: "Shortcut recorder" })).toBeNull();
   });
 
+  it("restores Option+Space when WebKit produces a nonbreaking space", async () => {
+    mock.setState(macState({ supported: true }));
+    useUi.getState().setPrefs({ snapshotShortcut: { kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false } });
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Change" }));
+    fireEvent.keyDown(screen.getByRole("group", { name: "Shortcut recorder" }), { key: "\u00a0", code: "Space", altKey: true });
+    expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
+    expect(screen.getByText("Space")).toBeVisible();
+    await waitFor(() => expect(mock.configured.at(-1)?.snapshot_shortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut));
+  });
+
   it("cancels with Escape and changes nothing", async () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();
@@ -162,6 +182,35 @@ describe("the shortcut recorder", () => {
     fireEvent.keyDown(screen.getByRole("group", { name: "Shortcut recorder" }), { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Shortcut recorder" })).toBeNull();
     expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
+    expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
+  });
+
+  it("lets Tab reach Cancel and restores focus to Change on Cancel or recorded chord", async () => {
+    mock.setState(macState({ supported: true }));
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Change" }));
+    const recorder = screen.getByRole("group", { name: "Shortcut recorder" });
+    expect(recorder).toHaveFocus();
+
+    await user.tab();
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("group", { name: "Shortcut recorder" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    fireEvent.keyDown(screen.getByRole("group", { name: "Shortcut recorder" }), {
+      key: "(",
+      code: "Digit9",
+      metaKey: true,
+      shiftKey: true,
+    });
+    expect(screen.queryByRole("group", { name: "Shortcut recorder" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
   });
 
   it("omits unimplemented modifier-only shortcut stubs when recording", async () => {
@@ -209,6 +258,26 @@ describe("the exclusion list", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Remove com.example.vault" }));
     expect(useUi.getState().snapshotExcludedApps).toEqual([]);
+    expect(within(dialog).getByLabelText("App id")).toHaveFocus();
+  });
+
+  it("submits App id on Enter and moves focus to the next row or input when removing", async () => {
+    mock.setState(macState({ supported: true }));
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Edit list…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Apps to skip" });
+    const input = within(dialog).getByLabelText("App id");
+
+    await user.type(input, "com.example.one{Enter}");
+    await user.type(input, "com.example.two{Enter}");
+    expect(useUi.getState().snapshotExcludedApps).toEqual(["com.example.one", "com.example.two"]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove com.example.one" }));
+    expect(within(dialog).getByRole("button", { name: "Remove com.example.two" })).toHaveFocus();
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove com.example.two" }));
+    expect(input).toHaveFocus();
   });
 
   it("refuses a 65th entry and one over 255 characters", async () => {
@@ -227,5 +296,24 @@ describe("the exclusion list", () => {
     fireEvent.change(input, { target: { value: "a".repeat(256) } });
     await user.click(within(dialog).getByRole("button", { name: "Add" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("An app id can be at most 255 characters.");
+  });
+});
+
+describe("the draft chip details dialog", () => {
+  it("focuses Done after Remove text unmounts the accessibility section", async () => {
+    const user = userEvent.setup();
+    render(
+      <SnapshotDraftChip
+        name="Snap Shot · Safari.png"
+        preview={null}
+        source={sourceOf({ accessible_text: "Sign in to continue" })}
+        onRemove={() => undefined}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Show Point and Chat details" }));
+    const dialog = await screen.findByRole("dialog", { name: "Point and Chat details" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove text" }));
+    expect(within(dialog).queryByText("Accessibility text")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Done" })).toHaveFocus();
   });
 });

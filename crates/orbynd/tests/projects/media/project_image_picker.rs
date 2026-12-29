@@ -501,7 +501,7 @@ async fn fuzzy_search_ranks_the_whole_pool_and_remembers_selections_after_reset_
     for project in &projects {
         let root = Path::new(project["path"].as_str().unwrap());
         for n in 0..205 {
-            write(root, &format!("a{n:03}/f-a-v.svg"), "<svg/>");
+            write(root, &format!("a/f-a-v-{n:03}.svg"), "<svg/>");
         }
         write(root, "z/favicon.svg", "<svg/>");
         write(root, "other/logotype.svg", "<svg/>");

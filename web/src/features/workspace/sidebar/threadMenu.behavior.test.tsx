@@ -9,6 +9,10 @@ import type { ThreadLifecycle } from "../../../generated/ThreadLifecycle";
 import { useDraftStore } from "../../../product/state/draftStore";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { installMockFetch } from "../../../test-support";
+import { useWorkspace } from "../../../product/state/workspace";
+import { api } from "../api";
+import { archiveThreads, settleThreads, snoozeThreads, wakeThreads } from "./threadActions";
+import { undoLatest, useUndoNotice } from "./threadUndo";
 import { bulkMenuItems, CustomSnoozeDialog, RenameThreadDialog, snoozeChildren, threadMenuItems, type ThreadMenuInput } from "./threadMenu";
 
 const retired = {
@@ -483,5 +487,76 @@ describe("CustomSnoozeDialog", () => {
     render(<CustomSnoozeDialog threads={[thread()]} onClose={onClose} />);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("undoing shelf changes", () => {
+  it("restores only the original pins in an archived batch", async () => {
+    const pinned = thread("pin", {}, { pinned_at: "2026-01-01T00:00:00Z" });
+    const plain = thread("plain");
+    seed(pinned, plain);
+    await archiveThreads([pinned, plain]);
+    await undoLatest();
+    expect(patches().slice(2).map(({ url, body }) => [url, body])).toEqual([
+      ["/api/threads/pin", { archived: false, pinned: true }],
+      ["/api/threads/plain", { archived: false }],
+    ]);
+  });
+
+  it("keeps the earliest saved deadline when a chat is snoozed twice before undo", async () => {
+    const original = "2099-01-01T00:00:00Z";
+    const first = thread("repeat", {}, { snoozed_until: original });
+    const later = new Date("2099-02-01T00:00:00Z");
+    seed(first);
+    await snoozeThreads([first], later);
+    await snoozeThreads([thread("repeat", {}, { snoozed_until: later.toISOString() })], new Date("2099-03-01T00:00:00Z"));
+    await undoLatest();
+    expect(patches().slice(2).map(({ body }) => body)).toEqual([{ snoozed_until: original }]);
+  });
+
+  it("does not re-snooze a thread that woke before Undo", async () => {
+    const target = thread("awake", {}, { snoozed_until: "2099-01-01T00:00:00Z" });
+    seed(target);
+    await snoozeThreads([target], new Date("2099-02-01T00:00:00Z"));
+    await wakeThreads([target]);
+    await undoLatest();
+    expect(patches()).toHaveLength(2);
+    expect(useWorkspace.getState().threads[target.id]?.lifecycle?.snoozed_until).toBeNull();
+  });
+
+  it("waits for the last response and only undoes successful changes", async () => {
+    const first = thread("early");
+    const slow = thread("slow");
+    const until = new Date("2099-01-01T00:00:00Z");
+    let fail!: (error: Error) => void;
+    const delayed = new Promise<Thread>((_, reject) => { fail = reject; });
+    const spy = vi.spyOn(api, "patchThread")
+      .mockResolvedValueOnce(thread(first.id, {}, { snoozed_until: until.toISOString() }))
+      .mockReturnValueOnce(delayed);
+    try {
+      const batch = snoozeThreads([first, slow], until);
+      await waitFor(() => expect(useWorkspace.getState().threads[first.id]).toBeDefined());
+      expect(useUndoNotice.getState().notice).toBeNull();
+      fail(new Error("Write failed"));
+      expect(await batch).toBe(false);
+      expect(useUndoNotice.getState().notice).toEqual({ action: "Snoozed", count: 1 });
+      spy.mockResolvedValueOnce(first);
+      await undoLatest();
+      expect(spy).toHaveBeenCalledTimes(3);
+      expect(spy).toHaveBeenLastCalledWith(first.id, { wake: true });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("omits expired deadlines when undoing settle or snooze", async () => {
+    const target = thread("expired", {}, { snoozed_until: "2000-01-01T00:00:00Z" });
+    seed(target);
+    await settleThreads([target]);
+    await undoLatest();
+    expect(patches().at(-1)?.body).toEqual({ settled: false });
+    await snoozeThreads([target], new Date("2099-01-01T00:00:00Z"));
+    await undoLatest();
+    expect(patches().at(-1)?.body).toEqual({ wake: true });
   });
 });

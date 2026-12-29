@@ -13,10 +13,8 @@ import { handleProjectForgeIdentity, mockForgesResponse } from "./forge/identiti
 import { handleSecurityReviewRoute } from "./security/reviews.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
+import { threadBranches, threadFamily } from "./workspaceHelpers.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
-import { threadBranches } from "./workspaceHelpers.ts";
-
-
 // Round-23 model favourites: service-owned preference keyed by connection id (base engine or account instance).
 const FAVORITES_KEY = "provider_model_favorites";
 const MAX_FAVORITES = 100;
@@ -292,13 +290,16 @@ export function handleWorkspaceRoutes(
         const thread = ctx.threads.find((t) => t.id === seg[2]);
         if (!thread) return err(404, "not_found", "Thread not found.");
         const stamp = ctx.now();
-        const base = thread.lifecycle ?? fixtures.lifecycle();
         const patch = data as UpdateThread;
         const lifecycle = {
-          ...base,
+          ...(thread.lifecycle ?? fixtures.lifecycle()),
           ...(patch.pinned === undefined ? {} : { pinned_at: patch.pinned ? stamp : null }),
           ...(patch.settled === undefined ? {} : { settled_at: patch.settled ? stamp : null }),
           ...(patch.archived === undefined ? {} : { archived_at: patch.archived ? stamp : null }),
+          ...(patch.settled ? { pinned_at: null, snoozed_until: null, woke_at: undefined } : {}),
+          ...(patch.archived ? { pinned_at: null } : {}),
+          ...(patch.wake ? { snoozed_until: null } : {}),
+          ...(patch.snoozed_until ? { snoozed_until: patch.snoozed_until, settled_at: null } : {}),
           ...(patch.unread === undefined ? {} : { unread: patch.unread }),
           ...(patch.permission_mode ? { permission_mode: patch.permission_mode } : {}),
         };
@@ -375,6 +376,7 @@ export function handleWorkspaceRoutes(
           if (seg[3] === "previews") return { status: 200, body: [] };
           const thread = ctx.threads.find((t) => t.id === seg[2]);
           if (!thread) return err(404, "not_found", "Thread not found.");
+          if (seg[3] === "family") return { status: 200, body: threadFamily(ctx, thread) };
           if (seg[3] === "diff") return { status: 200, body: fixtures.diffs[thread.id] ?? [] };
           // Mock threads are Git checkouts with no worktree setup.
           if (seg[3] === "jj" || seg[3] === "setup") return { status: 200, body: null };

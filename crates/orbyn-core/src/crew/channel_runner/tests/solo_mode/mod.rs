@@ -1,12 +1,8 @@
-use orbyn_contracts::{
-    BotEffort, CrewThreadMode, PermissionMode, RunState, ThreadChannelState, ThreadPostRequest,
-};
+use orbyn_contracts::{BotEffort, CrewThreadMode, RunState, ThreadChannelState, ThreadPostRequest};
 use serde_json::json;
 
-use super::{NewProject, NewThread, TempDir, stub_core, test_bot, test_profile};
+use super::{TempDir, add_project_and_thread, cos_binding, stub_core, test_bot, test_profile};
 use crate::crew::channel_wake::BotWakeOutcome;
-use crate::governance::approvals::RunScope;
-use crate::tools::mcp::McpBinding;
 
 fn tool_names(tools: &[serde_json::Value]) -> Vec<String> {
     tools
@@ -15,55 +11,12 @@ fn tool_names(tools: &[serde_json::Value]) -> Vec<String> {
         .collect()
 }
 
-fn cos_binding(project_id: &str, thread_id: &str, run_id: &str) -> McpBinding {
-    McpBinding {
-        scope: RunScope {
-            run_id: run_id.to_owned(),
-            thread_id: thread_id.to_owned(),
-            project_id: project_id.to_owned(),
-            engine: "alpha".into(),
-            family: "alpha".into(),
-            mode: PermissionMode::FullAccess,
-            write_scope: None,
-        },
-        permission_prompt: false,
-        skills: Vec::new(),
-    }
-}
-
 #[tokio::test]
 async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_switch() {
     let dir = TempDir::new();
     let core = stub_core(&dir, Vec::new());
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let parent = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, parent) =
+        add_project_and_thread(&core, &dir, "project", "project", false, "chief", "alpha");
 
     // 1. Unconfigured profile keeps crew_delegate in tools/list unless explicitly Solo.
     let binding = cos_binding(&project.id, &parent.id, "run-solo-1");
@@ -115,6 +68,26 @@ async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_sw
             .iter()
             .any(|name| name == "crew_delegate")
     );
+
+    // A side chat is Solo while its parent keeps the project's Ready Team profile.
+    let side = core.store.create_side_chat(&parent, "Side chat").unwrap();
+    assert!(core.chief_of_staff_context(&parent).is_some());
+    let side_binding = cos_binding(&project.id, &side.id, "run-side-1");
+    assert!(core.is_solo_thread(&side));
+    assert!(core.chief_of_staff_context(&side).is_none());
+    assert!(
+        !tool_names(&core.crew_tool_specs_for_thread(&side.id, &side_binding))
+            .iter()
+            .any(|name| name == "crew_delegate")
+    );
+    let err = core
+        .crew_delegate_tool(
+            &side_binding,
+            &json!({ "bot": "builder", "prompt": "review" }),
+        )
+        .await
+        .expect_err("a side chat must not delegate to the project crew");
+    assert!(err.message.contains("Solo mode"), "{err:?}");
 
     {
         let mut reg = core.crew.channel_runs.lock().unwrap();
@@ -193,4 +166,73 @@ async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_sw
     );
 
     core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_reviewed_solo_run_stays_solo_after_the_channel_switches_to_team() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let (project, parent) =
+        add_project_and_thread(&core, &dir, "project", "project", false, "chief", "alpha");
+    let mut profile = test_profile(&project.id, test_bot(BotEffort::Default));
+    profile.default_thread_mode = Some(CrewThreadMode::Team);
+    core.crew_save_project_profile(&project.id, profile)
+        .await
+        .unwrap();
+    core.store
+        .set_crew_thread_mode(&parent.id, CrewThreadMode::Solo)
+        .unwrap();
+    let attempt = crate::SendAttempt::new("one", "runs", &"ask")
+        .unwrap()
+        .expecting(
+            CrewThreadMode::Solo,
+            crate::store::ChannelMode {
+                enabled: true,
+                live: None,
+            },
+        )
+        .unwrap();
+    let (run, _) = core
+        .store
+        .admit_prepared_once(
+            crate::store::Admission {
+                thread_id: &parent.id,
+                prompt: "ask",
+                actor: "user",
+            },
+            &[],
+            None,
+            Some(&attempt),
+        )
+        .unwrap();
+    let post = ThreadPostRequest {
+        project_id: project.id.clone(),
+        text: "switch".into(),
+        mode: Some(CrewThreadMode::Team),
+        reply_to_task_id: None,
+        run_solo_once: false,
+        estimated_files: None,
+        requires_new_test: false,
+        target_bot_id: None,
+    };
+    core.crew_post_thread_channel(&parent.id, &post)
+        .await
+        .unwrap();
+    assert_eq!(
+        core.crew.channels.thread_mode(&parent.id),
+        Some(CrewThreadMode::Team)
+    );
+    assert!(core.is_solo_thread(&parent));
+    assert!(core.chief_of_staff_context(&parent).is_none());
+    let binding = cos_binding(&project.id, &parent.id, &run.id);
+    assert!(
+        !tool_names(&core.crew_tool_specs_for_thread(&parent.id, &binding))
+            .iter()
+            .any(|name| name == "crew_delegate")
+    );
+    core.store
+        .finish_run(&run.id, RunState::Failed, Some("done"))
+        .unwrap();
+    assert!(!core.is_solo_thread(&parent));
+    assert!(core.chief_of_staff_context(&parent).is_some());
 }

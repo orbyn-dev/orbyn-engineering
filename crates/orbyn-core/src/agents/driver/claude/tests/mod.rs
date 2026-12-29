@@ -550,9 +550,11 @@ fn a_text_only_task_create_still_becomes_a_step() {
     );
 }
 
+#[cfg(unix)]
 #[derive(Clone)]
 struct AskedElicitations(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 
+#[cfg(unix)]
 impl crate::agents::driver::claude::ElicitationAsk for AskedElicitations {
     fn question(
         &self,

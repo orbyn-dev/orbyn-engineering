@@ -69,6 +69,31 @@ packaging `Orbyn IDE.app` additionally requires (at build/packaging time only):
 - Bun (bundled inside `Orbyn IDE.app/Contents/Resources/bin/bun` for end users)
 - Visual Studio Code `1.150.0` source tree pointed to by `$VSCODE_SRC`
 
+## Stage Windows inputs locally
+
+For #3350, use the extracted Windows package produced by `bun port/tools/package-windows`
+in the Orbyn RSCode fork at `967a4884cf59e0a18d7802316b37229eee20ddc1`.
+Use VS Code 1.150.0 and the same source trees for both notice files. From this
+directory, point the script at trusted, prepared build outputs and a new folder
+under an existing parent. Only use a clean UI distribution directory.
+
+```powershell
+node --test scripts/stage-windows.test.mjs
+node scripts/stage-windows.mjs --rscode D:\build\RSCode-win32-x64 `
+  --orbynd D:\build\orbynd.exe --ui D:\build\dist --library D:\build\library `
+  --vscodeNotices D:\vscode\ThirdPartyNotices.txt `
+  --ghosttyNotices D:\rscode\native\crates\ghostty_vt\NOTICES.txt `
+  --output D:\build\Orbyn-IDE-stage
+```
+
+Staging checks both product and package versions, RSCode license and notice
+files, third-party notices and the PE machine headers of RSCode, Bun and orbynd.
+The fork's `port/tools/package-windows` validates nested native modules before
+staging. Staging does not authenticate binaries, sign or launch anything. The fork's
+`native/crates/app/src/orbyn.rs` still reads the person key from the environment.
+A private Windows handoff is required before launch integration. WebView2,
+ConPTY and the complete installer still need verification.
+
 ## Workspace, CI and release decision
 
 `desktop/src-gpui` stays outside the root Cargo workspace (`Cargo.toml` excludes it

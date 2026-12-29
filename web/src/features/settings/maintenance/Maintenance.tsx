@@ -1,3 +1,4 @@
+import { SettingsJumps } from "../nav/SettingsJumps";
 import { StorageHygieneCard } from "./storage/StorageHygieneCard";
 import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";
@@ -27,7 +28,7 @@ import { AccountComputeStatus } from "../../account";
 import { useEngineHostCrashes } from "../../enginehost";
 import { useHostProcesses } from "../engineHost/HostProcesses";
 import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCrashRow";
-import { LicenceLists, SupportLegalGroup, ThisDeviceGroup, useDownloadedUpdate, VersionCard } from "./about/AboutParts";
+import { LicenceLists, SupportLegalGroup, ThisDeviceGroup, VersionCard } from "./about/AboutParts";
 import { ConnectionStatusBlock } from "./ConnectionStatusBlock";
 import { ServiceProcesses } from "./Processes";
 import { problemTime, RecentRequestsGroup } from "./RecentRequests";
@@ -380,7 +381,7 @@ export function MaintenanceSection() {
   const info = useAsync("maintenance-platform", (signal) => api.info(signal), { keep: true });
   const prefs = useAsync("system-about-update-prefs", (signal) => queryPreferences({ scope: {}, keys: ["app_update_mode", "continue_threads_after_update"] }, signal), { keep: true });
   const [licences, setLicences] = useState(false);
-  const downloadedUpdate = useDownloadedUpdate();
+  const [later, setLater] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offline = useConnection((state) => state.offline);
@@ -389,6 +390,9 @@ export function MaintenanceSection() {
   const [prefError, setPrefError] = useState<string | null>(null);
   const actionPending = useRef(false);
   const mounted = useRef(true);
+  const versionActionRef = useRef<HTMLButtonElement>(null);
+  const pendingLaterFocus = useRef(false);
+  const pendingCheckFocus = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [actionError, setActionError] = useState<string | null>(null);
   // One truth for a build that cannot check, download or install an app update: the service's
@@ -451,6 +455,18 @@ export function MaintenanceSection() {
     } catch (problem) { setActionError(toFailure(problem).message); }
     finally { actionPending.current = false; setUpdating(false); }
   };
+  // Later moves the restart action to the update row. Both controls own the same in-flight request.
+  const downloadedUpdate = !later && (ready || installing) && app?.latest != null ? {
+    latest: app.latest,
+    error: actionError,
+    disabled: updating || installing || !app.can_apply,
+    later: () => {
+      const active = document.activeElement;
+      pendingLaterFocus.current = Boolean(active && active !== document.body && active !== document.documentElement);
+      setLater(true);
+    },
+    restart: () => void act(true),
+  } : null;
   const activeTrack = settings.data?.update_track ?? app?.track;
   const trackTag = activeTrack && activeTrack !== "stable" ? ` ${activeTrack === "nightly" ? "Nightly" : "Beta"}` : "";
   // No channel never reports the track tag, a checked time or "up to date": nothing was checked.
@@ -461,8 +477,9 @@ export function MaintenanceSection() {
     : downloading || preparing ? currentVersion
     : `${currentVersion}${checking ? "" : ` · ${updates?.checked_at ? (app?.latest ? `checked ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : "up to date") : "not checked yet"}`}`;
 
-  const check = async () => {
+  const check = async (trigger?: HTMLElement | null) => {
     if (noChannel) return;
+    if (trigger && trigger.contains(document.activeElement)) pendingCheckFocus.current = true;
     setChecking(true);
     setError(null);
     try {
@@ -474,27 +491,54 @@ export function MaintenanceSection() {
     }
   };
 
+  useEffect(() => {
+    if (!later || !pendingLaterFocus.current) return;
+    pendingLaterFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      versionActionRef.current?.focus({ preventScroll: true });
+    }
+  }, [later]);
+
+  useEffect(() => {
+    if (checking || !pendingCheckFocus.current) return;
+    pendingCheckFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      versionActionRef.current?.focus({ preventScroll: true });
+    }
+  }, [checking, available, ready, installing]);
+
   if (licences) return <LicenceLists onBack={() => setLicences(false)} />;
   const modeTitle = settingsLabel("maintenance-app-update-mode");
   const continueTitle = settingsLabel("maintenance-continue-after-update");
 
   return (
     <>
+      <SettingsJumps section="maintenance" />
       <VersionCard info={info.data} update={downloadedUpdate} />
       <SettingGroup title="App updates" dataUpdateState={noChannel ? "unavailable" : "configured"}>
         {!noChannel && offline && !available ? <SettingsBanner>You’re offline. Updates are checked when you’re back.</SettingsBanner> : null}
-        {!noChannel && failure ? <SettingsBanner tone="err" actions={<NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} disabled={checking} onClick={() => void check()}>Retry</NativeButton>}>
+        {!noChannel && failure ? <SettingsBanner tone="err" actions={<NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} disabled={checking} onClick={(event) => void check(event.currentTarget)}>Retry</NativeButton>}>
           Couldn’t check for updates. {failure}
         </SettingsBanner> : null}
         {!noChannel && available && offline ? <SettingsBanner>You’re offline. Connect to download the update.</SettingsBanner> : null}
-        {!noChannel && activeRuns && (available || ready) ? <SettingsBanner>Wait for active runs to finish before updating.</SettingsBanner> : null}
+        {!noChannel && activeRuns && (available || ready) ? <SettingsBanner>{
+          ready ? "Wait for active runs to finish before installing the update."
+            : !offline && app?.can_apply ? "You can download this update now. Wait for active runs to finish before installing it."
+            : "Wait for active runs to finish before downloading and installing the update."
+        }</SettingsBanner> : null}
         {!noChannel && app?.update_error ? <SettingsBanner tone="err">
           <span>{!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}</span>
           {app.failed_phase && SIGNATURE_REASON.test(app.update_error) ? <><br /><span>{app.update_error}</span></> : null}
         </SettingsBanner> : null}
-        {!noChannel && actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
+        {!noChannel && !downloadedUpdate && actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
         {prefError ? <SettingsBanner tone="err">{prefError}</SettingsBanner> : null}
-        <SettingRow title={modeTitle} settingId="maintenance-app-update-mode" description="Automatic installs while idle. Check & notify checks in the background and waits for you. Manual checks only when you ask.">
+        <SettingRow title={modeTitle} settingId="maintenance-app-update-mode" description={noChannel ? undefined : {
+          automatic: "Orbyn installs updates when idle.",
+          notify: "Orbyn checks in the background and waits for you to install updates.",
+          off: "Choose Check for updates to look for a new version.",
+        }[effectiveMode]}>
           <Segmented<AppUpdateMode> label={modeTitle} value={effectiveMode}
             options={UPDATE_MODES.map((option) => ({ ...option, disabled: noChannel || savingPref !== null || !modeRow || !settings.data }))}
             onChange={(next) => void savePref("app_update_mode", next)} />
@@ -510,10 +554,10 @@ export function MaintenanceSection() {
             </> : <i className="set-update-spinner spin" aria-hidden />}
           </span>
             : ready || installing ? (downloadedUpdate ? <span className="set-checking" role="status">{installing ? <><i className="set-update-spinner spin" aria-hidden />Installing {app?.latest}…</> : "Update downloaded"}</span>
-              : <><span className="sr-only" role="status">{installing ? `Installing ${app?.latest}…` : "Update downloaded"}</span>{installing ? <i className="set-update-spinner spin" aria-hidden /> : null}<NativeButton variant="primary" size="sm" disabled={updating || installing || !app?.can_apply} onClick={() => void act(true)}>Restart to update</NativeButton></>)
-            : available ? <NativeButton size="sm" disabled={updating || offline || !app?.can_apply} onClick={() => void act(false)}>{app?.failed_phase === "downloading" ? "Retry download" : "Download update"}</NativeButton>
+              : <><span className="sr-only" role="status">{installing ? `Installing ${app?.latest}…` : "Update downloaded"}</span>{installing ? <i className="set-update-spinner spin" aria-hidden /> : null}<NativeButton ref={versionActionRef} variant="primary" size="sm" disabled={updating || installing || !app?.can_apply} onClick={() => void act(true)}>Restart to update</NativeButton></>)
+            : available ? <NativeButton ref={versionActionRef} size="sm" disabled={updating || offline || !app?.can_apply} onClick={() => void act(false)}>{app?.failed_phase === "downloading" ? "Retry download" : "Download update"}</NativeButton>
             : checking ? <span className="set-checking" role="status"><i className="set-update-spinner spin" aria-hidden />Checking…</span>
-            : <NativeButton size="sm" disabled={offline} onClick={() => void check()}>Check for updates</NativeButton>}
+            : <NativeButton ref={versionActionRef} size="sm" disabled={offline} onClick={(event) => void check(event.currentTarget)}>Check for updates</NativeButton>}
         </SettingRow>
         {noChannel ? <p className="set-muted" data-update-note="no-channel" role="note">This build has no update channel.</p> : null}
         <UpdateTrack
@@ -527,7 +571,7 @@ export function MaintenanceSection() {
           onCheckNow={() => void check()}
           noChannel={noChannel}
         />
-        <SettingRow title={continueTitle} settingId="maintenance-continue-after-update" description="Resume threads the update interrupted">
+        <SettingRow title={continueTitle} settingId="maintenance-continue-after-update" description="Resume interrupted threads after an update">
           <ToggleSwitch checked={continueAfterUpdate} disabled={savingPref === "continue_threads_after_update" || !continueRow} label={continueTitle} hideLabel onChange={(on) => void savePref("continue_threads_after_update", on)} />
         </SettingRow>
       </SettingGroup>
@@ -538,7 +582,7 @@ export function MaintenanceSection() {
         <ConnectionStatusBlock />
         <AccountComputeStatus />
       </AdvancedGroup>
-      <AdvancedGroup id="maintenance-telemetry" label="OpenTelemetry export" summary="Traces, metrics, and logs OTLP endpoints">
+      <AdvancedGroup id="maintenance-telemetry" label="OpenTelemetry export" summary="Choose where to send traces, metrics and logs">
         <TelemetryGroup />
       </AdvancedGroup>
       <AdvancedGroup id="maintenance-this-device" label="This device" summary="Default theme and environment icon published to remote viewers">

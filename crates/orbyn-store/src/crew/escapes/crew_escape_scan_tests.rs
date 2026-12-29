@@ -40,7 +40,6 @@ fn candidates_are_merges_without_an_escape_newest_first_and_bounded() {
     assert_eq!(ids(0, 50), vec![new.clone(), mid.clone(), old.clone()]);
     assert_eq!(ids(150, 50), vec![new.clone(), mid.clone()]);
     assert_eq!(ids(0, 2), vec![new, mid]);
-    let _ = (old, reverted);
 }
 
 #[test]

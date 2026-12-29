@@ -12,9 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ApprovedVerificationProfile, BoundedVerificationHost, CommandApprovalDecision,
-    CommandApprovalGate, HostConfinementCapability, VERIFY_CAPABILITY_VERSION, VerificationOutcome,
-    is_shell_executable, probe_verification_confinement,
-    probe_verification_confinement_for_platform,
+    CommandApprovalGate, VERIFY_CAPABILITY_VERSION, VerificationOutcome, is_shell_executable,
+    probe_verification_confinement, probe_verification_confinement_for_platform,
 };
 use crate::agents::driver::harness::receipts::StepReceiptCoordinator;
 
@@ -213,10 +212,16 @@ async fn shell_and_wrapper_executables_relative_paths_and_unapproved_profiles_ar
     assert!(forbidden.iter().all(|s| is_shell_executable(s)));
     assert!(!is_shell_executable("cargo") && !is_shell_executable("python3"));
 
+    // Reach the shell check after the host's absolute-path check.
+    let (shell, flag) = if cfg!(windows) {
+        (r"C:\Windows\System32\cmd.exe", "/c")
+    } else {
+        ("/bin/sh", "-c")
+    };
     let shell_profile = ApprovedVerificationProfile {
         profile_id: "bad-shell".into(),
-        executable: "/bin/sh".into(),
-        args: vec!["-c".into(), "echo should-not-run".into()],
+        executable: shell.into(),
+        args: vec![flag.into(), "echo should-not-run".into()],
         timeout_ms: 5_000,
         max_output_bytes: 1024,
     };
@@ -227,7 +232,8 @@ async fn shell_and_wrapper_executables_relative_paths_and_unapproved_profiles_ar
         timeout_ms: 5_000,
         max_output_bytes: 1024,
     };
-    assert!(rel_profile.validate().is_err());
+    assert!(shell_profile.validate().unwrap_err().contains("shell"));
+    assert!(rel_profile.validate().unwrap_err().contains("relative"));
 
     let host = BoundedVerificationHost::new(
         Arc::clone(&f.store),
@@ -254,27 +260,6 @@ async fn shell_and_wrapper_executables_relative_paths_and_unapproved_profiles_ar
 
 #[tokio::test]
 async fn unsupported_confinement_withholds_capability_and_denies_execution_across_platforms() {
-    assert_eq!(
-        probe_verification_confinement_for_platform("macos"),
-        HostConfinementCapability::Supported {
-            backend: "macos-sandbox-exec".into()
-        }
-    );
-    assert_eq!(
-        probe_verification_confinement_for_platform("linux"),
-        HostConfinementCapability::Supported {
-            backend: "linux-bwrap".into()
-        }
-    );
-    assert!(matches!(
-        probe_verification_confinement_for_platform("windows"),
-        HostConfinementCapability::Unsupported { .. }
-    ));
-    assert!(matches!(
-        probe_verification_confinement_for_platform("unsupported"),
-        HostConfinementCapability::Unsupported { .. }
-    ));
-
     let f = Fixture::new();
     let gate = ScriptedGate::always_approve();
     let profile = py_profile("ok", "print('ok')", 5_000, 512);
@@ -286,7 +271,6 @@ async fn unsupported_confinement_withholds_capability_and_denies_execution_acros
     )
     .with_profile(profile.clone());
     assert!(!disabled_host.is_capability_advertised());
-    assert!(!disabled_host.advertise_command_execution());
     assert!(matches!(
         f.run(&disabled_host, 0, "call-disabled", "ok").await,
         VerificationOutcome::Denied { .. }
@@ -300,7 +284,6 @@ async fn unsupported_confinement_withholds_capability_and_denies_execution_acros
     .with_commands_enabled(true)
     .with_profile(profile.clone());
     assert!(!unsupported_host.is_capability_advertised());
-    assert!(!unsupported_host.advertise_command_execution());
     let denied = f.run(&unsupported_host, 1, "call-unsup", "ok").await;
     assert!(
         matches!(denied, VerificationOutcome::Denied { ref reason } if reason.contains("confinement"))

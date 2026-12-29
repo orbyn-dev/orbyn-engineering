@@ -13,11 +13,6 @@ pub(crate) use prompt::{
 };
 pub(crate) use scratchpad::{ChiefScratchpad, ScratchpadIntercept};
 pub(crate) use state::ChiefCommsRegistry;
-#[allow(
-    unused_imports,
-    reason = "re-exported for Slice 3/4 runtime consumers and tests"
-)]
-pub(crate) use state::{ChiefCommsRunState, CommittedChiefMessage, MAX_TELL_USER_CALLS_PER_RUN};
 pub(crate) use tool::tell_user_tool_spec;
 
 use orbyn_contracts::{
@@ -174,3 +169,6 @@ mod runtime_tests;
 mod tests;
 #[cfg(test)]
 mod tool_tests;
+
+#[cfg(test)]
+mod voice_model_tests;

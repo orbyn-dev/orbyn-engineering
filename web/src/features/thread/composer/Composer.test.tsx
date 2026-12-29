@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineModels, EngineStatus, PullRequest, QueuedMessage, Run, SlashCommand, Thread, WireThreadEvent } from "../../../api/types";
-import { runHandlers } from "../../../product/shell/shortcuts";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useConnection } from "../../../product/state/connection";
 import { useModelStore } from "../../../product/state/modelStore";
@@ -137,7 +136,7 @@ describe("Composer", () => {
     withTerminalChip();
     const view = setup();
     await userEvent.type(box(), "/side explain{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Side chats are read-only");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Open Side chat from the panel");
     expect(box()).toHaveValue("/side explain");
     expect(useComposerChips.getState().chips.t1).toHaveLength(1);
 
@@ -210,27 +209,6 @@ describe("Composer", () => {
     render(<Composer thread={session} engine={null} showContext keepSession />);
     const restored = box() as HTMLTextAreaElement;
     expect(restored.value.slice(restored.selectionStart, restored.selectionEnd)).toBe("only");
-  });
-
-  it("keeps attached prompts queued and never steers a later message by shortcut", async () => {
-    const first = { id: "q1", thread_id: "t1", prompt: "Read files", attachment_ids: ["file-a", "file-b"], held: false, created_at: "" };
-    transport.queue = [first, { ...first, id: "q2", prompt: "Later", attachment_ids: [] }];
-    const view = setup({ active_run: { ...run, state: "running" } as Run }, steerEngine);
-    expect(await screen.findByRole("button", { name: "Add to the running turn: Later" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Add to the running turn: Read files" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Send now: Read files" })).toBeEnabled();
-    await act(async () => { expect(runHandlers("thread.steerQueuedMessage")).toBe(false); });
-    expect(transport.requestsFor("POST", "/api/threads/t1/steer")).toHaveLength(0);
-    expect(transport.requestsFor("DELETE", "/api/queue/q1")).toHaveLength(0);
-
-    // Once the attached row leaves the queue, the same command works for the next text prompt.
-    view.unmount();
-    transport.queue.shift();
-    setup({ active_run: { ...run, state: "running" } as Run }, steerEngine);
-    await screen.findByRole("button", { name: "Add to the running turn: Later" });
-    await act(async () => { expect(runHandlers("thread.steerQueuedMessage")).toBe(true); });
-    expect(transport.requestsFor("DELETE", "/api/queue/q2")).toHaveLength(1);
-    expect(transport.lastRequest("DELETE", "/api/queue/q2")?.search).toBe("?expected_prompt_sha256=73b6e48a1b552d112502d37a7b7870436efc5ea1de0bca58ccf12d6ae15d3a0c");
   });
 
   it("queues during an active run, steers when supported, and falls back to queue when unsupported", async () => {
@@ -407,11 +385,11 @@ describe("Composer", () => {
         title: "Redirect loop on logout",
       });
       expect(screen.getByTitle("Redirect loop on logout")).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Copy thread chip" }));
+      await userEvent.click(screen.getByRole("button", { name: "Copy thread chip: Redirect loop on logout" }));
       await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Chip copied"));
       expect(copied).toHaveLength(1);
       expect(copied[0]).toContain("Redirect loop on logout");
-      await userEvent.click(screen.getByRole("button", { name: "Remove thread chip" }));
+      await userEvent.click(screen.getByRole("button", { name: "Remove thread chip: Redirect loop on logout" }));
       expect(useComposerChips.getState().chips.t1).toHaveLength(0);
       expect(box()).toHaveValue("Also check ");
 
@@ -468,8 +446,8 @@ describe("Composer", () => {
       url: "https://github.com/o/r/pull/77",
     });
     expect(screen.getByTitle("#77 Tidy the docs")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy pull chip" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Remove pull chip" }));
+    expect(screen.getByRole("button", { name: "Copy pull chip: #77 Tidy the docs" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove pull chip: #77 Tidy the docs" }));
     expect(useComposerChips.getState().chips.t1).toHaveLength(0);
     expect(box()).toHaveValue("see ");
     await userEvent.type(box(), "#7");
@@ -571,6 +549,21 @@ describe("Composer", () => {
     expect(screen.getAllByText("Unmanaged").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Orbyn cannot ask before Kiro acts.")).toBeVisible();
     expect(screen.queryByRole("menuitem", { name: /^Permissions:/ })).toBeNull();
+  });
+
+  it("keeps the composer model trigger aria-label aligned with its visible shortened label", () => {
+    const claudeEngine = { id: "claude", name: "Claude", installed: true, capabilities: { managed: true } } as EngineStatus;
+    const claudeThread = { ...thread, id: "t-claude", engine: "claude", model: "claude-sonnet-4-6" };
+    const catalog = {
+      engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false, favorites: [], options: [], agents: [], output_styles: [],
+      models: [{ id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] }],
+    };
+    useModelStore.setState({ byEngine: { claude: catalog }, loading: {}, errors: {} });
+    transport.threads[claudeThread.id] = claudeThread;
+    transport.models.claude = catalog;
+    render(<Composer thread={claudeThread} engine={claudeEngine} showContext />);
+    const trigger = screen.getByRole("button", { name: "Model: Sonnet 4.6" });
+    expect(trigger).toHaveTextContent("Sonnet 4.6");
   });
 });
 

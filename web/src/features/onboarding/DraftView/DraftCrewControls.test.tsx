@@ -346,6 +346,38 @@ describe("DraftCrewControls", () => {
     expect(getRememberedThreadMode(madeThread.id)).toBe("solo");
   });
 
+  it.each(["unconfigured", "proposed", "probing", "stale"])("returns from %s setup with the same Solo draft until Team is chosen", async (state) => {
+    const user = userEvent.setup();
+    useDraftStore.setState({ soloSetupProject: null });
+    useUi.getState().setDraft(DRAFT_KEY, "Keep this draft");
+    let ready = false;
+    vi.mocked(fetch).mockImplementation(async () => Response.json(ready ? {
+      project_id: "a", state: "ready", default_thread_mode: "team",
+      roster: [{ id: "chief", provider: "codex", model: "m1", effort: "medium", enabled: true }],
+    } : { project_id: "a", state }));
+    function Draft({ busy = false }) {
+      const crew = useDraftCrewControls("a", busy);
+      return <>{crew.modeToggle}{crew.setupBanner}</>;
+    }
+    const view = render(<Draft busy />);
+    expect(await screen.findByRole("tab", { name: "Solo" })).toBeDisabled();
+    expect(screen.queryByRole("link", { name: "Team setup" })).toBeNull();
+    view.rerender(<Draft />);
+    const setup = screen.getByRole("link", { name: "Team setup" });
+    expect(setup).toHaveAttribute("href", "#/crew/setup?project=a");
+    await user.click(setup);
+    view.unmount();
+    ready = true;
+    render(<Draft />);
+    const team = await screen.findByRole("tab", { name: "Team" });
+    expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Keep this draft");
+    expect(screen.getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("link", { name: "Team setup" })).toBeNull();
+    await user.click(team);
+    expect(team).toHaveAttribute("aria-selected", "true");
+    useUi.getState().setDraft(DRAFT_KEY, "");
+  });
+
   it("disables Team and allows Solo when project is unconfigured or stale", async () => {
     vi.mocked(fetch).mockImplementation(async () => Response.json({ project_id: "p-stale", state: "stale" }));
     function DraftToggle() { return useDraftCrewControls("p-stale", false).modeToggle; }

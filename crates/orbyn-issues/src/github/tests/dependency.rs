@@ -1,19 +1,12 @@
 //! The open Dependabot alerts feed: GitHub pages them by cursor and rejects `page`, so `gh` is scripted to answer as
 //! the real endpoint does (HTTP 400 on `page`, a `Link: rel="next"` header carrying an `after` cursor).
 
+use super::write_create::{GhAnswer, github};
 use super::*;
 use orbyn_scm::forge::{Forge, with_crew_input_fixture};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-
-type GhAnswer = Arc<dyn Fn(Forge, &Path, &[&str], Option<&str>) -> Result<String> + Send + Sync>;
-
-fn github() -> GitHub {
-    GitHub {
-        cwd: std::env::temp_dir(),
-    }
-}
 
 fn alerts(first: u64, count: u64) -> Value {
     Value::Array(

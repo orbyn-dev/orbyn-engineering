@@ -13,7 +13,6 @@ use super::pending::{Capture, Pending};
 use super::settings::Settings;
 use super::state::SnapShotState;
 
-const FORBIDDEN: &str = "forbidden";
 const NOT_FOUND: &str = "not_found";
 const UNAVAILABLE: &str = "unavailable";
 const INVALID_SETTINGS: &str = "invalid_settings";
@@ -27,9 +26,7 @@ pub enum SetupAction {
     RetryShortcut,
 }
 
-fn require_caller(window: &WebviewWindow) -> Result<(), &'static str> {
-    crate::presence::require_caller(window).map_err(|_| FORBIDDEN)
-}
+use crate::presence::require_product_caller as require_caller;
 
 fn take_answer(id: &str, capture: Capture) -> Value {
     let mut source = json!({
@@ -46,14 +43,18 @@ fn take_answer(id: &str, capture: Capture) -> Value {
     if let Some(accessible_text) = capture.accessible_text() {
         source["accessible_text"] = json!(accessible_text);
     }
-    json!({
+    let mut answer = json!({
         "id": id,
         "name": "Snap Shot.png",
         "mime_type": "image/png",
         "size_bytes": capture.png().len(),
         "source": source,
         "png_base64": STANDARD.encode(capture.png()),
-    })
+    });
+    if let Some(selection) = capture.selection {
+        answer["selection"] = json!(selection);
+    }
+    answer
 }
 
 fn take_capture(pending: &mut Pending, id: &str) -> Result<Capture, &'static str> {
@@ -78,6 +79,21 @@ pub fn snapshot_state(
     Ok(snapshot.state())
 }
 
+async fn run_on_main<T: Send + 'static>(
+    app: AppHandle,
+    task: impl FnOnce(&AppHandle) -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, &'static str> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(task(&handle));
+    })
+    .map_err(|_| UNAVAILABLE)?;
+    tauri::async_runtime::spawn_blocking(move || receiver.recv().map_err(|_| UNAVAILABLE))
+        .await
+        .map_err(|_| UNAVAILABLE)??
+}
+
 /// `snapshot_configure` takes the flat settings object the page sends, not a
 /// `{ settings: ... }` wrapper.
 #[tauri::command]
@@ -88,12 +104,10 @@ pub async fn snapshot_configure(
 ) -> Result<SnapShotState, &'static str> {
     require_caller(&window)?;
     let settings = settings_from_body(request.body())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let snapshot = app.state::<SnapShot>();
-        snapshot.configure(&app, settings)
+    run_on_main(app, move |app| {
+        app.state::<SnapShot>().configure(app, settings)
     })
     .await
-    .map_err(|_| UNAVAILABLE)?
 }
 
 #[tauri::command]
@@ -147,6 +161,14 @@ pub async fn snapshot_setup(
     action: SetupAction,
 ) -> Result<SnapShotState, &'static str> {
     require_caller(&window)?;
+    if matches!(action, SetupAction::RetryShortcut) {
+        return run_on_main(app, |app| {
+            let snapshot = app.state::<SnapShot>();
+            snapshot.apply_shortcut(app);
+            Ok(snapshot.state())
+        })
+        .await;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let snapshot = app.state::<SnapShot>();
         let state = match action {
@@ -159,10 +181,7 @@ pub async fn snapshot_setup(
                 snapshot.start_capture(&app)?;
                 snapshot.state()
             }
-            SetupAction::RetryShortcut => {
-                snapshot.apply_shortcut(&app);
-                snapshot.state()
-            }
+            SetupAction::RetryShortcut => unreachable!(),
         };
         Ok(state)
     })
@@ -207,6 +226,27 @@ mod tests {
         assert_eq!(answer["mime_type"], "image/png");
         assert_eq!(answer["size_bytes"], 9_u64);
         assert!(matches!(take_capture(&mut pending, &id), Err(NOT_FOUND)));
+    }
+
+    #[test]
+    fn selection_stays_out_of_the_upload_source() {
+        let mut image = capture();
+        image.selection = crate::snapshot::selection::Selection::from_outcome(
+            &crate::snapshot::overlay::SelectionOutcome::Region {
+                display_x: -800.,
+                display_y: 30.,
+                width: 200.,
+                height: 90.,
+                monitor_scale: 2.,
+                pinned: vec![],
+            },
+        );
+        let answer = take_answer("test", image);
+        assert_eq!(answer["selection"]["x"], -800.);
+        assert_eq!(answer["selection"]["width"], 200.);
+        assert_eq!(answer["selection"]["toggle"], false);
+        assert!(answer["source"].get("selection").is_none());
+        assert!(take_answer("test", capture()).get("selection").is_none());
     }
 
     #[test]

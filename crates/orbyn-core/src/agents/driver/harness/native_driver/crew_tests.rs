@@ -201,7 +201,12 @@ async fn host_serialization_privileges_budget_and_unknown_replay_block() {
     let over = r#"[{"task_id":"s3","kind":"edit","allowed_write_paths":["z.txt"],"estimated_cost_usd":0.3}]"#;
     assert!(matches!(
         run_call(&lh, "c2b", over).await,
-        ToolOutcome::Denied { .. }
+        ToolOutcome::Denied { reason } if reason.contains("cost ceiling exceeded")
+    ));
+    let cycle = r#"[{"task_id":"cy1","kind":"edit","allowed_write_paths":["c1.txt"],"estimated_cost_usd":0.05,"depends_on":["cy2"]},{"task_id":"cy2","kind":"edit","allowed_write_paths":["c2.txt"],"estimated_cost_usd":0.05,"depends_on":["cy1"]}]"#;
+    assert!(matches!(
+        run_call(&lh, "c2cy", cycle).await,
+        ToolOutcome::Denied { reason } if reason.contains("dependency cycle")
     ));
     let dup_id = r#"[{"task_id":"s1","kind":"edit","allowed_write_paths":["x.txt"],"estimated_cost_usd":0.1}]"#;
     assert!(matches!(
@@ -215,12 +220,23 @@ async fn host_serialization_privileges_budget_and_unknown_replay_block() {
         unknown_call_ids: HashSet::from(["task_dup".into()]),
         unknown_digests: HashSet::new(),
     };
-    let h2 = mk(cp_lead, prior, Arc::clone(&calls));
+    let h2 = mk(cp_lead.clone(), prior, Arc::clone(&calls));
     let dup = r#"[{"task_id":"task_dup","kind":"edit","allowed_write_paths":["a.txt"]}]"#;
     assert!(
         matches!(run_call(&h2, "c4", dup).await, ToolOutcome::Failed { reason } if reason.contains("Unknown"))
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    // Storage receipt errors must surface as ToolOutcome::Failed, not a policy denial.
+    let conn = rusqlite::Connection::open(dir.path().join("orbyn.sqlite3")).unwrap();
+    conn.execute_batch("DROP TABLE harness_step_receipts")
+        .unwrap();
+    let h3 = mk(cp_lead, Default::default(), Arc::clone(&calls));
+    let fresh = r#"[{"task_id":"after_drop","kind":"edit","allowed_write_paths":["d.txt"],"estimated_cost_usd":0.1}]"#;
+    assert!(matches!(
+        run_call(&h3, "c5", fresh).await,
+        ToolOutcome::Failed { reason } if reason.contains("crew delegation receipt error")
+    ));
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -187,6 +187,7 @@ export function HarnessAdvancedFields({
                     type="button"
                     className="oh-icon-btn"
                     aria-label={`Remove header ${idx + 1}`}
+                    disabled={offline}
                     onClick={() => onRemoveHeader(pair.id)}
                   >
                     <Trash2 size={14} aria-hidden />

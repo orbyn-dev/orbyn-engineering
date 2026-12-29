@@ -39,6 +39,13 @@ async fn untrusted_project_hints_are_read_without_execution_or_file_changes() {
     write(&root, "orbyn.json", config);
     write(&root, "logo.svg", b"<svg>project-file</svg>");
     write(&root, "favicon.svg", b"<svg>automatic</svg>");
+    // A missing intermediate directory cannot be resolved through "..".
+    let fallback = core.project_icon(&project.id).await.unwrap().image.unwrap();
+    assert_eq!(fallback.source, ProjectIconSource::Automatic);
+    assert_eq!(fallback.relative_path, "favicon.svg");
+    assert!(!root.join("executed").exists());
+
+    std::fs::create_dir(root.join("assets")).unwrap();
     let response = core.project_icon(&project.id).await.unwrap();
     assert_eq!(response.project_id, project.id);
     assert_eq!(response.project_path, project.path);

@@ -5,7 +5,7 @@ use super::store_sql as sql;
 pub const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL),
     (2, THREAD_LIFECYCLE),
-    (3, COMPOSER),
+    (3, sql!("threads/composer/schema.sql")),
     (4, TIMELINE),
     (5, CHECKPOINTS),
     (6, PULL_REQUESTS),
@@ -21,8 +21,9 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (16, LIMIT_STOPS),
     (17, VISITS_AND_RESUMES),
     (18, PROJECT_SETUP),
-    (19, PREPARATION_RETRY),
-    (20, WORKTREE_CLEANUP),
+    // A retry may only use captured code and input. Schema 18 captures stay unavailable.
+    (19, sql!("threads/composer/preparation_retry.sql")),
+    (20, "SELECT 1;"), // Fence older cleanup writers that ignore project Off/Custom.
     (21, PROJECT_ICONS),
     (22, PROJECT_IMAGE_HISTORY),
     (23, QUESTION_ATTACHMENTS),
@@ -188,6 +189,12 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (162, sql!("threads/chief_comms/runs_chief_comms.sql")),
     (163, sql!("perf_indexes.sql")),
     (164, sql!("fts_search.sql")),
+    (165, sql!("threads/composer/attachment_admission.sql")),
+    (166, sql!("threads/composer/send_attempts.sql")),
+    (167, sql!("threads/composer/expected_mode.sql")),
+    (168, sql!("threads/composer/run_mode.sql")),
+    (169, sql!("crew_planning/direct/removed_snapshot.sql")),
+    (170, sql!("threads/composer/recovered_inputs.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -324,23 +331,6 @@ ALTER TABLE projects ADD COLUMN project_icon TEXT;
 ALTER TABLE projects ADD COLUMN favicon_path TEXT;
 ALTER TABLE projects ADD COLUMN metadata_revision INTEGER NOT NULL DEFAULT 0
     CHECK(typeof(metadata_revision) = 'integer' AND metadata_revision >= 0);
-"#;
-// Semantic writer fence: older cleanup writers ignore project Off/Custom and could remove a
-// protected worktree. Preserve all existing values; schema 19 rejects this before opening.
-const WORKTREE_CLEANUP: &str = "SELECT 1;";
-
-// Captured project code and input belong to preparation, never to a retry request.
-// Null captures from schema 18 remain unavailable rather than guessing a command.
-const PREPARATION_RETRY: &str = r#"
-ALTER TABLE thread_setup ADD COLUMN script TEXT;
-ALTER TABLE thread_setup ADD COLUMN run_id TEXT;
-ALTER TABLE thread_setup ADD COLUMN prompt TEXT;
-ALTER TABLE thread_setup ADD COLUMN attachment_ids TEXT;
-ALTER TABLE thread_setup ADD COLUMN engine TEXT;
-ALTER TABLE thread_setup ADD COLUMN model_selection TEXT;
-ALTER TABLE runs ADD COLUMN preparation_retry_of TEXT;
-ALTER TABLE runs ADD COLUMN preparation_handoff TEXT;
-ALTER TABLE queued_messages ADD COLUMN preparation_run_id TEXT;
 "#;
 
 // Thread creation and its first-turn setup fence commit together. Older cores
@@ -531,32 +521,6 @@ ALTER TABLE threads ADD COLUMN auto_settle INTEGER;
 ALTER TABLE threads ADD COLUMN settle_hold INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE threads ADD COLUMN position REAL NOT NULL DEFAULT 0;
 CREATE INDEX threads_by_parent ON threads(parent_thread_id);
-"#;
-
-const COMPOSER: &str = r#"
-ALTER TABLE threads ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'supervised';
-ALTER TABLE threads ADD COLUMN plan_mode INTEGER NOT NULL DEFAULT 0;
-CREATE TABLE queued_messages (
-    id TEXT PRIMARY KEY,
-    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    prompt TEXT NOT NULL,
-    attachment_ids TEXT NOT NULL,
-    held INTEGER NOT NULL DEFAULT 0,
-    -- Sent next, ahead of the order, and not held by the stop it caused.
-    urgent INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX queued_by_thread ON queued_messages(thread_id, urgent);
-CREATE TABLE attachments (
-    id TEXT PRIMARY KEY,
-    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    mime TEXT NOT NULL,
-    size INTEGER NOT NULL,
-    path TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX attachments_by_thread ON attachments(thread_id);
 "#;
 
 const TIMELINE: &str = r#"

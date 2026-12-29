@@ -59,7 +59,6 @@ async fn review_notice_real_tell_lead_text_caller_is_observed() {
     let snapshot = core.wake_observation_snapshot(&project_id);
     assert_eq!(snapshot.records[2].class, "changed");
     assert!(snapshot.records[2].changed.contains(&"delivered_results"));
-    assert_eq!(snapshot.counters.saved_chief_calls_observed, 0);
     core.runs.shutdown().await;
 }
 

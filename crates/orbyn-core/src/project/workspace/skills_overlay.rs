@@ -18,12 +18,6 @@ impl Workspace {
         self.skill_library.clone()
     }
 
-    /// Drop the overlay and read the workspace root again; used when another library is
-    /// installed, adopted or reset.
-    pub(crate) fn clear_skill_library_overlay(&self) -> Result<()> {
-        self.skill_library.clear_overlay()
-    }
-
     /// Publish the library at `commit` from the workspace's own Git object store. This
     /// works after a fetch even when the commit is only reachable from a remote-tracking
     /// ref, because a local clone carries the fetched objects, and it never mutates the
@@ -72,16 +66,6 @@ impl Workspace {
             .await
     }
 
-    #[cfg(test)]
-    pub(crate) fn skill_library_current_revision(&self) -> Option<String> {
-        self.skill_library.current_revision()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn skill_library_current_root(&self) -> Option<std::path::PathBuf> {
-        self.skill_library.current_root()
-    }
-
     pub(super) fn restore_overlay_or_clear(
         &self,
         restored: Result<()>,
@@ -91,7 +75,7 @@ impl Workspace {
         match restored {
             Ok(()) => err,
             Err(re) => {
-                let _ = self.clear_skill_library_overlay();
+                let _ = self.skill_library.clear_overlay();
                 crate::error::CoreError::Invalid(format!(
                     "{ctx}; overlay cleared ({err}; restore: {re})."
                 ))
@@ -116,7 +100,7 @@ impl Workspace {
         if actual == rev && prior_matches {
             return None;
         }
-        let _ = self.clear_skill_library_overlay();
+        let _ = self.skill_library.clear_overlay();
         Some(crate::error::CoreError::Invalid(format!(
             "Merge failed; overlay cleared at {actual} ({err})."
         )))

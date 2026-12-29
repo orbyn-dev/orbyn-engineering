@@ -63,7 +63,7 @@ fn found_at(rig: &Rig, task: &str, unix: i64) {
     rig.w
         .core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_escapes SET found_unix = ?1 WHERE merge_task_id = ?2",
             rusqlite::params![unix, task],
@@ -102,15 +102,7 @@ fn log(rig: &Rig, files: Files) -> EscapeLog {
     EscapeLog::new(rig.w.core.store.clone(), Arc::new(files))
 }
 
-/// The one item a read returned, unpacked by pattern so a test names what it expects instead of counting places. A read
-/// that returns none or several fails here with the items attached.
-fn one<'a, T: std::fmt::Debug>(items: &'a [T], what: &str) -> &'a T {
-    match items {
-        [item] => item,
-        [] => panic!("no {what}: {items:?}"),
-        _ => panic!("{} {what}s where one is expected: {items:?}", items.len()),
-    }
-}
+use super::api::one;
 
 fn lane(name: &str) -> wire::BacktestLaneInput {
     wire::BacktestLaneInput {
@@ -383,7 +375,7 @@ async fn an_unreadable_log_is_not_measured_never_partial() {
     rig.w
         .core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(&format!(
             "PRAGMA ignore_check_constraints = ON;
              UPDATE crew_escapes SET state = 'bogus' WHERE merge_task_id = '{}';

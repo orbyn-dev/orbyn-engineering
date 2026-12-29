@@ -12,7 +12,7 @@ use orbyn_contracts::{
 use orbyn_harness::{
     AuthMode, EndpointUrlMode,
     ModelChunk::{self, Complete, Error as ErrChunk, TextDelta as Delta, ToolCall},
-    ProviderProtocol::{AnthropicMessages as Anth, OpenAiChatCompletions as Oai},
+    ProviderProtocol::AnthropicMessages as Anth,
     ToolProposal,
 };
 use orbyn_voice::live::{LiveTalkerEvent, LocalHybridBackend, VoiceTurnNoticeKind};
@@ -22,7 +22,7 @@ use tokio::sync::{Notify, broadcast::Receiver, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use super::prompt::{build_fast_talker_context, build_fast_talker_system_prompt};
-use super::resolve::{resolve_fast_talker_client, select_fast_model};
+use super::resolve::resolve_fast_talker_client;
 use super::{
     FastTalkerModelClient, FastTalkerRequest, VOICE_MEMORY_MAX_TOTAL_CHARS, VOICE_MEMORY_MAX_TURNS,
     VoiceMemory, VoiceTurnRole,
@@ -154,6 +154,7 @@ impl LiveHarness {
         let req = LiveTalkerTranscriptRequest {
             text: text.into(),
             is_final: true,
+            ..Default::default()
         };
         self.core.ingest_live_transcript(req).await.unwrap();
     }
@@ -358,6 +359,8 @@ async fn direct_thread_fallback_errors_and_barge_in_mid_stream() {
 
     // 2. Barge-in mid-stream cancels FastTalkerBrain and stops TTS cleanly.
     h.set_mode(Some(Fast));
+    assert!(!h.core.live_talker_status().unwrap().active);
+    h.start(Some(Fast)).await;
     h.say("Tell me a quick story").await;
     within("entered stream", entered.notified()).await;
     h.wait_spoken("First sentence spoken.").await;
@@ -439,7 +442,6 @@ async fn memory_bounds_resolver_vendor_override_and_computer_use_prompt() {
     };
     assert_eq!(pick(None), "gpt-4o-mini");
     assert_eq!(pick(Some(&ovr("gpt-5-mini"))), "gpt-5-mini");
-
     // Managed Anthropic profile + Keychain OpenAI key + OpenAI override -> picks OpenAI!
     core.harness_connections
         .upsert_profile(UpsertProfileSpec {
@@ -452,6 +454,8 @@ async fn memory_bounds_resolver_vendor_override_and_computer_use_prompt() {
             credential_ref: None,
             api_key: Some(RedactedSecret::new("sk-ant-test-key")),
             model_id: "claude-sonnet-4-5".into(),
+            model_settings: None,
+            clear_context_limit: false,
             allowed_models: Some(vec!["claude-sonnet-4-5".into(), "claude-haiku-4-5".into()]),
             explicit_local_trust: false,
             extra_headers: Default::default(),
@@ -459,34 +463,17 @@ async fn memory_bounds_resolver_vendor_override_and_computer_use_prompt() {
         })
         .unwrap();
     assert_eq!(pick(Some(&ovr("gpt-4o-mini"))), "gpt-4o-mini");
-    assert_eq!(pick(None), "claude-haiku-4-5");
-
-    let sel = |p, u, d, allow: &[&str], over| {
-        let a: Vec<_> = allow.iter().map(|s| (*s).to_owned()).collect();
-        select_fast_model(p, u, d, &a, over)
-    };
-    let ua = "https://api.anthropic.com/v1/messages";
-    let ug = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-    let ud = "https://api.deepseek.com/chat/completions";
-    let ul = "http://127.0.0.1:11434/v1/chat/completions";
-    let (ca, ha) = ("claude-sonnet-4-5", "claude-3-5-haiku-latest");
-    assert_eq!(sel(Anth, ua, ca, &[ha], None), ha);
-    assert_eq!(
-        sel(Anth, ua, ca, &[], Some("gpt-4o-mini")),
-        "claude-haiku-4-5"
-    );
-    let go = Some("models/gemini-2.5-flash-lite");
-    assert_eq!(
-        sel(Oai, ug, "gemini-2.5-pro", &["gemini-2.5-flash"], go),
-        "gemini-2.5-flash-lite"
-    );
-    assert_eq!(
-        sel(Oai, ud, "deepseek-reasoner", &["deepseek-chat"], None),
-        "deepseek-chat"
-    );
-    assert_eq!(
-        sel(Oai, ul, "llama3.2:latest", &["llama3.2:latest"], None),
-        "llama3.2:latest"
+    // An unverified managed profile can take text but cannot inherit tools
+    // from a first-party hostname or a sibling model.
+    assert_eq!(pick(None), "gpt-4o-mini");
+    let text_only = resolve_fast_talker_client(&core, tid, None, &[]).unwrap();
+    assert_eq!(text_only.model_id(), "claude-haiku-4-5");
+    let unknown = ovr("claude-not-enabled");
+    assert_ne!(
+        resolve_fast_talker_client(&core, tid, Some(&unknown), &[])
+            .unwrap()
+            .model_id(),
+        "claude-not-enabled"
     );
 
     let cu = ComputerUseConfig {
@@ -497,4 +484,115 @@ async fn memory_bounds_resolver_vendor_override_and_computer_use_prompt() {
     core.set_computer_use_config(cu).unwrap();
     let p = build_fast_talker_system_prompt(&build_fast_talker_context(&core, tid, Some("en-US")));
     assert!(p.contains("computer_act") && p.contains("computer_draw"));
+}
+
+#[tokio::test]
+async fn chief_conversation_never_corrects_an_earlier_build() {
+    check_chief_conversation(false).await;
+}
+
+#[tokio::test]
+async fn interrupted_chief_conversation_never_corrects_an_earlier_build() {
+    check_chief_conversation(true).await;
+}
+
+// Workspace preparation can take longer than the state transition under test.
+// Subscribe before enqueue so even an immediate notify_waiters is observed.
+pub(super) fn driver_entry(step: &mut RunStep) -> impl Future<Output = ()> + use<> {
+    let signal = Arc::new(Notify::new());
+    step.start_entered = Some(signal.clone());
+    let entered = signal.notified_owned();
+    async move {
+        tokio::time::timeout(std::time::Duration::from_secs(90), entered)
+            .await
+            .expect("voice fixture did not reach the driver");
+    }
+}
+
+async fn check_chief_conversation(interrupt: bool) {
+    use super::{FastTalkerBrain, LocalHybridRouter, controls, handoff};
+    use crate::plugins::voice::live_hybrid_router::LocalHybridCancel;
+
+    let (mut build, finish) = RunStep::gated("Built.");
+    let steers = Arc::new(Mutex::new(Vec::new()));
+    build.steerable = true;
+    build.steers_out = Some(steers.clone());
+    let entered_driver = driver_entry(&mut build);
+    let h = setup_live(vec![build], vec![], Some(Fast)).await;
+    let session = h.core.live_talker_status().unwrap().session_id.unwrap();
+    let receipt = handoff::enqueue_build_for_test(&h.core, &h.tid, &session);
+    let run_id = receipt.run_id.clone().unwrap();
+    entered_driver.await;
+    wait_for("running build", || {
+        h.core.store.run(&run_id).unwrap().state == RunState::Running
+    })
+    .await;
+    let cancel = Arc::new(LocalHybridCancel::new());
+    let router = LocalHybridRouter::new(
+        std::sync::Weak::new(),
+        cancel.clone(),
+        tokio::sync::broadcast::channel(16).0,
+        h.tts.clone(),
+        Default::default(),
+        true,
+    );
+    let entered = Arc::new(Notify::new());
+    let gate = interrupt.then(|| (entered.clone(), Arc::new(Notify::new())));
+    let head = vec![Delta("It's noon".into())];
+    let response = Step(head, gate, vec![Delta(" in Paris.".into()), Complete]);
+    let (client, seen) = FakeClient::new(vec![response]);
+    // Seed the receipt at generation zero. Exercise the real conversational
+    // turn and control paths without replacing the managed account resolver.
+    let memory = Arc::new(Mutex::new(VoiceMemory {
+        handoff: Some(receipt),
+        ..Default::default()
+    }));
+    for (generation, text) in [
+        (1, "What time is it in Paris?"),
+        (2, "Actually, I meant London."),
+    ] {
+        cancel.cancel_active_turn();
+        let token = CancellationToken::new();
+        let turn = FastTalkerBrain::run_turn(
+            &router,
+            &h.core,
+            &h.tid,
+            text.into(),
+            client.clone(),
+            vec![handoff::tool()],
+            Default::default(),
+            &memory,
+            generation,
+            &token,
+        );
+        if interrupt && generation == 1 {
+            let started = entered.notified();
+            within("interrupt conversational stream", async {
+                tokio::join!(turn, async {
+                    started.await;
+                    token.cancel();
+                });
+            })
+            .await;
+            assert!(memory.lock().unwrap().snapshot().is_empty());
+        } else {
+            turn.await;
+        }
+    }
+    let mut receipt = {
+        let mem = memory.lock().unwrap();
+        assert_eq!(
+            mem.snapshot().last().unwrap().text,
+            "Did you mean to correct the task or our conversation?"
+        );
+        mem.handoff.clone().unwrap()
+    };
+    controls::refresh(&h.core, &mut receipt);
+    assert_eq!(receipt.state, "running");
+    assert_eq!(receipt.run_id, Some(run_id));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    finish.notify_one();
+    wait_idle(&h.core).await;
+    assert!(steers.lock().unwrap().is_empty());
+    assert_eq!(h.prompts.lock().unwrap().len(), 1);
 }

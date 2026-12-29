@@ -225,6 +225,42 @@ describe("IDE native menus (IDE-029) & Finder drop (IDE-044)", () => {
     expect(menuCalls.at(-1)).toEqual(["set_code_menu_state", { active: false }]);
   });
 
+  it("keeps a dirty draft while the person key is unavailable and restores desktop menu actions on recovery", async () => {
+    const session = sessionFor({ projectId: "p-atlas", worktreeId: "wt-atlas", revision: "rev-atlas" });
+    await session.open("draft.ts", true);
+    session.update("draft.ts", { text: "unsaved draft" });
+    const workspace = () => (
+      <Workbench session={session} row={worktreeAtlas} git refreshed={0} refreshCheckout={vi.fn()} />
+    );
+    const run = (command: "ide.save" | "ide.saveAll" | "ide.reveal" | "ide.toggleTerminal" | "ide.find") =>
+      act(() => onShellEvent({ type: "command", command }));
+
+    mocks.personKey = false;
+    const { rerender } = render(workspace());
+    await screen.findByLabelText("draft.ts");
+    run("ide.find");
+    expect(mocks.editorRuns).toEqual([{ path: "draft.ts", command: "find" }]);
+    run("ide.save");
+    run("ide.saveAll");
+    run("ide.reveal");
+    run("ide.toggleTerminal");
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.openOutside).not.toHaveBeenCalled();
+    expect(session.store.getState().terminal).toBe(false);
+    expect(session.find("draft.ts")?.text).toBe("unsaved draft");
+
+    mocks.personKey = true;
+    rerender(workspace());
+    run("ide.reveal");
+    run("ide.toggleTerminal");
+    run("ide.save");
+    expect(mocks.openOutside).toHaveBeenCalledExactlyOnceWith({ path: "draft.ts", reveal: true });
+    expect(session.store.getState().terminal).toBe(true);
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
+      path: "draft.ts", content: "unsaved draft", base_revision: "r1",
+    }));
+  });
+
   it("executes every File, Edit, View, and Go ide.* menu command on live Workbench and IdeWorkspace", async () => {
     const root = { projectId: "p-atlas", worktreeId: "wt-atlas", revision: "rev-atlas" };
     const session = sessionFor(root);
@@ -380,6 +416,24 @@ describe("IDE native menus (IDE-029) & Finder drop (IDE-044)", () => {
     useUi.setState({ toasts: [] });
     await handleNativeFileDrop(["/Users/someone/Downloads/other.md"], active, [projectAtlas, projectBeta]);
     expect(useUi.getState().toasts).toHaveLength(0);
+  });
+
+  it("leaves native drops alone while the narrow Thread tab hides Code", async () => {
+    const session = sessionFor({ projectId: "p-atlas", worktreeId: "wt-atlas", revision: "rev-atlas" });
+    const active = { projectId: "p-atlas", row: worktreeAtlas, rows: [worktreeAtlas], session };
+    const pane = (hidden: boolean) => (
+      <div className="ide-workspace-pane" hidden={hidden}>
+        <section className="code-workspace" />
+      </div>
+    );
+    const { rerender } = render(pane(true));
+    await handleNativeFileDrop(["/repo/atlas/src/app.ts", "/outside/unknown.txt"], active, [projectAtlas]);
+    expect(session.find("src/app.ts")).toBeUndefined();
+    expect(useUi.getState().toasts).toHaveLength(0);
+
+    rerender(pane(false));
+    await handleNativeFileDrop(["/repo/atlas/src/app.ts"], active, [projectAtlas]);
+    expect(session.find("src/app.ts")?.pinned).toBe(true);
   });
 
   it("allows workbench menu commands from the narrow Thread tab but blocks them behind Settings overlay", async () => {

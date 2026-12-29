@@ -58,19 +58,11 @@ fn identity(harness: &str, account: &str, request_id: &str, at: &str) -> Request
     }
 }
 
+use super::usage::{engine_of, put_prices};
+
 fn record(store: &Store, identity: &RequestIdentity, provider: Provider, raw: &Value) -> bool {
     let row = ledger_request(identity, provider, raw).expect("usage block parses");
     store.record_usage_request(&row).unwrap()
-}
-
-fn engine_of(report: &Value, name: &str) -> Value {
-    report["engines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["engine"] == name)
-        .unwrap_or_else(|| panic!("no {name} row in {report}"))
-        .clone()
 }
 
 fn model_of(report: &Value, engine: &str, model: &str) -> Value {
@@ -107,20 +99,6 @@ fn cache_hit(model: &Value) -> f64 {
     let read = model["cache_read_tokens"].as_u64().unwrap();
     let write = model["cache_write_tokens"].as_u64().unwrap();
     read as f64 / (input + read + write) as f64
-}
-
-async fn put_prices(service: &support::Service, prices: Value) {
-    let mut settings = service.json("/api/settings").await;
-    settings["model_prices"] = prices;
-    let response = service
-        .client
-        .put(format!("{}/api/settings", service.url))
-        .bearer_auth(&service.token)
-        .json(&settings)
-        .send()
-        .await
-        .unwrap();
-    assert!(response.status().is_success(), "{}", response.status());
 }
 
 fn row_of<'a>(page: &'a Value, request_id: &str) -> &'a Value {
@@ -168,7 +146,7 @@ async fn u1_openai_compatible_cached_prompt_and_reasoning_count_once() {
     let mut id = identity("pi", "pi-openai", "chatcmpl-u1", AT);
     id.model = Some("gpt-5-mini".into());
     id.evidence = "stream_final".into();
-    let row = ledger_request_from_parsed(&id, Provider::OpenAi, &parsed);
+    let row = ledger_request_from_parsed(&id, &parsed);
     assert!(store.record_usage_request(&row).unwrap());
     // The same final frame imported again does not add a second request.
     assert!(!store.record_usage_request(&row).unwrap());
@@ -254,7 +232,7 @@ async fn u2_anthropic_cache_write_breakdown_is_not_charged_twice() {
     let mut id = identity("claude", "claude-work", "msg-u2", AT);
     id.model = Some("claude-sonnet-4-5".into());
     id.evidence = "stream_final".into();
-    let row = ledger_request_from_parsed(&id, Provider::Anthropic, &parsed);
+    let row = ledger_request_from_parsed(&id, &parsed);
     assert!(store.record_usage_request(&row).unwrap());
     let stored = store.usage_request(&row.request_key).unwrap().unwrap();
     assert!(
@@ -374,7 +352,7 @@ async fn u4_cumulative_snapshots_new_attempt_and_context_reading() {
         let parsed = parse_usage(Provider::Codex, &raw).expect("codex snapshot");
         assert_eq!(parsed.tokens.total(), Some(total));
         assert_eq!(parsed.semantics, "cumulative");
-        let row = ledger_request_from_parsed(&id, Provider::Codex, &parsed);
+        let row = ledger_request_from_parsed(&id, &parsed);
         store.record_usage_request(&row).unwrap();
     }
     let after_snapshots = service.json("/api/usage").await;
@@ -389,7 +367,7 @@ async fn u4_cumulative_snapshots_new_attempt_and_context_reading() {
     attempt_id.sequence = 3;
     let parsed_attempt = parse_usage(Provider::Codex, &attempt).expect("codex increment");
     assert_eq!(parsed_attempt.semantics, "increment");
-    let row = ledger_request_from_parsed(&attempt_id, Provider::Codex, &parsed_attempt);
+    let row = ledger_request_from_parsed(&attempt_id, &parsed_attempt);
     store.record_usage_request(&row).unwrap();
 
     // A context reading of 70 is occupancy only: recorded for reference, never billable.
@@ -399,7 +377,7 @@ async fn u4_cumulative_snapshots_new_attempt_and_context_reading() {
     assert_eq!(parsed_context.tokens.total(), None);
     let mut context_id = identity("codex", "codex", "ctx-u4", AT);
     context_id.model = Some("gpt-5-codex".into());
-    let context_row = ledger_request_from_parsed(&context_id, Provider::Acp, &parsed_context);
+    let context_row = ledger_request_from_parsed(&context_id, &parsed_context);
     assert!(store.record_usage_request(&context_row).unwrap());
 
     let report = service.json("/api/usage").await;
@@ -1010,7 +988,7 @@ fn timezone_rollover_and_interrupted_streams_are_not_zero_or_lost() {
         &json!({ "input_tokens": 10, "output_tokens": 5 }),
     )
     .unwrap();
-    let row = ledger_request_from_parsed(&id, Provider::Anthropic, &parsed);
+    let row = ledger_request_from_parsed(&id, &parsed);
     assert_eq!(row.day, "2026-12-10", "UTC day, not local day");
     assert_eq!(row.at, "2026-12-11T00:30:00+11:00");
 

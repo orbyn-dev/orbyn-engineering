@@ -10,18 +10,13 @@ mod shared;
 mod write;
 
 pub(crate) use orbyn_issues::MAX_LIMIT;
-#[cfg(test)]
-pub(crate) use orbyn_issues::fake_http;
-#[allow(unused_imports)]
-pub(crate) use orbyn_issues::github_repo_of_remote;
 pub use orbyn_issues::{AssigneeFilter, IssueQuery, StateFilter, validate_host};
 #[cfg(test)]
-pub(crate) use orbyn_issues::{Azure, Forgejo, GitLab};
-#[allow(unused_imports)]
 pub(crate) use orbyn_issues::{
-    DependencyFeed, DependencyUpdate, IssueEdit, IssueSource, LabelEvent, LabelFeed, NewIssue,
-    ProjectReader, ScopeList, display_name, possibly_created,
+    Azure, DependencyUpdate, Forgejo, GitLab, IssueEdit, IssueSource, LabelEvent, NewIssue,
+    ScopeList, fake_http, github_repo_of_remote,
 };
+pub(crate) use orbyn_issues::{DependencyFeed, LabelFeed, ProjectReader, display_name};
 pub(in crate::issues) use orbyn_issues::{azure, forgejo, github, gitlab, linear};
 pub(crate) use shared::desk::IssueDesk;
 pub(in crate::issues) use shared::frame;

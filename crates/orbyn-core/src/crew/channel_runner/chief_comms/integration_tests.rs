@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::tell_user_tool_spec;
 use super::tests::{attach_formal_crew_worker, thread};
 use super::tool_tests::{admit_with_mode, binding_for, setup_core};
+#[cfg(unix)]
 use crate::agents::driver::RunKind;
 use crate::crew::TELL_USER_TOOL;
 use crate::crew::channel_runner::tests::TempDir;

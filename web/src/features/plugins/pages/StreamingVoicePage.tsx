@@ -1,3 +1,5 @@
+import { supportsVoiceFeature } from "../../voice";
+import { SmartDictationSettings } from "./SmartDictationSettings";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 import type {
@@ -9,12 +11,13 @@ import type {
   VoiceRoutingMode,
 } from "../../../api/types";
 import { clientPlatform, isMacPlatform } from "../../../lib/platform";
-import { VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
+import { requireChiefChat, VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
 import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { usePluginsStore } from "../state/pluginsStore";
-import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { PluginDetailChrome, PluginErrorBanner } from "../ui/PluginDetailChrome";
+import { VoiceModelPacksSection } from "./VoiceModelPacksSection";
 
 const DEFAULT_VOICE: VoiceConfig = {
   enabled: false,
@@ -60,6 +63,11 @@ const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; descript
 
 const ROUTING_MODE_OPTIONS: readonly { value: VoiceRoutingMode; label: string; description: string }[] = [
   {
+    value: "chief_chat",
+    label: "Voice Agent",
+    description: "Use the model selected in your Chief of Staff chat with Local Hybrid audio.",
+  },
+  {
     value: "fast_companion",
     label: "Fast Voice Companion (Recommended)",
     description: "Quick spoken replies under 1.5s; delegates coding and repo tasks to Chief of Staff in the background.",
@@ -85,9 +93,6 @@ function validateFastTalkerModel(raw: string): string | null {
 }
 
 function osVoiceCopy(platform = clientPlatform()): {
-  localLabel: string;
-  localDescription: string;
-  ttsDescription: string;
   hotkeyPlaceholder: string;
   hotkeyExamples: string;
   keychainLabel: string;
@@ -95,9 +100,6 @@ function osVoiceCopy(platform = clientPlatform()): {
 } {
   if (isMacPlatform(platform) || /\bdarwin\b/i.test(platform)) {
     return {
-      localLabel: "Local Speech + Apple Speech",
-      localDescription: "100% local speech recognition paired with native Apple speech synthesis.",
-      ttsDescription: "Read completed assistant replies aloud via in-process Apple AVSpeechSynthesizer. Speaking immediately interrupts playback.",
       hotkeyPlaceholder: "Option+Shift+Space",
       hotkeyExamples: "Option+Shift+Space or Command+Shift+V",
       keychainLabel: "your macOS Keychain",
@@ -106,9 +108,6 @@ function osVoiceCopy(platform = clientPlatform()): {
   }
   if (/\bwin(?:32|64|dows|ce|nt)?\b/i.test(platform)) {
     return {
-      localLabel: "Local Speech + Windows Speech",
-      localDescription: "100% local speech recognition paired with native Windows speech synthesis.",
-      ttsDescription: "Read completed assistant replies aloud via native Windows Speech (SAPI). Speaking immediately interrupts playback.",
       hotkeyPlaceholder: "Alt+Shift+Space",
       hotkeyExamples: "Alt+Shift+Space or Ctrl+Shift+V",
       keychainLabel: "Windows Credential Manager",
@@ -116,9 +115,6 @@ function osVoiceCopy(platform = clientPlatform()): {
     };
   }
   return {
-    localLabel: "Local Speech + System Speech",
-    localDescription: "100% local speech recognition paired with native OS speech synthesis.",
-    ttsDescription: "Read completed assistant replies aloud via the operating system speech synthesizer. Speaking immediately interrupts playback.",
     hotkeyPlaceholder: "Alt+Shift+Space",
     hotkeyExamples: "Alt+Shift+Space or Ctrl+Shift+V",
     keychainLabel: "your system keyring",
@@ -126,11 +122,11 @@ function osVoiceCopy(platform = clientPlatform()): {
   };
 }
 
-function buildLiveProviderOptions(copy: ReturnType<typeof osVoiceCopy>) {
+function buildLiveProviderOptions() {
   return [
     { value: "openai_realtime" as const, label: "OpenAI Realtime", description: "Low-latency full-duplex speech-to-speech via OpenAI Realtime API." },
     { value: "gemini_live" as const, label: "Gemini Live", description: "Streaming bidirectional voice session via Gemini Live." },
-    { value: "local_hybrid" as const, label: copy.localLabel, description: copy.localDescription },
+    { value: "local_hybrid" as const, label: "Local Speech", description: "On-device recognition with local playback when available." },
   ];
 }
 
@@ -190,6 +186,16 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
     hydrateLiveProvider(provider);
     void refreshLiveStatus(provider);
   }, [overviewLoaded, voice.live_provider, hydrateLiveProvider, refreshLiveStatus]);
+
+  const changeRouting = async (next: VoiceRoutingMode) => {
+    if (next === "chief_chat") requireChiefChat(true);
+    const call = useLiveVoiceCallStore.getState();
+    if (call.active) await call.stopCall();
+    const saved = await saveVoiceConfig({
+      ...voice, routing_mode: next, ...(next === "chief_chat" ? { live_provider: "local_hybrid" as const } : {}),
+    });
+    if (saved?.routing_mode === next) requireChiefChat(next === "chief_chat");
+  };
 
   const updateField = (patch: Partial<VoiceConfig>) => {
     void saveVoiceConfig({ ...voice, ...patch });
@@ -256,17 +262,26 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const controlsDisabled = saving || !overviewLoaded;
   const activeLiveProvider: LiveTalkerProvider = voice.live_provider ?? "local_hybrid";
   const voiceCopy = osVoiceCopy();
-  const liveProviderOptions = buildLiveProviderOptions(voiceCopy);
+  const liveProviderOptions = buildLiveProviderOptions();
+  const canSpeak = !statusFailureMessage && supportsVoiceFeature(voiceStatus, "tts_replies");
+  const spokenHint = canSpeak
+    ? "Read completed assistant replies aloud when Streaming Voice is enabled."
+    : statusFailureMessage ? "Couldn’t verify speech playback. Refresh status to try again."
+      : !voiceStatus ? "Checking speech playback…"
+        : "Unavailable. This service does not report a local speech synthesizer.";
   const effectiveLiveError = liveCallError ?? liveStatusError;
+
+  const localRecognizerUnavailable = Boolean(voiceStatus && !voiceStatus.ready && voiceStatus.error);
+  const localModelMissing = Boolean(voiceStatus && !voiceStatus.ready && !voiceStatus.error && !voiceStatus.model_installed);
 
   const liveBadge: { tone: "done" | "waiting" | "failed" | "idle"; label: string } =
     activeLiveProvider === "local_hybrid"
       ? statusFailureMessage ? { tone: "failed", label: "Local · Check failed" }
         : !voiceStatus ? { tone: "idle", label: "Local · Checking…" }
-          : effectiveLiveError ? { tone: "failed", label: "Local · Unavailable" }
-            : !voice.enabled ? { tone: "idle", label: "Local · Disabled" }
-              : voiceStatus.ready ? { tone: "done", label: "Local · Ready" }
-                : voiceStatus.error ? { tone: "failed", label: "Local · Unavailable" }
+          : effectiveLiveError || localRecognizerUnavailable ? { tone: "failed", label: "Local · Unavailable" }
+            : localModelMissing ? { tone: "failed", label: "Local · Setup needed" }
+              : !voice.enabled ? { tone: "idle", label: "Local · Disabled" }
+                : voiceStatus.ready ? { tone: "done", label: "Local · Ready" }
                   : { tone: "failed", label: "Local · Setup needed" }
       : liveStatusError && !liveStatusLoaded ? { tone: "failed", label: "Check failed" }
         : !liveKeyConfigured ? { tone: "waiting", label: "API key needed" }
@@ -279,9 +294,11 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       ? statusFailureMessage ??
         (!voiceStatus ? "Checking local speech engine readiness…"
           : effectiveLiveError ??
-            (!voice.enabled ? "Enable Streaming Voice above to use local full-duplex voice (no cloud API key required)."
-              : !voiceStatus.ready ? voiceStatus.error ?? "Local speech recognition is not ready yet — configure a speech engine above."
-                : "Runs locally with no cloud API key required."))
+            (localRecognizerUnavailable ? voiceStatus.error!
+              : localModelMissing ? "Local speech model is missing — install or configure a speech engine above."
+                : !voice.enabled ? "Enable Streaming Voice above to use local full-duplex voice (no cloud API key required)."
+                  : !voiceStatus.ready ? "Local speech recognition is not ready yet — configure a speech engine above."
+                    : "Runs locally with no cloud API key required."))
       : liveStatusError && !liveStatusLoaded ? liveStatusError
         : !liveKeyConfigured ? "Add a provider API key in Settings to use cloud full-duplex voice."
           : effectiveLiveError ??
@@ -305,14 +322,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         void togglePlugin("streaming_voice", next);
       }}
     >
-      {storeError ? (
-        <div className="plugins-banner plugins-banner-err" role="alert">
-          <span>{storeError.message}</span>
-          <Button small onClick={() => void loadOverview()}>
-            Retry
-          </Button>
-        </div>
-      ) : null}
+      <PluginErrorBanner message={storeError?.message} onRetry={() => void loadOverview()} />
 
       <section className="plugins-detail-card" aria-label="Speech engine and readiness">
         <div className="plugins-card-head">
@@ -404,12 +414,16 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         ) : null}
       </section>
 
+      {voice.enabled && !voiceStatusError && supportsVoiceFeature(voiceStatus, "smart_dictation")
+        ? <SmartDictationSettings /> : null}
+
       <section className="plugins-detail-card" aria-label="Full-duplex live voice and voice picker">
         <div className="plugins-card-head">
           <h2>Full-duplex live voice &amp; voice picker</h2>
           <StatusPill tone={liveBadge.tone} label={liveBadge.label} />
         </div>
 
+        {voice.routing_mode !== "chief_chat" && <>
         <div className="plugins-form-row">
           <div className="plugins-field">
             <label htmlFor="voice-live-provider-select">Live provider</label>
@@ -437,6 +451,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           </a>
         </div>
 
+        </>}
         <div className="plugins-form-row">
           <div className="plugins-field">
             <label htmlFor="voice-routing-mode-select">Voice routing mode</label>
@@ -446,11 +461,14 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
               value={voice.routing_mode ?? "fast_companion"}
               disabled={controlsDisabled}
               options={ROUTING_MODE_OPTIONS}
-              onChange={(next) => updateField({ routing_mode: next as VoiceRoutingMode })}
+              onChange={(next) => void changeRouting(next as VoiceRoutingMode)}
             />
           </div>
         </div>
 
+        {voice.routing_mode === "chief_chat" ? (
+          <p className="field-hint">Voice Agent uses the model selected in your Chief of Staff chat.</p>
+        ) : <>
         <form className="plugins-form-row" onSubmit={handleFastModelSubmit}>
           <div className="plugins-field">
             <label htmlFor={fastModelInputId}>Fast companion model</label>
@@ -483,8 +501,11 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           </p>
         ) : null}
 
+        </>}
         <VoicePickerContent title="Curated voices" voiceEnabled={voice.enabled} />
       </section>
+
+      <VoiceModelPacksSection />
 
       <section className="plugins-detail-card" aria-label="Shortcut and behavior">
         <h2>Shortcut &amp; capture behavior</h2>
@@ -547,10 +568,10 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           <div className="setting-line">
             <ToggleSwitch
               className="pg-toggle-row"
-              label="Spoken replies (OS TTS)"
-              description={voiceCopy.ttsDescription}
+              label="Spoken replies"
+              description={spokenHint}
               checked={voice.tts_replies}
-              disabled={controlsDisabled}
+              disabled={controlsDisabled || (!canSpeak && !voice.tts_replies)}
               onChange={(checked) => updateField({ tts_replies: checked })}
             />
           </div>

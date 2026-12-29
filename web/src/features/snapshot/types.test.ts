@@ -1,9 +1,18 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { attachmentSourceOf, fileOfTake, isSnapShotSource, shortcutKeys, shortcutText } from "./types";
+import { attachmentSourceOf, fileOfTake, isSnapShotTake, isSnapShotSource, shortcutKeys, shortcutText } from "./types";
 import { sourceOf, takeOf } from "./snapshotFixture.test-support";
 
 describe("the attachment source extension", () => {
+  it("validates optional local placement metadata independently of the upload source", () => {
+    const selection = { x: -820, y: 40, width: 60, height: 30, toggle: true, key: "ac1234567890abcd" };
+    expect(isSnapShotTake(takeOf())).toBe(true);
+    expect(isSnapShotTake(takeOf({ selection }))).toBe(true);
+    for (const invalid of [{ width: 0 }, { x: Infinity }, { key: "" }, { toggle: "true" }]) {
+      expect(isSnapShotTake({ ...takeOf(), selection: { ...selection, ...invalid } })).toBe(false);
+    }
+  });
+
   it("reads the service's optional source defensively", () => {
     expect(isSnapShotSource(sourceOf())).toBe(true);
     expect(isSnapShotSource(undefined)).toBe(false);

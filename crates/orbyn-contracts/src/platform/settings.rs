@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::serde_helpers::default_true;
 use crate::{ProjectScopeCatalog, ProjectScopesQuery, ProjectScript, UpdateTrack};
 
 wire_enum! {
@@ -38,10 +39,6 @@ impl Default for AutoSettleSettings {
 
 fn default_auto_settle_after_days() -> Option<u32> {
     Some(3)
-}
-
-fn default_true() -> bool {
-    true
 }
 
 wire! {

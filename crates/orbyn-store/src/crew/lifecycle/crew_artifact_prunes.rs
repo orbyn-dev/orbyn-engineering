@@ -121,7 +121,11 @@ impl Store {
                 let mut fix_stmt = tx.prepare(
                     "SELECT ft.state FROM crew_fixes f
                      LEFT JOIN crew_tasks ft ON ft.id = f.fix_task_id
-                     WHERE f.subject_id = ?1",
+                     WHERE f.subject_id = ?1
+                     UNION ALL
+                     SELECT st.state FROM crew_fixes f
+                     LEFT JOIN crew_tasks st ON st.id = f.subject_id
+                     WHERE f.fix_task_id = ?1",
                 )?;
                 let fix_states = fix_stmt
                     .query_map([task_id], |row| row.get::<_, Option<String>>(0))?
@@ -131,7 +135,7 @@ impl Store {
                     .any(|state| state.as_deref().is_none_or(|s| !lifecycle::is_final(s)))
                 {
                     return Err(CoreError::Invalid(format!(
-                        "crew task {task_id} has a non-final linked fix task"
+                        "crew task {task_id} has a non-final linked fix or subject task"
                     )));
                 }
             }
@@ -199,5 +203,77 @@ impl Store {
             }
             Ok(inserted)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn record_crew_artifact_prune_rejects_fix_task_when_subject_is_non_final() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("prune.sqlite3"), "epoch-a").unwrap();
+        let subject_id = format!("sha256:{:064x}", 1u32);
+        let fix_id = format!("sha256:{:064x}", 2u32);
+        let finding_id = format!("sha256:{:064x}", 3u32);
+        let hash = format!("sha256:{:064x}", 4u32);
+        {
+            let conn = store.writer();
+            conn.execute(
+                "INSERT INTO crew_tasks (id, crew_id, run_id, state, created_at, updated_at)
+                 VALUES (?1, 'crew-1', 'run-1', 'running', '2026-12-04T10:00:00Z', '2026-12-04T10:00:00Z')",
+                [&subject_id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO crew_tasks (id, crew_id, run_id, state, created_at, updated_at)
+                 VALUES (?1, 'crew-1', 'run-2', 'passed', '2026-12-04T10:00:00Z', '2026-12-04T10:00:00Z')",
+                [&fix_id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO crew_findings (id, task_id, subject_id, lane, round, fingerprint, body)
+                 VALUES (?1, ?2, ?2, 'review', 1, 'fp-1', '{}')",
+                params![finding_id, subject_id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO crew_fixes (finding_id, subject_id, fix_task_id, fingerprint, created_at)
+                 VALUES (?1, ?2, ?3, 'fp-1', '2026-12-04T10:00:00Z')",
+                params![finding_id, subject_id, fix_id],
+            )
+            .unwrap();
+        }
+
+        let err = store
+            .record_crew_artifact_prune(
+                &fix_id,
+                std::slice::from_ref(&hash),
+                "2026-12-04T12:00:00Z",
+                FlowArtifactPrunedReason::Retention,
+                "system",
+            )
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Invalid(_)), "{err:?}");
+
+        store
+            .writer()
+            .execute(
+                "UPDATE crew_tasks SET state = 'passed' WHERE id = ?1",
+                [&subject_id],
+            )
+            .unwrap();
+        let inserted = store
+            .record_crew_artifact_prune(
+                &fix_id,
+                std::slice::from_ref(&hash),
+                "2026-12-04T12:00:00Z",
+                FlowArtifactPrunedReason::Retention,
+                "system",
+            )
+            .unwrap();
+        assert_eq!(inserted, 1);
     }
 }

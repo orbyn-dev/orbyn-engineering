@@ -1,7 +1,7 @@
 //! The envelope every object carries, the refusal object and the checks shared by the
 //! per-type `validate` functions.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
@@ -134,16 +134,6 @@ impl std::error::Error for CrewError {}
 
 /// The outcome of a rule check: the refusal to return, or nothing.
 pub type Verdict = Result<(), CrewError>;
-
-/// A field that must be present but may be null (`"route": null`). Serde would read a
-/// missing `Option` as `None`; this keeps a missing field an error.
-pub(super) fn required<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer)
-}
 
 pub(super) fn version(v: u8) -> Verdict {
     if v == 0 {

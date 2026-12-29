@@ -188,7 +188,10 @@ test("welcome-agents-narrow: at 640 px agents keep status visible on row 2 witho
     const detail = row.locator(".welcome-agent-name small");
     expect(await detail.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
     expect(await detail.evaluate((el) => getComputedStyle(el).textOverflow)).toBe("ellipsis");
-    expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(detail).toHaveCSS("overflow-x", "hidden");
+    const nameBox = await expectFitsInside(row.locator(".welcome-agent-name"), 640);
+    await expectWithinBox(detail, nameBox);
+    await expect(row.locator(".welcome-agent-status")).toHaveCSS("grid-row-start", "2");
   }
 
   const recentRow = page.locator(".welcome-project-row").first();
@@ -211,7 +214,13 @@ test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt c
   try {
     await page.setViewportSize({ width: 768, height: 900 });
     await page.goto(`${service.page}#/settings/secrets`);
+    await page.getByText("Redaction rules", { exact: true }).click();
     await expect(page.getByRole("heading", { name: "Where values are hidden" })).toBeVisible({ timeout: 30_000 });
+    const formats = page.locator("details").filter({
+      has: page.locator(":scope > summary", { hasText: /^Built-in formats/ }),
+    });
+    await formats.locator("summary").click();
+    await expect(formats.getByRole("heading", { name: "Recognised formats" })).toBeVisible();
     const table = page.getByRole("table", { name: "Your patterns" });
     await expect(table).toBeVisible();
 
@@ -224,26 +233,19 @@ test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt c
       await expectFitsInside(line, 768);
     }
 
-    // 640 px (<= 767): the Settings sidebar swaps to the horizontal category strip, the pattern table drops Type/Applies to, and Add a pattern stacks .secrets-two.
-    await page.setViewportSize({ width: 640, height: 900 });
-    await noPageHorizontalOverflow(page);
-    expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);
-    await expect(page.locator(".settings-nav-strip")).toBeVisible();
-    await expect(table.getByRole("columnheader", { name: "Type" })).toBeHidden();
-    await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeHidden();
-    await expectFitsInside(table, 640);
-    for (const line of await page.locator(".setting-line").all()) {
-      await expectFitsInside(line, 640);
+    // Below 768 px navigation becomes a strip and the table drops Type and Applies to.
+    for (const width of [640, 520]) {
+      await page.setViewportSize({ width, height: 900 });
+      await noPageHorizontalOverflow(page);
+      expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);
+      await expect(page.locator(".settings-nav-strip")).toBeVisible();
+      await expect(table.getByRole("columnheader", { name: "Type" })).toBeHidden();
+      await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeHidden();
+      await expectFitsInside(table, width);
+      for (const line of await page.locator(".setting-line").all()) {
+        await expectFitsInside(line, width);
+      }
     }
-
-    // 520 px (<= 767): the horizontal category strip stays, the pattern table has no Type/Applies to, and Add a pattern stacks .secrets-two.
-    await page.setViewportSize({ width: 520, height: 900 });
-    await noPageHorizontalOverflow(page);
-    expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);
-    await expect(page.locator(".settings-nav-strip")).toBeVisible();
-    await expect(table.getByRole("columnheader", { name: "Type" })).toBeHidden();
-    await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeHidden();
-    await expectFitsInside(table, 520);
 
     await page.getByRole("button", { name: "Add pattern" }).click();
     const dialog = page.getByRole("dialog", { name: "Add a pattern" });
@@ -259,6 +261,10 @@ test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt c
     await expect(table.getByRole("columnheader", { name: "Type" })).toBeHidden();
     await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeHidden();
     await expectFitsInside(table, 320);
+    await expectFitsInside(table.getByRole("button", { name: "Menu for Narrow token pattern" }), 320);
+    const switches = formats.getByRole("switch");
+    await expect(switches.first()).toBeVisible();
+    for (const control of await switches.all()) await expectFitsInside(control, 320);
     await expectFitsInside(page.getByRole("button", { name: "Add pattern" }), 320);
     for (const line of await page.locator(".setting-line").all()) {
       await expectFitsInside(line, 320);
@@ -581,14 +587,22 @@ test("preview-more-narrow: browser toolbar wraps and Page actions menu clamps in
     await page.goto(`${service.page}#/threads/${thread.id}`);
     await openPanelTab(page, "Browser");
     const panel = page.getByRole("region", { name: "Browser panel", exact: true });
-    await expect(panel.getByRole("tab", { name: "Narrow preview", exact: true })).toBeVisible({ timeout: 30_000 });
+    const address = panel.getByRole("combobox", { name: "Search or enter URL" });
+    await expect(panel.getByRole("img", { name: `Page at ${siteOrigin}/`, exact: true })).toBeVisible({ timeout: 40_000 });
+    await expect(address).toHaveValue(`${siteOrigin}/`, { timeout: 30_000 });
+    await expect(panel.getByRole("tablist", { name: "Browser tabs" })).toHaveCount(0);
     await noPageHorizontalOverflow(page);
 
     const bar = panel.locator(".browser-bar");
     const barBox = await expectFitsInside(bar, 320);
-    await expectWithinBox(panel.getByRole("combobox", { name: "Search or enter URL" }), barBox);
+    await expectWithinBox(address, barBox);
     const moreBtn = panel.getByRole("button", { name: "More page actions" });
-    await expectWithinBox(moreBtn, barBox);
+    for (const control of await bar.getByRole("button").all()) await expectWithinBox(control, barBox);
+    await expect(moreBtn).toBeInViewport({ ratio: 1 });
+    const back = await bar.getByRole("button", { name: "Page back" }).boundingBox();
+    const more = await moreBtn.boundingBox();
+    expect(more!.y).toBeGreaterThanOrEqual(back!.y + back!.height);
+    expect(more!.y + more!.height).toBeLessThanOrEqual(barBox.y + barBox.height + 1);
 
     await moreBtn.click();
     const menu = page.getByRole("menu", { name: "Page actions" });
@@ -609,7 +623,7 @@ test("preview-more-narrow: browser toolbar wraps and Page actions menu clamps in
   }
 });
 
-test("t3gap-family-phone: fork relation line ellipsizes and Linked threads opens as a full-width sheet at 390x844", async ({ page }) => {
+test("t3gap-family-phone: Linked threads dialog fits long root and fork titles at 390x844", async ({ page }) => {
   test.setTimeout(60_000);
   const root = await createThread("Root thread with a long title for narrow phone ellipsis truncation");
   const fork = await service.api<{ id: string }>("POST", `/api/threads/${root.id}/fork`, {
@@ -619,45 +633,28 @@ test("t3gap-family-phone: fork relation line ellipsizes and Linked threads opens
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${service.page}#/threads/${fork.id}`);
 
-  const line = page.locator(".fam-line");
-  await expect(line).toBeVisible({ timeout: 30_000 });
-  await expect(line).toContainText("Fork of");
-  const lineBox = await expectFitsInside(line, 390);
-  const parentLink = line.getByRole("link");
-  expect(await parentLink.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
-  expect(await parentLink.evaluate((el) => getComputedStyle(el).textOverflow)).toBe("ellipsis");
-  expect(await parentLink.evaluate((el) => getComputedStyle(el).overflowX)).toBe("hidden");
-  await expectWithinBox(parentLink, lineBox);
-  await noPageHorizontalOverflow(page);
-
-  const chip = page.getByRole("button", { name: "Linked threads", exact: true });
-  await expect(chip).toContainText("Linked 1");
-  await chip.click();
-
-  const sheet = page.getByRole("dialog", { name: "Linked threads" });
-  await expect(sheet).toBeVisible();
-  await expect(sheet).toHaveAttribute("aria-modal", "true");
-  await expect(sheet.locator("[data-sheet-handle]")).toBeVisible();
-  // .pulls-sheet enters with @starting-style { translate: 0 100% } over --m-slow (300ms); wait for it to settle at bottom: 0.
-  await expect.poll(async () => {
-    const box = await sheet.boundingBox();
-    return box ? box.y + box.height : Infinity;
-  }).toBeLessThanOrEqual(845);
-  const sheetBox = await expectFitsInside(sheet, 390);
-  expect(sheetBox.x).toBeLessThanOrEqual(1);
-  expect(Math.abs(sheetBox.width - 390)).toBeLessThanOrEqual(2);
-  expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(845);
-
-  const rows = sheet.getByRole("link");
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Linked threads", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Linked threads" });
+  const rows = dialog.getByRole("link");
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText("Root");
-  await expect(rows.nth(1)).toContainText("Fork");
-  await expect(rows.nth(1)).toContainText("This thread");
+  await expect(rows.first()).toContainText("Root thread with a long title");
+  await expect(rows.nth(1)).toContainText("Forked phone thread");
+  await expect(rows.nth(1).locator(".fam-pill")).toHaveText("Fork");
+  await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+  const dialogBox = await expectFitsInside(dialog, 390);
+  expect(dialogBox.y).toBeGreaterThanOrEqual(0);
+  expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(845);
   for (const row of await rows.all()) {
-    await expectWithinBox(row, sheetBox);
+    await expectWithinBox(row, dialogBox);
+    const title = row.locator(".fam-title b");
+    await expect(title).toHaveCSS("white-space", "nowrap");
+    await expect(title).toHaveCSS("text-overflow", "ellipsis");
+    await expect(title).toHaveCSS("overflow-x", "hidden");
+    await expectWithinBox(title, dialogBox);
   }
   await noPageHorizontalOverflow(page);
 
-  await sheet.getByRole("button", { name: "Close" }).click();
-  await expect(sheet).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
 });

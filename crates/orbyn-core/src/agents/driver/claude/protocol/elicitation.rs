@@ -492,7 +492,7 @@ pub(super) fn verdict_response(verdict: &Verdict) -> Value {
     }
 }
 
-pub(super) fn response(request_id: &str, response: &Value) -> String {
+pub(crate) fn elicitation_reply(request_id: &str, response: &Value) -> String {
     json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request_id, "response": response } }).to_string()
 }
 
@@ -506,10 +506,6 @@ pub(crate) async fn answer_elicitation(request: &Value, ask: &dyn ElicitationAsk
     }
 }
 
-pub(crate) fn elicitation_reply(request_id: &str, reply: &Value) -> String {
-    response(request_id, reply)
-}
-
 pub(super) async fn settle<W: AsyncWrite + Unpin>(
     pending: &mut HashMap<String, CancellationToken>,
     stdin: &mut W,
@@ -519,7 +515,7 @@ pub(super) async fn settle<W: AsyncWrite + Unpin>(
     let cancelled = json!({ "action": "cancel" });
     for (id, cancel) in entries {
         cancel.cancel();
-        let frame = response(&id, &cancelled);
+        let frame = elicitation_reply(&id, &cancelled);
         let _ = write_frame(stdin, &frame, "settle an MCP elicitation").await;
     }
 }

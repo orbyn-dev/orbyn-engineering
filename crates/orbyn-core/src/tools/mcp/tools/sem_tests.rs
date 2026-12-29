@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::has_effect;
+use super::tests::McpTestWorld;
 use super::tests::forge_support::issue_world;
 
 struct SemEnvGuard {

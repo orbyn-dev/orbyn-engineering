@@ -17,7 +17,7 @@ use support::{Options, Service, TempDir, run_git};
 
 const KEY_HEADER: &str = "x-orbyn-person";
 
-fn repo(path: &Path) {
+pub(super) fn repo(path: &Path) {
     std::fs::create_dir_all(path).unwrap();
     run_git(path, &["init", "-q", "-b", "main"]);
     run_git(path, &["config", "user.email", "t@example.com"]);
@@ -71,12 +71,9 @@ fn options_probing(
             )]
         })
         .unwrap_or_default();
+    let parent = desktop.then(|| "--parent-stdin".into());
     Options {
-        args: if desktop {
-            vec!["--parent-stdin".into()]
-        } else {
-            vec![]
-        },
+        args: parent.into_iter().collect(),
         env: vec![
             ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
             // The most the service says, so the log check below reads a real log.
@@ -717,9 +714,8 @@ async fn the_key_is_in_no_file_env_argv_or_log() {
     assert!(!log.is_empty(), "the service logged something");
     assert!(!log.contains(&key), "the service log holds the key");
     // The token is on disk for the CLI; the key must not travel with it.
-    let handle =
-        std::fs::read_to_string(f.dir.path().join("data/service.json")).unwrap_or_default();
-    assert!(handle.is_empty() || !handle.contains("person"));
+    let handle = std::fs::read_to_string(f.dir.path().join("data/service.json")).unwrap();
+    assert!(!handle.is_empty() && !handle.contains("person") && !handle.contains(&key));
 }
 
 /// Probe every Person route with only the service token. Keyed calls with fake ids can return handler errors,
@@ -768,9 +764,12 @@ async fn every_person_route_refuses_a_token_only_engine_and_takes_the_key() {
         }
     }
 
-    // Empty requests can trigger real updates or workspace changes. Exercise those with the stub in
-    // routes/classes.rs (the_layer_guards_every_enforced_route).
-    const SKIPPED: [&str; 7] = [
+    // Never run installers, uninstallers or workspace updates with a real person key.
+    // The stub in routes/classes/tests.rs checks these with missing, wrong and valid keys.
+    const SKIPPED: [&str; 10] = [
+        "/api/devices/tools/agent-device/install",
+        "/api/engines/antigravity/runtime/install",
+        "/api/engines/antigravity/runtime",
         "/api/updates/app/apply",
         "/api/updates/app/download",
         "/api/updates/apply-all",

@@ -629,7 +629,7 @@ async fn a_missing_lessons_table_shows_no_lessons_and_the_task_still_starts() {
     // The read fails the way a damaged or older database would: the start must carry on with no lessons.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TABLE crew_lessons")
         .unwrap();
 

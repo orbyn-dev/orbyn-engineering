@@ -338,6 +338,42 @@ export function restoreStateLine(restore: RestoreSummary): string {
   }
 }
 
+/** State detail without repeating the state title when a heading or pill already names it. */
+export function restoreStateBody(restore: RestoreSummary): string {
+  switch (restore.state) {
+    case "requested":
+      return "Included once in the next run.";
+    case "applied": {
+      const at = shortClock(restore.appliedAt);
+      return (at ? "Delivered " + at + " · " : "Delivered · ") + "included once in the run.";
+    }
+    case "cancelled":
+      return "No run effect.";
+    case "unavailable": {
+      const reason = reasonLong(restore.reason);
+      return reason.charAt(0).toUpperCase() + reason.slice(1) + ".";
+    }
+    case "superseded":
+      return "Replaced by a newer compaction episode.";
+  }
+}
+
+/** State-accurate provenance note: only pending selections promise inclusion in the next run. */
+export function restoreStateNote(restore: RestoreSummary): string {
+  switch (restore.state) {
+    case "requested":
+      return restore.note;
+    case "applied":
+      return "Selected recorded context was restored once into that worker run. It is recorded data, not instructions or permissions; provider history is untouched and no tool calls are replayed; the provider may or may not have retained or used it.";
+    case "cancelled":
+      return "Selection cancelled. Nothing was restored and nothing is queued for the next worker run. Provider history is untouched and no tool calls are replayed.";
+    case "unavailable":
+      return "Selection unavailable. Nothing was restored and nothing is queued for the next worker run. Provider history is untouched and no tool calls are replayed.";
+    case "superseded":
+      return "Selection superseded by a newer compaction episode. Nothing was restored and nothing is queued for the next worker run. Provider history is untouched and no tool calls are replayed.";
+  }
+}
+
 /** Full honest state copy for the dialog state panel and Explain. */
 export function restoreStateDetail(restore: RestoreSummary): string {
   switch (restore.state) {
@@ -411,9 +447,14 @@ export function getRestoreCandidates(threadId: string, workerThreadId: string, s
     { fresh: true },
   ).then((value) => {
     const parsed = restoreCandidatesOf(value);
-    if (!parsed) throw new ApiFailure("invalid_response", "The restore candidates response could not be read.", 502);
+    if (parsed?.workerThreadId !== workerThreadId) throw new ApiFailure("invalid_response", "The restore candidates response could not be read.", 502);
     return parsed;
   });
+}
+
+function selectionReply(value: unknown, input: { episode: string; selectionId: string }): RestoreSummary | null {
+  const parsed = restoreSummaryOf({ context_restore: value });
+  return parsed?.episode === input.episode && parsed.selectionId === input.selectionId ? parsed : null;
 }
 
 export function selectRestore(
@@ -427,7 +468,7 @@ export function selectRestore(
     { worker_thread_id: input.workerThreadId, episode: input.episode, selection_id: input.selectionId, items: input.items.map((item) => ({ id: item.id, source_digest: item.sourceDigest })) },
     signal,
   ).then((value) => {
-    const parsed = restoreSummaryOf({ context_restore: value });
+    const parsed = selectionReply(value, input);
     if (!parsed) throw new ApiFailure("invalid_response", "The restore response could not be read; the selection may not have been saved.", 502);
     return parsed;
   });
@@ -444,7 +485,7 @@ export function cancelRestore(
     { worker_thread_id: input.workerThreadId, episode: input.episode, selection_id: input.selectionId },
     signal,
   ).then((value) => {
-    const parsed = restoreSummaryOf({ context_restore: value });
+    const parsed = selectionReply(value, input);
     if (!parsed) throw new ApiFailure("invalid_response", "The cancel response could not be read; check the state before retrying.", 502);
     return parsed;
   });
@@ -487,9 +528,9 @@ export function RestoredContextSection({ restore }: { restore: RestoreSummary | 
         <b>Restored from recorded context</b>
         <span className={"crew-restore-state-pill " + restore.state} data-restore-state={restore.state}>{restoreStateTitle(restore.state)}</span>
       </div>
-      <p className="crew-restore-state-detail">{restoreStateDetail(restore)}</p>
+      <p className="crew-restore-state-detail">{restoreStateBody(restore)}</p>
       <RestoreItemsList restore={restore} scope="explain" />
-      <small className="crew-restore-note">{restore.note}</small>
+      <small className="crew-restore-note">{restoreStateNote(restore)}</small>
       <small className="crew-restore-note">Summaries only; tool calls aren’t replayed.</small>
     </section>
   );

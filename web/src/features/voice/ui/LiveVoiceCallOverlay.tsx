@@ -1,10 +1,22 @@
+import { useChiefAnnouncements } from "./useChiefAnnouncements";
+import { ChiefHandoff } from "./ChiefHandoff";
 import { ChevronDown, Hand, Mic, MicOff, PhoneOff, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
 import type { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { botStateForLiveCall, formatVoiceSpeed, useLiveVoiceCallStore, type LiveCallStatus } from "../state/liveVoiceCallStore";
+import { runHandlers } from "../../../product/shell/shortcuts";
+import { switchLiveCallToDictation } from "../state/dictationStore";
 import { useVoiceStore } from "../state/voiceStore";
+import { ChiefChatChooser } from "./ChiefChatChooser";
 import { VoicePickerPopover } from "./VoicePickerPopover";
 import "./voiceDuplex.css";
+
+function returnToVoiceButton(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement) || document.activeElement !== target || !target.closest(".lvo-overlay")) return;
+  const form = target.closest("form");
+  (form?.querySelector<HTMLButtonElement>('[data-composer-action="voice"]:not(:disabled)') ??
+    form?.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)"))?.focus();
+}
 
 function formatElapsedTimer(totalSeconds: number): string {
   const safe = Number.isFinite(totalSeconds) && totalSeconds > 0 ? Math.floor(totalSeconds) : 0;
@@ -52,6 +64,9 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
   const active = useLiveVoiceCallStore((s) => s.active);
   const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
   const registerOverlayMount = useLiveVoiceCallStore((s) => s.registerOverlayMount);
+  const unresolved = useLiveVoiceCallStore(s => s.chiefChat && s.sessionId && !s.threadId ? s.error : null);
+  const resume = useLiveVoiceCallStore(s => s.resumeChief);
+  const missing = useLiveVoiceCallStore(s => s.missingChief);
   const visible = active && (!threadId || !activeThreadId || activeThreadId === threadId);
   const [crew, setCrew] = useState<CrewOverlayApi | null>(null);
 
@@ -76,7 +91,23 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
     };
   }, [visible, crew]);
 
+  if (unresolved) return <section className="lvo-overlay" aria-label="Call status unknown">
+    <p role="alert" className="lvo-caption lvo-caption-error">{unresolved}</p>
+    <button type="button" className="lvo-btn" onClick={() => void useLiveVoiceCallStore.getState().stopCall()}>End call</button>
+  </section>;
+  if (resume && threadId) return (
+    <section className="lvo-overlay" role="region" aria-label="Call paused">
+      <strong>Call paused</strong>
+      <p className="lvo-caption">Resume to start a new conversation here.</p>
+      <div className="lvo-controls">
+        <button className="lvo-btn" type="button" onClick={() => useLiveVoiceCallStore.setState({ resumeChief: false })}>End call</button>
+        <button className="lvo-btn lvo-btn-primary" type="button"
+          onClick={() => void useLiveVoiceCallStore.getState().startCall({ threadId })}>Resume in this chat</button>
+      </div>
+    </section>
+  );
   if (!visible) return null;
+  if (missing && threadId && projectId) return <ChiefChatChooser threadId={threadId} projectId={projectId} />;
   return <LiveVoiceCallOverlayBody threadId={threadId} projectId={projectId} crew={crew} />;
 }
 
@@ -119,6 +150,9 @@ function LiveVoiceCallOverlayBody({
   const [accentHex, setAccentHex] = useState("#8b7cf6");
   const status = useLiveVoiceCallStore((s) => s.status);
   const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
+  const chiefChat = useLiveVoiceCallStore(s => s.chiefChat);
+  const chiefTools = useLiveVoiceCallStore(s => s.chiefTools);
+  const chiefModel = useLiveVoiceCallStore(s => s.chiefModel);
   const provider = useLiveVoiceCallStore((s) => s.provider);
   const micMuted = useLiveVoiceCallStore((s) => s.micMuted);
   const startedAt = useLiveVoiceCallStore((s) => s.startedAt);
@@ -133,6 +167,7 @@ function LiveVoiceCallOverlayBody({
   const startCall = useLiveVoiceCallStore((s) => s.startCall);
   const toggleMute = useLiveVoiceCallStore((s) => s.toggleMute);
   const interrupt = useLiveVoiceCallStore((s) => s.interrupt);
+  const { speaking, stop: silence, enabled, available, toggle } = useChiefAnnouncements();
   const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
   const setPickerOpen = useLiveVoiceCallStore((s) => s.setPickerOpen);
 
@@ -169,11 +204,13 @@ function LiveVoiceCallOverlayBody({
         const now = Date.now();
         const withinDoubleEsc =
           lastInterruptEscAtRef.current !== null && now - lastInterruptEscAtRef.current <= DOUBLE_ESC_WINDOW_MS;
+        if (silence()) { lastInterruptEscAtRef.current = now; return; }
         if (canInterruptStatus(state.status, state.micMuted) && !withinDoubleEsc) {
           lastInterruptEscAtRef.current = now;
           void state.interrupt();
         } else {
           lastInterruptEscAtRef.current = null;
+          returnToVoiceButton(event.target);
           void state.stopCall();
         }
         return;
@@ -188,12 +225,12 @@ function LiveVoiceCallOverlayBody({
       lastInterruptEscAtRef.current = null;
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, []);
+  }, [silence]);
 
   const elapsedSec = startedAt !== null ? Math.max(0, Math.floor((nowMs - startedAt) / 1000)) : 0;
-  const voiceName = catalog.find((entry) => entry.id === voiceId)?.name ?? voiceId;
+  const voiceName = catalog.find((entry) => entry.id === voiceId)?.name?.trim() || voiceId;
   const badge = statusCopy(status, micMuted);
-  const canInterrupt = canInterruptStatus(status, micMuted);
+  const canInterrupt = speaking || canInterruptStatus(status, micMuted);
   const waveActive = !micMuted && (status === "listening" || status === "waiting_for_more" || status === "speaking");
   const liveUserText = userCaption.trim() || streamPartial.trim() || streamFinal.trim();
   const liveAssistantText =
@@ -247,6 +284,16 @@ function LiveVoiceCallOverlayBody({
               {WAVE_BARS.map((idx) => <i key={idx} />)}
             </span>
           </div>
+          {chiefChat && <div className="lvo-title-row">
+            {chiefModel && <span className="lvo-caption">Using {chiefModel} from this chat{!chiefTools && " · Conversation only"}</span>}
+            <button type="button" className="lvo-btn" onClick={() => {
+              runHandlers("modelPicker.toggle");
+            }}>Change model in chat</button>
+            {available && <button type="button" className="lvo-btn" aria-pressed={enabled}
+              title="Announce blockers and completion on this device for this call" onClick={toggle}>
+              Spoken updates {enabled ? "on" : "off"}
+            </button>}
+          </div>}
           <div className="lvo-captions" aria-live="polite">
             {error ? (
               <p className="lvo-caption lvo-caption-error" role="alert" data-testid="live-call-error">
@@ -274,6 +321,7 @@ function LiveVoiceCallOverlayBody({
         </div>
       </div>
 
+      {chiefChat && status !== "error" && <ChiefHandoff />}
       <div className="lvo-controls">
         <button type="button" className="lvo-btn" aria-label={micMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={micMuted} onClick={() => void toggleMute()}>
           {micMuted ? <MicOff size={14} aria-hidden /> : <Mic size={14} aria-hidden />}
@@ -282,7 +330,7 @@ function LiveVoiceCallOverlayBody({
         </button>
 
         {canInterrupt ? (
-          <button type="button" className="lvo-btn" aria-label="Interrupt assistant" onClick={() => void interrupt()}>
+          <button type="button" className="lvo-btn" aria-label="Interrupt assistant" onClick={() => { if (!silence()) void interrupt(); }}>
             <Hand size={14} aria-hidden />
             <span>Interrupt</span>
             <kbd className="lvo-kbd">Esc</kbd>
@@ -290,25 +338,37 @@ function LiveVoiceCallOverlayBody({
         ) : null}
 
         <div className="lvo-switcher-wrap">
-          <button ref={switcherRef} type="button" className="lvo-btn" aria-label="Switch voice" aria-haspopup="dialog" aria-expanded={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)}>
+          <button ref={switcherRef} type="button" className="lvo-btn" aria-label={voiceName ? `Switch voice, current: ${voiceName}` : "Switch voice"} aria-haspopup="dialog" aria-expanded={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)}>
             <SlidersHorizontal size={13} aria-hidden /><span>{voiceName}</span><ChevronDown size={13} aria-hidden />
           </button>
           <VoicePickerPopover open={pickerOpen} trigger={() => switcherRef.current} onClose={() => setPickerOpen(false)} />
         </div>
 
+        {status === "error" && chiefChat && threadId && (
+          <button type="button" className="lvo-btn" onClick={() => void switchLiveCallToDictation(threadId)}>Use dictation</button>
+        )}
         {status === "error" ? (
           <button
             type="button"
             className="lvo-btn lvo-btn-primary"
+            data-voice-retry
             aria-label="Retry live voice call"
-            onClick={() => void startCall({ ...(retryThreadId ? { threadId: retryThreadId } : {}), provider })}
+            onClick={event => {
+              if (event.detail === 0 && document.activeElement === event.currentTarget) {
+                event.currentTarget.closest(".lvo-overlay")?.querySelector<HTMLButtonElement>(".lvo-controls button:not(:disabled)")?.focus();
+              }
+              void startCall({ ...(retryThreadId ? { threadId: retryThreadId } : {}), provider });
+            }}
           >
             <RotateCcw size={14} aria-hidden />
             <span>Retry</span>
           </button>
         ) : null}
 
-        <button type="button" className="lvo-btn lvo-btn-danger" aria-label="End call" onClick={() => void stopCall()}>
+        <button type="button" className="lvo-btn lvo-btn-danger" aria-label="End call" onClick={event => {
+          if (event.detail === 0) returnToVoiceButton(event.currentTarget);
+          void stopCall();
+        }}>
           <PhoneOff size={14} aria-hidden /><span>End call</span><kbd className="lvo-kbd lvo-kbd-danger">{canInterrupt ? "Esc×2" : "Esc"}</kbd>
         </button>
       </div>

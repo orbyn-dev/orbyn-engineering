@@ -40,7 +40,7 @@ describe("fluid full-width workspace layouts (UX-045, UX-059, UX-062, UX-065)", 
     expect(dest).not.toMatch(/880px|margin:\s*0 auto/);
   });
 
-  it("UX-059: gives all Settings sections one left-aligned fluid canvas and keeps Effort untruncated", () => {
+  it("UX-059: centers all Settings sections on one responsive canvas and keeps Effort untruncated", () => {
     const settingsPage = read("features/settings/styles/settings-page.css");
     const settingsExtras = read("features/settings/styles/settings-extras.css");
     const providerWs = read("features/settings/providers/workspace/providerWorkspace.css");
@@ -49,9 +49,11 @@ describe("fluid full-width workspace layouts (UX-045, UX-059, UX-062, UX-065)", 
     expect(settingsPage).not.toContain("--settings-column");
     expect(providerWs).not.toContain("--settings-column");
 
+    expect(rule(settingsPage, ".settings-main")).toMatch(/--settings-width:\s*984px;/);
     const head = rule(settingsPage, ".settings-head");
-    expect(head).toMatch(/max-width:\s*none;/);
-    expect(head).toMatch(/margin-inline:\s*0;/);
+    expect(head).toMatch(/width:\s*100%;/);
+    expect(head).toMatch(/max-width:\s*var\(--settings-width\);/);
+    expect(head).toMatch(/margin-inline:\s*auto;/);
     expect(head).toMatch(/padding:\s*8px 32px 6px;/);
     expect(settingsPage).toMatch(/\.shell:has\(>\s*\.titlebar\[data-nav="shown"\]\[data-bar="float"\]\)\s+\.settings-page\s+\.settings-head\s*\{[^}]*padding-right:\s*max\(32px,\s*calc\(var\(--bar-end-w,\s*0px\)\s*\+\s*14px\s*\+\s*12px\)\);/s);
     expect(settingsExtras).toMatch(/\.shell:has\(>\s*\.titlebar\[data-nav="shown"\]\[data-bar="float"\]\)\s+\.settings-page\s+\.settings-head\s*\{[^}]*padding-right:\s*max\(20px,\s*calc\(var\(--bar-end-w,\s*0px\)\s*\+\s*14px\s*\+\s*12px\)\);/s);
@@ -63,7 +65,9 @@ describe("fluid full-width workspace layouts (UX-045, UX-059, UX-062, UX-065)", 
     expect(scroll).not.toMatch(/padding-inline-start/);
 
     const body = rule(settingsPage, ".settings-body");
-    expect(body).toMatch(/max-width:\s*none;/);
+    expect(body).toMatch(/width:\s*100%;/);
+    expect(body).toMatch(/max-width:\s*var\(--settings-width\);/);
+    expect(body).toMatch(/margin-inline:\s*auto;/);
     expect(body).toMatch(/padding:\s*6px 32px 76px;/);
 
     const templateRow = rule(crewSettings, ".crew-template-row");

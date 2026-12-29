@@ -8,8 +8,8 @@ use orbyn_contracts::{
 use serde_json::json;
 
 use super::{
-    NewProject, NewThread, TempDir, stub_core, test_bot, test_profile, wait_for_drained_failures,
-    wait_until,
+    NewProject, NewThread, TempDir, add_project_and_thread, setup_workspace_project_thread,
+    stub_core, test_bot, test_profile, wait_for_drained_failures, wait_until,
 };
 use crate::governance::approvals::RunScope;
 use crate::store::Admission;
@@ -21,43 +21,7 @@ async fn crew_delegate_registers_before_dispatch_cleans_up_on_error_and_warns_no
     let core = stub_core(&dir, Vec::new());
     // The delegated prompt must drain into a real (failing) run, and a run needs the
     // library workspace root every other run-start path requires.
-    let library = crate::testing::library(&dir.path().join("library"));
-    core.workspace
-        .setup(WorkspaceSetup {
-            url: None,
-            adopt_path: Some(library.to_string_lossy().into_owned()),
-        })
-        .await
-        .unwrap();
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let parent = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, parent) = setup_workspace_project_thread(&core, &dir, "chief", "alpha").await;
     let bot = test_bot(BotEffort::Default);
     core.crew_save_project_profile(&project.id, test_profile(&project.id, bot.clone()))
         .await
@@ -177,35 +141,8 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         .options
         .push(crate::agents::driver::effort_option(["high"], Some("high")));
     let core = stub_core(&dir, vec![chief_model]);
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let thread = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "lead".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, thread) =
+        add_project_and_thread(&core, &dir, "project", "project", false, "lead", "alpha");
 
     let chief_bot = CrewBotConfig {
         id: "chief".into(),
@@ -495,16 +432,57 @@ async fn crew_delegate_validates_owned_paths_supports_target_repo_and_persists_w
     assert_eq!(dispatched["dispatched"], json!(true));
     core.drain_project_queues(&project.id).await;
 
-    let child = wait_until(100, Duration::from_millis(10), || {
-        let bots = core.crew_thread_bots(&parent.id).unwrap();
-        bots.bots
+    let lookup_child = || {
+        let bots = core
+            .crew_thread_bots(&parent.id)
+            .unwrap_or_else(|_| panic!("could not read Builder roster after queue drain"));
+        let builder = bots
+            .bots
             .iter()
-            .find(|b| b.bot_id == "builder")
-            .and_then(|b| b.worker_thread_id.as_deref())
-            .and_then(|id| core.store.thread(id).ok())
+            .find(|bot| bot.bot_id == "builder")
+            .ok_or_else(|| "Builder absent from roster".to_owned())?;
+        let status = &builder.status_label;
+        let error = builder.last_error.as_deref().map(|message| {
+            if message.starts_with("Not started:") && message.contains("free, Crew needs") {
+                "low disk space"
+            } else if message.contains("NoSilentModelSwap") {
+                "provider or model unavailable"
+            } else if message.contains("worktree") {
+                "worktree error"
+            } else {
+                "other error"
+            }
+        });
+        let Some(id) = builder.worker_thread_id.as_deref() else {
+            return Err(match error {
+                Some(reason) => format!("Builder launch failed ({status}): {reason}"),
+                None => format!("Builder has no worker ID ({status})"),
+            });
+        };
+        core.store.thread(id).map_err(|err| {
+            let reason = match err {
+                crate::error::CoreError::NotFound(_) => "worker ID missing from SQLite",
+                _ => "could not read worker from SQLite",
+            };
+            format!("{reason} ({status}, last error={error:?})")
+        })
+    };
+    let mut after_drain = None;
+    let mut last = String::new();
+    let child = wait_until(100, Duration::from_millis(10), || match lookup_child() {
+        Ok(child) => Some(child),
+        Err(reason) => {
+            after_drain.get_or_insert_with(|| reason.clone());
+            last = reason;
+            None
+        }
     })
     .await
-    .expect("delegated builder child thread must exist");
+    .unwrap_or_else(|| {
+        panic!(
+            "delegated builder child thread must exist: after drain={after_drain:?}, final={last}"
+        )
+    });
     let wt = child
         .worktree
         .as_ref()

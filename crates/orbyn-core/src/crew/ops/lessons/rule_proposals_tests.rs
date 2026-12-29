@@ -581,3 +581,18 @@ fn glob_scope_matching_and_stale_rev_on_reject_retire_and_conflict() {
     assert_eq!(f.db_status(&rej.id), MemoryStatus::Stale);
     assert_eq!(f.db_status(&ret.id), MemoryStatus::Stale);
 }
+
+#[test]
+fn list_project_rule_proposals_propagates_corrupt_metadata_error() {
+    let f = fixture();
+    let proposed = f.propose(&f.project_a, "src/**", "keep tests deterministic");
+    let db = f.core.config.data_dir.join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE memories SET why = '{not-json' WHERE id = ?1",
+            rusqlite::params![proposed.id],
+        )
+        .unwrap();
+    assert!(f.core.list_project_rule_proposals(&f.project_a).is_err());
+}

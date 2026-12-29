@@ -1,5 +1,5 @@
 import { Archive, GitFork, Loader2 } from "lucide-react";
-import { type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Thread } from "../../api/types";
 import { useNow } from "../../lib/useNow";
@@ -37,14 +37,23 @@ export function ArchivedBanner({ thread }: { thread: Thread }) {
   const pushToast = useUi((state) => state.pushToast);
   const putThread = useWorkspace((state) => state.putThread);
   const lastRun = useThreadLogs((state) => state.logs[thread.id]?.items.findLast((item) => item.runId !== null)?.runId ?? null);
+  const [forking, setForking] = useState(false);
+  const forkingRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const fork = async () => {
-    if (!lastRun) return;
+    if (!lastRun || forkingRef.current) return;
+    forkingRef.current = true;
+    setForking(true);
     try {
       const child = await api.forkThread(thread.id, lastRun);
       putThread(child);
       navigate({ name: "thread", id: child.id });
     } catch (failure) {
       pushToast(`Couldn't fork. ${toFailure(failure).message}`);
+    } finally {
+      forkingRef.current = false;
+      if (mounted.current) setForking(false);
     }
   };
   return (
@@ -54,8 +63,8 @@ export function ArchivedBanner({ thread }: { thread: Thread }) {
         This thread is archived and read-only.
       </span>
       <span className="archived-actions">
-        {lastRun ? (
-          <Button small tone="quiet" icon={<GitFork size={14} aria-hidden />} onClick={() => void fork()}>
+        {lastRun && thread.lifecycle?.relation !== "side_chat" ? (
+          <Button small tone="quiet" busy={forking} icon={<GitFork size={14} aria-hidden />} onClick={() => void fork()}>
             Fork to new thread
           </Button>
         ) : null}

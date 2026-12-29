@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../../api/types";
@@ -7,7 +9,7 @@ import * as crewShell from "../../crew/shell";
 import { installCrewShell } from "../crewShell";
 import type { DropVerb, SidebarSection } from "./groups";
 import type { DelegatedBotSummary } from "./threadBots";
-import { ThreadRow } from "./ThreadRow";
+import { placeHoverCard, ThreadRow } from "./ThreadRow";
 import { makeLifecycle as lifecycle, makeSidebarProject, makeSidebarThread as baseThread } from "./tests/test-support";
 
 installCrewShell(crewShell);
@@ -154,7 +156,7 @@ describe("the thread row marks and sections", () => {
     const until = new Date(Date.now() + 3 * 3_600_000).toISOString();
     const { container, actions } = row(baseThread({ lifecycle: lifecycle({ snoozed_until: until }) }), { section: "snoozed" });
     expect(container.querySelector(`time[datetime="${until}"]`)).not.toBeNull();
-    const wake = screen.getByRole("button", { name: "Wake chat now" });
+    const wake = screen.getByRole("button", { name: "Wake chat now: Fix login" });
     fireEvent.pointerDown(wake);
     expect(actions.onActionPress).toHaveBeenCalledOnce();
     fireEvent.click(wake);
@@ -163,16 +165,16 @@ describe("the thread row marks and sections", () => {
 
   it("offers Un-settle in the settled section", () => {
     const { actions } = row(baseThread(), { section: "settled" });
-    fireEvent.click(screen.getByRole("button", { name: "Un-settle chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Un-settle chat: Fix login" }));
     expect(actions.onUnsettle).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("button", { name: "Settle chat" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Settle chat:/ })).toBeNull();
   });
 
   it("offers Snooze and Settle on an active row", () => {
     const { actions } = row(baseThread());
-    fireEvent.click(screen.getByRole("button", { name: "Snooze chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Snooze chat: Fix login" }));
     expect(actions.onSnooze).toHaveBeenCalledOnce();
-    const settle = screen.getByRole("button", { name: "Settle chat" });
+    const settle = screen.getByRole("button", { name: "Settle chat: Fix login" });
     fireEvent.pointerDown(settle);
     expect(actions.onActionPress).toHaveBeenCalledOnce();
     fireEvent.click(settle);
@@ -183,10 +185,34 @@ describe("the thread row marks and sections", () => {
     const { actions } = row(
       baseThread({ lifecycle: lifecycle({ woke_at: "2026-01-01T00:00:00Z", pinned_at: "2026-01-01T00:00:00Z" } as unknown as Partial<ThreadLifecycle>) }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss Woke" }));
+    fireEvent.click(screen.getByRole("button", { name: "Woke, dismiss for Fix login" }));
     expect(actions.onDismissWoke).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Unpin chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unpin chat: Fix login" }));
     expect(actions.onUnpin).toHaveBeenCalledOnce();
+    expect(actions.onClick).not.toHaveBeenCalled();
+  });
+
+  it("never triggers the parent row link onClick when clicking any row action button", () => {
+    const active = row(
+      baseThread({ lifecycle: lifecycle({ woke_at: "2026-01-01T00:00:00Z", pinned_at: "2026-01-01T00:00:00Z" } as unknown as Partial<ThreadLifecycle>) }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Snooze chat: Fix login" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settle chat: Fix login" }));
+    fireEvent.click(screen.getByRole("button", { name: "Woke, dismiss for Fix login" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unpin chat: Fix login" }));
+    expect(active.actions.onClick).not.toHaveBeenCalled();
+    active.unmount();
+
+    const snoozed = row(baseThread({ lifecycle: lifecycle({ snoozed_until: new Date(Date.now() + 3_600_000).toISOString() }) }), { section: "snoozed" });
+    fireEvent.click(screen.getByRole("button", { name: "Wake chat now: Fix login" }));
+    expect(snoozed.actions.onWake).toHaveBeenCalledOnce();
+    expect(snoozed.actions.onClick).not.toHaveBeenCalled();
+    snoozed.unmount();
+
+    const settled = row(baseThread(), { section: "settled" });
+    fireEvent.click(screen.getByRole("button", { name: "Un-settle chat: Fix login" }));
+    expect(settled.actions.onUnsettle).toHaveBeenCalledOnce();
+    expect(settled.actions.onClick).not.toHaveBeenCalled();
   });
 
   it.each<[DropVerb, string]>([
@@ -198,7 +224,7 @@ describe("the thread row marks and sections", () => {
   ])("replaces the strip with a %s badge while dragging", (verb, label) => {
     row(baseThread(), { verb });
     expect(screen.getByRole("status")).toHaveTextContent(label);
-    expect(screen.queryByRole("button", { name: "Settle chat" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Settle chat:/ })).toBeNull();
   });
 
   it("marks the current thread, the jump hint, multiline and multi-selection", () => {
@@ -492,5 +518,81 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
     expect(specialist.container.querySelector(".thread-row-title")).toHaveTextContent("Audit auth headers");
     expect(specialist.container.querySelector(".thread-row-name")).toBeNull();
     expect(document.getElementById("thread-row-details-t-spec")).toHaveTextContent("Security Reviewer");
+  });
+
+  it("keeps the thread hover card inside phone and desktop viewports on both axes", () => {
+    const anchor = { left: 8, right: 253, top: 120, bottom: 156 };
+    // Desktop: fits beside the sidebar row.
+    expect(placeHoverCard(anchor, { width: 1280, height: 800 })).toEqual({ left: 257, top: 120 });
+
+    // 390 px phone drawer: falls back below the row and clamps horizontally instead of overflowing x257-577.
+    const phone = placeHoverCard(anchor, { width: 390, height: 844 });
+    expect(phone.left).toBe(8);
+    expect(phone.left + 320).toBeLessThanOrEqual(382);
+    expect(phone.top).toBe(160);
+
+    // Near bottom edge on phone: flips above the row so vertical bounds stay inside the viewport.
+    const bottomAnchor = { left: 8, right: 253, top: 720, bottom: 756 };
+    const flipped = placeHoverCard(bottomAnchor, { width: 390, height: 844 });
+    expect(flipped.left).toBe(8);
+    expect(flipped.top).toBe(556);
+
+    // Off-screen-left anchor: besideLeft < edge is rejected and left clamps to 8.
+    const offLeft = placeHoverCard({ left: -260, right: -20, top: 120, bottom: 156 }, { width: 1280, height: 800 });
+    expect(offLeft.left).toBe(8);
+    expect(offLeft.top).toBe(160);
+
+    // CSS contract: hover card caps width and height to the viewport and allows text rows to wrap cleanly.
+    const css = readFileSync(join(__dirname, "../../../product/ui/styles/popovers-toasts.css"), "utf8");
+    const block = css.match(/\.hover-card\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(block).toMatch(/width:\s*min\(320px,\s*calc\(100vw - 16px\)\);/);
+    expect(block).toMatch(/max-height:\s*calc\(100dvh - 16px\);/);
+    expect(css).toMatch(/\.hover-card-rows span:last-child\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+  });
+
+  it("UX-426: clamps hover card placement and size to the magnified visual viewport at 200% zoom so branch, engine and status stay visible", () => {
+    vi.useFakeTimers();
+    const vvListeners = new Map<string, Set<EventListener>>();
+    const vv = {
+      offsetLeft: 134, offsetTop: 0, width: 195, height: 422, scale: 2,
+      addEventListener: vi.fn((t: string, fn: EventListener) => { vvListeners.set(t, (vvListeners.get(t) ?? new Set()).add(fn)); }),
+      removeEventListener: vi.fn((t: string, fn: EventListener) => { vvListeners.get(t)?.delete(fn); }),
+    };
+    const origVV = Object.getOwnPropertyDescriptor(window, "visualViewport");
+    const origW = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const origH = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+    try {
+      const placed = placeHoverCard({ left: 10, right: 260, top: 336, bottom: 372 }, { left: 134, top: 0, width: 195, height: 422 }, { width: 179, height: 133 });
+      expect(placed).toEqual({ left: 142, top: 199 });
+      row(baseThread({ title: "Keep the checks running", last_run_state: "completed", model: "opus", worktree: { branch: "main" } as never, active_run: null }));
+      const link = screen.getByRole("link");
+      vi.spyOn(link, "getBoundingClientRect").mockReturnValue({ left: 10, right: 260, top: 336, bottom: 372, width: 250, height: 36, x: 10, y: 336, toJSON: () => ({}) });
+      const origMatches = link.matches.bind(link);
+      vi.spyOn(link, "matches").mockImplementation((sel) => (sel === ":focus-visible" ? true : origMatches(sel)));
+      fireEvent.focus(link);
+      act(() => { vi.advanceTimersByTime(200); });
+      const card = screen.getByRole("tooltip");
+      expect(card).toHaveTextContent("main");
+      expect(card).toHaveTextContent("claude, opus");
+      expect(card).toHaveTextContent(/Completed/);
+      expect([card.style.maxWidth, card.style.maxHeight]).toEqual(["179px", "406px"]);
+      expect(Number.parseFloat(card.style.left)).toBeGreaterThanOrEqual(142);
+      expect(Number.parseFloat(card.style.top)).toBeLessThanOrEqual(414);
+      vv.offsetLeft = 20;
+      act(() => { for (const fn of vvListeners.get("scroll") ?? []) fn(new Event("scroll")); });
+      expect(Number.parseFloat(card.style.left)).toBe(28);
+      Object.defineProperty(card, "offsetWidth", { configurable: true, get: () => Number.parseFloat(card.style.maxWidth) || 320 });
+      Object.defineProperty(card, "offsetHeight", { configurable: true, get: () => (Number.parseFloat(card.style.maxWidth) <= 150 ? 220 : 120) });
+      vv.offsetLeft = 0; vv.width = 160; vv.height = 422;
+      act(() => { for (const fn of vvListeners.get("resize") ?? []) fn(new Event("resize")); });
+      expect([card.style.maxWidth, Number.parseFloat(card.style.top)]).toEqual(["144px", 112]);
+    } finally {
+      if (origVV) Object.defineProperty(window, "visualViewport", origVV); else delete (window as { visualViewport?: unknown }).visualViewport;
+      if (origW) Object.defineProperty(window, "innerWidth", origW);
+      if (origH) Object.defineProperty(window, "innerHeight", origH);
+    }
   });
 });

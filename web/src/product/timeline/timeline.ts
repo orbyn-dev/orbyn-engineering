@@ -19,6 +19,7 @@ export interface TurnFold {
   key: string;
   label: string;
   entries: TimelineEntry[];
+  routing?: RunSpan["routing"];
 }
 
 /** The live header while a turn runs. */
@@ -209,12 +210,19 @@ function arrangeTurn(
   });
   const hidden = body.filter((item, at) => item !== latest && at !== answer && !staysVisible(item));
   const shown = body.filter((item, at) => at === answer || staysVisible(item));
-  if (!hidden.length && !plan) return groupWork(items.filter((item) => item !== latest));
+  // Keep a plain response quiet. An exceptional turn can still explain its fallback or retry.
+  const routing = span?.routing?.filter(({ requested, driver, sent, reported }) =>
+    requested.model || requested.effort || driver.model || driver.effort || sent || reported);
+  const disclose = hidden.length > 0 || routing?.some(({ fallback, attempt, sent, reported }) =>
+    fallback || attempt > 1 ||
+    (sent?.model && reported?.model && sent.model !== reported.model) ||
+    (sent?.effort && reported?.effort && sent.effort !== reported.effort));
+  if (!disclose && !plan) return groupWork(items.filter((item) => item !== latest));
   const label = foldLabel(span, items);
-  const work: TurnFold[] = hidden.length
-    ? [{ kind: "fold", key: `fold:${runId}`, label, entries: groupWork(hidden) }]
+  const work: TurnFold[] = disclose
+    ? [{ kind: "fold", key: `fold:${runId}`, label, entries: groupWork(hidden), routing }]
     : [];
-  if (plan && !hidden.length) plan.elapsedLabel = label;
+  if (plan && !disclose) plan.elapsedLabel = label;
   return [
     ...groupWork(prompts),
     ...work,
@@ -306,13 +314,6 @@ export const runningTools = (items: readonly ThreadItem[]): ToolItem[] =>
 
 /** Offers older rows on demand so a long run stays light. */
 export const LIVE_ROW_LIMIT = 30;
-
-/** The row that shows an item, inside a fold or on its own. */
-export function entryIndexOf(entries: readonly TimelineEntry[], key: string): number {
-  const holds = (entry: TimelineEntry): boolean =>
-    entry.kind === "fold" ? entry.entries.some(holds) : entry.key === key;
-  return entries.findIndex(holds);
-}
 
 const maxAssistantTsCache = new WeakMap<readonly ThreadItem[], string>();
 

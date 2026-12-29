@@ -65,6 +65,11 @@ fn close(
 ) -> Result<()> {
     let stamp = now();
     let stored = answers.as_ref().map(serde_json::to_string).transpose()?;
+    if let Some(files) = &attachments {
+        for id in files.values().flatten() {
+            crate::pulls::queue::require_attachment(tx, &request.thread_id, id)?;
+        }
+    }
     let stored_files = attachments
         .as_ref()
         .map(serde_json::to_string)

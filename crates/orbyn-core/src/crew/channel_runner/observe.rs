@@ -197,13 +197,16 @@ impl Core {
             }
             (entry.parent_thread_id.clone(), entry.bot_id.clone())
         };
-        let percent = usage.and_then(|u| match (u.total_tokens, u.context_window) {
-            (Some(total), Some(window)) if window > 0 => {
-                let pct = total.saturating_mul(100) / window;
-                Some(pct.min(100) as u8)
-            }
-            _ => None,
-        });
+        let percent =
+            usage.and_then(
+                |u| match (crate::agents::usage::context_tokens(u), u.context_window) {
+                    (Some(total), Some(window)) if window > 0 => {
+                        let pct = total.saturating_mul(100) / window;
+                        Some(pct.min(100) as u8)
+                    }
+                    _ => None,
+                },
+            );
         self.crew
             .channels
             .record_bot_context_percent(&parent_thread_id, &bot_id, percent);

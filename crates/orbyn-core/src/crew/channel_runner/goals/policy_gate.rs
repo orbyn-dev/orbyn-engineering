@@ -6,8 +6,7 @@ use std::path::Path;
 use orbyn_contracts::{CrewBotConfig, CrewBotRole, CrewGoal, CrewGoalStep, ProjectCrewProfile};
 use orbyn_crew::goal::policy::{
     RoleToolPolicy, StepPolicyContext, StepPolicyDecision, StepRiskTier, evaluate_step_policy,
-    is_disallowed_read_only_tool, is_shell_tool_name, matches_allowed_check_command,
-    verify_independent_review,
+    matches_allowed_check_command, verify_independent_review,
 };
 use serde_json::Value;
 
@@ -64,22 +63,6 @@ pub(super) fn enforce_dispatch_policy(
             Err(invalid(format!("[escalate:{code}] {reason}")))
         }
     }
-}
-
-pub(super) fn verify_review_independence(
-    goal: &CrewGoal,
-    step_id: &str,
-    reviewer_bot_id: &str,
-) -> std::result::Result<(), &'static str> {
-    verify_independent_review(goal, step_id, reviewer_bot_id)
-}
-
-pub(super) fn is_disallowed_verifier_tool(tool_name: &str) -> bool {
-    is_disallowed_read_only_tool(tool_name)
-}
-
-pub(super) fn is_shell_tool(tool_name: &str) -> bool {
-    is_shell_tool_name(tool_name)
 }
 
 pub(super) fn verify_review_task_independence(

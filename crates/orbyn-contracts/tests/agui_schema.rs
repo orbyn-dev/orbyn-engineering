@@ -117,11 +117,35 @@ fn every_variant_uses_only_spec_fields_and_all_required_ones() {
 }
 
 #[test]
-fn run_outcomes_are_the_spec_set() {
-    assert_eq!(
-        spec()["outcomes"],
-        json!(["cancelled", "interrupt", "success"])
-    );
+fn run_finished_round_trips_every_spec_outcome() {
+    let outcomes = spec()["outcomes"]
+        .as_array()
+        .expect("spec fixture lists outcomes")
+        .clone();
+    assert!(!outcomes.is_empty());
+    for outcome in outcomes {
+        let kind = outcome.as_str().expect("outcome is a string");
+        let event = AgUiEvent::RunFinished {
+            thread_id: "thread-1".into(),
+            run_id: "run-1".into(),
+            outcome: Some(json!({ "type": kind })),
+        };
+        let encoded = serde_json::to_value(&event).unwrap();
+        assert_eq!(encoded["type"], "RUN_FINISHED");
+        assert_eq!(encoded["outcome"]["type"], kind);
+        let decoded: AgUiEvent = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, event);
+    }
+
+    let without_outcome = AgUiEvent::RunFinished {
+        thread_id: "thread-1".into(),
+        run_id: "run-1".into(),
+        outcome: None,
+    };
+    let encoded = serde_json::to_value(&without_outcome).unwrap();
+    assert!(encoded.get("outcome").is_none());
+    let decoded: AgUiEvent = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded, without_outcome);
 }
 
 #[test]

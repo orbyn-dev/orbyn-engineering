@@ -86,6 +86,8 @@ pub enum VoiceRoutingMode {
     #[default]
     FastCompanion,
     DirectThread,
+    /// Inherit the bound Team Chief chat model. No direct thread fallback.
+    ChiefChat,
 }
 }
 
@@ -242,16 +244,58 @@ pub struct VoiceCatalog {
 }
 }
 
+wire_enum! {
+pub enum VoiceRefineLevel {
+    Light,
+    Balanced,
+    Advanced,
+}
+}
+
+wire_enum! {
+pub enum VoiceRefineOutcome {
+    Refined,
+    Unchanged,
+    Unavailable,
+    Timeout,
+    Unsafe,
+}
+}
+
+wire! {
+#[serde(deny_unknown_fields)]
+pub struct VoiceRefineRequest {
+    pub text: String,
+    pub level: VoiceRefineLevel,
+    pub profile_id: String,
+    #[ts(type = "number")]
+    pub profile_revision: u64,
+    pub model_id: String,
+    pub allow_remote: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub glossary: Option<Vec<String>>,
+}
+}
+
+wire! {
+pub struct VoiceRefineResponse {
+    pub text: String,
+    pub outcome: VoiceRefineOutcome,
+    pub elapsed_ms: u32,
+}
+}
+
 wire! {
 #[derive(Default)]
 pub struct VoicePreviewRequest {
-    #[serde(default, alias = "voice_name", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub voice_id: Option<String>,
-    #[serde(default, alias = "locale", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub language: Option<String>,
-    #[serde(default, alias = "tts_rate", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub speed: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -278,6 +322,9 @@ pub struct VoicePreviewResponse {
 
 wire! {
 pub struct VoiceStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub capabilities: Option<Vec<String>>,
     pub ready: bool,
     pub engine: VoiceEngineKind,
     pub model_installed: bool,
@@ -305,6 +352,9 @@ pub struct VoiceTranscriptEvent {
     pub active_window_id: Option<String>,
 }
 }
+
+#[cfg(test)]
+mod status_tests;
 
 #[cfg(test)]
 mod tests {
@@ -467,19 +517,6 @@ mod tests {
         );
         assert_eq!(pre_v4.effective_fast_talker_model(), None);
 
-        let status = VoiceStatus {
-            ready: true,
-            engine: VoiceEngineKind::BuiltinSherpa,
-            model_installed: true,
-            model_name: Some("sherpa-onnx-whisper-tiny.en".into()),
-            listening: false,
-            error: None,
-        };
-        let encoded = serde_json::to_string(&status).unwrap();
-        assert!(!encoded.contains("error"));
-        let decoded: VoiceStatus = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, status);
-
         let event = VoiceTranscriptEvent {
             session_id: "vs_1".into(),
             text: "open terminal".into(),
@@ -518,6 +555,7 @@ mod tests {
             );
         }
         for (mode, expected) in [
+            (VoiceRoutingMode::ChiefChat, r#""chief_chat""#),
             (VoiceRoutingMode::FastCompanion, r#""fast_companion""#),
             (VoiceRoutingMode::DirectThread, r#""direct_thread""#),
         ] {
@@ -535,5 +573,21 @@ mod tests {
     #[test]
     fn empty_object_fails_voice_config_deserialization() {
         assert!(serde_json::from_str::<VoiceConfig>("{}").is_err());
+    }
+
+    #[test]
+    fn voice_preview_request_accepts_canonical_fields_only() {
+        let canonical: VoicePreviewRequest =
+            serde_json::from_str(r#"{"voice_id":"sage","language":"en","speed":1.25,"text":"hi"}"#)
+                .unwrap();
+        assert_eq!(canonical.voice_id.as_deref(), Some("sage"));
+        assert_eq!(canonical.language.as_deref(), Some("en"));
+        assert_eq!(canonical.speed, Some(1.25));
+        assert_eq!(canonical.text.as_deref(), Some("hi"));
+
+        let legacy: VoicePreviewRequest =
+            serde_json::from_str(r#"{"voice_name":"helix","locale":"en-GB","tts_rate":0.9}"#)
+                .unwrap();
+        assert_eq!(legacy, VoicePreviewRequest::default());
     }
 }

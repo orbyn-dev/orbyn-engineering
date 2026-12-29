@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, GitCompare, Pause, Play } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { ComparisonChoice } from "../../../generated/ComparisonChoice";
 import type { ComparisonFrame } from "../../../generated/ComparisonFrame";
@@ -112,6 +112,8 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const savedRef = useRef<HTMLDivElement>(null);
+  const pendingSavedFocusRef = useRef(false);
   useEffect(() => {
     setFrameIndex(defaultFrame);
     setTouched(false);
@@ -139,6 +141,9 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
     setActionError(null);
     try {
       const next = await api.decideComparison(view.comparison.id, { digest: view.comparison.digest, choice });
+      if (next.comparison.state !== "awaitingDecision" && next.comparison.state !== "deferred" && answerCopy(next) !== null) {
+        pendingSavedFocusRef.current = true;
+      }
       read.setData(next);
     } catch (failure) {
       setActionError(failure instanceof ApiFailure ? failure.message : "Couldn’t save that answer.");
@@ -151,6 +156,15 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
   const pill = view ? comparisonPill(view) : { tone: "is-idle", label: "Comparing…" };
   const open = comparison ? comparison.state === "awaitingDecision" || comparison.state === "deferred" : false;
   const saved = view ? answerCopy(view) : null;
+  useLayoutEffect(() => {
+    if (!pendingSavedFocusRef.current || open) return;
+    pendingSavedFocusRef.current = false;
+    if (!saved) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) {
+      savedRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, saved]);
   const caption = question ? describeStep(question, activeFrame, labels) : "";
   const explanation = question ? explainDifference(question, labels) : [];
   const failure = view ? recordedFailure(view, labels) : null;
@@ -200,7 +214,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
                       <span className="ce-pill is-ok">Valid</span>
                     </div>
                     {frame ? (
-                      <div role="img" aria-label={describeVisible(frame, labels)}>
+                      <div className="ce-stage" role="img" aria-label={describeVisible(frame, labels)}>
                         <VisibleFrameView frame={frame} labels={labels} surface={surface} />
                       </div>
                     ) : (
@@ -299,7 +313,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
                       <Button
                         small
                         tone="secondary"
-                        aria-label={`Choose fix ${index + 1}: ${trace.label}`}
+                        aria-label={`Choose ${trace.label} (Fix ${index + 1})`}
                         onClick={() => void decide(choice)}
                         disabled={!view.canChoose || busy !== null}
                       >
@@ -341,7 +355,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
         </section>
       ) : null}
       {saved ? (
-        <div className="ce-saved" role="status" aria-live="polite">
+        <div ref={savedRef} tabIndex={-1} className="ce-saved" role="status" aria-live="polite">
           <span className={`ce-pill ${saved.tone}`}>{saved.label}</span>
           <p>{saved.text}</p>
         </div>

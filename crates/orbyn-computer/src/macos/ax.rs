@@ -413,9 +413,6 @@ pub fn raise_window_ax(pid: u32, window_id: u64) -> Result<(), ComputerError> {
 /// Reads the string `AXValue` of the focused UI element of `pid`, returning `None` if Accessibility
 /// is unavailable or if the focused element is a secure/password field.
 pub fn read_focused_element_value(pid: u32) -> Option<String> {
-    if !accessibility_granted() {
-        return None;
-    }
     let app = create_app_element(pid).ok()?;
     let focused = copy_attribute_named(&app, "AXFocusedUIElement")?;
     let role = copy_attribute_named(&focused, "AXRole")

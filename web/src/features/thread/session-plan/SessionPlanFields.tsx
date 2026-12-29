@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionPlanStep } from "../../../generated/SessionPlanStep";
 import { checkLimitProblem, checkProblem, checkWarnings, clearingEvidence, staleEvidence } from "../../../lib/planChecks";
 import { blockedHelp, dependents, ready, validDependencies } from "../../../lib/sessionPlanSteps";
@@ -7,6 +7,7 @@ import { PlanPrerequisites } from "../plan/PlanPrerequisites";
 import { Plus, X } from "lucide-react";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import { Button, Field, IconButton } from "../../../ui/controls";
+import { useListRemovalFocus } from "../focus/focusRestore";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -48,16 +49,46 @@ export function StepCheckText({ step, hideEvidence }: { step: SessionPlanStep; h
   </>;
 }
 
+const STEP_BOTTOM_CLEARANCE_PX = 24;
+
+function revealStepInDialog(input: HTMLElement) {
+  const row = input.closest<HTMLElement>(".sp-step") ?? input;
+  row.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  const body = input.closest<HTMLElement>(".dialog-body");
+  if (!body) return;
+  const bodyRect = body.getBoundingClientRect();
+  const inputRect = input.getBoundingClientRect();
+  if (bodyRect.height <= 0 || inputRect.height <= 0) return;
+  const bottomOverflow = inputRect.bottom + STEP_BOTTOM_CLEARANCE_PX - bodyRect.bottom;
+  if (bottomOverflow > 0) body.scrollTop += bottomOverflow;
+}
+
 export function SessionPlanFields({ plan, previous, onChange }: {
   plan: SessionPlan; previous?: SessionPlanStep[]; onChange(next: SessionPlan): void;
 }) {
   const warnings = checkWarnings(plan.steps, previous);
   const limit = checkLimitProblem(plan.steps);
+  const addStepBtnRef = useRef<HTMLButtonElement>(null);
+  const addedStepIdRef = useRef<string | null>(null);
+  const stepInputRefs = useRef(new Map<string, HTMLInputElement>());
+  const stepIds = useMemo(() => plan.steps.map((step) => step.id), [plan.steps]);
+  const removeFocus = useListRemovalFocus(stepIds, "plan-steps", () => addStepBtnRef.current);
+
+  useLayoutEffect(() => {
+    const addedId = addedStepIdRef.current;
+    if (!addedId) return;
+    const input = stepInputRefs.current.get(addedId);
+    if (!input) return;
+    addedStepIdRef.current = null;
+    input.focus({ preventScroll: true });
+    revealStepInDialog(input);
+  }, [plan.steps]);
+
   const patch = (id: string, change: Partial<Omit<SessionPlanStep, "id">>) =>
     onChange({ ...plan, steps: plan.steps.map((step) => step.id === id ? { ...step, ...change } : step) });
   return <>
     <Field label="Title" error={[...plan.title].length > 200 ? "Use up to 200 characters." : null}>
-      {(props) => <input {...props} required value={plan.title} onChange={(e) => onChange({ ...plan, title: e.target.value })} />}
+      {(props) => <input {...props} data-dialog-focus required value={plan.title} onChange={(e) => onChange({ ...plan, title: e.target.value })} />}
     </Field>
     <Field label="Markdown" error={bytes(plan.markdown) > 65536 ? "Keep the plan within 64 KiB." : null}>
       {(props) => <textarea {...props} rows={5} value={plan.markdown} onChange={(e) => onChange({ ...plan, markdown: e.target.value })} />}
@@ -68,8 +99,12 @@ export function SessionPlanFields({ plan, previous, onChange }: {
     {previous && <PlanRevisionImpact previous={previous} steps={plan.steps}
       onReopen={(steps) => onChange({ ...plan, steps })} />}
     <div className="sp-line"><strong>Checklist</strong>
-      <Button small icon={<Plus size={14} aria-hidden />} disabled={plan.steps.length >= 100}
-        onClick={() => onChange({ ...plan, steps: [...plan.steps, { id: crypto.randomUUID(), title: "", completed: false }] })}>Add step</Button>
+      <Button ref={addStepBtnRef} small icon={<Plus size={14} aria-hidden />} disabled={plan.steps.length >= 100}
+        onClick={() => {
+          const id = crypto.randomUUID();
+          addedStepIdRef.current = id;
+          onChange({ ...plan, steps: [...plan.steps, { id, title: "", completed: false }] });
+        }}>Add step</Button>
     </div>
     {limit && <p className="field-error" role="alert">{limit}</p>}
     {plan.steps.map((step, i) => {
@@ -77,11 +112,25 @@ export function SessionPlanFields({ plan, previous, onChange }: {
       const referenced = dependents(plan.steps, step.id);
       const finished = referenced.find((s) => s.completed);
       const blocked = !step.completed && !ready(plan.steps, step);
-      return <div key={step.id}>
+      return <div key={step.id} ref={removeFocus.bind(step.id)}>
       <div className="sp-step">
         <input type="checkbox" aria-label={`Complete step ${i + 1}`} disabled={blocked || !!finished || (!step.completed && !!warning)} checked={step.completed} onChange={(e) => patch(step.id, { completed: e.target.checked })} />
-        <input type="text" aria-label={`Step ${i + 1}`} required value={step.title} onChange={(e) => patch(step.id, { title: e.target.value })} />
-        <IconButton disabled={!!referenced.length} label={`Remove step ${i + 1}`} onClick={() => onChange({ ...plan, steps: plan.steps.filter((s) => s.id !== step.id) })}><X size={14} /></IconButton>
+        <input
+          ref={(el) => {
+            if (el) stepInputRefs.current.set(step.id, el);
+            else stepInputRefs.current.delete(step.id);
+          }}
+          type="text"
+          aria-label={`Step ${i + 1}`}
+          required
+          value={step.title}
+          onFocus={(e) => revealStepInDialog(e.currentTarget)}
+          onChange={(e) => patch(step.id, { title: e.target.value })}
+        />
+        <IconButton disabled={!!referenced.length} label={`Remove step ${i + 1}`} onClick={() => {
+          removeFocus.arm(step.id, i);
+          onChange({ ...plan, steps: plan.steps.filter((s) => s.id !== step.id) });
+        }}><X size={14} /></IconButton>
       </div>
       {[...step.title].length > 300 ? <p className="field-error">Use up to 300 characters.</p> : null}
       {blocked && <p className="sp-note">{blockedHelp}</p>}

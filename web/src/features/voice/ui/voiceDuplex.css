@@ -274,3 +274,39 @@
   .dictate-mic-btn, .dictate-tooltip, :is(.composer-pill, .composer-bar) .voice-start-btn, .lvo-btn, .vp-card, .vp-preview-btn, .dictate-levels i, .lvo-wave i { transition: none; }
   .dictate-levels i, .lvo-wave[data-active="true"] i { height: 9px; }
 }
+
+.lvo-chief-choices { overflow-y: auto; max-height: min(32vh, 240px); }
+.lvo-chief-choices .lvo-btn { flex: none; height: auto; white-space: normal; overflow-wrap: anywhere; }
+
+.lvo-handoff {
+  display: grid; gap: 4px; min-width: 0; padding-top: 8px;
+  border-top: 1px solid var(--color-border); overflow-wrap: anywhere;
+}
+.lvo-handoff .lvo-title-row { justify-content: space-between; }
+.lvo-handoff p { max-height: 5.6em; overflow: auto; }
+
+/* Reserve transcript space while a call and a long draft share the dock.
+   The editor and its syntax mirror must scroll at the same height. */
+.composer:has(.lvo-overlay) :is(textarea, .composer-mirror) {
+  max-height: clamp(48px, 50dvh - 300px, 30dvh);
+}
+@media (max-height: 700px) {
+  /* Extra call notices, open to-dos or larger type can still exceed the dock. */
+  .thread-stage .composer-lane:has(.lvo-overlay) {
+    max-height: calc(100% - 88px);
+    overflow-y: auto;
+  }
+  .lvo-overlay { gap: 6px; margin-bottom: 6px; padding: 8px; }
+  .composer:has(.lvo-overlay) .composer-decline-notice { padding-bottom: 6px; }
+  .lvo-aura { display: none; }
+  .lvo-controls { gap: 4px; }
+  .lvo-controls .lvo-btn { gap: 4px; padding: 0 6px; }
+  .lvo-caption-text { -webkit-line-clamp: 1; }
+}
+@media (max-height: 700px) and (max-width: 520px) {
+  .lvo-controls .lvo-btn > :is(kbd, svg:first-child) { display: none; }
+  .composer:has(.lvo-overlay) :is(textarea, .composer-mirror) {
+    max-height: 2lh;
+    padding-block: 0;
+  }
+}

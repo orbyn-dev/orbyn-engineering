@@ -10,17 +10,11 @@ use std::path::Path;
 
 pub use orbyn_util::util::primitives::crew_types::{CommentReceipt, ReviewTarget};
 
-trait ReviewTargetForge {
-    fn forge(&self) -> Forge;
-}
-
-impl ReviewTargetForge for ReviewTarget {
-    fn forge(&self) -> Forge {
-        if self.github {
-            Forge::GitHub
-        } else {
-            Forge::GitLab
-        }
+fn target_forge(target: &ReviewTarget) -> Forge {
+    if target.github {
+        Forge::GitHub
+    } else {
+        Forge::GitLab
     }
 }
 
@@ -169,7 +163,7 @@ fn receipt(target: &ReviewTarget, row: &Value, author: u64, body: &str) -> Resul
 pub async fn send(target: &ReviewTarget, cwd: &Path, body: &str) -> Result<u64> {
     let payload = json!({"body":body}).to_string();
     let raw = call_input(
-        target.forge(),
+        target_forge(target),
         cwd,
         &[
             "api",
@@ -198,7 +192,7 @@ pub async fn verify(
     } else {
         format!("{}/{comment}", target.comments())
     };
-    let row = get(target.forge(), cwd, &target.host, &path).await?;
+    let row = get(target_forge(target), cwd, &target.host, &path).await?;
     let result = receipt(target, &row, author, body)?;
     if result.id != comment {
         return Err(bad());
@@ -214,7 +208,7 @@ pub async fn reconcile(
 ) -> Result<Reconciled> {
     let path = format!("{}?per_page=100", target.comments());
     let rows = call_pages(
-        target.forge(),
+        target_forge(target),
         cwd,
         &["api", &path, "--hostname", &target.host, "--paginate"],
     )

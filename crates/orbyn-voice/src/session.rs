@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use tokio::sync::broadcast;
 
@@ -38,6 +39,7 @@ pub struct VoiceSession {
     finish_requested: Arc<AtomicBool>,
     stream: Option<Box<dyn AsrStream>>,
     speech_seen: bool,
+    input_deadline: Option<Instant>,
 }
 
 impl VoiceSession {
@@ -53,6 +55,7 @@ impl VoiceSession {
             finish_requested: Arc::new(AtomicBool::new(false)),
             stream: None,
             speech_seen: false,
+            input_deadline: None,
         }
     }
 
@@ -116,9 +119,8 @@ impl VoiceSession {
             });
         }
 
-        self.cancelled.store(false, Ordering::SeqCst);
-        self.finish_requested.store(false, Ordering::SeqCst);
         self.speech_seen = false;
+        self.input_deadline = None;
 
         match engine.start_stream(&self.session_id, &self.config.locale) {
             Ok(stream) => {
@@ -170,6 +172,24 @@ impl VoiceSession {
             }
         };
 
+        // Silent input still contains samples. CPAL can keep
+        // returning empty frames after a device stops delivering audio.
+        if frame.samples.is_empty() {
+            let now = Instant::now();
+            let deadline = self
+                .input_deadline
+                .get_or_insert(now + Duration::from_secs(5));
+            if now < *deadline {
+                return Ok(StepOutcome::Continue);
+            }
+            audio.stop();
+            let err = VoiceError::Audio(
+                "Microphone disconnected. Check the input device and retry.".into(),
+            );
+            self.fail(err.to_string());
+            return Err(err);
+        }
+        self.input_deadline = None;
         let decision = vad.process_frame(&frame.samples, frame.timestamp_ms);
         self.emit(VoiceEvent::Vad {
             state: decision.state,
@@ -306,6 +326,13 @@ impl VoiceSession {
         audio: &mut dyn AudioSource,
         vad: &mut dyn VadDetector,
     ) -> VoiceResult<Option<FinalTranscript>> {
+        // Cancellation can arrive while opening the source. Stop it without
+        // starting recognition or announcing a listening session.
+        if self.state == VoiceSessionState::Idle && self.cancelled.load(Ordering::SeqCst) {
+            audio.stop();
+            self.reset();
+            return Ok(None);
+        }
         self.start(engine)?;
         let mut last_final: Option<FinalTranscript> = None;
 
@@ -324,13 +351,26 @@ impl VoiceSession {
                 }
                 StepOutcome::SpeechEnded | StepOutcome::StreamEnded => {
                     let finalized = self.stop(audio)?;
-                    return Ok(finalized.or(last_final));
+                    let non_empty = finalized
+                        .as_ref()
+                        .is_some_and(|t| !t.text.trim().is_empty());
+                    return Ok(if non_empty {
+                        finalized
+                    } else {
+                        last_final.or(finalized)
+                    });
                 }
             }
         }
     }
 
     fn set_state(&mut self, next: VoiceSessionState) {
+        // The driver publishes the handles before its blocking worker starts.
+        // Retire requests here so start cannot erase a pending cancel or finish.
+        if next == VoiceSessionState::Idle {
+            self.cancelled.store(false, Ordering::SeqCst);
+            self.finish_requested.store(false, Ordering::SeqCst);
+        }
         self.state = next;
         self.emit(VoiceEvent::StateChanged { state: next });
     }
@@ -551,3 +591,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tail_tests;

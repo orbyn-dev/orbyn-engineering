@@ -384,9 +384,7 @@ pub fn shutdown(app: &AppHandle) {
     crate::computer_overlay::shutdown(app);
 }
 
-pub(super) fn require_caller(window: &WebviewWindow) -> Result<(), &'static str> {
-    crate::presence::require_caller(window).map_err(|_| FORBIDDEN)
-}
+pub(super) use crate::presence::require_product_caller as require_caller;
 
 fn require_safety_surface_caller(window: &WebviewWindow) -> Result<(), &'static str> {
     let url = window.url().map_err(|_| FORBIDDEN)?;

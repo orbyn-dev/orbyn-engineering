@@ -47,11 +47,38 @@ const AZURE_VALUES = {
   AZURE_CLIENT_SECRET: "secrets",
 };
 
+test("release bundles and the updater fixture build with the same exact Node 22", () => {
+  const header = workflow.split("\njobs:")[0];
+  assert.match(header, /^env:\n  ORBYN_RELEASE_NODE: "22\.\d+\.\d+"$/m);
+  for (const job of ["package-macos", "package-windows", "updater-e2e"]) {
+    const versions = jobBlock(workflow, job)
+      .split("\n")
+      .filter((line) => line.trimStart().startsWith("node-version:"))
+      .map((line) => line.trim());
+    assert.deepEqual(versions, ["node-version: ${{ env.ORBYN_RELEASE_NODE }}"], job);
+  }
+});
+
 test("both release bundle jobs require verified voice models", () => {
   for (const job of ["package-macos", "package-windows"]) {
     const block = jobBlock(workflow, job);
     assert.match(block, /ORBYN_REQUIRE_VOICE_MODELS: "1"/, `${job} must set ORBYN_REQUIRE_VOICE_MODELS=1`);
     assert.match(block, /prepare-voice-models\.sh/, `${job} must download the pinned voice models first`);
+  }
+});
+
+test("both release jobs resolve both lockfiles across all features and platforms before building", () => {
+  for (const job of ["package-macos", "package-windows"]) {
+    const block = jobBlock(workflow, job);
+    const build = block.indexOf("      - name: Prepare the app bundle");
+    assert.ok(build >= 0, `${job} must prepare the bundle`);
+    const beforeBuild = block.slice(0, build).split("\n").map((line) => line.trim());
+    for (const manifest of ["Cargo.toml", "desktop/src-tauri/Cargo.toml"]) {
+      assert.ok(
+        beforeBuild.includes(`cargo metadata --locked --all-features --format-version 1 --manifest-path ${manifest} > /dev/null`),
+        `${job} must populate the full license inventory for ${manifest}`,
+      );
+    }
   }
 });
 

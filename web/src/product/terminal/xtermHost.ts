@@ -105,14 +105,8 @@ export function mountXtermHost({
     theme: terminalTheme(),
   });
 
-  if (customKeyEventHandler && typeof terminal.attachCustomKeyEventHandler === "function") {
-    terminal.attachCustomKeyEventHandler((event) => customKeyEventHandler(terminal, event));
-  }
-
   const fitAddon = new modules.FitAddon();
-  terminal.loadAddon(fitAddon);
   const searchAddon = modules.SearchAddon ? new modules.SearchAddon() : null;
-  if (searchAddon) terminal.loadAddon(searchAddon);
 
   const searchControls = searchAddon ? createXtermSearchControls(searchAddon, () => disposed) : null;
 
@@ -121,16 +115,8 @@ export function mountXtermHost({
   };
 
   const themeObserver = new MutationObserver(applyTheme);
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["style", "data-theme", "data-preset"],
-  });
-  const themeFrame = requestAnimationFrame(applyTheme);
-
-  terminal.open(mountElement);
-
-  const fontsPromise = waitForFonts && typeof document !== "undefined" ? document.fonts?.ready : undefined;
-  let fontsReady = !fontsPromise;
+  let themeFrame = 0;
+  let fontsReady = false;
 
   const fit = () => {
     if (disposed || !fontsReady || observeElement.clientWidth === 0 || observeElement.clientHeight === 0) {
@@ -143,25 +129,13 @@ export function mountXtermHost({
 
   let resizeFrame = 0;
   const resizeObserver = new ResizeObserver(() => {
+    if (disposed) return;
     cancelAnimationFrame(resizeFrame);
     resizeFrame = requestAnimationFrame(() => {
       resizeFrame = 0;
       fit();
     });
   });
-  resizeObserver.observe(observeElement);
-
-  if (waitForFonts) {
-    if (fontsPromise) {
-      void fontsPromise.then(() => {
-        if (disposed) return;
-        fontsReady = true;
-        fit();
-      });
-    } else {
-      fit();
-    }
-  }
 
   const dispose = () => {
     if (disposed) return;
@@ -172,6 +146,37 @@ export function mountXtermHost({
     themeObserver.disconnect();
     terminal.dispose();
   };
+
+  // Until the host is returned, the caller cannot clean up a partial mount.
+  try {
+    if (customKeyEventHandler && typeof terminal.attachCustomKeyEventHandler === "function") {
+      terminal.attachCustomKeyEventHandler((event) => customKeyEventHandler(terminal, event));
+    }
+    terminal.loadAddon(fitAddon);
+    if (searchAddon) terminal.loadAddon(searchAddon);
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "data-theme", "data-preset"],
+    });
+    themeFrame = requestAnimationFrame(applyTheme);
+    terminal.open(mountElement);
+
+    const fontsPromise = waitForFonts ? document.fonts?.ready : undefined;
+    fontsReady = !fontsPromise;
+    resizeObserver.observe(observeElement);
+    if (fontsPromise) {
+      void fontsPromise.then(() => {
+        if (disposed) return;
+        fontsReady = true;
+        fit();
+      });
+    } else if (waitForFonts) {
+      fit();
+    }
+  } catch (error) {
+    dispose();
+    throw error;
+  }
 
   return {
     terminal,

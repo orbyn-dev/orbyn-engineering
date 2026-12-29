@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../test-support";
+import { useSnapshot } from "../snapshot";
 import { SettingsPage } from "../settings/SettingsPage";
 import { GeneralSection } from "../settings/sections/GeneralSection";
 import { PluginsPage } from "./PluginsPage";
@@ -27,7 +28,7 @@ describe("PluginsPage Hub", () => {
     const builtin = await screen.findByRole("region", { name: "Built-in" });
     for (const name of [
       "Streaming Voice",
-      "Snap Shot",
+      "Point and Chat",
       "Browser & Page Checks",
       "Semantic Code (sem)",
       "Code Mode (PTC)",
@@ -141,9 +142,9 @@ describe("PluginsPage Hub", () => {
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
     expect(screen.getByText(/Works globally on desktop/i)).toBeVisible();
     expect(screen.getByRole("button", { name: "Voice mode" })).toBeVisible();
-    expect(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Spoken replies" })).toBeVisible();
     expect(screen.getByRole("switch", { name: "Include active window by default" })).toBeVisible();
-    expect(screen.getByText(/AVSpeechSynthesizer|Windows Speech \(SAPI\)|speech synthesizer/i)).toBeVisible();
+    expect(await screen.findByText(/does not report a local speech synthesizer/i)).toBeVisible();
     expect(
       screen.getByText(/password managers, (Keychain, Passwords|Credential Manager|system keyrings)/i),
     ).toBeVisible();
@@ -193,13 +194,63 @@ describe("PluginsPage Hub", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveAttribute("data-plugins-error", "detail");
     expect(alert).toHaveTextContent("Couldn't load plugins. The plugin service did not answer.");
-    expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
-    expect(screen.getByRole("switch", { name: "Enable Snap Shot" })).toBeDisabled();
+    expect(screen.getByRole("heading", { name: "Point and Chat" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Enable Point and Chat" })).toBeDisabled();
     expect(screen.queryByText("Plugin not found")).toBeNull();
 
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Point and Chat" })).toBeVisible();
+  });
+
+  it("UX-526: moves focus to heading on retry recovery across hub and detail pages, keeps Retry on repeat failure, and respects deliberate moves", async () => {
+    const user = userEvent.setup();
+    mock.fail("/api/plugins", 2, 503, "plugins_unavailable", "Plugins service temporarily down.");
+    const view = render(<PluginsPage />);
+    within(await screen.findByRole("alert")).getByRole("button", { name: "Retry" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" })).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("region", { name: "Built-in" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Plugins" })).toHaveFocus();
+    expect(screen.getByText("Plugins reloaded.")).toHaveAttribute("role", "status");
+    view.unmount();
+
+    for (const [id, title] of [
+      ["snap_shot", "Point and Chat"],
+      ["streaming_voice", "Streaming Voice"],
+      ["computer_use", "Computer Use"],
+    ] as const) {
+      resetPluginsStore();
+      window.location.hash = `#/plugins/${id}`;
+      mock.fail("/api/plugins", 1, 503, "plugins_unavailable", "Plugins service temporarily down.");
+      const detail = render(<PluginsPage plugin={id} />);
+      const banner = await waitFor(() => document.querySelector<HTMLElement>('[data-plugins-error="detail"]') ?? (() => { throw new Error("missing"); })());
+      within(banner).getByRole("button", { name: "Retry" }).focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(document.querySelector('[data-plugins-error="detail"]')).toBeNull());
+      expect(screen.getByRole("heading", { level: 1, name: title })).toHaveFocus();
+      detail.unmount();
+    }
+
+    resetPluginsStore();
+    mock.fail("/api/plugins", 1, 503, "plugins_unavailable", "Plugins service temporarily down.");
+    render(<div><button type="button">Outside target</button><PluginsPage /></div>);
+    within(await screen.findByRole("alert")).getByRole("button", { name: "Retry" }).focus();
+    const origFetch = globalThis.fetch;
+    let release!: () => void;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/api/plugins")) await new Promise<void>((resolve) => { release = resolve; });
+      return origFetch(input, init);
+    }));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(release).toBeDefined());
+    const outside = screen.getByRole("button", { name: "Outside target" });
+    outside.focus();
+    release();
+    expect(await screen.findByRole("region", { name: "Built-in" })).toBeVisible();
+    expect(outside).toHaveFocus();
+    vi.unstubAllGlobals();
   });
 
   it("opens Manage sources dialog and shows PageBar-aligned not-found state for unknown IDs", async () => {
@@ -265,17 +316,102 @@ describe("PluginsPage Hub", () => {
     }
   });
 
-  it("keeps Snap Shot out of Settings General and scopes Settings search away from duplicate workspace Open links", async () => {
+  it("keeps Point and Chat out of Settings General and scopes Settings search away from duplicate workspace Open links", async () => {
     const user = userEvent.setup();
     const general = render(<GeneralSection />);
     expect(await screen.findByRole("heading", { level: 2, name: "App & power" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Configure in Plugins" })).toBeNull();
-    expect(screen.queryByText("Snap Shot")).toBeNull();
+    expect(screen.queryByText("Point and Chat")).toBeNull();
     general.unmount();
 
     const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
     await user.type(screen.getByRole("combobox", { name: "Search settings" }), "plugins");
     expect(container.querySelector('.settings-search-menu a[aria-label="Plugins"]')).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent(/⌘K|Ctrl\+K/);
+  });
+
+  it("uses human-readable plugin display names on the page landmark for built-in, legacy, MCP, loading, and unknown routes", async () => {
+    const cases = [
+      ["streaming_voice", "Plugin: Streaming Voice"],
+      ["computer_use", "Plugin: Computer Use"],
+      ["labs", "Plugin: Labs"],
+      ["mcp", "Plugin: MCP Servers"],
+      ["mcp:github", "Plugin: GitHub"],
+      ["totally_unknown_plugin", "Plugin not found"],
+    ] as const;
+
+    for (const [id, expectedLabel] of cases) {
+      resetPluginsStore();
+      const view = render(<PluginsPage plugin={id} />);
+      // Before overview finishes loading, raw IDs must never leak into the region label.
+      const initialSection = view.container.querySelector("section.plugins-page");
+      expect(initialSection?.getAttribute("aria-label")).not.toContain(id);
+      await waitFor(() => {
+        expect(screen.getByRole("region", { name: expectedLabel })).toBeInTheDocument();
+      });
+      expect(view.container.querySelector("section.plugins-page")?.getAttribute("aria-label")).toBe(expectedLabel);
+      view.unmount();
+    }
+  });
+
+  it("UX-147 & UX-443: associates unavailable/saving reasons on Point and Chat and gives every card link a distinct name", async () => {
+    const prevSnap = useSnapshot.getState();
+    try {
+      act(() => { useSnapshot.setState({ status: "hidden", state: null }); });
+      render(<PluginsPage />);
+      const builtin = await screen.findByRole("region", { name: "Built-in" });
+
+      // UX-443: every card link exposes "<Action> <Plugin name>" while keeping concise visible text.
+      const pointCard = within(builtin).getByRole("article", { name: "Point and Chat" });
+      const pointLink = within(pointCard).getByRole("link", { name: "Configure Point and Chat" });
+      expect(pointLink).toHaveTextContent("Configure");
+      expect(pointLink).toHaveAttribute("href", "#/plugins/snap_shot");
+      expect(within(builtin).getByRole("link", { name: "Configure Streaming Voice" })).toHaveTextContent("Configure");
+      const installed = screen.getByRole("region", { name: "Installed & External" });
+      const githubCard = within(installed).getByRole("article", { name: "GitHub" });
+      expect(within(githubCard).getByRole("link", { name: /^(Configure|Open) GitHub$/ })).toBeVisible();
+
+      // UX-147 state 1: unavailable (hidden/unsupported) -> disabled Off + associated reason via aria-describedby.
+      const sw = within(pointCard).getByRole("switch", { name: "Enable Point and Chat" });
+      expect(sw).toBeDisabled();
+      expect(sw).not.toBeChecked();
+      expect(sw).toHaveAccessibleDescription("Desktop app required");
+      expect(pointCard.querySelector('[data-plugin-switch-state="unavailable"]')).toHaveTextContent("Desktop app required");
+
+      // UX-147 state 2: supported & Off -> enabled unchecked without unavailable note.
+      const overview = usePluginsStore.getState().overview!;
+      const setSnapEnabled = (enabled: boolean, saving = false) => {
+        act(() => {
+          useSnapshot.setState({ status: "ready", state: { supported: true } as typeof prevSnap.state });
+          usePluginsStore.setState({
+            overview: {
+              ...overview,
+              plugins: overview.plugins.map((p) => (p.id === "snap_shot" ? { ...p, enabled } : p)),
+            },
+            savingIds: saving ? { snap_shot: true } : {},
+          });
+        });
+      };
+      setSnapEnabled(false, false);
+      expect(sw).toBeEnabled();
+      expect(sw).not.toBeChecked();
+      expect(sw).not.toHaveAttribute("aria-describedby");
+      expect(pointCard.querySelector("[data-plugin-switch-state]")).toBeNull();
+
+      // UX-147 state 3: saving -> disabled with distinct Saving… status linked via aria-describedby.
+      setSnapEnabled(false, true);
+      expect(sw).toBeDisabled();
+      expect(sw).toHaveAccessibleDescription("Saving…");
+      expect(pointCard.querySelector('[data-plugin-switch-state="saving"]')).toHaveTextContent("Saving…");
+
+      // UX-147 state 4: supported & On -> enabled checked without status note.
+      setSnapEnabled(true, false);
+      expect(sw).toBeEnabled();
+      expect(sw).toBeChecked();
+      expect(sw).not.toHaveAttribute("aria-describedby");
+      expect(pointCard.querySelector("[data-plugin-switch-state]")).toBeNull();
+    } finally {
+      act(() => { useSnapshot.setState({ status: prevSnap.status, state: prevSnap.state }); });
+    }
   });
 });

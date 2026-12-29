@@ -10,8 +10,12 @@ mod crew;
 mod crew_tests;
 mod crew_worker;
 mod crew_worker_host;
+mod media;
+mod resolution;
+pub(super) use resolution::validate_preference;
 mod routing;
-pub(crate) use routing::RoutedTransport;
+pub(crate) use resolution::{TurnPolicy, managed_turn};
+pub(crate) use routing::{RoutedTransport, resolve_chat_profile};
 
 pub use coding::{edit_file_tool_definition, run_verification_tool_definition};
 pub use crew::{
@@ -34,7 +38,6 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::driver::harness::connections::HarnessConnectionsManager;
-use crate::agents::driver::harness::context_usage::to_thread_usage;
 use crate::agents::driver::harness::credentials::{
     HarnessCredentialResolver, MemoryHarnessCredentialResolver,
 };
@@ -390,8 +393,14 @@ impl EngineDriver for OrbynHarnessDriver {
 
         let mut input = translate_run_spec(&spec, self.limits.clone());
         input.model = Some(admitted.plan.requested_model.clone());
+        if !spec.attachments.is_empty() {
+            if admitted.source != routing::RouteSource::ManagedProfile {
+                media::check(&spec, None)?;
+            }
+            input.images = media::load(&self.store, &spec).await?;
+        }
 
-        let prior = coding::reconcile_prior_run(&self.store, &spec.thread_id, &spec.run_id);
+        let prior = coding::reconcile_prior_run(&self.store, &spec.thread_id, &spec.run_id)?;
         if let Some(notice) = prior.context_notice.as_deref() {
             if !input.context.is_empty() {
                 input.context.push_str("\n\n");
@@ -430,6 +439,7 @@ impl EngineDriver for OrbynHarnessDriver {
                         run_dir: spec.run_dir.clone(),
                         data_dir,
                         admitted_plan: admitted.plan.clone(),
+                        turn_policy: admitted.policy.clone(),
                         raw_endpoint_url: admitted.raw_endpoint_url.clone(),
                         credentials: Arc::clone(&self.credentials),
                         limits: self.limits.clone(),
@@ -523,13 +533,13 @@ impl EngineDriver for OrbynHarnessDriver {
                 let is_completed = matches!(event, HarnessEvent::Finished(TurnOutcome::Completed));
                 let is_terminal = matches!(event, HarnessEvent::Finished(_));
 
-                if is_completed && let Some(normalized) = routed_transport.take_usage() {
-                    let mut thread_usage = to_thread_usage(&normalized);
-                    thread_usage.context_window = max_context_tokens;
-                    if events.send(EngineEvent::Usage(thread_usage)).await.is_err() {
-                        task_cancel.cancel();
-                        loop_task.abort();
-                        return;
+                if is_completed {
+                    for report in routed_transport.thread_events(max_context_tokens) {
+                        if events.send(report).await.is_err() {
+                            task_cancel.cancel();
+                            loop_task.abort();
+                            return;
+                        }
                     }
                 }
 

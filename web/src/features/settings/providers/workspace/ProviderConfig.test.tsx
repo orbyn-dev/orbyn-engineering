@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -118,9 +120,14 @@ describe("config ownership and conflict", () => {
     await user.type(model, "gpt-6-max");
     await user.click(screen.getByRole("button", { name: "Preview changes" }));
     await screen.findByRole("table", { name: "Preview changes" });
-    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    const apply = screen.getByRole("button", { name: "Apply changes" });
+    apply.focus();
+    await user.keyboard("{Enter}");
 
-    expect(await screen.findByText(/~\/\.codex\/config\.toml changed on disk/)).toBeVisible();
+    // UX-555: conflict warning is announced via role="alert" and focus moves to primary recovery control.
+    const conflictAlert = await screen.findByRole("alert");
+    expect(within(conflictAlert).getByText(/~\/\.codex\/config\.toml changed on disk/)).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Re-read and compare" })).toHaveFocus());
     expect(screen.getByText("Conflict: model differs")).toBeVisible();
     expect(screen.getByText("Not written")).toBeVisible();
     expect(screen.getByText("On disk · sha256:codex-disk")).toBeVisible();
@@ -239,7 +246,7 @@ describe("config ownership and conflict", () => {
     // Plain user facts (no raw field names); no no-local note while a local admin file exists.
     expect(screen.getByText("Yes — used by Codex connections without an isolated home")).toBeVisible();
     expect(screen.getByText("No — this connection uses the shared Codex config")).toBeVisible();
-    expect(screen.getByText("No — unmanaged keys can be edited; locked keys are never written")).toBeVisible();
+    expect(screen.getByText("No — unlocked managed keys can be edited; locked keys are never written")).toBeVisible();
     expect(screen.getByText("Codex admin requirements lock model, approval_policy, sandbox_mode; reasoning effort stays editable")).toBeVisible();
     expect(screen.queryByText("No local admin file")).toBeNull();
     // Backend notes are shown as plain text (markdown backticks stripped).
@@ -277,15 +284,15 @@ describe("config ownership and conflict", () => {
     expect(put).toHaveLength(1);
     expect(put[0]?.body).toEqual({ edits: [{ key: "model_reasoning_effort", value: "high" }], expected_generation: "sha256:codex-7f3a" });
 
-    // Reset cannot bypass the locked model: the service refuses with 409 config_locked and nothing is written.
-    await user.click(screen.getByRole("button", { name: "Reset to Orbyn defaults" }));
-    const confirm = await screen.findByRole("dialog", { name: "Reset managed keys to Orbyn defaults?" });
-    await user.click(within(confirm).getByRole("button", { name: "Reset managed keys" }));
-    expect(await screen.findByText("Locked key · nothing was written")).toBeVisible();
-    const errorRegion = document.querySelector("[data-config-error]") as HTMLElement;
-    expect(within(errorRegion).getByText(/Codex admin requirements lock `model`\. Orbyn cannot change it here\./)).toBeVisible();
-    const resets = wireWrites().filter((call) => call.method === "POST" && call.path === "/api/engines/codex/config/reset");
-    expect(resets).toHaveLength(1);
+    // UX-558: Reset is disabled when scalar managed keys are admin-locked, with a clear reason, while server still enforces 409 config_locked.
+    const resetBtn = screen.getByRole("button", { name: "Reset to Orbyn defaults" });
+    expect(resetBtn).toBeDisabled();
+    expect(resetBtn).toHaveAttribute("aria-describedby", "pw-config-reset-reason");
+    expect(screen.getByText(/Reset is unavailable because Codex admin requirements lock model, approval_policy, sandbox_mode\. Edit unlocked keys individually instead\./)).toBeVisible();
+    const serverRefusal = mock.handle("POST", "/api/engines/codex/config/reset", { expected_generation: "sha256:codex-2b" });
+    expect(serverRefusal.status).toBe(409);
+    expect(JSON.stringify(serverRefusal.body)).toContain("config_locked");
+    expect(wireWrites().filter((call) => call.method === "POST" && call.path === "/api/engines/codex/config/reset")).toHaveLength(0);
     expect(wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/engines/codex/config")).toHaveLength(1);
   });
 
@@ -360,7 +367,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByText("No local admin file", { selector: "b" })).toBeVisible();
     expect(screen.getByText("No — this connection has its own isolated Codex home")).toBeVisible();
     expect(screen.getByText("Yes — edits here do not change the shared Codex config")).toBeVisible();
-    expect(screen.getByText("No — unmanaged keys can be edited; locked keys are never written")).toBeVisible();
+    expect(screen.getByText("No — unlocked managed keys can be edited; locked keys are never written")).toBeVisible();
     expect(screen.getByRole("radio", { name: /Edit supported profile/ })).toBeVisible();
     await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
     const model = await screen.findByRole("textbox", { name: "Model value" });
@@ -415,6 +422,115 @@ describe("config ownership and conflict", () => {
     expect(await screen.findByRole("textbox", { name: "Model value" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Preview changes" })).toBeVisible();
     expect(writes()).toEqual([]);
+  });
+
+  it("UX-158: read-only profiles name the blocking reason instead of promising preview and validate", async () => {
+    for (const [scenario, expectedSummary, expectedCompatibility] of [
+      ["providers-codex-ownership-readonly", "Read-only · admin requirements unreadable", "Supported TOML · read-only (admin requirements unreadable)"],
+      ["providers-codex-ownership-fallback", "Read-only · shared config fallback", "Supported TOML · read-only (shared config fallback)"],
+    ] as const) {
+      mock.reset(scenario);
+      await useWorkspace.getState().refreshEngines();
+      const user = userEvent.setup();
+      const { unmount } = render(<ProvidersSection />);
+      await openProvider(user, "Codex");
+      await openTab(user, "Config");
+      expect(await screen.findByText(expectedSummary)).toBeVisible();
+      expect(screen.getByText(expectedCompatibility)).toBeVisible();
+      expect(screen.queryByText(/preview and validate available/i)).toBeNull();
+      unmount();
+    }
+
+    // An editable supported profile still offers preview and validate.
+    mock.reset("providers");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("Supported profile · preview and validate available")).toBeVisible();
+  });
+
+  it("UX-159: Read-only fact describes unlocked managed keys in mixed/editable profiles and non-editable managed keys when locked", async () => {
+    // Mixed profile: unlocked managed keys are described and enabled, locked keys are disabled.
+    mock.reset("providers-codex-ownership");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    const { unmount } = render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("No — unlocked managed keys can be edited; locked keys are never written")).toBeVisible();
+    expect(screen.queryByText(/unmanaged keys can be edited/i)).toBeNull();
+    unmount();
+
+    // Read-only profile: all managed keys are non-editable.
+    mock.reset("providers-codex-ownership-readonly");
+    await useWorkspace.getState().refreshEngines();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("Yes — edits are refused; all managed keys are non-editable")).toBeVisible();
+  });
+
+  it("UX-167: Preview changes labels each cell for narrow stacked layout so Effective before/after stay visible without horizontal scroll", async () => {
+    mock.reset("providers-codex-ownership-isolated");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
+    const model = await screen.findByRole("textbox", { name: "Model value" });
+    await user.clear(model);
+    await user.type(model, "gpt-6-max");
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    const previewTable = await screen.findByRole("table", { name: "Preview changes" });
+    expect(previewTable).toHaveClass("pw-preview-table");
+    const cells = within(previewTable).getAllByRole("cell");
+    expect(cells.map((cell) => cell.getAttribute("data-label"))).toEqual([
+      "Profile before",
+      "Profile after",
+      "Effective before",
+      "Effective after",
+    ]);
+    const css = readFileSync(join(import.meta.dirname, "providerAreas.css"), "utf8");
+    expect(css).toMatch(/@container\s*\(max-width:\s*640px\)/);
+    expect(css).toMatch(/\.pw-table-wrap:has\(\.pw-preview-table\)\s*\{[^}]*overflow-x:\s*visible;/);
+    expect(css).toMatch(/\.pw-table\.pw-preview-table\s+tbody\s+td::before\s*\{[^}]*content:\s*attr\(data-label\);/);
+  });
+
+  it("UX-555/UX-558: Reset stays disabled when locked, mid-flow server locks refuse, and Reset conflict focuses Re-read and compare", async () => {
+    mock.reset("providers-codex-ownership");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    const first = render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByRole("button", { name: "Reset to Orbyn defaults" })).toBeDisabled();
+    expect(screen.getByText(/Reset is unavailable because Codex admin requirements lock/)).toBeVisible();
+    first.unmount();
+
+    mock.reset("providers");
+    await useWorkspace.getState().refreshEngines();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    const resetBtn = await screen.findByRole("button", { name: "Reset to Orbyn defaults" });
+    expect(resetBtn).toBeEnabled();
+    await user.click(resetBtn);
+    let confirm = await screen.findByRole("dialog", { name: "Reset managed keys to Orbyn defaults?" });
+    mock.fail("/api/engines/codex/config/reset", 1, 409, "config_conflict", "The profile changed on disk.", "POST");
+    await user.click(within(confirm).getByRole("button", { name: "Reset managed keys" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/changed on disk/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Re-read and compare" })).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: "Discard preview" }));
+
+    // Mid-flow policy change: profile loads editable, then admin lock arrives before Reset executes.
+    await user.click(await screen.findByRole("button", { name: "Reset to Orbyn defaults" }));
+    confirm = await screen.findByRole("dialog", { name: "Reset managed keys to Orbyn defaults?" });
+    mock.fail("/api/engines/codex/config/reset", 1, 409, "config_locked", "Codex admin requirements lock `model`. Orbyn cannot change it here.", "POST");
+    await user.click(within(confirm).getByRole("button", { name: "Reset managed keys" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Locked key · nothing was written");
   });
 
 });

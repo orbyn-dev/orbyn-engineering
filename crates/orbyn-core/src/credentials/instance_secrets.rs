@@ -69,6 +69,8 @@ pub enum InstanceSecretError {
     Unavailable,
     #[error("the keychain refused for now")]
     Blocked,
+    #[error("{}", super::KEYCHAIN_ACCESS_DENIED_MESSAGE)]
+    KeychainAccessDenied,
     #[error("the keychain failed")]
     Failed,
 }
@@ -77,6 +79,7 @@ fn map_failure(failure: Failure) -> InstanceSecretError {
     match failure {
         Failure::Unusable => InstanceSecretError::Unavailable,
         Failure::Blocked => InstanceSecretError::Blocked,
+        Failure::AccessDenied => InstanceSecretError::KeychainAccessDenied,
         Failure::Other => InstanceSecretError::Failed,
     }
 }
@@ -154,11 +157,15 @@ impl InstanceSecrets {
         else {
             return Ok(BTreeSet::new());
         };
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return Ok(BTreeSet::new());
-        };
-        let keys = serde_json::from_str::<Vec<String>>(text)
-            .unwrap_or_default()
+        let text = std::str::from_utf8(&bytes).map_err(|error| {
+            tracing::warn!(%error, instance_id, "instance secret index is not valid UTF-8");
+            Failure::Other
+        })?;
+        let raw = serde_json::from_str::<Vec<String>>(text).map_err(|error| {
+            tracing::warn!(%error, instance_id, "instance secret index is not valid JSON");
+            Failure::Other
+        })?;
+        let keys = raw
             .into_iter()
             .filter(|k| check_key_name(k).is_ok())
             .collect();
@@ -215,7 +222,14 @@ impl InstanceSecrets {
         if value.trim().is_empty() || value.len() > MAX_VALUE_BYTES || value.contains('\0') {
             return Err(InstanceSecretError::InvalidValue);
         }
-        let mut keys = self.read_index(instance_id).map_err(map_failure)?;
+        // If the index item's ACL refuses this build on an unlocked keychain, explicit save
+        // proceeds with a fresh index so the new secret lands and replaces the stale index.
+        // Never reset on Failure::Blocked (keychain locked) or any other failure.
+        let mut keys = match self.read_index(instance_id) {
+            Ok(keys) => keys,
+            Err(Failure::AccessDenied) => BTreeSet::new(),
+            Err(failure) => return Err(map_failure(failure)),
+        };
         if !keys.contains(key) && keys.len() >= MAX_INSTANCE_SECRETS {
             return Err(InstanceSecretError::TooManyKeys);
         }
@@ -245,7 +259,14 @@ impl InstanceSecrets {
         self.backend
             .delete(&self.service, &Self::value_account(instance_id, key))
             .map_err(map_failure)?;
-        let mut keys = self.read_index(instance_id).map_err(map_failure)?;
+        // If the index item's ACL refuses this build on an unlocked keychain, explicit removal
+        // proceeds with a fresh empty index so the stale index entry is cleared/replaced cleanly.
+        // Never reset on Failure::Blocked (keychain locked) or any other failure.
+        let mut keys = match self.read_index(instance_id) {
+            Ok(keys) => keys,
+            Err(Failure::AccessDenied) => BTreeSet::new(),
+            Err(failure) => return Err(map_failure(failure)),
+        };
         keys.remove(key);
         self.write_index(instance_id, &keys)?;
         Ok(InstanceSecretStatus {
@@ -436,5 +457,113 @@ mod tests {
             Err(InstanceSecretError::Unavailable)
         );
         assert!(secrets.take_for_spawn("work").is_empty());
+    }
+
+    #[test]
+    fn corrupt_index_returns_error_instead_of_silently_wiping_keys() {
+        let (secrets, backend) = store();
+        let account = InstanceSecrets::index_account("work");
+        backend
+            .set(INSTANCE_ENV_DEV_SERVICE, &account, &[0xFF, 0xFE])
+            .unwrap();
+        assert_eq!(secrets.list_keys("work"), Err(InstanceSecretError::Failed));
+        assert_eq!(
+            secrets.save("work", "OPENAI_API_KEY", "sk-123"),
+            Err(InstanceSecretError::Failed)
+        );
+        backend
+            .set(INSTANCE_ENV_DEV_SERVICE, &account, b"{corrupt")
+            .unwrap();
+        assert_eq!(secrets.list_keys("work"), Err(InstanceSecretError::Failed));
+        assert_eq!(
+            secrets.remove("work", "OPENAI_API_KEY"),
+            Err(InstanceSecretError::Failed)
+        );
+    }
+
+    #[test]
+    fn stale_acl_item_recovers_on_explicit_save_and_stays_read_only_on_reads() {
+        let (secrets, backend) = store();
+        let instance_id = "harness:acl-test";
+        let index_account = InstanceSecrets::index_account(instance_id);
+        let value_account = InstanceSecrets::value_account(instance_id, "API_KEY");
+        let old_secret = "sk-old-stale-acl-secret";
+        let new_secret = "sk-new-recovered-secret";
+
+        // Seed existing stale index and value items, then mark both as ACL-denied on reads.
+        secrets.save(instance_id, "API_KEY", old_secret).unwrap();
+        backend.deny_item_access(INSTANCE_ENV_DEV_SERVICE, &index_account);
+        backend.deny_item_access(INSTANCE_ENV_DEV_SERVICE, &value_account);
+
+        // Read paths must fail / return empty without deleting or mutating backend items.
+        assert_eq!(
+            secrets.list_keys(instance_id),
+            Err(InstanceSecretError::KeychainAccessDenied)
+        );
+        assert!(secrets.take_for_spawn(instance_id).is_empty());
+        assert!(backend.is_item_acl_denied(INSTANCE_ENV_DEV_SERVICE, &index_account));
+        assert!(backend.is_item_acl_denied(INSTANCE_ENV_DEV_SERVICE, &value_account));
+        assert_eq!(
+            backend.bytes(INSTANCE_ENV_DEV_SERVICE, &value_account),
+            Some(old_secret.as_bytes().to_vec())
+        );
+
+        // Explicit save replaces the stale ACL items cleanly and clears the stale ACL state.
+        let saved = secrets.save(instance_id, "API_KEY", new_secret).unwrap();
+        assert_eq!(
+            saved,
+            InstanceSecretStatus {
+                available: true,
+                keys: vec!["API_KEY".to_owned()],
+            }
+        );
+        assert!(!backend.is_item_acl_denied(INSTANCE_ENV_DEV_SERVICE, &index_account));
+        assert!(!backend.is_item_acl_denied(INSTANCE_ENV_DEV_SERVICE, &value_account));
+        assert_eq!(
+            secrets.list_keys(instance_id).unwrap().keys,
+            vec!["API_KEY".to_owned()]
+        );
+        let spawn = secrets.take_for_spawn(instance_id);
+        assert_eq!(spawn.len(), 1);
+        assert_eq!(spawn[0].1.expose(), new_secret);
+    }
+
+    #[test]
+    fn locked_keychain_fails_closed_on_save_and_deletes_nothing() {
+        let (secrets, backend) = store();
+        let instance_id = "harness:locked-test";
+        let old_secret = "sk-keep-intact-when-locked";
+        secrets.save(instance_id, "API_KEY", old_secret).unwrap();
+        let index_account = InstanceSecrets::index_account(instance_id);
+        let value_account = InstanceSecrets::value_account(instance_id, "API_KEY");
+
+        backend.fail_with(Some(Failure::Blocked));
+        let err = secrets
+            .save(instance_id, "API_KEY", "sk-attempted-overwrite")
+            .unwrap_err();
+        assert_eq!(err, InstanceSecretError::Blocked);
+        assert!(!err.to_string().contains("sk-attempted-overwrite"));
+
+        backend.fail_with(None);
+        assert_eq!(
+            backend.bytes(INSTANCE_ENV_DEV_SERVICE, &value_account),
+            Some(old_secret.as_bytes().to_vec())
+        );
+        assert!(
+            backend
+                .bytes(INSTANCE_ENV_DEV_SERVICE, &index_account)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn unrecoverable_access_denied_never_leaks_secret_value() {
+        let (secrets, backend) = store();
+        let secret = "sk-top-secret-never-appear-in-errors";
+        backend.fail_with(Some(Failure::AccessDenied));
+        let err = secrets.save("work", "API_KEY", secret).unwrap_err();
+        assert_eq!(err, InstanceSecretError::KeychainAccessDenied);
+        assert!(!err.to_string().contains(secret));
+        assert!(!format!("{err:?}").contains(secret));
     }
 }

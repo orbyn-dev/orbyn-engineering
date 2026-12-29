@@ -18,7 +18,7 @@ import {
 import { relationLabel, rowStatus, type FamilyRow, type Relation, type RowStatus } from "./model";
 import "./family.css";
 
-const ICONS: Record<Relation, typeof GitFork> = { fork: GitFork, side: MessageSquare, subagent: Bot };
+const ICONS: Record<Relation, typeof GitFork> = { fork: GitFork, side: MessageSquare, side_chat: MessageSquare, subagent: Bot };
 
 const STATUS_TONE: Record<RowStatus["kind"], StatusPillTone> = {
   running: "working",

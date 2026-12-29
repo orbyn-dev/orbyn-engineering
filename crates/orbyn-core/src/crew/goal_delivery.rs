@@ -376,6 +376,39 @@ impl Core {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn pr_only_origins_reject_merge_before_forge_lookup() {
+        use crate::source_control::forge::{process::GT_AVAILABLE, with_crew_fixture};
+        use crate::testing::{TempDir, run_git};
+
+        let dir = TempDir::new();
+        let mut config =
+            crate::app::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        for remote in [
+            "https://dev.azure.com/org/project/_git/repo",
+            "https://codeberg.org/org/repo.git",
+        ] {
+            let repo = TempDir::new();
+            run_git(repo.path(), &["init", "-q"]);
+            run_git(repo.path(), &["remote", "add", "origin", remote]);
+            let denied = GT_AVAILABLE
+                .scope(
+                    true,
+                    with_crew_fixture(
+                        Arc::new(|forge, _, args| panic!("unexpected {forge:?} call: {args:?}")),
+                        origin(&core, repo.path(), "merge"),
+                    ),
+                )
+                .await;
+            assert!(
+                matches!(&denied, Err(CoreError::Invalid(reason)) if reason.contains("PR-only Crew delivery")),
+                "{remote}: {denied:?}"
+            );
+        }
+    }
+
     #[test]
     fn proof_binds_repository_revision_base_and_requested_operation() {
         let dest = Destination {

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DRAFT_LAYOUT, RIGHT_TAB_IDS, botTabId, cleanTabs, fileTabId, isBotTab, parseBotTab, parseFileTab, useUi, type BuiltinTab } from "./ui";
 
 const ui = () => useUi.getState();
-const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "review", "crew", "tools", "devices"];
+const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "review", "crew", "tools", "side-chat", "devices"];
 
 beforeEach(() => {
   ui().setLayoutKey(DRAFT_LAYOUT);
@@ -43,6 +43,72 @@ describe("thread layouts", () => {
     });
     ui().setLayoutKey("b");
     expect(ui().panelTab).toBe("activity");
+  });
+
+  it.each(["https://example.test/preview", { tabId: "terminal-preview" }])(
+    "keeps a queued browser request with its thread across collapse and a project switch (%j)",
+    (request) => {
+      ui().setLayoutKey("a");
+      ui().openPanelTab("terminal");
+      ui().openFileTab({ kind: "thread", path: "a.ts" });
+      ui().showInBrowser(request);
+      const order = ui().panelTabOrder;
+      ui().closePanel();
+
+      ui().setLayoutKey("b");
+      expect(ui().panelOpen).toBe(false);
+      expect(ui().panelTabOrder).not.toContain(fileTabId({ kind: "thread", path: "a.ts" }));
+      ui().openPanelTab("browser");
+      expect(ui().consumePreview("b", request)).toBe(false);
+      expect(ui().previewRequest).toBe(request);
+
+      ui().setLayoutKey("a");
+      expect(ui().panelTabOrder).toEqual(order);
+      expect(ui().panelTabsClosed).not.toContain("terminal");
+      expect(ui().panelTab).toBe("browser");
+      expect(ui().consumePreview("a", request)).toBe(true);
+      expect(ui().consumePreview("a", request)).toBe(false);
+    },
+  );
+
+  it("restores the chosen sibling when a failed attempt retires across collapse and project changes", () => {
+    ui().setLayoutKey("a");
+    ui().openFileTab({ kind: "thread", path: "a.ts" });
+    ui().openPanelTab("terminal");
+    const order = ui().panelTabOrder;
+    ui().openRecoveryTab(botTabId("review"));
+    expect(ui().layouts.a?.panelTab).toBe("terminal");
+    ui().closePanel();
+    ui().setLayoutKey("b");
+    ui().openPanelTab("browser");
+    ui().setLayoutKey("a");
+    expect(ui().panelTabOrder).toEqual(order);
+    expect(ui().panelTab).toBe("terminal");
+    ui().reopenLastClosedPanelTab();
+    expect(ui().panelTabOrder).not.toContain(botTabId("review"));
+  });
+
+  it("does not restore a closed or superseded sibling after recovery", () => {
+    ui().openPanelTab("terminal");
+    ui().openRecoveryTab(botTabId("review"));
+    ui().closePanelTab("terminal");
+    ui().retireRecoveryTab();
+    expect(ui().panelTab).not.toBe("terminal");
+    ui().openPanelTab("diff");
+    ui().openRecoveryTab(botTabId("review"));
+    ui().openPanelTab("browser");
+    ui().retireRecoveryTab();
+    expect(ui().panelTab).toBe("browser");
+  });
+
+  it("hands a queued draft preview only to the thread that adopts it", () => {
+    const request = "https://example.test/draft";
+    ui().showInBrowser(request);
+    ui().setLayoutKey("other");
+    expect(ui().consumePreview("other", request)).toBe(false);
+    ui().setLayoutKey(DRAFT_LAYOUT);
+    ui().adoptDraftLayout("created");
+    expect(ui().consumePreview("created", request)).toBe(true);
   });
 
   it("hands a sent draft's layout to its thread and starts the next draft fresh", () => {
@@ -124,6 +190,25 @@ describe("thread layouts", () => {
 });
 
 describe("saved preferences", () => {
+  it("recovers valid draft text when another thread has a malformed saved draft", async () => {
+    const key = "orbyn.drafts.v1";
+    const saved = JSON.stringify({ "new-thread": { text: "bad" }, broken: 42, kept: "  unfinished  " });
+    localStorage.setItem(key, saved);
+    vi.resetModules();
+    const fresh = (await import("./ui")).useUi;
+    expect(fresh.getState().drafts).toEqual({ kept: "  unfinished  " });
+    expect(localStorage.getItem(key)).toBe(saved);
+    fresh.getState().setDraft("new-thread", "new draft");
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ kept: "  unfinished  ", "new-thread": "new draft" });
+  });
+
+  it("does not turn an array of saved drafts into numbered thread entries", async () => {
+    localStorage.setItem("orbyn.drafts.v1", JSON.stringify(["wrong shape"]));
+    vi.resetModules();
+    const fresh = (await import("./ui")).useUi;
+    expect(fresh.getState().drafts).toEqual({});
+  });
+
   it("keeps Devices tabs, names, the last device and float as clean per-person state", async () => {
     localStorage.setItem("orbyn.prefs.v1", JSON.stringify({
       devices: {
@@ -161,14 +246,14 @@ describe("saved preferences", () => {
 });
 
 describe("panel tab row", () => {
-  it("exposes the 8 built-in right sidebar tabs and cleanTabs drops legacy removed tab IDs", () => {
-    expect(RIGHT_TAB_IDS).toEqual(["diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices"]);
+  it("exposes the 9 built-in right sidebar tabs and cleanTabs drops legacy removed tab IDs", () => {
+    expect(RIGHT_TAB_IDS).toEqual(["diff", "terminal", "browser", "review", "activity", "tools", "side-chat", "crew", "devices"]);
     const cleaned = cleanTabs(
       ["diff", "memory", "details", "side", "browser", "linked", "library", "gate", "activity"],
       ["memory", "details", "side", "linked", "library", "gate", "tools"],
     );
-    expect(cleaned.order).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "crew", "devices"]);
-    expect(cleaned.closed).toEqual(["tools", "terminal", "review", "crew", "devices"]);
+    expect(cleaned.order).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "side-chat", "crew", "devices"]);
+    expect(cleaned.closed).toEqual(["tools", "terminal", "review", "side-chat", "crew", "devices"]);
     for (const removed of ["memory", "details", "side", "linked", "library", "gate"]) {
       expect(cleaned.order).not.toContain(removed);
       expect(cleaned.closed).not.toContain(removed);
@@ -202,8 +287,8 @@ describe("panel tab row", () => {
     vi.resetModules();
     const fresh = (await import("./ui")).useUi.getState();
     expect(fresh.panelTab).toBeNull();
-    expect(fresh.panelTabOrder).toEqual(["tools", "diff", "terminal", "browser", "review", "activity", "crew", "devices"]);
-    expect(fresh.panelTabsClosed).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "crew", "devices"]);
+    expect(fresh.panelTabOrder).toEqual(["tools", "diff", "terminal", "browser", "review", "activity", "side-chat", "crew", "devices"]);
+    expect(fresh.panelTabsClosed).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "side-chat", "crew", "devices"]);
   });
 
   it("starts every thread's side panel with no tab open, and the order and closed set are per thread", () => {
@@ -343,9 +428,9 @@ describe("panel tab row", () => {
     );
     vi.resetModules();
     const fresh = (await import("./ui")).useUi.getState();
-    expect(fresh.panelTabsClosed).toEqual(["terminal", "review", "tools", "crew", "devices"]);
-    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "crew", "devices"]);
-    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["terminal", "review", "tools", "crew", "devices"]);
+    expect(fresh.panelTabsClosed).toEqual(["terminal", "review", "tools", "side-chat", "crew", "devices"]);
+    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "side-chat", "crew", "devices"]);
+    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["terminal", "review", "tools", "side-chat", "crew", "devices"]);
   });
 
   it("keeps a saved row's order while dropping removed tabs, appending missing tabs closed, and migrating legacy terminalOpen: true", async () => {
@@ -366,13 +451,13 @@ describe("panel tab row", () => {
     expect(fresh.panelOpen).toBe(true);
     expect(fresh.panelTab).toBe("terminal");
     expect(fresh.terminalOpen).toBe(false);
-    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "crew", "tools", "review", "devices", "terminal"]);
-    expect(fresh.panelTabsClosed).toEqual(["tools"]);
+    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "crew", "tools", "review", "devices", "terminal", "side-chat"]);
+    expect(fresh.panelTabsClosed).toEqual(["tools", "side-chat"]);
     expect(fresh.layouts["a"]?.panelTab).toBe("terminal");
     expect(fresh.layouts["a"]?.terminalOpen).toBe(false);
-    expect(fresh.layouts["a"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "crew", "devices"]);
-    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["review", "tools", "crew", "devices"]);
-    expect(fresh.layouts["b"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "crew", "devices"]);
+    expect(fresh.layouts["a"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "side-chat", "crew", "devices"]);
+    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["review", "tools", "side-chat", "crew", "devices"]);
+    expect(fresh.layouts["b"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "side-chat", "crew", "devices"]);
   });
 
   it("skips a saved layout that is not an object instead of failing to load", async () => {

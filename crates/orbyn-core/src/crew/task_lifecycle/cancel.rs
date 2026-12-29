@@ -192,7 +192,25 @@ impl Core {
         let Some(thread_id) = run.and_then(|r| r.worker_thread_id.as_deref()) else {
             return Ok(());
         };
-        for _ in 0..STOP_ROUNDS {
+        self.stop_thread_worker_by(
+            thread_id,
+            STOP_ROUNDS,
+            false,
+            "The worker's run did not stop.",
+            force,
+        )
+        .await
+    }
+
+    pub(super) async fn stop_thread_worker_by<F: Future<Output = Result<()>> + Send>(
+        &self,
+        thread_id: &str,
+        rounds: usize,
+        ignore_recheck_not_found: bool,
+        not_stopped_msg: &str,
+        force: &impl Fn(String) -> F,
+    ) -> Result<()> {
+        for _ in 0..rounds {
             let thread = match self.store.thread(thread_id) {
                 Ok(thread) => thread,
                 Err(CoreError::NotFound(_)) => return Ok(()),
@@ -207,12 +225,16 @@ impl Core {
             if thread.active_run.is_some() {
                 force(thread_id.to_owned()).await?;
             }
-            let now = self.store.thread(thread_id)?;
+            let now = match self.store.thread(thread_id) {
+                Ok(thread) => thread,
+                Err(CoreError::NotFound(_)) if ignore_recheck_not_found => return Ok(()),
+                Err(error) => return Err(error),
+            };
             if now.active_run.is_none() && self.store.list_queue(thread_id)?.is_empty() {
                 return Ok(());
             }
         }
-        Err(CoreError::Internal("The worker's run did not stop.".into()))
+        Err(CoreError::Internal(not_stopped_msg.into()))
     }
 }
 

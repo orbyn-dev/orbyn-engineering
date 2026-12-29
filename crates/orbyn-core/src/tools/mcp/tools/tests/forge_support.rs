@@ -297,11 +297,6 @@ pub(super) async fn editable_issue_world() -> IssueWorld {
     .await
 }
 
-/// The same world over a GitHub origin, for the CI tools that read `gh` runs.
-pub(super) async fn github_pull_world() -> IssueWorld {
-    issue_world_at(false, "https://github.com/acme/app.git").await
-}
-
 pub(super) async fn issue_world_at(connected: bool, origin: &str) -> IssueWorld {
     issue_world_reader(connected, origin, FakeIssues::new()).await
 }
@@ -389,53 +384,13 @@ async fn issue_world_reader(connected: bool, origin: &str, reader: Arc<FakeIssue
     }
 }
 
-impl IssueWorld {
-    pub(super) async fn rpc(&self, method: &str, params: Value) -> Value {
-        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        self.core
-            .mcp
-            .handle(&self.token, &message)
-            .await
-            .unwrap()
-            .unwrap()
+impl super::McpTestWorld for IssueWorld {
+    fn core(&self) -> &Core {
+        &self.core
     }
 
-    pub(in crate::tools::mcp::tools) async fn call_text(
-        &self,
-        name: &str,
-        args: Value,
-    ) -> (String, bool) {
-        let reply = self
-            .rpc("tools/call", json!({ "name": name, "arguments": args }))
-            .await;
-        let text = reply["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{name} did not answer: {reply}"))
-            .to_owned();
-        (
-            text,
-            reply["result"]["isError"] == json!(true) || reply.get("error").is_some(),
-        )
-    }
-
-    pub(in crate::tools::mcp::tools) async fn call_json(
-        &self,
-        name: &str,
-        args: Value,
-    ) -> (Value, bool) {
-        let (text, error) = self.call_text(name, args).await;
-        let answer = serde_json::from_str(&text)
-            .unwrap_or_else(|why| panic!("{name} answered text that is not JSON ({why}): {text}"));
-        (answer, error)
-    }
-
-    pub(in crate::tools::mcp::tools) async fn tool_names(&self) -> Vec<String> {
-        self.rpc("tools/list", json!({})).await["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tool| tool["name"].as_str().unwrap().to_owned())
-            .collect()
+    fn token(&self) -> &str {
+        &self.token
     }
 }
 
@@ -586,6 +541,13 @@ pub(super) fn run_with_fixture<T>(
     future: impl std::future::Future<Output = T>,
 ) -> T {
     use std::task::{Context, Poll, Waker};
+    let future = orbyn_scm::forge::auth_context::with_token_resolver(
+        Arc::new(|host, account| match (host, account) {
+            ("github.com", "test-reviewer") => Ok(FAKE_TOKEN.into()),
+            _ => Err(CoreError::PolicyDenied("Unknown test account".into())),
+        }),
+        future,
+    );
     let scoped = with_crew_fixture(fixture, async move { runtime.block_on(future) });
     let mut scoped = std::pin::pin!(scoped);
     match std::future::Future::poll(scoped.as_mut(), &mut Context::from_waker(Waker::noop())) {

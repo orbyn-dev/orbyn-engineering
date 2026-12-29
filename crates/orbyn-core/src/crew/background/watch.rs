@@ -28,7 +28,7 @@ use orbyn_contracts::CheckOutcome;
 use crate::app::Core;
 use crate::crew::autopilot::Screened;
 use crate::crew::background::{next_offset, parse_wire};
-use crate::crew::checks::{self, COULD_NOT_START, RAN_OUT_OF_TIME, TOO_MUCH_OUTPUT};
+use crate::crew::checks::{self, RAN_OUT_OF_TIME, TOO_MUCH_OUTPUT};
 use crate::crew::{Page, redact, valid_id};
 use crate::error::{CoreError, Result};
 use crate::store::{BackgroundRow, NewWatchChange, WatchChangeRow, WatchStateRow};
@@ -375,9 +375,6 @@ impl Core {
                 let why = match ran.reason.as_deref() {
                     Some(RAN_OUT_OF_TIME) => CouldNotRun::TimedOut,
                     Some(TOO_MUCH_OUTPUT) => CouldNotRun::TooMuchOutput,
-                    Some(reason) if reason.starts_with(COULD_NOT_START) => {
-                        CouldNotRun::CouldNotStart
-                    }
                     _ => CouldNotRun::CouldNotStart,
                 };
                 WatchCheck::could_not_run(why)

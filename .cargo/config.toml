@@ -1,0 +1,5 @@
+# Match desktop/src-tauri/tauri.conf.json minimumSystemVersion ("13.0") so macOS 26+
+# Swift Concurrency symbols link directly to /usr/lib/swift/libswift_Concurrency.dylib
+# instead of back-deploying @rpath/libswift_Concurrency.dylib for macOS 11.0.
+[env]
+MACOSX_DEPLOYMENT_TARGET = { value = "13.0", force = false }

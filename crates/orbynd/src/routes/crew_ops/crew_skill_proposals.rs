@@ -44,21 +44,21 @@ struct ListQuery {
 }
 
 /// A query the extractor refused: a bad percent escape or a repeated key is one `400 invalid`.
-type QueryArg<T> = Result<Query<T>, QueryRejection>;
+pub(super) type QueryArg<T> = Result<Query<T>, QueryRejection>;
 
-fn read_query<T>(query: QueryArg<T>) -> ApiResult<T> {
+pub(super) fn read_query<T>(query: QueryArg<T>) -> ApiResult<T> {
     query
         .map(|Query(value)| value)
         .map_err(|_| invalid("the query is not valid"))
 }
 
-fn invalid(message: &str) -> ApiFailure {
+pub(super) fn invalid(message: &str) -> ApiFailure {
     ApiFailure::new(StatusCode::BAD_REQUEST, "invalid", message)
 }
 
 /// The contract's `invalid` code for a core refusal whose own code is `invalid_input`; every other error keeps its status
 /// and code (`stale`, `not_open`, `name_taken`, `secret_refused`, `not_found`).
-fn map_core<T>(result: orbyn_core::Result<T>) -> ApiResult<T> {
+pub(super) fn map_core<T>(result: orbyn_core::Result<T>) -> ApiResult<T> {
     result.map_err(|error| match error {
         CoreError::Invalid(message) => invalid(&message),
         other => other.into(),

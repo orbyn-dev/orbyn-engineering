@@ -1,3 +1,4 @@
+import { expect, type Page } from "@playwright/test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,4 +60,18 @@ exit 0
       rmSync(root, { recursive: true, force: true });
     },
   };
+}
+
+export async function openUpdateDialog(page: Page, fixture: UpdateFixture) {
+  await expect.poll(async () => (await fixture.status())?.version, { timeout: 30_000 }).toBe(FROM);
+  expect((await fixture.status())?.update_command).toContain("@anthropic-ai/claude-code");
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto(`${fixture.service.page}#/settings/providers`);
+  await page.getByRole("table", { name: "Providers" }).getByRole("button", { name: "Open Claude Code", exact: true }).click();
+  await page.getByRole("tablist", { name: "Provider settings" }).getByRole("tab", { name: "Advanced", exact: true }).click();
+  const advanced = page.getByRole("tabpanel", { name: "Advanced", exact: true });
+  await advanced.getByRole("button", { name: "Update", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Update Claude Code?" });
+  await expect(dialog).toBeVisible();
+  return dialog;
 }

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { captureFocusReturn, moveFocus, watchOutside, type CloseCause } from "./focusReturn";
 import { closingProps } from "./Presence";
+import { viewportBounds } from "./usePopover";
 
 export interface MenuItem {
   label: string;
@@ -34,18 +35,21 @@ export interface MenuItem {
   onSelect?(): void;
 }
 
-/** Keeps the menu 8px inside the window, measured by layout size so the opening scale can't shrink it. */
+/** Keeps the menu 8px inside the scaled viewport, measured by layout size so the opening scale can't shrink it. */
 const placed = (element: HTMLElement) => {
+  const bounds = viewportBounds();
   const rect = element.getBoundingClientRect();
+  const left = rect.left / bounds.scale;
+  const top = rect.top / bounds.scale;
   const width = element.offsetWidth;
   const height = element.offsetHeight;
-  const maxLeft = Math.max(8, window.innerWidth - width - 8);
-  const maxTop = Math.max(8, window.innerHeight - height - 8);
-  if (rect.left < 8 || rect.left + width > window.innerWidth - 8) {
-    element.style.left = `${Math.min(Math.max(8, rect.left), maxLeft)}px`;
+  const maxLeft = Math.max(8, bounds.width - width - 8);
+  const maxTop = Math.max(8, bounds.height - height - 8);
+  if (left < 8 || left + width > bounds.width - 8) {
+    element.style.left = `${Math.min(Math.max(8, left), maxLeft)}px`;
   }
-  if (rect.top < 8 || rect.top + height > window.innerHeight - 8) {
-    element.style.top = `${Math.min(Math.max(8, rect.top), maxTop)}px`;
+  if (top < 8 || top + height > bounds.height - 8) {
+    element.style.top = `${Math.min(Math.max(8, top), maxTop)}px`;
   }
 };
 
@@ -93,19 +97,27 @@ function MenuList({
     (element.querySelector<HTMLElement>(":scope > button:not(:disabled)") ?? element).focus();
   }, []);
 
-  // A menu may open before its actions are available. Keep Escape and Tab
-  // inside it while waiting, then hand focus over only if it is still ours.
+  // A menu may grow while open (e.g. a keepOpen radio revealing extra controls) or open
+  // before its actions are available. Always re-clamp inside the viewport, and hand focus
+  // to the first enabled item only when the menu container itself still holds focus.
   useLayoutEffect(() => {
     const element = ref.current;
-    if (closing || !element || document.activeElement !== element) return;
+    if (closing || !element) return;
     placed(element);
-    element.querySelector<HTMLElement>(":scope > button:not(:disabled)")?.focus();
+    if (document.activeElement === element) {
+      element.querySelector<HTMLElement>(":scope > button:not(:disabled)")?.focus();
+    }
   }, [items, closing]);
 
   const openSubmenu = (item: MenuItem, button: HTMLElement) => {
     const rect = button.getBoundingClientRect();
-    const fits = rect.right + 200 < window.innerWidth;
-    setOpen({ label: item.label, x: fits ? rect.right + 4 : rect.left - 204, y: rect.top - 4 });
+    const { scale, width } = viewportBounds();
+    const fits = rect.right / scale + 200 < width;
+    setOpen({
+      label: item.label,
+      x: fits ? rect.right + 4 * scale : rect.left - 204 * scale,
+      y: rect.top - 4 * scale,
+    });
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -138,6 +150,8 @@ function MenuList({
     }
   };
 
+  const { scale } = viewportBounds();
+
   return (
     <>
       <div
@@ -147,7 +161,7 @@ function MenuList({
         tabIndex={-1}
         aria-label={label}
         data-menu-root
-        style={{ left: x, top: y, transformOrigin: origin, ...(minWidth ? { minWidth } : {}) }}
+        style={{ left: x / scale, top: y / scale, transformOrigin: origin, ...(minWidth ? { minWidth } : {}) }}
         data-origin={origin}
         onKeyDown={onKeyDown}
         onPointerLeave={() => {

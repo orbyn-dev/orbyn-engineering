@@ -30,9 +30,8 @@ async function closeOpenTab(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
 }
 let mock: MockApi;
-
 const ALL_CLOSED: BuiltinTab[] = [...RIGHT_TAB_IDS];
-const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "tools", "devices"];
+const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "tools", "side-chat", "devices"];
 
 beforeEach(() => {
   mock = installMockFetch();
@@ -131,7 +130,7 @@ describe("surface tabs", () => {
   });
 
   it("slots the Tools tab in once it is open, with its label and tooltip", () => {
-    useUi.setState({ panelTabsClosed: ["terminal", "devices"] });
+    useUi.setState({ panelTabsClosed: ["terminal", "side-chat", "devices"] });
     panel();
     expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "Tools", "notes.md"]);
     expect(screen.getByRole("tab", { name: "Tools" })).toHaveTextContent("Tools");
@@ -290,7 +289,7 @@ describe("surface tabs", () => {
     mock.reset("crew");
     useUi.setState({
       panelTabOrder: [...RIGHT_TAB_IDS, FILE],
-      panelTabsClosed: ["terminal", "crew", "tools", "devices"],
+      panelTabsClosed: ["terminal", "crew", "tools", "side-chat", "devices"],
       panelTab: null,
     });
     const user = userEvent.setup();
@@ -305,7 +304,7 @@ describe("surface tabs", () => {
     useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as never], error: null, loading: false } });
     useUi.setState({
       panelTabOrder: [...RIGHT_TAB_IDS, FILE],
-      panelTabsClosed: ["terminal", "tools", "devices"],
+      panelTabsClosed: DEFAULT_CLOSED,
       panelTab: "crew",
     });
     try {
@@ -326,7 +325,7 @@ describe("surface tabs", () => {
     useCrewPanelFocus.getState().ask("merge-queue");
     useUi.setState({
       panelTabOrder: [...RIGHT_TAB_IDS, FILE],
-      panelTabsClosed: ["terminal", "tools", "devices"],
+      panelTabsClosed: DEFAULT_CLOSED,
       panelTab: "crew",
     });
     panel({ mode: "sheet" });
@@ -345,7 +344,7 @@ describe("surface tabs", () => {
     useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as never], error: null, loading: false } });
     useUi.setState({
       panelTabOrder: [...RIGHT_TAB_IDS, FILE],
-      panelTabsClosed: ["terminal", "tools", "devices"],
+      panelTabsClosed: DEFAULT_CLOSED,
       panelTab: "crew",
     });
     const user = userEvent.setup();
@@ -392,7 +391,6 @@ describe("surface tabs", () => {
     expect(await screen.findByRole("menu", { name: "Open a tab" })).toHaveTextContent("Open a tab");
     expect(screen.getByRole("menuitem", { name: "Changes" })).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("menuitem", { name: "Browser" })).toHaveAccessibleDescription("Open");
-    // The built-in tabs come first (unavailable Devices and Crew views omitted), then open files and Open file….
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "ChangesCtrl+Shift+D",
       "TerminalCtrl+J",
@@ -400,17 +398,18 @@ describe("surface tabs", () => {
       "ReviewOpen",
       "ActivityOpen",
       "Tools",
+      "Side chat",
       "notes.mdOpen",
       "Open file…Ctrl+P",
     ]);
     await user.click(screen.getByRole("menuitem", { name: "Tools" }));
     expect(useUi.getState().panelTab).toBe("tools");
-    expect(useUi.getState().panelTabsClosed).toEqual(["terminal", "devices"]);
+    expect(useUi.getState().panelTabsClosed).toEqual(["terminal", "side-chat", "devices"]);
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     expect(screen.queryByRole("menuitem", { name: "Reset tab order" })).not.toBeInTheDocument();
   });
 
-  it("renders the streamlined launcher with Session and without repo-global Crew or the 6 removed tabs", async () => {
+  it("lists Side chat and Session without Crew or retired tabs", async () => {
     mock.reset("crew");
     const user = userEvent.setup();
     panel();
@@ -424,11 +423,12 @@ describe("surface tabs", () => {
       "Review",
       "Activity",
       "Tools",
+      "Side chat",
       "notes.md",
       "Session",
       "Open file…",
     ]);
-    for (const removed of ["Crew", "Details", "Memory", "Side chat", "Linked threads", "Library", "Review gate"]) {
+    for (const removed of ["Crew", "Details", "Memory", "Linked threads", "Library", "Review gate"]) {
       expect(labels).not.toContain(removed);
     }
   });
@@ -870,7 +870,7 @@ describe("single + picker and scrollable tabs", () => {
   it("activates an overflowed tab from the + menu without reordering the strip", async () => {
     const user = userEvent.setup();
     restore = narrow(380);
-    useUi.setState({ panelTabsClosed: ["tools", "devices"] });
+    useUi.setState({ panelTabsClosed: ["tools", "side-chat", "devices"] });
     panel();
     expect(ids()).toEqual(["diff", "terminal", "browser", "review", "activity", FILE]);
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
@@ -904,7 +904,7 @@ describe("single + picker and scrollable tabs", () => {
   it("panel-tabs-narrow: renders only +, Maximise, and Close after .ctx-tabs without a duplicate More tabs button at any width", () => {
     for (const width of [320, 380, 750]) {
       restore = narrow(width);
-      useUi.setState({ panelTabsClosed: ["terminal", "devices"] });
+      useUi.setState({ panelTabsClosed: ["terminal", "side-chat", "devices"] });
       const view = panel();
       const row = screen.getByRole("tablist", { name: "Panel tabs" }).closest("header")!;
       const controls = [...row.querySelectorAll("button:not([role=tab]):not(.ctx-tab-close)")].map((b) => b.getAttribute("aria-label"));

@@ -117,6 +117,20 @@ describe("the devices", () => {
     expect(screen.getByRole("listitem", { name: "iPhone" })).toBeVisible();
   });
 
+  it("UX-199: names the selected device instead of saying computer when removing a phone or Mac", async () => {
+    const user = await signedInPage();
+    await openDevices(user);
+    await removeFrom(user, "iPhone");
+    const phoneDialog = await screen.findByRole("dialog", { name: "Remove iPhone?" });
+    expect(phoneDialog).toHaveTextContent("Threads, code and settings already on it stay on iPhone.");
+    expect(phoneDialog).not.toHaveTextContent(/that computer/i);
+    await user.click(within(phoneDialog).getByRole("button", { name: "Cancel" }));
+
+    await removeFrom(user, "Mac mini");
+    const macDialog = await screen.findByRole("dialog", { name: "Remove Mac mini?" });
+    expect(macDialog).toHaveTextContent("Threads, code and settings already on it stay on Mac mini.");
+  });
+
   it("says how to add a device when this one is the only one", async () => {
     const user = await signedInPage(() => mock.setAccount({ devices: { onlyThis: true } }));
     await openDevices(user);

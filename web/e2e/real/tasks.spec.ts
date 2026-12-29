@@ -61,8 +61,8 @@ test("a webhook task filters, verifies, drops repeats and logs each delivery", a
   await page.getByRole("button", { name: "Open On pushes" }).click();
   await page.getByRole("tab", { name: "Webhook deliveries" }).click();
   const rows = page.getByRole("table", { name: "Deliveries" }).getByRole("row");
-  // The header row and the four calls.
-  await expect(rows).toHaveCount(5);
+  // Narrow layouts hide the header. Each delivery has data cells at either width.
+  await expect(rows.filter({ has: page.getByRole("cell") })).toHaveCount(4);
   for (const state of ["202 Accepted", "200 Filtered out", "200 Duplicate", "200 Bad signature"]) {
     await expect(page.getByRole("table", { name: "Deliveries" }).getByText(state, { exact: true })).toBeVisible();
   }
@@ -165,7 +165,7 @@ test("a task bound to a thread pauses, runs and edits from the details card", as
   const automations = () => details.getByRole("list", { name: "Automations" });
   await details.getByRole("button", { name: "Automations" }).click();
   const nightly = () => details.getByRole("group", { name: "Nightly review" });
-  const toggle = () => nightly().getByRole("button", { name: /^(Pause|Resume)$/ });
+  const toggle = () => nightly().getByRole("button", { name: /^(Pause|Resume) Nightly review$/ });
   await expect(automations()).toContainText("Nightly review");
   await expect(automations().getByRole("group")).toHaveCount(1);
   await expect(automations()).not.toContainText("On pushes");
@@ -181,12 +181,12 @@ test("a task bound to a thread pauses, runs and edits from the details card", as
   await expect.poll(async () => (await stored())?.enabled).toBe(false);
   await expect(details.getByRole("alert")).toContainText(/Paused Nightly review.*refresh/);
   await expect(toggle()).toBeEnabled();
-  await expect(toggle()).toHaveAccessibleName("Resume");
+  await expect(toggle()).toHaveAccessibleName("Resume Nightly review");
   await expect(automations()).toContainText("Paused");
   await page.unroute("**/api/tasks");
   await toggle().click();
   await expect.poll(async () => (await stored())?.enabled).toBe(true);
-  await expect(toggle()).toHaveAccessibleName("Pause");
+  await expect(toggle()).toHaveAccessibleName("Pause Nightly review");
   await expect(details.getByRole("alert")).toHaveCount(0);
 
   await nightly().getByRole("button", { name: "Run now" }).click();
@@ -208,6 +208,30 @@ test("a task bound to a thread pauses, runs and edits from the details card", as
   details = await openDetails(page);
   await details.getByRole("button", { name: "Automations" }).click();
   await expect(automations()).toContainText("Nightly check");
+
+  // A different client pauses the task while this browser is offline.
+  const renamed = details.getByRole("group", { name: "Nightly check" });
+  const pause = renamed.getByRole("button", { name: "Pause Nightly check", exact: true });
+  const run = renamed.getByRole("button", { name: "Run now: Nightly check", exact: true });
+  await expect(pause).toBeEnabled();
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.startsWith(`/api/tasks/${task.id}/`)) {
+      writes.push(request.url());
+    }
+  });
+  await page.context().setOffline(true);
+  try {
+    await expect(pause).toBeDisabled();
+    await expect(run).toBeDisabled();
+    await service.api("POST", `/api/tasks/${task.id}/enabled`, { enabled: false });
+  } finally {
+    await page.context().setOffline(false);
+  }
+  await expect(renamed.getByRole("button", { name: "Resume Nightly check", exact: true })).toBeEnabled();
+  await expect(run).toBeEnabled();
+  expect(writes).toEqual([]);
+
   await details.getByRole("button", { name: "Manage scheduled tasks" }).click();
   await expect(page).toHaveURL((url) => url.hash === "#/tasks");
   await expect(page.getByRole("button", { name: "Open Nightly check" })).toBeVisible();

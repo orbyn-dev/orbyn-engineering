@@ -4,7 +4,7 @@ pub(super) fn record_one(
     tx: &Transaction<'_>,
     p: &RecordCandidateEvaluationParams<'_>,
 ) -> Result<CrewRealityRun> {
-    check_trusted(tx, p.project_id)?;
+    check_trusted_conn(tx, p.project_id)?;
     let metrics_json = serde_json::to_string(p.metrics)?;
 
     let run = load_run(tx, p.project_id, p.run_id)?;

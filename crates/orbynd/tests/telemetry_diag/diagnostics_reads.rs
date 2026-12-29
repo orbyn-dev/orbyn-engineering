@@ -5,23 +5,32 @@ use crate::support;
 
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Value, json};
+use serde_json::json;
 use support::{Options, Service, TempDir};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// A collector that answers every request with `status` and keeps each request's method and path.
-async fn collector(status: u16) -> (String, Arc<Mutex<Vec<String>>>) {
+/// Starts a minimal HTTP/1.1 collector recording each `(method, path, body)` via `record`
+/// and answering with the status code returned by `status_for(path)`.
+pub(super) async fn start_collector<T: Send + 'static>(
+    record: impl Fn(&str, &str, &str) -> T + Send + Sync + 'static,
+    status_for: impl Fn(&str) -> u16 + Send + Sync + 'static,
+) -> (String, Arc<Mutex<Vec<T>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
+    let record = Arc::new(record);
+    let status_for = Arc::new(status_for);
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let log = log.clone();
+            let record = record.clone();
+            let status_for = status_for.clone();
             tokio::spawn(async move {
                 let mut raw = Vec::new();
                 let mut chunk = [0u8; 8192];
+                let mut path = String::new();
                 loop {
                     let read = stream.read(&mut chunk).await.unwrap_or(0);
                     raw.extend_from_slice(&chunk[..read]);
@@ -38,8 +47,8 @@ async fn collector(status: u16) -> (String, Arc<Mutex<Vec<String>>>) {
                         if rest.len() >= length {
                             let mut words = head.split_whitespace();
                             let method = words.next().unwrap_or("");
-                            let path = words.next().unwrap_or("");
-                            log.lock().unwrap().push(format!("{method} {path}"));
+                            path = words.next().unwrap_or("").to_owned();
+                            log.lock().unwrap().push(record(method, &path, rest));
                             break;
                         }
                     }
@@ -47,6 +56,7 @@ async fn collector(status: u16) -> (String, Arc<Mutex<Vec<String>>>) {
                         break;
                     }
                 }
+                let status = status_for(&path);
                 let reply = format!(
                     "HTTP/1.1 {status} X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
                 );
@@ -55,6 +65,15 @@ async fn collector(status: u16) -> (String, Arc<Mutex<Vec<String>>>) {
         }
     });
     (base, seen)
+}
+
+/// A collector that answers every request with `status` and keeps each request's method and path.
+async fn collector(status: u16) -> (String, Arc<Mutex<Vec<String>>>) {
+    start_collector(
+        |method, path, _| format!("{method} {path}"),
+        move |_| status,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -136,6 +155,3 @@ async fn the_otlp_check_posts_to_a_live_collector_and_reports_its_status() {
     }
     service.stop().await;
 }
-
-#[allow(dead_code)]
-fn _unused(_: Value) {}

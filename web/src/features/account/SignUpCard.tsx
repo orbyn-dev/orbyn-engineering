@@ -44,6 +44,8 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
   const [sent, setSent] = useState(false);
   const spinning = useWaited(busy);
   const checking = useRef<AbortController | null>(null);
+  const passwordField = useRef<HTMLInputElement>(null);
+  const confirmField = useRef<HTMLInputElement>(null);
   // Try again after a network failure repeats whichever request failed: the code or a new code.
   const lastCall = useRef<"verify" | "resend">("verify");
   const left = useCountdown(wait);
@@ -103,10 +105,12 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
     // Too short is said first; the confirmation is not compared until the password is long enough.
     if (length(password) < PASSWORD_MIN) {
       setWeak(true);
+      passwordField.current?.focus({ preventScroll: true });
       return;
     }
     if (confirm !== password) {
       setMismatch(true);
+      confirmField.current?.focus({ preventScroll: true });
       return;
     }
     const controller = new AbortController();
@@ -232,7 +236,7 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
           {problem?.kind === "other" ? <Failure>{problem.message}</Failure> : null}
           <Field label="Password" hint={tooShort ? undefined : `Use at least ${PASSWORD_MIN} characters.`} error={tooShort ? `Too short. Use at least ${PASSWORD_MIN} characters.` : null}>
             {(props) => (
-              <input {...props} type="password" autoComplete="new-password" value={password} disabled={busy}
+              <input {...props} ref={passwordField} type="password" autoComplete="new-password" value={password} disabled={busy}
                 onChange={(event) => { setPassword(event.target.value); setMismatch(false); if (length(event.target.value) >= PASSWORD_MIN) setWeak(false); }} />
             )}
           </Field>
@@ -242,7 +246,7 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
             error={mismatch ? "The two passwords don’t match." : null}
           >
             {(props) => (
-              <input {...props} type="password" autoComplete="new-password" value={confirm} disabled={busy}
+              <input {...props} ref={confirmField} type="password" autoComplete="new-password" value={confirm} disabled={busy}
                 onChange={(event) => { setConfirm(event.target.value); setMismatch(false); }} />
             )}
           </Field>

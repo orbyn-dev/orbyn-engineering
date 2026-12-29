@@ -106,7 +106,7 @@ async fn a_list_maps_fields_states_and_totals() {
     let closed = &page.issues[1];
     assert_eq!(closed.state.category, IssueStateCategory::Closed);
     assert_eq!(closed.state.name, "Closed");
-    assert_eq!(closed.state.close_reason, None, "not planned is Planned");
+    assert_eq!(closed.state.close_reason, None);
     assert_eq!(closed.closed_at.as_deref(), Some("2026-11-05T00:00:00Z"));
     assert_eq!(page.counts, Some(IssueCounts { open: 4, closed: 3 }));
     assert_eq!(page.next, None);

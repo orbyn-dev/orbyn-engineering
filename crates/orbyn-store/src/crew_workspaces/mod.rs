@@ -5,47 +5,16 @@
 use orbyn_contracts::{
     CrewRoleGrant, CrewRoleWorkspace, RoleGrantScope, RoleWorkspaceStatus, WorkspaceRole,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::json;
 
-use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
+use super::{AuditRecord, Store, insert_audit};
+use crate::crew_always_on::check_trusted_conn;
 use crate::error::{CoreError, Result};
 use crate::util::parse_time;
 
 const MAX_GRANTS_PER_PROJECT: usize = 500;
 const MAX_WORKSPACES_PER_PROJECT: usize = 500;
-
-fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
-    let owner = tx
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(tx, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
-}
-
-fn check_trusted_conn(conn: &Connection, project_id: &str) -> Result<()> {
-    let owner = conn
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(conn, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
-}
 
 fn audit(
     tx: &Transaction<'_>,
@@ -139,7 +108,7 @@ fn is_not_expired(expires_at: &str, now_ts: &str) -> bool {
 impl Store {
     pub fn insert_role_grant(&self, grant: &CrewRoleGrant) -> Result<CrewRoleGrant> {
         self.commit(|tx, _| {
-            check_trusted(tx, &grant.project_id)?;
+            check_trusted_conn(tx, &grant.project_id)?;
 
             audit(
                 tx,
@@ -241,7 +210,7 @@ impl Store {
         revoked_at: &str,
     ) -> Result<CrewRoleGrant> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
 
             let mut grant = tx
                 .query_row(
@@ -288,7 +257,7 @@ impl Store {
         reason: &str,
     ) -> Result<usize> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
 
             let active_count: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM crew_role_grants \
@@ -330,7 +299,7 @@ impl Store {
         reason: &str,
     ) -> Result<usize> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
 
             let active_count: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM crew_role_grants \
@@ -369,7 +338,7 @@ impl Store {
         workspace: &CrewRoleWorkspace,
     ) -> Result<CrewRoleWorkspace> {
         self.commit(|tx, _| {
-            check_trusted(tx, &workspace.project_id)?;
+            check_trusted_conn(tx, &workspace.project_id)?;
 
             audit(
                 tx,
@@ -454,7 +423,7 @@ impl Store {
         actor: &str,
     ) -> Result<CrewRoleWorkspace> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
 
             let mut ws = tx
                 .query_row(

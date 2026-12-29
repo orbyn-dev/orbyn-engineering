@@ -171,7 +171,11 @@ describe("Workbench tabs, breadcrumbs, splitters, status bar, and binary preview
 
     // Split editor splitter resizes and double-click resets to 50%
     const splitSplitter = screen.getByRole("separator", { name: "Resize split editor" });
+    Object.defineProperty(splitSplitter.closest(".code-split")!, "clientWidth", { value: 800 });
+    splitSplitter.focus();
     fireEvent.keyDown(splitSplitter, { key: "ArrowRight", shiftKey: true });
+    expect(splitSplitter).toHaveFocus();
+    expect(window.localStorage.getItem("orbyn.ide.splitRatio")).toBe("0.5600");
     fireEvent.doubleClick(splitSplitter);
     expect(window.localStorage.getItem("orbyn.ide.splitRatio")).toBe("0.5000");
 

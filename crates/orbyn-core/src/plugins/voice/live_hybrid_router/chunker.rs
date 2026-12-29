@@ -35,9 +35,7 @@ fn find_split(buf: &str) -> Option<usize> {
     let mut it = buf.char_indices().peekable();
     while let Some((idx, ch)) = it.next() {
         let end = idx + ch.len_utf8();
-        if (ch == '\n' && !buf[..idx].trim().is_empty())
-            || (matches!(ch, '。' | '！' | '？') && !buf[..end].trim().is_empty())
-        {
+        if (ch == '\n' && !buf[..idx].trim().is_empty()) || matches!(ch, '。' | '！' | '？') {
             return Some(end);
         }
         if !matches!(ch, '.' | '!' | '?') {

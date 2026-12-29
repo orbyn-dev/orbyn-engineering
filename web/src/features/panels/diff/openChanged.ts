@@ -24,13 +24,15 @@ export async function openChanged(
   how: "code" | "editor" | "tab",
   repoId?: string,
   primaryRepoId?: string,
+  signal?: AbortSignal,
 ) {
   try {
     if (how === "code") {
-      await openThreadFileInCode(threadId, path, { cwd, repoId, basis: "repository" });
+      await openThreadFileInCode(threadId, path, { cwd, repoId, basis: "repository", signal });
       return;
     }
-    const inside = await checkoutPath(threadId, cwd, path, undefined, repoId);
+    const inside = await checkoutPath(threadId, cwd, path, signal, repoId);
+    if (signal?.aborted) return;
     if (inside === null && repoId === undefined) {
       useUi.getState().pushToast("Couldn't open it. That file is outside this thread's folder.");
       return;
@@ -42,8 +44,9 @@ export async function openChanged(
           : repoId !== undefined ? { kind: "thread", path: target, repoId }
             : { kind: "thread", path: target };
       useUi.getState().openFileTab(tab);
-    } else await openInEditor(threadId, target);
+    } else await openInEditor(threadId, target, undefined, undefined, signal);
   } catch (failure) {
+    if (signal?.aborted) return;
     if (repoId !== undefined) useUi.getState().openFileTab({ kind: "thread", path, repoId });
     else useUi.getState().pushToast(`Couldn't open it. ${toFailure(failure).message}`);
   }

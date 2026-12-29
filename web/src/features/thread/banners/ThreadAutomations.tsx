@@ -1,11 +1,14 @@
 import { CalendarClock, CirclePlay, Pause, Pencil, Play } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { listScheduledTasks, runScheduledTask, setScheduledTaskEnabled } from "../api";
 import type { ScheduledTask } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useWaited } from "../../../lib/motion";
 import { useNow } from "../../../lib/useNow";
 import { scheduleLabel, taskStatus } from "../../../product/tasks/taskSchedule";
+import { submitTaskAction, useTaskActions, useTaskListRefresh } from "../../../product/tasks/taskActions";
+import { useConnectionKind } from "../../../product/state/connection";
 import { DRow } from "../../../product/ui/DetailRows";
 import { navigate, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
@@ -15,7 +18,12 @@ import { Button, IconButton } from "../../../ui/controls";
 /** Tasks bound to this thread, with the same run, pause and edit controls as Settings. */
 export function ThreadAutomations({ threadId }: { threadId: string }) {
   const tasks = useAsync(`details-tasks:${threadId}`, (signal) => listScheduledTasks(signal));
-  const [busy, setBusy] = useState<string | null>(null);
+  // A write for another thread needs neither a render nor another task read here.
+  const includesTask = useCallback((id: string) => (
+    tasks.data === null || tasks.data.some((task) => task.thread_id === threadId && task.id === id)
+  ), [tasks.data, threadId]);
+  const actions = useTaskActions(useShallow((pending) => new Set([...pending.keys()].filter(includesTask))));
+  const offline = useConnectionKind() !== null;
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [saved, setSaved] = useState<{
     threadId: string;
@@ -24,6 +32,7 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
     rows: ScheduledTask[];
   } | null>(null);
   const rows = useRef(tasks.data);
+  useEffect(() => { if (offline) setSaved(null); }, [offline]);
   const shownThread = useRef<string | null>(threadId);
   useLayoutEffect(() => {
     rows.current = tasks.data;
@@ -39,6 +48,7 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
   const bound = (tasks.data ?? []).filter((task) => task.thread_id === threadId);
   const now = useNow(bound.some((task) => task.enabled && task.next_run_at !== null), 30_000);
   const reload = tasks.reload;
+  useTaskListRefresh(reload, includesTask);
   const dueAt = bound.reduce(
     (earliest, task) =>
       task.enabled && task.next_run_at ? Math.min(earliest, new Date(task.next_run_at).getTime()) : earliest,
@@ -64,7 +74,7 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
   const waited = useWaited(tasks.status === "loading");
   const icon = <CalendarClock size={16} aria-hidden />;
   if (tasks.status === "loading") return <DRow icon={icon} label="Automations" loading waited={waited} />;
-  if (tasks.status === "error" && bound.length === 0) {
+  if (tasks.status === "error" && (bound.length === 0 || saved?.rows !== tasks.data)) {
     return (
       <DRow
         icon={icon}
@@ -94,9 +104,7 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
     .sort()[0];
 
   const toggle = async (task: ScheduledTask, enabled: boolean) => {
-    setBusy(task.id);
     setPending((current) => ({ ...current, [task.id]: enabled }));
-    setSaved(null);
     let row: ScheduledTask;
     try {
       row = await setScheduledTaskEnabled(task.id, enabled);
@@ -120,11 +128,9 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
       tasks.setData(next);
       setSaved({ threadId, name: row.name, enabled: row.enabled, rows: next });
     }
-    await reload();
     finish();
 
     function finish() {
-      setBusy(null);
       setPending((current) => {
         const next = { ...current };
         delete next[task.id];
@@ -134,15 +140,10 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
   };
 
   const run = async (task: ScheduledTask) => {
-    setBusy(task.id);
     try {
       await runScheduledTask(task.id);
     } catch (failure) {
       pushToast(`Couldn't run ${task.name}. ${toFailure(failure).message}`);
-    } finally {
-      // A failed run records its reason in last_status, so refresh in both cases.
-      await reload();
-      setBusy(null);
     }
   };
 
@@ -168,6 +169,7 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
         <>
           <ul className="dauto" aria-label="Automations">
             {bound.map((task) => {
+              const blocked = offline || tasks.refreshing || actions.has(task.id);
               const { tone, text } = taskStatus(task);
               const enabled = pending[task.id] ?? task.enabled;
               const when = !enabled ? "Paused" : task.next_run_at ? `Next run ${clock(task.next_run_at)}` : null;
@@ -178,17 +180,17 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
                     <small className={tone === "fail" ? "is-failed" : undefined}>{[scheduleLabel(task.schedule), text, when].filter(Boolean).join(" · ")}</small>
                   </span>
                   <span className="end">
-                    <IconButton label={enabled ? "Pause" : "Resume"} disabled={busy !== null} onClick={() => void toggle(task, !enabled)}>
+                    <IconButton label={enabled ? `Pause ${task.name}` : `Resume ${task.name}`} disabled={blocked} onClick={() => void submitTaskAction(task.id, "toggle", () => toggle(task, !enabled))}>
                       {enabled ? <Pause size={14} aria-hidden /> : <CirclePlay size={14} aria-hidden />}
                     </IconButton>
                     {task.schedule.kind === "webhook" ? null : (
-                      <IconButton label="Run now" disabled={busy !== null} onClick={() => void run(task)}>
+                      <IconButton label={`Run now: ${task.name}`} disabled={blocked} onClick={() => void submitTaskAction(task.id, "run", () => run(task))}>
                         <Play size={14} aria-hidden />
                       </IconButton>
                     )}
                     <IconButton
-                      label="Edit"
-                      disabled={busy !== null}
+                      label={`Edit ${task.name}`}
+                      disabled={actions.has(task.id)}
                       onClick={() => navigate({ name: "tasks", task: task.id, edit: true })}
                     >
                       <Pencil size={14} aria-hidden />

@@ -142,7 +142,7 @@ describe("QueuedMessages", () => {
     }
     const removeWake = within(queue).getByRole("button", { name: "Remove queued bot results" });
     await user.click(removeWake);
-    expect(removeSpy).toHaveBeenCalledWith("q-wake");
+    expect(removeSpy).toHaveBeenCalledWith("q-wake", WAKE_XML);
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 
     // Human queued message beside it keeps all four normal controls.
@@ -248,6 +248,37 @@ describe("QueuedMessages", () => {
     expect(onChange).toHaveBeenCalledOnce();
   });
 
+  it("guards removal of an attached row against another window's edit", async () => {
+    const remove = vi.spyOn(api, "removeQueued")
+      .mockRejectedValue(new ApiFailure("stale", "Queued message changed.", 409));
+    const onChange = vi.fn();
+    const queue = (prompt: string) => (
+      <QueuedMessages threadId="t1" running canSteer items={[queued("q1", prompt, false, ["file"])]} onChange={onChange} />
+    );
+    const view = render(queue("Read file"));
+    expect(screen.queryByRole("button", { name: /^Add to the running turn/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Remove: Read file" }));
+    expect(remove).toHaveBeenCalledWith("q1", "Read file");
+    expect(await screen.findByText("Queued message changed.")).toBeVisible();
+    expect(onChange).toHaveBeenCalledOnce();
+    view.rerender(queue("Read updated file"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Queued message changed.");
+    expect(remove).toHaveBeenCalledOnce();
+    remove.mockResolvedValueOnce();
+    await userEvent.click(screen.getByRole("button", { name: "Remove: Read updated file" }));
+    expect(remove).toHaveBeenLastCalledWith("q1", "Read updated file");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([409, 500])("refreshes a failed crew removal only on conflict (%i)", async (status) => {
+    vi.spyOn(api, "removeQueued").mockRejectedValue(new ApiFailure(status === 409 ? "stale" : "internal", "Removal failed.", status));
+    const onChange = vi.fn();
+    render(<QueuedMessages threadId="t1" running items={[queued("q1", WAKE_XML)]} onChange={onChange} />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove queued bot results" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Removal failed.");
+    expect(onChange).toHaveBeenCalledTimes(status === 409 ? 1 : 0);
+  });
+
   it("removes the newly enqueued duplicate and preserves the original row when steer falls back to queued", async () => {
     const steer = vi
       .spyOn(api, "steer")
@@ -267,8 +298,8 @@ describe("QueuedMessages", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /^Add to the running turn/ }));
     await waitFor(() => expect(steer).toHaveBeenCalledWith("t1", "check edge cases", expect.any(String)));
-    await waitFor(() => expect(remove).toHaveBeenCalledWith("new-dup-id"));
-    expect(remove).not.toHaveBeenCalledWith("q1");
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("new-dup-id", "check edge cases"));
+    expect(remove).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
   });
 
@@ -399,5 +430,22 @@ describe("QueuedMessages", () => {
     await act(async () => { rejectReorder(new ApiFailure("internal", "Service unavailable", 500)); });
     expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
     expect(moveUp).toHaveFocus();
+  });
+
+  it("restores focus to neighbor row or composer when a focused queued message is removed", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "removeQueued").mockResolvedValue(undefined as never);
+    const items = [queued("q1", "First"), queued("q2", "Second")];
+    const view = render(<div className="composer-stack"><QueuedMessages threadId="t1" running items={items} onChange={vi.fn()} /><textarea aria-label="Message" /></div>);
+    const removeFirst = screen.getByRole("button", { name: "Remove: First" });
+    removeFirst.focus();
+    await user.click(removeFirst);
+    view.rerender(<div className="composer-stack"><QueuedMessages threadId="t1" running items={[items[1]!]} onChange={vi.fn()} /><textarea aria-label="Message" /></div>);
+    expect(document.activeElement).not.toBe(document.body);
+    const removeSecond = screen.getByRole("button", { name: "Remove: Second" });
+    removeSecond.focus();
+    await user.click(removeSecond);
+    view.rerender(<div className="composer-stack"><QueuedMessages threadId="t1" running items={[]} onChange={vi.fn()} /><textarea aria-label="Message" /></div>);
+    expect(screen.getByLabelText("Message")).toHaveFocus();
   });
 });

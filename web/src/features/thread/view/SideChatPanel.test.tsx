@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
@@ -9,6 +9,9 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Toasts } from "../../../product/ui/Toasts";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
+import * as familyApi from "../../family";
+import { useThreadSettings } from "../composer/chips/useThreadSettings";
+import { MessageActions, ThreadScope } from "../messages/MessageActions";
 import { SideChatPanel, SideThreadActions } from "./SideChatPanel";
 
 vi.mock("../Transcript", () => ({
@@ -18,7 +21,12 @@ vi.mock("../Transcript", () => ({
 }));
 
 vi.mock("../composer/Composer", () => ({
-  Composer: ({ thread }: { thread: { id: string } }) => <div data-testid="composer">{`Composer for ${thread.id}`}</div>,
+  Composer: ({ thread }: { thread: { id: string } }) => (
+    <div data-testid="composer">
+      {`Composer for ${thread.id}`}
+      <textarea aria-label="Message Side chat" />
+    </div>
+  ),
 }));
 
 const lifecycle = (over: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
@@ -76,10 +84,69 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("never starts a side fork from the empty panel", () => {
+it("changes a side provider without overwriting the main thread or default model", async () => {
+  const parent = thread();
+  const chat = side("provider", { lifecycle: lifecycle({ relation: "side_chat", parent_thread_id: parent.id }) });
+  useWorkspace.setState({ threads: { [parent.id]: parent, [chat.id]: chat } });
+  const previous = useUi.getState().lastModel;
+  const next = { engine: "codex", model: "astra" };
+  const switchEngine = vi.spyOn(api, "switchEngine").mockResolvedValue({ ...chat, ...next });
+  const { result } = renderHook(() => useThreadSettings(chat, vi.fn()));
+  await act(async () => result.current.pickModel(next));
+  expect(switchEngine).toHaveBeenCalledExactlyOnceWith(chat.id, next.engine, next.model);
+  expect(useWorkspace.getState().threads[chat.id]).toMatchObject(next);
+  expect(useWorkspace.getState().threads[parent.id]).toEqual(parent);
+  expect(useUi.getState().lastModel).toEqual(previous);
+});
+
+it("only adds a completed answer to the existing main draft on request", async () => {
+  const user = userEvent.setup();
+  const parent = thread();
+  const chat = side("answer", { lifecycle: lifecycle({ relation: "side_chat", parent_thread_id: parent.id }) });
+  useWorkspace.setState({ threads: { [parent.id]: parent, [chat.id]: chat } });
+  useUi.setState({ drafts: { [parent.id]: "Keep this", [chat.id]: "Separate draft" } });
+  const actions = (done: boolean) => (
+    <ThreadScope.Provider value={chat.id}>
+      <MessageActions role="assistant" runId="reply" text="A useful answer" done={done} />
+    </ThreadScope.Provider>
+  );
+  const view = render(actions(false));
+  expect(screen.queryByRole("button", { name: "Add to main draft" })).toBeNull();
+  view.rerender(actions(true));
+  expect(screen.queryByRole("button", { name: "Fork from this response" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Add to main draft" }));
+  expect(useUi.getState().drafts).toMatchObject({
+    [parent.id]: "Keep this\n\nFrom a side chat:\nA useful answer",
+    [chat.id]: "Separate draft",
+  });
+  expect(wireWrites()).toEqual([]);
+});
+
+it("waits for an explicit click to start a side fork", () => {
   show([], null);
   expect(screen.getByText("No side chat open")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Start a side chat" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Start a side chat" })).toBeEnabled();
+  expect(wireWrites()).toEqual([]);
+});
+
+it("retries a failed start beside a running parent without changing the main draft", async () => {
+  const user = userEvent.setup();
+  const parent = thread({
+    active_run: { id: "r", thread_id: "t-done", state: "running", error: null, started_at: "", ended_at: null },
+  });
+  const chat = side("new", { title: "Side chat", lifecycle: lifecycle({ relation: "side_chat", parent_thread_id: parent.id }) });
+  const fork = vi.spyOn(api, "startSideChat")
+    .mockRejectedValueOnce(new ApiFailure("unavailable", "Try again.", 503))
+    .mockResolvedValue(chat);
+  useUi.setState({ drafts: { [parent.id]: "In progress" } });
+  show([], null, parent);
+  await user.click(screen.getByRole("button", { name: "Start a side chat" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
+  await user.click(screen.getByRole("button", { name: "Start a side chat" }));
+  expect(await screen.findByTestId("composer")).toHaveTextContent("Composer for new");
+  expect(screen.getByRole("button", { name: "Side chat 1" })).toHaveAttribute("aria-pressed", "true");
+  expect(fork).toHaveBeenCalledWith(parent.id);
+  expect(useUi.getState().drafts[parent.id]).toBe("In progress");
   expect(wireWrites()).toEqual([]);
 });
 
@@ -102,7 +169,7 @@ it("shows a chip for every side chat, in order, and switches between them", asyn
 
 it("keeps side history read-only and points questions to the parent", () => {
   show([side("side-1")], "side-1");
-  expect(screen.queryByRole("button", { name: "New side chat" })).toBeNull();
+  expect(screen.getByRole("button", { name: "New side chat" })).toBeEnabled();
   expect(screen.queryByTestId("composer")).toBeNull();
   expect(screen.getByRole("button", { name: "Ask Chief of Staff" })).toBeVisible();
   expect(wireWrites()).toEqual([]);
@@ -162,13 +229,27 @@ it("deletes a side chat after confirming, and leaves the parent thread alone", a
   show([doomed], doomed.id);
   await user.click(screen.getByRole("button", { name: "Delete" }));
   const dialog = await screen.findByRole("dialog", { name: "Delete this side chat?" });
-  expect(dialog).toHaveTextContent("Its messages are removed. The thread is not changed.");
+  expect(dialog).toHaveTextContent("Deleting this side chat removes its messages and checkpoints. The main chat and worktree changes stay.");
   await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await screen.findByText("No side chat open")).toBeVisible();
   expect(useUi.getState().sideChat).toBeNull();
   expect(useWorkspace.getState().threads["side-delete"]).toBeUndefined();
   expect(useWorkspace.getState().threads["t-done"]).toBeDefined();
   expect(wireWrites()).toEqual([{ method: "DELETE", path: "/api/threads/side-delete" }]);
+});
+
+it("does not cascade a side deletion into another thread", async () => {
+  const user = userEvent.setup();
+  const parent = thread();
+  const chat = side("branch", { lifecycle: lifecycle({ relation: "side_chat", parent_thread_id: parent.id }) });
+  const child = thread({ id: "visible-fork", lifecycle: lifecycle({ relation: "fork", parent_thread_id: chat.id }) });
+  vi.spyOn(familyApi, "readFamily").mockResolvedValue({ thread_id: chat.id, root_thread_id: parent.id, threads: [parent, chat, child] });
+  show([chat], chat.id);
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  const dialog = await screen.findByRole("dialog", { name: "Delete this side chat?" });
+  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  expect(await screen.findByText(/This side chat has linked threads/)).toBeVisible();
+  expect(wireWrites()).toEqual([]);
 });
 
 it("keeps the side chat when the delete is cancelled", async () => {
@@ -217,4 +298,65 @@ it("closing a directly opened side thread returns to its parent and keeps both s
   expect(useWorkspace.getState().threads[previous.id]).toBeDefined();
   expect(useWorkspace.getState().threads[opened.id]).toBeDefined();
   expect(wireWrites()).toEqual([]);
+});
+
+it("UX-538: moves keyboard focus to the side-chat composer after Start a side chat succeeds and recovers on failure", async () => {
+  const user = userEvent.setup();
+  const parent = thread();
+  const chat = side("side-focus", { title: "Side chat", lifecycle: lifecycle({ relation: "side_chat", parent_thread_id: parent.id }) });
+  vi.spyOn(api, "startSideChat")
+    .mockRejectedValueOnce(new ApiFailure("unavailable", "Try again.", 503))
+    .mockResolvedValueOnce(chat)
+    .mockRejectedValueOnce(new ApiFailure("unavailable", "Second start failed.", 503));
+
+  show([], null, parent);
+  const startBtn = screen.getByRole("button", { name: "Start a side chat" });
+  startBtn.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
+  expect(screen.getByRole("button", { name: "Start a side chat" })).toHaveFocus();
+
+  await user.keyboard("{Enter}");
+  const composerInput = await screen.findByRole("textbox", { name: "Message Side chat" });
+  expect(composerInput).toHaveFocus();
+
+  // Failing "New side chat" while a side chat is already open returns focus to "New side chat", not the old composer.
+  const newBtn = screen.getByRole("button", { name: "New side chat" });
+  newBtn.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Second start failed.");
+  expect(screen.getByRole("button", { name: "New side chat" })).toHaveFocus();
+});
+
+it("UX-538: preserves deliberate user focus outside SideChatPanel while starting a side chat", async () => {
+  const user = userEvent.setup();
+  const parent = thread();
+  const chat = side("side-slow", { title: "Side chat", lifecycle: lifecycle({ relation: "side_chat", parent_thread_id: parent.id }) });
+  let resolveStart!: (value: Thread) => void;
+  vi.spyOn(api, "startSideChat").mockImplementationOnce(
+    () => new Promise<Thread>((resolve) => { resolveStart = resolve; }),
+  );
+
+  useWorkspace.setState({ threads: { [parent.id]: parent } });
+  useUi.setState({ sideChat: null, toasts: [] });
+  render(
+    <>
+      <button type="button">Main composer</button>
+      <SideChatPanel parent={parent} />
+    </>,
+  );
+
+  const startBtn = screen.getByRole("button", { name: "Start a side chat" });
+  startBtn.focus();
+  await user.keyboard("{Enter}");
+
+  const outside = screen.getByRole("button", { name: "Main composer" });
+  await user.click(outside);
+  expect(outside).toHaveFocus();
+
+  await act(async () => {
+    resolveStart(chat);
+  });
+  expect(await screen.findByRole("textbox", { name: "Message Side chat" })).toBeVisible();
+  expect(outside).toHaveFocus();
 });

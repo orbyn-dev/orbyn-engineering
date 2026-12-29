@@ -6,6 +6,8 @@ import { tabbables } from "./focusReturn";
 
 type DialogProps = Omit<DialogHTMLAttributes<HTMLDialogElement>, "title" | "onClose"> & {
   title: ReactNode;
+  /** Optional secondary line rendered inside the fixed header below the title so scrolling never clips it. */
+  subtitle?: ReactNode;
   /** Explicit dialog element id, for a trigger's aria-controls. */
   id?: string;
   /** Ids of the visible explainer rows that describe this dialog. */
@@ -19,6 +21,8 @@ type DialogProps = Omit<DialogHTMLAttributes<HTMLDialogElement>, "title" | "onCl
   className?: string;
   /** Allows backdrop click-to-close even when the dialog holds a search input or footer. */
   dismissOnBackdrop?: boolean;
+  /** Optional fallback focus target when the original opener unmounted or is unusable on close. */
+  fallbackFocus?: () => HTMLElement | null;
   children: ReactNode;
   footer?: ReactNode;
 };
@@ -29,6 +33,8 @@ const holdsTextField = (dialog: HTMLElement) => dialog.querySelector(TEXT_FIELD)
 /** A connected, rendered element that can take focus back when its dialog closes. */
 const usable = (element: HTMLElement | null): element is HTMLElement => {
   if (!element || !element.isConnected) return false;
+  if (element === document.body || element === document.documentElement) return false;
+  if (element.matches(":disabled")) return false;
   if (element.closest("[inert], [hidden]")) return false;
   const style = getComputedStyle(element);
   return style.display !== "none" && style.visibility !== "hidden";
@@ -39,10 +45,12 @@ const usable = (element: HTMLElement | null): element is HTMLElement => {
  * there is nothing to dismiss it, so the header carries Close and a tap on the
  * backdrop closes it, unless it holds a text field. A dialog with footer actions has neither.
  */
-export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, dismissOnBackdrop, children, footer, ...rest }: DialogProps) {
+export function Dialog({ title, subtitle, id, describedBy, onClose, busy, showClose, className, dismissOnBackdrop, fallbackFocus, children, footer, ...rest }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const mounted = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
+  const fallbackFocusRef = useRef(fallbackFocus);
+  fallbackFocusRef.current = fallbackFocus;
   const titleId = useId();
   const hasClose = showClose ?? !footer;
 
@@ -69,7 +77,8 @@ export function Dialog({ title, id, describedBy, onClose, busy, showClose, class
         const active = document.activeElement;
         if (active && active !== document.body && active !== document.documentElement && active !== dialog && !dialog.contains(active)) return;
         const opener = openerRef.current;
-        const target = usable(opener) ? opener : document.querySelector<HTMLElement>("[data-page-title]");
+        const fallback = usable(opener) ? null : (fallbackFocusRef.current?.() ?? null);
+        const target = usable(opener) ? opener : usable(fallback) ? fallback : document.querySelector<HTMLElement>("[data-page-title]");
         target?.focus();
       });
     };
@@ -126,7 +135,14 @@ export function Dialog({ title, id, describedBy, onClose, busy, showClose, class
       }}
     >
       <header className="dialog-head">
-        <h2 id={titleId}>{title}</h2>
+        {subtitle ? (
+          <div className="dialog-head-copy">
+            <h2 id={titleId}>{title}</h2>
+            <div className="dialog-subtitle">{subtitle}</div>
+          </div>
+        ) : (
+          <h2 id={titleId}>{title}</h2>
+        )}
         {hasClose ? (
           <IconButton label="Close" onClick={onClose} disabled={busy}>
             <X size={16} aria-hidden />

@@ -156,11 +156,8 @@ impl Core {
         {
             return Ok(entry);
         }
-        let driver = self.engines.driver(&target.effective)?;
-        Ok(crate::agents::capabilities::declaration(
-            &target.effective,
-            Some(driver.descriptor().tier),
-        ))
+        let _ = self.engines.driver(&target.effective)?;
+        Ok(crate::agents::capabilities::declaration(&target.effective))
     }
 
     fn role_default_for(

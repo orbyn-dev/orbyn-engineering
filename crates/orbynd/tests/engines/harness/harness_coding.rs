@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use orbyn_core::agents::driver::harness::{revert_approved_edit, sha256_hex};
-use orbyn_core::store::{HarnessReceiptState, Store};
 use serde_json::{Value, json};
 
 use super::routing_mock::{
@@ -21,14 +20,18 @@ pub(super) const HARNESS_ENGINE: &str = "orbyn-harness";
 pub(super) const CODING_MODEL: &str = "local-coding-model";
 pub(super) const INITIAL_FIXTURE: &str = "alpha-line\nold-token-4400\nomega-line\n";
 
-pub(super) fn init_coding_repo(repo: &Path) {
+pub(super) fn init_repo_with(repo: &Path, content: &str) {
     std::fs::create_dir_all(repo).expect("mkdir repo");
     run_git(repo, &["init", "-q", "-b", "main"]);
     run_git(repo, &["config", "user.email", "t@example.com"]);
     run_git(repo, &["config", "user.name", "T"]);
-    std::fs::write(repo.join("fixture.txt"), INITIAL_FIXTURE).expect("write fixture");
+    std::fs::write(repo.join("fixture.txt"), content).expect("write fixture");
     run_git(repo, &["add", "."]);
     run_git(repo, &["commit", "-q", "-m", "init"]);
+}
+
+pub(super) fn init_coding_repo(repo: &Path) {
+    init_repo_with(repo, INITIAL_FIXTURE);
 }
 
 pub(super) fn coding_options(endpoint_url: &str, verify_profiles: Value) -> Options {
@@ -192,14 +195,14 @@ async fn full_coding_loop_read_approved_edit_confined_verify_and_report() {
     let edit_id = edit_approval["id"].as_str().expect("edit approval id");
     assert_eq!(svc.decide(edit_id, true).await.0, 200);
 
-    // 2. Approve run_verification (macOS/Linux confined).
-    let verify_approval = svc.pending().await;
-    assert_eq!(verify_approval["kind"], "command");
-    assert_eq!(verify_approval["detail"]["profile_id"], "git-status");
-    let verify_id = verify_approval["id"].as_str().expect("verify approval id");
-    assert_eq!(svc.decide(verify_id, true).await.0, 200);
-
-    assert_eq!(svc.finished(&thread).await, "completed");
+    super::verification::finish_verification(
+        &svc,
+        &thread,
+        "git-status",
+        "coding-loop-complete",
+        &["\"exit_code\":0", "fixture.txt"],
+    )
+    .await;
 
     // Verify advertised tools included read_file, edit_file, run_verification.
     let reqs = server.post_requests();
@@ -208,42 +211,19 @@ async fn full_coding_loop_read_approved_edit_confined_verify_and_report() {
         "expected 4 model steps, got {}",
         reqs.len()
     );
-    assert_eq!(
-        advertised_tool_names(&reqs[0]),
-        vec![
-            "read_file",
-            "edit_file",
-            "run_verification",
-            "delegate_crew"
-        ]
-    );
+    let mut expected = vec!["read_file", "edit_file"];
+    if !cfg!(windows) {
+        expected.push("run_verification");
+    }
+    expected.push("delegate_crew");
+    assert_eq!(advertised_tool_names(&reqs[0]), expected);
 
     // Verify real disk diff!
     let updated = std::fs::read_to_string(repo.join("fixture.txt")).expect("read");
     assert_eq!(updated, "alpha-line\nnew-token-4400\nomega-line\n");
 
-    // Verify chat transcript contains tool results and final report with exit_code 0 & fixture.txt.
-    let events = svc.all_events(&thread).await;
-    let text = text_of(&events);
-    assert!(text.contains("coding-loop-complete"), "text: {text}");
-    assert!(text.contains("\"exit_code\":0"), "text: {text}");
-    assert!(text.contains("fixture.txt"), "text: {text}");
-
-    // Stop service and verify durable step receipts in SQLite.
     svc.stop().await;
-    let store = Store::open(&data.join("orbyn.sqlite3"), "inspect-epoch").expect("open store");
-    let receipts = store.list_harness_receipts(&run_id).expect("receipts");
-    assert_eq!(
-        receipts.len(),
-        2,
-        "expected edit + verify receipts: {receipts:?}"
-    );
-    assert!(
-        receipts
-            .iter()
-            .all(|r| r.state == HarnessReceiptState::Completed),
-        "expected all completed receipts: {receipts:?}"
-    );
+    super::verification::assert_coding_receipts(&data, &run_id);
 }
 
 #[tokio::test]

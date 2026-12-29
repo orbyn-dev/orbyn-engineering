@@ -554,22 +554,21 @@ fn more_destructive_forms_are_read() {
 #[test]
 fn an_approval_is_bound_to_the_resolved_targets() {
     let mut remotes = remotes();
-    let at = |url: &str, remotes: &HashMap<String, Vec<String>>| {
+    let at = |remotes: &HashMap<String, Vec<String>>| {
         let facts = Facts::new(Vec::new(), remotes.clone());
-        let _ = url;
         look("git push origin :old", &facts).unwrap().resolved()
     };
-    let before = at("", &remotes);
+    let before = at(&remotes);
     remotes.insert("origin".into(), vec!["git@github.com:o/other.git".into()]);
-    let same_host_other_repo = at("", &remotes);
+    let same_host_other_repo = at(&remotes);
     remotes.insert("origin".into(), vec!["git@evil.example:o/r.git".into()]);
-    let other_host = at("", &remotes);
+    let other_host = at(&remotes);
     assert_ne!(
         before, same_host_other_repo,
         "the URL is part of the target"
     );
     assert_ne!(before, other_host);
-    assert_eq!(before, at("", &super::tests::remotes()));
+    assert_eq!(before, at(&super::tests::remotes()));
 }
 
 #[test]

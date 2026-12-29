@@ -53,10 +53,6 @@ fn git_sub(command: &Simple) -> Option<(&str, Vec<&str>)> {
     None
 }
 
-fn is_git(command: &Simple) -> bool {
-    command.program == "git"
-}
-
 /// Whether a `gh api` or `glab api` call changes something: a non-GET method, a field or an input body.
 fn api_writes(args: &[&str]) -> bool {
     // gh reads a value stuck to its flag too: `-XPATCH`, `-fsha=x`, `-Fforce=true`, `--field=x`, `--raw-field=x`, `--input=f`.
@@ -150,7 +146,7 @@ pub fn n5(ctx: &Ctx<'_>) -> bool {
             }
             _ => {}
         }
-        if !is_git(command) {
+        if command.program != "git" {
             continue;
         }
         // Through `-C` or after a `cd` the branch that is checked out is another repository's: read as main.

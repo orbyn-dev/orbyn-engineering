@@ -1,8 +1,9 @@
 //! A person's acts on the escape log (slice 4k, PR 2): mark a merge, confirm, dismiss, set the gap. Each is the person's choice
 //! alone: the routes are `Person` and enforced (the desktop shell's key), in `crew::changes::STATE_CHANGING` so an agent's request is
 //! refused by path (N1), and no tool, CLI command or scheduler reaches them. **Only a person's confirm (or mark) makes an escape
-//! `confirmed`**; the core's own detection writes `possible` only, and nothing here feeds the breaker, the Router or any gate (a
-//! confirmed escape is display only in v1, docs/crew/escapes.md). The rules of each transition are in `store::crew_escape_person`.
+//! `confirmed`**; the core's own detection writes `possible` only. Confirmed escapes feed the area circuit breaker
+//! (`area_breaker_after_escape`) and escape lessons (`learn_confirmed_escape`), never the Router. The rules of each transition are in
+//! `store::crew_escape_person`.
 
 use orbyn_contracts as wire;
 
@@ -30,7 +31,7 @@ fn note_of(note: Option<&str>) -> Result<Option<String>> {
 }
 
 impl Core {
-    fn escape_scope(&self, project: &str, id: &str) -> Result<()> {
+    pub(super) fn escape_scope(&self, project: &str, id: &str) -> Result<()> {
         self.crew_preview_only()?;
         valid_id(project)?;
         valid_id(id)?;

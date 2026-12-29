@@ -3,6 +3,8 @@
 
 #![cfg(target_os = "macos")]
 
+pub(super) mod geometry;
+
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once};
@@ -325,35 +327,28 @@ fn windows(app: &Cf) -> Vec<Cf> {
     let Some(array) = attribute(app, &name) else {
         return Vec::new();
     };
-    array_values(&array, MAX_WINDOWS)
+    array_values(&array, MAX_WINDOWS + 1)
 }
 
-/// Picks the window to read. An exact title among `AXWindows` wins; with no match, the app's
-/// focused window is used only when its identity proves it is the captured window (see
-/// `same_window`). An empty or unknown identity reads nothing rather than another window of the
-/// same app. The identity is best effort: a WindowServer number when the app exposes the
-/// non-standard AXWindowNumber attribute, else its title.
+/// Resolve identity before collecting any text. A truncated list cannot
+/// establish uniqueness, so allow only a verified focused number in that case.
 fn pick_window(app: &Cf, captured: &WindowIdentity, budget: &Budget) -> Option<Cf> {
     if !may_read(budget) {
         return None;
     }
     let focused = focused_window(app, budget);
     let focused_identity = focused.as_ref().map(window_identity).unwrap_or_default();
-    if captured.title.is_empty() {
-        return match window_choice(&[], captured, &focused_identity) {
-            WindowChoice::Focused => focused,
-            WindowChoice::Exact(_) | WindowChoice::Skip => None,
-        };
-    }
     let windows = windows(app);
-    let mut titles = Vec::with_capacity(windows.len());
-    for window in &windows {
-        if !may_read(budget) {
-            return None;
+    let mut identities = Vec::with_capacity(windows.len());
+    if windows.len() <= MAX_WINDOWS {
+        for window in &windows {
+            if !may_read(budget) {
+                return None;
+            }
+            identities.push(window_identity(window));
         }
-        titles.push(named_string(window, "AXTitle"));
     }
-    match window_choice(&titles, captured, &focused_identity) {
+    match window_choice(&identities, captured, &focused_identity) {
         WindowChoice::Exact(index) => windows.into_iter().nth(index),
         WindowChoice::Focused => focused,
         WindowChoice::Skip => None,

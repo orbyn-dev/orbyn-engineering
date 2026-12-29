@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PullsToolbar } from "./PullsToolbar";
 import { defaultSort, noFilters, pullData, type PullData, type PullFilters } from "../model/pullModel";
 
@@ -86,6 +88,23 @@ describe("pull requests toolbar", () => {
     expect(screen.queryByText("Checks: failing")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
+  });
+
+  it("UX-557: restores focus to Filters when Clear all unmounts the chip row without stealing deliberate focus", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Harness initial={{ ...noFilters, review: ["approved"], checks: ["failing"] }} />);
+    const clearAll = screen.getByRole("button", { name: "Clear all" });
+    clearAll.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("group", { name: "Active filters" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
+    unmount();
+
+    // Pointer click while focus is deliberately on search does not steal focus.
+    render(<Harness initial={{ ...noFilters, checks: ["failing"] }} />);
+    field().focus();
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(field()).toHaveFocus();
   });
 
   it("focuses the search on / and clears it on Escape", async () => {
@@ -212,6 +231,64 @@ describe("Filters popover focus", () => {
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Filters" })).toBeInTheDocument());
   });
 
+  it("keeps the desktop Filters popover open when toggling multiple filters resizes its trigger, while preserving Escape, outside-click, and viewport resize dismissal (UX-267)", async () => {
+    const callbacks = new Set<() => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      private cb: () => void;
+      constructor(cb: () => void) { this.cb = cb; callbacks.add(cb); }
+      observe() {}
+      disconnect() { callbacks.delete(this.cb); }
+    });
+    const notifyResize = () => act(() => { for (const cb of [...callbacks]) cb(); });
+    try {
+      const user = userEvent.setup();
+      render(<Harness />);
+      const trigger = screen.getByRole("button", { name: "Filters" });
+      vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => {
+        const text = trigger.textContent ?? "";
+        const width = text.includes("· 2") ? 112 : text.includes("· 1") ? 104 : 84;
+        return new DOMRect(900 - width, 64, width, 28);
+      });
+
+      await user.click(trigger);
+      const panel = screen.getByRole("dialog", { name: "Filters" });
+
+      await user.click(within(panel).getByRole("checkbox", { name: "Approved" }));
+      notifyResize();
+      expect(trigger).toHaveTextContent("Filters · 1");
+      expect(panel).not.toHaveAttribute("inert");
+      expect(panel).not.toHaveAttribute("data-closing");
+      expect(within(panel).getByRole("checkbox", { name: "Approved" })).toHaveAttribute("aria-checked", "true");
+
+      await user.click(within(panel).getByRole("checkbox", { name: "Failing" }));
+      notifyResize();
+      expect(trigger).toHaveTextContent("Filters · 2");
+      expect(panel).not.toHaveAttribute("inert");
+      expect(panel).not.toHaveAttribute("data-closing");
+      expect(within(panel).getByRole("checkbox", { name: "Failing" })).toHaveAttribute("aria-checked", "true");
+
+      // Escape still closes it.
+      await user.keyboard("{Escape}");
+      expect(panel).toHaveAttribute("inert");
+      await waitFor(() => expect(document.querySelector(".pulls-pop")).toBeNull());
+
+      // Outside click still closes it.
+      await user.click(trigger);
+      const panel2 = screen.getByRole("dialog", { name: "Filters" });
+      fireEvent.pointerDown(document.body);
+      expect(panel2).toHaveAttribute("inert");
+      await waitFor(() => expect(document.querySelector(".pulls-pop")).toBeNull());
+
+      // Real viewport resize still closes it.
+      await user.click(trigger);
+      const panel3 = screen.getByRole("dialog", { name: "Filters" });
+      fireEvent(window, new Event("resize"));
+      expect(panel3).toHaveAttribute("inert");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("offers Review requested from with Me and the people asked, once reviews are known, and chips the choice", async () => {
     const user = userEvent.setup();
     const { unmount } = render(<Harness requesters={["riley"]} viewer="me" />);
@@ -311,5 +388,45 @@ describe("the toolbar frames", () => {
     expect(sheet.getByRole("textbox", { name: "Search labels" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Show 2 pull requests" })).toBeInTheDocument();
+  });
+
+  it("truncates long project labels with title and reserves non-shrinking count space in the Project menu (UX-268)", async () => {
+    const user = userEvent.setup();
+    const longName = "extremely-long-monorepo-workspace-name-for-reviews";
+    render(
+      <PullsToolbar
+        openCount={14}
+        draftCount={0}
+        loading={false}
+        filters={{ ...noFilters }}
+        onFilters={vi.fn()}
+        sort={defaultSort}
+        onSort={vi.fn()}
+        text=""
+        onText={vi.fn()}
+        tokens={[]}
+        onTokens={vi.fn()}
+        onSubmit={vi.fn()}
+        projects={[{ id: "p-long", name: longName, color: "blue", count: 14 }]}
+        allCount={14}
+        authors={[]}
+        labels={[]}
+        shown={14}
+        phone={false}
+        oneRepo={false}
+        has={pullData}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "All projects" }));
+    const menu = within(screen.getByRole("menu", { name: "Project" }));
+    const item = menu.getByRole("menuitemradio", { name: new RegExp(longName) });
+    expect(item).toHaveAttribute("title", longName);
+    expect(item.querySelector(".pulls-mi-label")).toHaveTextContent(longName);
+    expect(item.querySelector(".pulls-k")).toHaveTextContent("14");
+
+    const css = readFileSync(join(process.cwd(), "src/features/pulls/pullsToolbar.css"), "utf8");
+    expect(css).toMatch(/\.pulls-mi-label\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);
+    expect(css).toMatch(/\.pulls-k\s*\{[^}]*flex:\s*none;/s);
+    expect(css).toMatch(/\.pulls-dot\s*\{[^}]*flex:\s*none;/s);
   });
 });

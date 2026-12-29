@@ -1,6 +1,7 @@
 import { ApiFailure } from "../../../../api/client";
 import {
   engineHostApi,
+  KEYCHAIN_ACCESS_DENIED,
   KEYCHAIN_DENIED,
   KEYCHAIN_LOCKED,
   type KeyStorage,
@@ -70,6 +71,24 @@ export function pickDefaultDestination(
   return match?.id ?? "";
 }
 
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+  return btoa(binary);
+}
+
+function scrubSecretForms(message: string, rawKey: string): string {
+  const forms = new Set<string>([rawKey, encodeURIComponent(rawKey), JSON.stringify(rawKey).slice(1, -1)]);
+  const addB64 = (b64: string) => { forms.add(b64); forms.add(b64.replace(/=+$/, "")); };
+  try { addB64(btoa(rawKey)); } catch { /* non-Latin-1 */ }
+  try { addB64(encodeBase64(new TextEncoder().encode(rawKey))); } catch { /* unavailable */ }
+  let clean = message;
+  for (const form of [...forms].filter((f) => f !== "").sort((a, b) => b.length - a.length)) {
+    clean = clean.split(form).join("[removed]");
+  }
+  return scrubSecretFromText(clean, rawKey).trim();
+}
+
 function formatKeychainFailure(failure: unknown, rawKey: string): string {
   if (failure instanceof ApiFailure) {
     if (failure.code === KEYCHAIN_LOCKED) {
@@ -78,11 +97,14 @@ function formatKeychainFailure(failure: unknown, rawKey: string): string {
     if (failure.code === KEYCHAIN_DENIED) {
       return "keychain access was denied";
     }
-    const clean = scrubSecretFromText(failure.message, rawKey).trim();
+    if (failure.code === KEYCHAIN_ACCESS_DENIED) {
+      return "macOS refused this build access to the saved keychain item (allow Orbyn in Keychain Access or re-save the key)";
+    }
+    const clean = scrubSecretForms(failure.message, rawKey);
     return clean || "the keychain request failed";
   }
   if (failure instanceof Error) {
-    const clean = scrubSecretFromText(failure.message, rawKey).trim();
+    const clean = scrubSecretForms(failure.message, rawKey);
     return clean || "the keychain request failed";
   }
   return "the keychain request failed";

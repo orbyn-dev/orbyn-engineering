@@ -42,8 +42,6 @@ pub enum MonitorError {
     DuplicateUpstream(String),
     #[error("missing required upstream `{0}` in register")]
     MissingRequiredUpstream(String),
-    #[error("invalid upstream snapshot: {0}")]
-    InvalidSnapshot(String),
 }
 
 /// Observed state of an upstream repository returned by an [`UpstreamSourceClient`].

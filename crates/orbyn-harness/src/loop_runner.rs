@@ -418,8 +418,15 @@ async fn run_model_step(
     drop(chunk_rx);
 
     if let Some(result) = loop_result {
-        if matches!(&result, StepOutcome::Done(proposals) if !proposals.is_empty()) {
-            transport_guard.abort_and_reclaim().await;
+        if matches!(&result, StepOutcome::Done(_)) {
+            // Complete can reach us while another worker is still publishing
+            // usage in the producer's final poll. Join before advancing or
+            // announcing completion, but let cancellation interrupt the wait.
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return StepOutcome::Terminate(Some(TurnOutcome::Cancelled)),
+                _ = transport_guard.abort_and_reclaim() => {}
+            }
         } else {
             transport_guard.abort();
         }
@@ -506,6 +513,7 @@ mod tests {
         let transport = Arc::new(PtrTrackingTransport(Mutex::new(Vec::new())));
         let (tx, mut rx) = mpsc::channel(32);
         let input = TurnInput {
+            images: Vec::new(),
             run_id: "r1".into(),
             thread_id: "t1".into(),
             user_prompt: "prompt".repeat(32),

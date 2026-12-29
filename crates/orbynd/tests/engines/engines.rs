@@ -482,79 +482,54 @@ async fn a_tool_cannot_reach_the_instance_list() {
     );
 }
 
-#[tokio::test]
-async fn a_cli_on_this_machine_is_an_engine_with_its_own_launch() {
-    let dir = TempDir::new();
+pub(super) fn fake_bin_options(
+    dir: &TempDir,
+    programs: &[&str],
+    record_launches: bool,
+    extra: &[(&str, &str)],
+) -> Options {
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let fake = std::path::Path::new(env!("CARGO_BIN_EXE_orbyn-fake-engine"));
-    let name = format!("kimi{}", std::env::consts::EXE_SUFFIX);
-    std::fs::copy(fake, bin.join(name)).unwrap();
-    let path = std::env::join_paths(
-        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    let launch = dir.path().join("launches");
-    let options = Options {
-        env: vec![
-            ("PATH".into(), path.to_string_lossy().into_owned()),
-            (
-                "ORBYN_FAKE_LAUNCH_FILE".into(),
-                launch.to_string_lossy().into_owned(),
-            ),
-        ],
-        ..Options::default()
-    };
-    let (service, _) = setup(&dir, options, "codex").await;
-    service.post("/api/engines/refresh").send().await.unwrap();
-    let engine = listed(&service, "kimi").await.expect("found on PATH");
-    assert_eq!(engine["tier"], "acp");
-    assert_eq!(engine["installed"], true);
-    let project = service.json("/api/projects").await[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let thread = service.thread(&project, "kimi").await;
-    service.admit(&thread, "hello").await;
-    assert_eq!(service.finished(&thread).await, "completed");
-    let seen = launches(&launch);
-    let run = seen.iter().rfind(|entry| entry["mode"] == "acp").unwrap();
-    assert_eq!(run["args"], json!(["acp"]));
-}
-
-#[tokio::test]
-async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission_modes() {
-    let dir = TempDir::new();
-    let bin = dir.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let fake = std::path::Path::new(env!("CARGO_BIN_EXE_orbyn-fake-engine"));
-    for program in [
-        "fx",
-        "kimi",
-        "command-code",
-        "cline",
-        "kilo",
-        "hermes",
-        "grok",
-    ] {
+    for program in programs {
         let name = format!("{program}{}", std::env::consts::EXE_SUFFIX);
-        std::fs::copy(fake, bin.join(name)).unwrap();
+        std::fs::copy(FAKE, bin.join(name)).unwrap();
     }
     let path = std::env::join_paths(
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let launch = dir.path().join("launches");
-    let options = Options {
-        env: vec![
-            ("PATH".into(), path.to_string_lossy().into_owned()),
-            (
-                "ORBYN_FAKE_LAUNCH_FILE".into(),
-                launch.to_string_lossy().into_owned(),
-            ),
-        ],
+    let mut env = vec![("PATH".into(), path.to_string_lossy().into_owned())];
+    if record_launches {
+        env.push((
+            "ORBYN_FAKE_LAUNCH_FILE".into(),
+            dir.path().join("launches").to_string_lossy().into_owned(),
+        ));
+    }
+    env.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
+    Options {
+        env,
         ..Options::default()
-    };
+    }
+}
+
+#[tokio::test]
+async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission_modes() {
+    let dir = TempDir::new();
+    let launch = dir.path().join("launches");
+    let options = fake_bin_options(
+        &dir,
+        &[
+            "fx",
+            "kimi",
+            "command-code",
+            "cline",
+            "kilo",
+            "hermes",
+            "grok",
+        ],
+        true,
+        &[],
+    );
     let (service, _) = setup(&dir, options, "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
     let project = service.json("/api/projects").await[0]["id"]
@@ -618,21 +593,7 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
 #[tokio::test]
 async fn the_provider_list_labels_what_was_found_and_lists_what_is_not_built() {
     let dir = TempDir::new();
-    let bin = dir.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let fake = std::path::Path::new(env!("CARGO_BIN_EXE_orbyn-fake-engine"));
-    for program in ["fx", "kimi"] {
-        let name = format!("{program}{}", std::env::consts::EXE_SUFFIX);
-        std::fs::copy(fake, bin.join(name)).unwrap();
-    }
-    let path = std::env::join_paths(
-        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    let options = Options {
-        env: vec![("PATH".into(), path.to_string_lossy().into_owned())],
-        ..Options::default()
-    };
+    let options = fake_bin_options(&dir, &["fx", "kimi"], false, &[]);
     let (service, _) = setup(&dir, options, "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
     let list = service.json("/api/providers").await;
@@ -915,26 +876,8 @@ async fn codex_feedback_routes_native_instances_and_rejects_unknown_engines() {
 #[tokio::test]
 async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
     let dir = TempDir::new();
-    let bin = dir.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let fake = std::path::Path::new(env!("CARGO_BIN_EXE_orbyn-fake-engine"));
-    let name = format!("cline{}", std::env::consts::EXE_SUFFIX);
-    std::fs::copy(fake, bin.join(name)).unwrap();
-    let path = std::env::join_paths(
-        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
     let launch = dir.path().join("launches");
-    let options = Options {
-        env: vec![
-            ("PATH".into(), path.to_string_lossy().into_owned()),
-            (
-                "ORBYN_FAKE_LAUNCH_FILE".into(),
-                launch.to_string_lossy().into_owned(),
-            ),
-        ],
-        ..Options::default()
-    };
+    let options = fake_bin_options(&dir, &["cline"], true, &[]);
     let (service, _) = setup(&dir, options, "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
     let projects = service.json("/api/projects").await;

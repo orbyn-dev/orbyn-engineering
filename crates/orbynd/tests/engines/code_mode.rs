@@ -9,7 +9,7 @@ use support::{Options, Service, TempDir, setup};
 
 const CANCEL: &str = "/api/code-runs/no-such-run/cancel";
 
-fn options(desktop: bool, code_mode: bool) -> Options {
+pub(super) fn options(desktop: bool, code_mode: bool) -> Options {
     Options {
         args: if desktop {
             vec!["--parent-stdin".into()]
@@ -26,11 +26,11 @@ fn options(desktop: bool, code_mode: bool) -> Options {
     }
 }
 
-fn service(dir: &TempDir, desktop: bool, code_mode: bool) -> Service {
+pub(super) fn service(dir: &TempDir, desktop: bool, code_mode: bool) -> Service {
     Service::start(&dir.path().join("data"), options(desktop, code_mode))
 }
 
-trait ServiceExt {
+pub(super) trait ServiceExt {
     async fn cancel_at(&self, path: &str, with_key: bool, body: Option<String>) -> (u16, Value);
     async fn cancel(&self, with_key: bool, body: Option<String>) -> (u16, Value);
     async fn get_raw(&self, path: &str) -> (u16, Value);

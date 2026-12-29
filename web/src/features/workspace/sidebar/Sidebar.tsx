@@ -105,6 +105,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const crewPreview = useConnection((state) => state.crewPreview);
   const ledger = workspaceLayout === "ledger";
   // Ledger sorts by what needs the person, so it replaces the project folders.
+  const foldersView = projectFolders && !ledger;
   const threadSort = useUi((state) => state.threadSort);
   const projectSort = useUi((state) => state.projectSort);
   const projectGrouping = useUi((state) => state.projectGrouping);
@@ -141,10 +142,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
 
   const { presets, groupingCatalog } = useSidebarCatalog(list, projectFolders, projectGrouping, projectGroupingOverrides);
 
-  const scoped = useMemo(() => {
-    const all = Object.values(threads);
-    return projectFilter.length === 0 ? all : all.filter((thread) => projectFilter.includes(thread.project_id));
-  }, [threads, projectFilter]);
+  const scoped = useMemo(() => Object.values(threads), [threads]);
   const threadBots = useThreadBots(scoped, crewPreview);
   const focusedId = useBotSessionFocusedThreadId();
   const hasFocused = useWorkspace((state) => Boolean(focusedId && state.threads[focusedId]));
@@ -154,9 +152,10 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   // no longer sorts every thread again.
   const sectionClock = useNow(true, 30_000);
   // A session keeps its position when work starts. Active is a filter on that same list.
+  const flatSort = !foldersView && !ledger ? threadSort : "created_at";
   const baseSections = useMemo(
-    () => excludeNestedSubagents(arrangeThreads(scoped, sectionClock, false, ledger, waitingTerminals), scoped),
-    [scoped, sectionClock, ledger, waitingTerminals],
+    () => excludeNestedSubagents(arrangeThreads(scoped, sectionClock, false, ledger, waitingTerminals, flatSort), scoped),
+    [scoped, sectionClock, ledger, waitingTerminals, flatSort],
   );
   const sections = useMemo(
     () =>
@@ -175,7 +174,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
 
-  const emptyProjects = useMemo(() => (activeOnly ? [] : emptyProjectsOf(list, projectFilter, threads)), [activeOnly, list, projectFilter, threads]);
+  const emptyProjects = useMemo(() => (activeOnly ? [] : emptyProjectsOf(list, projectFilter, scoped)), [activeOnly, list, projectFilter, scoped]);
 
   useSelectionDismiss(selection, setSelection);
 
@@ -343,7 +342,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
 
   const onTreeKey = (event: React.KeyboardEvent) => handleTreeKey(event, { tree, threads: useWorkspace.getState().threads, setRenaming, actions });
 
-  const foldersView = projectFolders && !ledger;
+  const flatShowProject = !foldersView && !ledger && projectFilter.length !== 1 && list.length > 1;
   const settledRows = useMemo(() => shown.settled.slice(0, Math.max(settledVisible, 1)), [shown.settled, settledVisible]);
   const ledgerGroups = useMemo(
     () => (ledger ? ledgerGroupsOf(shown.active, waitingTerminals) : []),
@@ -510,7 +509,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                 <DraftRow route={route} />
                 {dragging ? <DragBoundary label="Pinned" section="pinned" active={dragTarget === "pinned"} /> : null}
                 {shown.pinned.length ? <li className="side-label">Pinned</li> : null}
-                {shown.pinned.map((thread) => row(thread, "pinned"))}
+                {shown.pinned.map((thread) => row(thread, "pinned", { showProject: flatShowProject }))}
                 {dragging ? <DragBoundary label="Active" section="active" active={dragTarget === "active"} /> : null}
                 {!foldersView && !ledger && shown.active.length ? <li className="side-label">Active chats</li> : null}
                 {ledger
@@ -530,7 +529,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                       ...header,
                       ...threads.map((thread) => row(thread, "active", { nested: true })),
                     ])
-                  : shown.active.map((thread) => row(thread, "active"))}
+                  : shown.active.map((thread) => row(thread, "active", { showProject: flatShowProject }))}
                 {strays.map((thread) => row(thread, "active", { showProject: true }))}
                 {activeEmpty ? <li className="sidebar-empty">No active chats</li> : null}
                 {foldersView ? null : emptyProjects.map((project) => <EmptyProjectRow key={project.id} project={project} />)}
@@ -542,7 +541,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                 <div className="sidebar-groups">
                   {shown.snoozed.length > 0 ? (
                     <Group id="snoozed" label="Snoozed" count={shown.snoozed.length} defaultOpen>
-                      {shown.snoozed.map((thread) => row(thread, "snoozed"))}
+                      {shown.snoozed.map((thread) => row(thread, "snoozed", { showProject: flatShowProject }))}
                     </Group>
                   ) : null}
                   {shown.settled.length > 0 || dragging ? (
@@ -554,7 +553,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                       dropSection="settled"
                       forceOpen={dragging}
                     >
-                      {settledRows.map((thread) => row(thread, "settled"))}
+                      {settledRows.map((thread) => row(thread, "settled", { showProject: flatShowProject }))}
                       {shown.settled.length === 0 ? (
                         <DropPlaceholder label="Settled" section="settled" active={dragTarget === "settled"} />
                       ) : null}

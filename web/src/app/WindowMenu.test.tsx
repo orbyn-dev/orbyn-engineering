@@ -1,3 +1,5 @@
+import { history } from "@codemirror/commands";
+import { EditorView } from "@codemirror/view";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
@@ -14,6 +16,7 @@ type ExecDocument = Document & { execCommand?: (command: string) => boolean };
 let invoke: Mock<TauriInvoke>;
 let exec: ReturnType<typeof vi.fn>;
 const originalExec = (document as ExecDocument).execCommand;
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 beforeEach(() => {
   invoke = vi.fn();
@@ -25,6 +28,8 @@ beforeEach(() => {
 afterEach(() => {
   withTauriBridge();
   Object.defineProperty(document, "execCommand", { configurable: true, writable: true, value: originalExec });
+  if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+  else delete (navigator as { clipboard?: Clipboard }).clipboard;
   vi.restoreAllMocks();
 });
 
@@ -232,3 +237,282 @@ it("does not show Chat actions over the Code workspace and sends every Code menu
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   }
 });
+
+const selectRange = (node: Node, start: number, end: number) => {
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+};
+
+const renderCodeEditor = (text = "hello world", onInput?: () => void) =>
+  render(
+    <>
+      <div className="cm-content" role="textbox" aria-label="Code editor" contentEditable suppressContentEditableWarning tabIndex={0} onInput={onInput}>
+        {text}
+      </div>
+      <WindowMenu code />
+    </>,
+  );
+
+it.each(["input", "textarea", "contenteditable"] as const)(
+  "restores focus to the prior %s before running Undo, Redo, Cut, Copy, and Select All",
+  async (kind) => {
+    const items = [["Undo", "undo"], ["Redo", "redo"], ["Cut", "cut"], ["Copy", "copy"], ["Select All", "selectAll"]] as const;
+    if (kind === "contenteditable") renderCodeEditor("hello world");
+    else render(<>{kind === "input" ? <input aria-label="Code editor" defaultValue="hello world" /> : <textarea aria-label="Code editor" defaultValue="hello world" />}<WindowMenu /></>);
+
+    const editor = screen.getByRole("textbox", { name: "Code editor" });
+    const trigger = screen.getByRole("button", { name: "Menu" });
+
+    for (const [label, command] of items) {
+      editor.focus();
+      if (editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement) editor.setSelectionRange(6, 11);
+      else selectRange(editor.firstChild!, 6, 11);
+
+      let activeDuringExec: Element | null = null;
+      let selectedTextDuringExec = "";
+      exec.mockImplementationOnce(() => {
+        activeDuringExec = document.activeElement;
+        selectedTextDuringExec = editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement
+          ? editor.value.slice(editor.selectionStart ?? 0, editor.selectionEnd ?? 0)
+          : (window.getSelection()?.toString() ?? "");
+        return true;
+      });
+
+      const { user, menu } = await openMenu();
+      await user.click(within(menu).getByRole("menuitem", { name: exact(label) }));
+      expect(exec).toHaveBeenLastCalledWith(command);
+      expect(activeDuringExec).toBe(editor);
+      expect(activeDuringExec).not.toBe(trigger);
+      expect(selectedTextDuringExec).toBe("world");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    }
+  },
+);
+
+it("pastes into a CodeMirror-style contenteditable editor via insertText when clipboard text is available", async () => {
+  const user = userEvent.setup();
+  const readText = vi.fn().mockResolvedValue("Orbyn");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  const toast = vi.spyOn(useUi.getState(), "pushToast");
+
+  renderCodeEditor();
+  const editor = screen.getByRole("textbox", { name: "Code editor" });
+  editor.focus();
+  selectRange(editor.firstChild!, 6, 11);
+
+  let activeDuringInsert: Element | null = null;
+  let selectedTextDuringInsert = "";
+  exec.mockImplementation((command: string) => {
+    if (command !== "insertText") return false;
+    activeDuringInsert = document.activeElement;
+    selectedTextDuringInsert = window.getSelection()?.toString() ?? "";
+    return true;
+  });
+
+  await user.click(screen.getByRole("button", { name: "Menu" }));
+  await user.click(within(await screen.findByRole("menu", { name: "Menu" })).getByRole("menuitem", { name: exact("Paste") }));
+
+  await waitFor(() => expect(exec).toHaveBeenCalledWith("insertText", false, "Orbyn"));
+  expect(activeDuringInsert).toBe(editor);
+  expect(selectedTextDuringInsert).toBe("world");
+  expect(readText).toHaveBeenCalledTimes(1);
+  expect(toast).not.toHaveBeenCalled();
+});
+
+it("falls back to direct selection insertion for contenteditable paste when execCommand returns false", async () => {
+  const user = userEvent.setup();
+  const readText = vi.fn().mockResolvedValue("Orbyn");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  const toast = vi.spyOn(useUi.getState(), "pushToast");
+  const onInput = vi.fn();
+
+  renderCodeEditor("hello world", onInput);
+  const editor = screen.getByRole("textbox", { name: "Code editor" });
+  editor.focus();
+  selectRange(editor.firstChild!, 6, 11);
+  exec.mockReturnValue(false);
+
+  await user.click(screen.getByRole("button", { name: "Menu" }));
+  await user.click(within(await screen.findByRole("menu", { name: "Menu" })).getByRole("menuitem", { name: exact("Paste") }));
+
+  await waitFor(() => expect(editor.textContent).toBe("hello Orbyn"));
+  expect(editor).toHaveFocus();
+  expect(onInput).toHaveBeenCalledTimes(1);
+  expect(toast).not.toHaveBeenCalled();
+});
+
+it("does not redirect a contenteditable paste after the editor unmounts", async () => {
+  const toast = vi.spyOn(useUi.getState(), "pushToast").mockReturnValue(1);
+  const { rerender } = renderCodeEditor("hello");
+  screen.getByRole("textbox", { name: "Code editor" }).focus();
+  const { user, menu } = await openMenu();
+  rerender(<><input /><WindowMenu code /></>);
+  await user.click(within(menu).getByRole("menuitem", { name: exact("Paste") }));
+  expect(exec).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining("Ctrl+V"));
+});
+
+it("does not run Select All when the captured editor unmounts before activation", async () => {
+  const { rerender } = render(<><textarea defaultValue="draft" /><WindowMenu /></>);
+  screen.getByRole("textbox").focus();
+  const { user, menu } = await openMenu();
+  rerender(<><WindowMenu /></>);
+  await user.click(within(menu).getByRole("menuitem", { name: exact("Select All") }));
+  expect(exec).not.toHaveBeenCalled();
+});
+
+it("captures fresh editor focus via Tab and Enter after a right-click or cancelled pointer press on Menu", async () => {
+  const user = userEvent.setup();
+  render(<><input aria-label="Editor" defaultValue="hello world" /><WindowMenu /></>);
+  const editor = screen.getByRole<HTMLInputElement>("textbox", { name: "Editor" });
+  const trigger = screen.getByRole("button", { name: "Menu" });
+
+  editor.focus();
+  editor.setSelectionRange(0, 5);
+  fireEvent.pointerDown(trigger, { button: 2, isPrimary: true });
+  fireEvent.pointerDown(trigger, { button: 0, isPrimary: true });
+  fireEvent.pointerCancel(trigger);
+
+  editor.focus();
+  editor.setSelectionRange(6, 11);
+  await user.tab();
+  expect(trigger).toHaveFocus();
+  await user.keyboard("{Enter}");
+
+  const copy = await screen.findByRole("menuitem", { name: exact("Copy") });
+  let activeDuringCopy: Element | null = null;
+  let selectedTextDuringCopy = "";
+  exec.mockImplementationOnce(() => {
+    activeDuringCopy = document.activeElement;
+    selectedTextDuringCopy = editor.value.slice(editor.selectionStart ?? 0, editor.selectionEnd ?? 0);
+    return true;
+  });
+
+  copy.focus();
+  await user.keyboard("{Enter}");
+  expect(exec).toHaveBeenLastCalledWith("copy");
+  expect(activeDuringCopy).toBe(editor);
+  expect(selectedTextDuringCopy).toBe("world");
+});
+
+it("keeps selected text intact when contenteditable paste reads an empty clipboard", async () => {
+  const user = userEvent.setup();
+  const readText = vi.fn().mockResolvedValue("");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  const toast = vi.spyOn(useUi.getState(), "pushToast");
+
+  renderCodeEditor();
+  const editor = screen.getByRole("textbox", { name: "Code editor" });
+  editor.focus();
+  selectRange(editor.firstChild!, 6, 11);
+  exec.mockReturnValue(false);
+
+  await user.click(screen.getByRole("button", { name: "Menu" }));
+  await user.click(within(await screen.findByRole("menu", { name: "Menu" })).getByRole("menuitem", { name: exact("Paste") }));
+
+  await waitFor(() => expect(readText).toHaveBeenCalledTimes(1));
+  expect(editor.textContent).toBe("hello world");
+  expect(exec).not.toHaveBeenCalledWith("insertText", expect.anything(), expect.anything());
+  expect(toast).not.toHaveBeenCalled();
+});
+
+it("restores the CodeMirror selection for native Paste and uses its undo and redo history", async () => {
+  const { container } = render(<WindowMenu code />);
+  const rects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+  if (!rects) Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
+  const view = new EditorView({ parent: container, doc: "draft", extensions: [history()] });
+  try {
+    view.focus();
+    view.dispatch({ selection: { anchor: 4, head: 1 } });
+    const observed = vi.fn();
+    exec.mockImplementation((command: string) => {
+      if (command !== "paste") return false;
+      const selection = document.getSelection();
+      observed(document.activeElement, selection?.toString());
+      view.dispatch(view.state.replaceSelection("x"));
+      return true;
+    });
+    for (const [label, expected] of [["Paste", "dxt"], ["Undo", "draft"], ["Redo", "dxt"]] as const) {
+      expect(view.contentDOM, label).toHaveFocus();
+      expect(view.contentDOM.contains(document.getSelection()?.anchorNode ?? null), label).toBe(true);
+      const { user, menu } = await openMenu();
+      document.getSelection()?.removeAllRanges();
+      await user.click(within(menu).getByRole("menuitem", { name: label }));
+      expect(view.contentDOM, label).toHaveFocus();
+      expect(view.state.doc.toString()).toBe(expected);
+      expect(observed).toHaveBeenCalledExactlyOnceWith(view.contentDOM, "raf");
+    }
+  } finally {
+    view.destroy();
+    if (!rects) Reflect.deleteProperty(Range.prototype, "getClientRects");
+  }
+});
+
+it.each(["readonly", "changed", "redirected"])("rejects a %s field before a clipboard command", async (mode) => {
+  render(<><textarea aria-label="Draft" defaultValue="draft" /><input aria-label="Other" /><WindowMenu /></>);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Draft" });
+  const other = screen.getByRole("textbox", { name: "Other" });
+  field.focus();
+  const { user, menu } = await openMenu();
+  if (mode === "readonly") field.readOnly = true;
+  if (mode === "changed") field.value = "another document";
+  if (mode === "redirected") field.onfocus = () => other.focus();
+  await user.click(within(menu).getByRole("menuitem", { name: "Cut" }));
+  expect(exec).not.toHaveBeenCalled();
+});
+
+it.each(["keyboard", "readonly", "replaced"])("keeps contenteditable paste bound to the original selection via %s", async (mode) => {
+  const user = userEvent.setup();
+  render(<><div contentEditable role="textbox" suppressContentEditableWarning>draft</div><WindowMenu /></>);
+  const field = screen.getByRole("textbox");
+  field.focus();
+  const selection = document.getSelection()!;
+  selection.setBaseAndExtent(field.firstChild!, 4, field.firstChild!, 1);
+  await user.tab();
+  await user.keyboard("{Enter}");
+  if (mode === "readonly") field.setAttribute("contenteditable", "false");
+  if (mode === "replaced") field.textContent = "new document";
+  selection.removeAllRanges();
+  exec.mockReturnValue(true);
+  await user.click(await screen.findByRole("menuitem", { name: "Paste" }));
+  if (mode === "keyboard") {
+    expect(exec).toHaveBeenCalledExactlyOnceWith("paste");
+    expect(field).toHaveFocus();
+    expect([selection.anchorOffset, selection.focusOffset]).toEqual([4, 1]);
+  } else {
+    expect(exec).not.toHaveBeenCalled();
+  }
+});
+
+it.each(["focus moved", "selection moved", "document replaced", "read-only"])(
+  "drops a pending clipboard read after %s",
+  async (mode) => {
+    const user = userEvent.setup();
+    const toast = vi.spyOn(useUi.getState(), "pushToast").mockReturnValue(1);
+    let finish!: (text: string) => void;
+    const readText = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+    renderCodeEditor();
+    const editor = screen.getByRole("textbox");
+    editor.focus();
+    selectRange(editor.firstChild!, 6, 11);
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Paste" }));
+    expect(readText).toHaveBeenCalledOnce();
+    if (mode === "focus moved") screen.getByRole("button", { name: "Menu" }).focus();
+    if (mode === "selection moved") selectRange(editor.firstChild!, 1, 1);
+    if (mode === "document replaced") editor.textContent = "other";
+    if (mode === "read-only") editor.setAttribute("aria-readonly", "true");
+    const active = document.activeElement;
+    finish("synthetic");
+    await readText.mock.results[0]!.value;
+    expect(document.activeElement).toBe(active);
+    expect(exec).toHaveBeenCalledExactlyOnceWith("paste");
+    expect(editor).not.toHaveTextContent("synthetic");
+    await waitFor(() => expect(toast).toHaveBeenCalledOnce());
+  },
+);

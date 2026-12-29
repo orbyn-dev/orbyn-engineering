@@ -1,4 +1,4 @@
-import type { FormEvent, JSX } from "react";
+import { useEffect, useRef, type FormEvent, type JSX } from "react";
 import type { CrewFeatureHealth } from "../../../generated/CrewFeatureHealth";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { FeatureHealthState } from "../../../generated/FeatureHealthState";
@@ -12,7 +12,8 @@ export interface FeatureHealthCardProps {
   onToggleAllWatchers?: (enabled: boolean) => void;
   onProposeRepair?: (feature: CrewFeatureHealth) => void;
   onViewDecision?: (feature: CrewFeatureHealth) => void;
-  onRegisterFeature?: (input: RegisterFeatureHealthRequest) => void;
+  onDecisionButtonReady?: (featureId: string, button: HTMLButtonElement) => void;
+  onRegisterFeature?: (input: RegisterFeatureHealthRequest) => unknown | Promise<unknown>;
   disabled?: boolean;
 }
 
@@ -38,13 +39,31 @@ export function FeatureHealthCard({
   onToggleAllWatchers,
   onProposeRepair,
   onViewDecision,
+  onDecisionButtonReady,
   onRegisterFeature,
   disabled = false,
 }: FeatureHealthCardProps): JSX.Element {
   const pausedFeatures = state.features.filter((feature) => !feature.watcherEnabled);
   const allPaused = state.features.length > 0 && pausedFeatures.length === state.features.length;
+  const pauseAllRef = useRef<HTMLInputElement>(null);
+  const pendingPauseAllFocus = useRef(false);
+  const submittingRef = useRef(false);
+  const pauseAllDisabled = disabled || (!onToggleWatcher && !onToggleAllWatchers);
   const totalDecisions = state.features.reduce((sum, feature) => sum + feature.boundDecisionIds.length, 0);
   const totalChecks = state.features.reduce((sum, feature) => sum + feature.boundCheckIds.length, 0);
+
+  useEffect(() => {
+    pendingPauseAllFocus.current = false;
+  }, [state.projectId]);
+
+  useEffect(() => {
+    if (pauseAllDisabled || !pendingPauseAllFocus.current) return;
+    pendingPauseAllFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      pauseAllRef.current?.focus({ preventScroll: true });
+    }
+  }, [pauseAllDisabled, allPaused]);
 
   const toggleAll = (pause: boolean) => {
     if (onToggleAllWatchers) {
@@ -60,17 +79,29 @@ export function FeatureHealthCard({
 
   const register = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!onRegisterFeature) return;
-    const form = new FormData(event.currentTarget);
-    onRegisterFeature({
-      featureKey: String(form.get("featureKey") ?? "").trim(),
-      title: String(form.get("title") ?? "").trim(),
-      boundDecisionIds: splitList(form.get("boundDecisionIds")),
-      boundCheckIds: splitList(form.get("boundCheckIds")),
-      boundPaths: splitList(form.get("boundPaths")),
-      boundDesignFrames: splitList(form.get("boundDesignFrames")),
+    if (!onRegisterFeature || disabled || submittingRef.current) return;
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
+    submittingRef.current = true;
+    let result: unknown;
+    try {
+      result = onRegisterFeature({
+        featureKey: String(form.get("featureKey") ?? "").trim(),
+        title: String(form.get("title") ?? "").trim(),
+        boundDecisionIds: splitList(form.get("boundDecisionIds")),
+        boundCheckIds: splitList(form.get("boundCheckIds")),
+        boundPaths: splitList(form.get("boundPaths")),
+        boundDesignFrames: splitList(form.get("boundDesignFrames")),
+      });
+    } catch {
+      submittingRef.current = false;
+      return;
+    }
+    void Promise.resolve(result).then((ok) => {
+      if (ok !== false && formEl.isConnected) formEl.reset();
+    }, () => undefined).finally(() => {
+      submittingRef.current = false;
     });
-    event.currentTarget.reset();
   };
 
   return (
@@ -81,10 +112,14 @@ export function FeatureHealthCard({
           {state.features.length > 0 ? (
             <label className="cng-toggle-row">
               <input
+                ref={pauseAllRef}
                 type="checkbox"
                 checked={allPaused}
-                disabled={disabled || (!onToggleWatcher && !onToggleAllWatchers)}
-                onChange={(event) => toggleAll(event.target.checked)}
+                disabled={pauseAllDisabled}
+                onChange={(event) => {
+                  pendingPauseAllFocus.current = document.activeElement === event.currentTarget;
+                  toggleAll(event.target.checked);
+                }}
               />
               Pause watcher
             </label>
@@ -124,6 +159,7 @@ export function FeatureHealthCard({
                       <button
                         type="button"
                         className="cng-btn"
+                        aria-label={`${feature.watcherEnabled ? "Pause watcher" : "Resume watcher"}: ${feature.title}`}
                         disabled={disabled}
                         onClick={() => onToggleWatcher(feature, !feature.watcherEnabled)}
                       >
@@ -134,6 +170,7 @@ export function FeatureHealthCard({
                       <button
                         type="button"
                         className={feature.healthState === "invalidated" ? "cng-btn cng-btn-primary" : "cng-btn"}
+                        aria-label={`Propose bounded repair: ${feature.title}`}
                         disabled={disabled}
                         onClick={() => onProposeRepair(feature)}
                       >
@@ -142,8 +179,10 @@ export function FeatureHealthCard({
                     ) : null}
                     {feature.boundDecisionIds.length > 0 && onViewDecision ? (
                       <button
+                        ref={(button) => { if (button) onDecisionButtonReady?.(feature.id, button); }}
                         type="button"
                         className="cng-btn cng-btn-quiet"
+                        aria-label={`View bound decision: ${feature.title}`}
                         disabled={disabled}
                         onClick={() => onViewDecision(feature)}
                       >

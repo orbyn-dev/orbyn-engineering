@@ -1,3 +1,4 @@
+import { isAzureWiqlRead } from "./service/azureRequests";
 import { expect, test, type Page, type Response } from "@playwright/test";
 import { startProject, type Service } from "./service";
 import {
@@ -55,7 +56,7 @@ function countPosts(page: Page, path: string): () => number {
   return () => count;
 }
 
-const writesSince = (from: number) => azure.requests.slice(from).filter((request) => request.method !== "GET");
+const writesSince = (from: number) => azure.requests.slice(from).filter((request) => request.method !== "GET" && !isAzureWiqlRead(SCOPE, request));
 const patchBodiesSince = (from: number) => azure.bodies.slice(from).filter((sent) => sent.method === "PATCH");
 const held = (id: number) => azure.state.issues.find((issue) => issue.id === id);
 
@@ -357,7 +358,7 @@ test("the comment box posts one comment", async ({ page }) => {
   const writes = writesSince(from);
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ method: "POST", path: `/${SCOPE}/_apis/wit/workItems/${issue.id}/comments`, authorized: true });
-  expect(azure.bodies.slice(bodiesFrom).filter((sent) => sent.method === "POST").map((sent) => sent.body)).toEqual([{ text: body }]);
+  expect(azure.bodies.slice(bodiesFrom).filter((sent) => sent.method === "POST" && !isAzureWiqlRead(SCOPE, sent)).map((sent) => sent.body)).toEqual([{ text: body }]);
   expect(held(issue.id)?.comments.map((comment) => comment.body)).toEqual([body]);
 });
 
@@ -413,7 +414,7 @@ test("New issue creates one work item with a label and an assignee, and opens it
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ method: "POST", authorized: true });
   expect(writes[0]?.path).toBe(`${WORK_ITEMS}/$Issue`);
-  expect(azure.bodies.slice(bodiesFrom).filter((sent) => sent.method === "POST").map((sent) => sent.body)).toEqual([
+  expect(azure.bodies.slice(bodiesFrom).filter((sent) => sent.method === "POST" && !isAzureWiqlRead(SCOPE, sent)).map((sent) => sent.body)).toEqual([
     [
       { op: "add", path: "/fields/System.Title", value: title },
       { op: "add", path: "/fields/System.Description", value: "Steps: sleep the machine.<br>Then wake it.<br><br>Co-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)" },

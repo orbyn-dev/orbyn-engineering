@@ -11,7 +11,7 @@ use super::cf::{CGRect as CfCGRect, screen_recording_granted};
 use crate::screenshot::{
     DEFAULT_JPEG_QUALITY, MAX_CAPTURE_WIDTH, downscale_dimensions, encode_rgba_jpeg,
 };
-use crate::stream::{is_excluded_overlay_window, is_excluded_stream_app};
+use crate::stream::{is_excluded_overlay_window, is_excluded_stream_app, is_protected_stream_app};
 use crate::types::{ComputerError, NativeDisplay, Rect, WindowScreenshot};
 
 type CGDirectDisplayID = u32;
@@ -118,7 +118,7 @@ fn resolve_backing_scale(info_scale: Option<f32>, filter_scale: f32, fallback: O
         .unwrap_or(1.0)
 }
 
-fn window_owner(w: &SCWindow) -> (Option<String>, Option<String>) {
+pub(super) fn window_owner(w: &SCWindow) -> (Option<String>, Option<String>) {
     w.owning_application().map_or((None, None), |app| {
         let (b, n) = (app.bundle_identifier(), app.application_name());
         (
@@ -128,16 +128,12 @@ fn window_owner(w: &SCWindow) -> (Option<String>, Option<String>) {
     })
 }
 
-fn should_exclude_from_display(
+pub(super) fn should_exclude_from_display(
     title: Option<&str>,
     bundle: Option<&str>,
     name: Option<&str>,
 ) -> bool {
     is_excluded_overlay_window(title) || is_excluded_stream_app(bundle, name)
-}
-
-fn is_protected_window_app(bundle: Option<&str>, name: Option<&str>) -> bool {
-    orbyn_contracts::is_protected_app(bundle.unwrap_or(""), name.unwrap_or(""), &[])
 }
 
 /// Captures a full display (or the main display when `display_id` is `None`) into a compact,
@@ -150,58 +146,9 @@ pub fn capture_display_png(display_id: Option<u32>) -> Result<WindowScreenshot, 
         });
     }
 
-    let content = SCShareableContent::get()
-        .map_err(|err| ComputerError::PlatformError(format!("SCShareableContent::get: {err:?}")))?;
-
-    let displays = content.displays();
-    let target = if let Some(requested_id) = display_id {
-        displays
-            .into_iter()
-            .find(|d| d.display_id() == requested_id)
-            .ok_or_else(|| {
-                ComputerError::PlatformError(format!("display not found: {requested_id}"))
-            })?
-    } else {
-        // SAFETY: `CGMainDisplayID` takes no arguments and returns the main display ID.
-        let main_id = unsafe { CGMainDisplayID() };
-        displays
-            .iter()
-            .find(|d| d.display_id() == main_id)
-            .cloned()
-            .or_else(|| displays.into_iter().next())
-            .ok_or_else(|| {
-                ComputerError::PlatformError("no shareable displays found".to_string())
-            })?
-    };
-
+    let (target, filter) = super::stream::build_display_filter(display_id)?;
     let frame = target.frame();
-    let all_windows = content.windows();
-    let excluded: Vec<&SCWindow> = all_windows
-        .iter()
-        .filter(|w| {
-            let (b, n) = window_owner(w);
-            should_exclude_from_display(w.title().as_deref(), b.as_deref(), n.as_deref())
-        })
-        .collect();
-    let filter = SCContentFilter::create()
-        .with_display(&target)
-        .with_excluding_windows(&excluded)
-        .build()
-        .map_err(|err| {
-            ComputerError::PlatformError(format!("SCContentFilter::with_display: {err:?}"))
-        })?;
-
-    let info = SCShareableContentInfo::for_filter(&filter);
-    let (pixel_w, pixel_h) = info.as_ref().map(|i| i.pixel_size()).unwrap_or((0, 0));
-    let scale_factor = resolve_backing_scale(
-        info.as_ref().map(|i| i.point_pixel_scale()),
-        filter.point_pixel_scale(),
-        Some(display_backing_scale(target.display_id(), frame.size.width)),
-    );
-
-    let (raw_w, raw_h) = if pixel_w > 0 && pixel_h > 0 {
-        (pixel_w, pixel_h)
-    } else if target.width() > 0 && target.height() > 0 {
+    let fallback_size = if target.width() > 0 && target.height() > 0 {
         (target.width(), target.height())
     } else {
         (
@@ -209,28 +156,11 @@ pub fn capture_display_png(display_id: Option<u32>) -> Result<WindowScreenshot, 
             frame.size.height.max(1.0).min(f64::from(u32::MAX)) as u32,
         )
     };
-    let (cap_w, cap_h) = downscale_dimensions(raw_w, raw_h, MAX_CAPTURE_WIDTH);
-
-    let config = SCStreamConfiguration::new()
-        .with_width(cap_w)
-        .with_height(cap_h);
-
-    let cg_image = SCScreenshotManager::capture_image(&filter, &config).map_err(|err| {
-        ComputerError::PlatformError(format!("SCScreenshotManager::capture_image: {err:?}"))
-    })?;
-
-    let width = u32::try_from(cg_image.width())
-        .map_err(|_| ComputerError::ImageError("captured image width overflow".to_string()))?;
-    let height = u32::try_from(cg_image.height())
-        .map_err(|_| ComputerError::ImageError("captured image height overflow".to_string()))?;
-
-    let image_bytes = cg_image_to_jpeg(&cg_image, width, height)?;
-    Ok(WindowScreenshot {
-        png_bytes: image_bytes,
-        width,
-        height,
-        scale_factor,
-    })
+    capture_filter_jpeg(
+        &filter,
+        fallback_size,
+        Some(display_backing_scale(target.display_id(), frame.size.width)),
+    )
 }
 
 /// Captures a single window by `window_id` into a compact, downscaled in-memory JPEG screenshot.
@@ -252,7 +182,7 @@ pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerEr
         .ok_or(ComputerError::WindowNotFound(window_id))?;
 
     let (bundle, name) = window_owner(&target);
-    if is_protected_window_app(bundle.as_deref(), name.as_deref()) {
+    if is_protected_stream_app(bundle.as_deref(), name.as_deref()) {
         return Err(ComputerError::PermissionDenied {
             permission: "protected_app".to_string(),
             detail: format!("Refusing to capture protected application window ({window_id})"),
@@ -271,21 +201,33 @@ pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerEr
             ComputerError::PlatformError(format!("SCContentFilter::with_window: {err:?}"))
         })?;
 
-    let info = SCShareableContentInfo::for_filter(&filter);
+    capture_filter_jpeg(
+        &filter,
+        (
+            frame.size.width.min(f64::from(u32::MAX)) as u32,
+            frame.size.height.min(f64::from(u32::MAX)) as u32,
+        ),
+        None,
+    )
+}
+
+fn capture_filter_jpeg(
+    filter: &SCContentFilter,
+    fallback_size: (u32, u32),
+    fallback_scale: Option<f64>,
+) -> Result<WindowScreenshot, ComputerError> {
+    let info = SCShareableContentInfo::for_filter(filter);
     let (pixel_w, pixel_h) = info.as_ref().map(|i| i.pixel_size()).unwrap_or((0, 0));
     let scale_factor = resolve_backing_scale(
         info.as_ref().map(|i| i.point_pixel_scale()),
         filter.point_pixel_scale(),
-        None,
+        fallback_scale,
     );
 
     let (raw_w, raw_h) = if pixel_w > 0 && pixel_h > 0 {
         (pixel_w, pixel_h)
     } else {
-        (
-            frame.size.width.min(f64::from(u32::MAX)) as u32,
-            frame.size.height.min(f64::from(u32::MAX)) as u32,
-        )
+        fallback_size
     };
     let (cap_w, cap_h) = downscale_dimensions(raw_w, raw_h, MAX_CAPTURE_WIDTH);
 
@@ -293,7 +235,7 @@ pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerEr
         .with_width(cap_w)
         .with_height(cap_h);
 
-    let cg_image = SCScreenshotManager::capture_image(&filter, &config).map_err(|err| {
+    let cg_image = SCScreenshotManager::capture_image(filter, &config).map_err(|err| {
         ComputerError::PlatformError(format!("SCScreenshotManager::capture_image: {err:?}"))
     })?;
 
@@ -346,15 +288,15 @@ mod tests {
             Some("Safari")
         ));
 
-        assert!(is_protected_window_app(
+        assert!(is_protected_stream_app(
             Some("com.apple.keychainaccess"),
             Some("Keychain Access")
         ));
-        assert!(is_protected_window_app(
+        assert!(is_protected_stream_app(
             Some("com.chase.banking"),
             Some("Chase")
         ));
-        assert!(!is_protected_window_app(
+        assert!(!is_protected_stream_app(
             Some("com.apple.Safari"),
             Some("Safari")
         ));

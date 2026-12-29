@@ -15,6 +15,7 @@ import {
   type LivePillActionPayload,
   type LivePillApprovalItem,
 } from "../../live-pill";
+import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import { useVoiceStore } from "../state/voiceStore";
 
@@ -180,6 +181,11 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
       const ui = useLiveVoiceUiStore.getState();
       const computer = useComputerControlStore.getState();
 
+      // Native pill events can arrive after the composer takes ownership.
+      if ((!voice.autoDeliver || useDictationStore.getState().active) && (
+        payload.kind === "voice_start" || payload.kind === "voice_end" || payload.kind === "voice_toggle_mute"
+      )) return;
+
       switch (payload.kind) {
         case "voice_start": {
           ui.setMicMuted(false);
@@ -318,7 +324,7 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
   useEffect(() => {
     if (!isConfirmedLiveVoice || !isUnfocused) return;
     const ui = useLiveVoiceUiStore.getState();
-    if (!ui.handedOffToPill) {
+    if (!ui.handedOffToPill && !ui.manualHandoffPending) {
       ui.handOffToPill(true);
       void invokeLivePillShow({ mode: "voice" });
     }
@@ -336,7 +342,7 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
         return;
       }
       if (!isLiveVoice) return;
-      if (!ui.handedOffToPill) {
+      if (!ui.handedOffToPill && !ui.manualHandoffPending) {
         ui.handOffToPill(true);
         void invokeLivePillShow({ mode: "voice" });
       }
@@ -346,6 +352,9 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
       const ui = useLiveVoiceUiStore.getState();
       ui.setMainWindowFocused(true);
       shownComputerKeyRef.current = null;
+      if (ui.manualHandoffPending) {
+        ui.cancelManualPopOut();
+      }
       const shouldHideVoice = ui.handedOffToPill && ui.autoHandedOff;
       const shouldHideComputer =
         autoShownComputerPillRef.current && (!ui.handedOffToPill || ui.autoHandedOff);

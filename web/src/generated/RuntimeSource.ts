@@ -2,6 +2,6 @@
 
 /**
  * Where the engine runtime comes from. External providers can be located by the
- * person; bundled and unknown sources have no executable picker.
+ * person; unknown sources have no executable picker.
  */
-export type RuntimeSource = "bundled" | "external" | "unknown";
+export type RuntimeSource = "external" | "unknown";

@@ -2,6 +2,7 @@
 
 mod voice;
 mod voice_live;
+mod voice_models;
 pub(super) use voice::voice_frames;
 
 use axum::Json;
@@ -46,21 +47,48 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/computer/history", get(computer_history))
         .route("/api/voice/config", get(voice_config).put(set_voice_config))
+        .route(
+            "/api/voice/config/chief",
+            axum::routing::put(set_voice_config),
+        )
         .route("/api/voice/status", get(voice_status))
         .route("/api/voice/catalog", get(voice::voice_catalog))
         .route("/api/voice/preview", post(voice::voice_preview))
+        .route("/api/voice/refine", post(voice::voice_refine))
+        .route("/api/voice/models", get(voice_models::voice_models))
+        .route(
+            "/api/voice/models/download",
+            post(voice_models::voice_models_download),
+        )
         .route("/api/voice/stream", get(voice::voice_stream))
         .route("/api/voice/start", post(voice::voice_start))
         .route("/api/voice/stop", post(voice::voice_stop))
         .route("/api/voice/tts/stop", post(voice::voice_tts_stop))
+        .route("/api/voice/live/chief-model", get(voice::chief_model))
         .route("/api/voice/live/status", get(voice::voice_live_status))
         .route("/api/voice/live/stream", get(voice_live::voice_live_stream))
         .route("/api/voice/live/start", post(voice::voice_live_start))
+        .route(
+            "/api/voice/live/start-session",
+            post(voice::voice_live_start_session),
+        )
         .route("/api/voice/live/stop", post(voice::voice_live_stop))
+        .route(
+            "/api/voice/live/stop-session",
+            post(voice::voice_live_stop_session),
+        )
         .route("/api/voice/live/mute", post(voice_live::voice_live_mute))
         .route(
             "/api/voice/live/interrupt",
             post(voice_live::voice_live_interrupt),
+        )
+        .route(
+            "/api/voice/live/tts-pause",
+            post(voice_live::voice_live_tts_pause),
+        )
+        .route(
+            "/api/voice/live/tts-resume",
+            post(voice_live::voice_live_tts_resume),
         )
         .route(
             "/api/voice/live/transcript",
@@ -176,7 +204,12 @@ async fn set_voice_config(
 }
 
 async fn voice_status(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.voice_status()?))
+    let mut status = state.core.voice_status()?;
+    if state.remote {
+        // A remote viewer cannot call local-only voice operations.
+        status.capabilities = None;
+    }
+    Ok(Json(status))
 }
 
 #[cfg(test)]

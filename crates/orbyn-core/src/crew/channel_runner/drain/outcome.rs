@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AgUiEvent, BotSessionState, ChiefCommsMode, CrewBotConfig, CrewBotRole, DelegationOrigin,
-    ProjectCrewProfile,
+    ActionKind, AgUiEvent, BotDrainSnapshot, BotSessionState, ChiefCommsMode, CrewBotConfig,
+    CrewBotRole, DelegationOrigin, PolicyEffect, ProjectCrewProfile, Run, RunState,
 };
 use serde_json::json;
 
@@ -11,6 +11,37 @@ use crate::app::Core;
 use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::guard::redact;
 use crate::util::new_id;
+
+pub(in crate::crew::channel_runner) struct BotOutcomePost<'a> {
+    pub parent_thread_id: &'a str,
+    pub bot_id: &'a str,
+    pub bot_name: &'a str,
+    pub role: CrewBotRole,
+    pub task_id: &'a str,
+    pub child_thread_id: Option<&'a str>,
+    pub child_run: Option<&'a Run>,
+    pub worktree: Option<&'a str>,
+    pub status: &'a str,
+    pub summary: Option<&'a str>,
+    pub error: Option<&'a str>,
+    pub review_gate: Option<&'a ReviewGateMeta>,
+    pub caller_run_id: Option<&'a str>,
+}
+
+pub(super) struct FailedLaunch<'a> {
+    pub(super) thread_id: &'a str,
+    pub(super) project_id: &'a str,
+    pub(super) bot_id: &'a str,
+    pub(super) bot_name: &'a str,
+    pub(super) role: CrewBotRole,
+    pub(super) task_id: &'a str,
+    pub(super) outcome_target: &'a str,
+    pub(super) worktree_path: Option<&'a str>,
+    pub(super) batch_run_id: Option<&'a str>,
+    pub(super) snap: Option<&'a BotDrainSnapshot>,
+    pub(super) scrubbed: String,
+    pub(super) sync_plan_step_failed: bool,
+}
 
 impl Core {
     /// Resolves which thread receives a settled bot's outcome event/message and auto-wake note:
@@ -111,8 +142,7 @@ impl Core {
             reg.task_target_repo.remove(task_id);
             reg.helper_caller_by_task.remove(task_id)
         };
-        let mut should_rekick = false;
-        if let Ok(snap) = self
+        let snap = self
             .crew
             .bot_drain
             .abort_acquiring(thread_id, bot_id)
@@ -121,75 +151,109 @@ impl Core {
                     .bot_drain
                     .settle_interrupted_turn(thread_id, bot_id, true)
             })
-        {
-            should_rekick = snap.state == BotSessionState::Queued
-                || !self
-                    .crew
-                    .bot_drain
-                    .queued_sessions_for_project(project_id)
-                    .is_empty();
-            self.crew.channels.sync_bot_finished(
-                thread_id,
-                bot_id,
-                &snap,
-                "Failed".to_owned(),
-                None,
-                Some(scrubbed.clone()),
-            );
-        }
-        self.crew.channels.mark_task_failed(thread_id, task_id);
-        self.sync_session_plan_step_status(thread_id, task_id, bot_id, "failed", None, false);
+            .ok();
         let outcome_target = caller_thread_id.as_deref().unwrap_or(thread_id);
         let bot_name = bot_cfg.map_or(bot_id, |b| b.name.as_str());
         let role = bot_cfg.map_or(CrewBotRole::Custom, |b| b.role);
-        self.post_bot_outcome_to_parent(
-            outcome_target,
+        self.settle_failed_launch(FailedLaunch {
+            thread_id,
+            project_id,
             bot_id,
             bot_name,
             role,
             task_id,
-            None,
-            None,
-            "Failed",
-            None,
-            Some(&scrubbed),
-            None,
-            caller_run_id.as_deref(),
-        );
-        self.record_cos_wake_outcome(
             outcome_target,
-            project_id,
+            worktree_path: None,
+            batch_run_id: caller_run_id.as_deref(),
+            snap: snap.as_ref(),
+            scrubbed,
+            sync_plan_step_failed: true,
+        });
+    }
+
+    pub(super) fn settle_failed_launch(self: &Arc<Self>, failed: FailedLaunch<'_>) {
+        let mut should_rekick = false;
+        if let Some(snap) = failed.snap {
+            should_rekick = snap.state == BotSessionState::Queued
+                || !self
+                    .crew
+                    .bot_drain
+                    .queued_sessions_for_project(failed.project_id)
+                    .is_empty();
+            self.crew.channels.sync_bot_finished(
+                failed.thread_id,
+                failed.bot_id,
+                snap,
+                "Failed".to_owned(),
+                None,
+                Some(failed.scrubbed.clone()),
+            );
+        }
+        self.crew
+            .channels
+            .mark_task_failed(failed.thread_id, failed.task_id);
+        if failed.sync_plan_step_failed {
+            self.sync_session_plan_step_status(
+                failed.thread_id,
+                failed.task_id,
+                failed.bot_id,
+                "failed",
+                None,
+                false,
+            );
+        }
+        self.post_bot_outcome_to_parent(BotOutcomePost {
+            parent_thread_id: failed.outcome_target,
+            bot_id: failed.bot_id,
+            bot_name: failed.bot_name,
+            role: failed.role,
+            task_id: failed.task_id,
+            child_thread_id: None,
+            child_run: None,
+            worktree: failed.worktree_path,
+            status: "Failed",
+            summary: None,
+            error: Some(&failed.scrubbed),
+            review_gate: None,
+            caller_run_id: failed.batch_run_id,
+        });
+        self.record_cos_wake_outcome(
+            failed.outcome_target,
+            failed.project_id,
             BotWakeOutcome {
                 review_notice: None,
-                bot_id: bot_id.to_owned(),
-                bot_name: bot_name.to_owned(),
-                task_id: task_id.to_owned(),
+                bot_id: failed.bot_id.to_owned(),
+                bot_name: failed.bot_name.to_owned(),
+                task_id: failed.task_id.to_owned(),
                 status: "Failed".to_owned(),
                 summary: None,
-                error: Some(scrubbed),
+                error: Some(failed.scrubbed),
             },
         );
         if should_rekick {
-            self.kick_channel_drain(project_id.to_owned());
+            self.kick_channel_drain(failed.project_id.to_owned());
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::crew::channel_runner) fn post_bot_outcome_to_parent(
         self: &Arc<Self>,
-        parent_thread_id: &str,
-        bot_id: &str,
-        bot_name: &str,
-        role: CrewBotRole,
-        task_id: &str,
-        child_thread_id: Option<&str>,
-        worktree: Option<&str>,
-        status: &str,
-        summary: Option<&str>,
-        error: Option<&str>,
-        review_gate: Option<&ReviewGateMeta>,
-        caller_run_id: Option<&str>,
+        post: BotOutcomePost<'_>,
     ) {
+        let BotOutcomePost {
+            parent_thread_id,
+            bot_id,
+            bot_name,
+            role,
+            task_id,
+            child_thread_id,
+            child_run,
+            worktree,
+            status,
+            summary,
+            error,
+            review_gate,
+            caller_run_id,
+        } = post;
         let message_id = format!("crew-bot-{}", new_id());
         let mut payload = json!({
             "botId": bot_id,
@@ -203,6 +267,23 @@ impl Core {
             "error": error,
             "messageId": message_id,
         });
+        // Only report a fact from this exact failed child. A denied tool need not
+        // have caused the failure. Never publish its target or infer a role from it.
+        if status == "Failed"
+            && let Some(run) = child_run
+            && run.state == RunState::Failed
+            && child_thread_id == Some(run.thread_id.as_str())
+            && let Ok(rows) = self
+                .store
+                .list_audit_by_action("action.deny", child_thread_id, 1)
+            && let Some(row) = rows.first()
+            && row.run_id.as_deref() == Some(run.id.as_str())
+            && row.decision == Some(PolicyEffect::Deny)
+            && row.detail["kind"] == json!(ActionKind::Tool)
+        {
+            payload["parentThreadId"] = json!(parent_thread_id);
+            payload["recovery"] = json!("tool_denied");
+        }
         if let Some(run_id) = caller_run_id.filter(|r| !r.trim().is_empty())
             && let Some(obj) = payload.as_object_mut()
         {

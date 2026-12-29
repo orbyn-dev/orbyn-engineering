@@ -2,7 +2,7 @@
 import type { ProviderConfigView } from "../../../../../generated/ProviderConfigView";
 import { NativeButton } from "../../../../../ui/native";
 import { Callout } from "../providerReadinessUi";
-import { initialFor, type ConfigOwnershipCopy } from "./providerConfigParts";
+import { initialFor, resetBlockedReasonOf, type ConfigOwnershipCopy } from "./providerConfigParts";
 import { priorVersionFact, restoreFact } from "./providerConfigRestore";
 
 const lockTitleOf = (own: ConfigOwnershipCopy): string => own.lockedKeys.length === 1
@@ -13,6 +13,17 @@ const managedDefaultsFact = (note: string): string => {
   const plain = note.replace(/^.*?(?:set new-thread defaults|sets managed defaults): /, "");
   return plain.replace(/; explicit profile values override them, so these keys stay editable\.?$/, " — explicit profile values override them; these keys stay editable");
 };
+
+const readOnlySummaryReason = (own: ConfigOwnershipCopy): string => (
+  own.sharedFallback ? "shared config fallback" : own.locksUnknown ? "admin requirements unreadable" : "edits blocked"
+);
+
+/** Summary-strip label for Config editing; names the blocking reason instead of promising preview when read-only. */
+export function configEditingSummary(supported: boolean, own: ConfigOwnershipCopy): string {
+  if (!supported) return "Unsupported · provider's own configuration";
+  if (own.readOnly) return `Read-only · ${readOnlySummaryReason(own)}`;
+  return "Supported profile · preview and validate available";
+}
 
 /** Facts for a Codex ownership state: honest shared/isolated/read-only/locks/admin-defaults readings. */
 export function ownershipFacts(view: ProviderConfigView, own: ConfigOwnershipCopy, editing: boolean, lockedList: string, base: readonly (readonly [string, string])[]): [string, string][] {
@@ -29,7 +40,7 @@ export function ownershipFacts(view: ProviderConfigView, own: ConfigOwnershipCop
       ["Shared config", own.shared === true ? (own.sharedFallback ? "Yes — this is the shared Codex config" : "Yes — used by Codex connections without an isolated home") : own.shared === false ? "No — this connection has its own isolated Codex home" : "Not reported by the service"],
       ["Isolated home", own.isolatedNote !== null ? "Yes — edits here do not change the shared Codex config" : own.shared === true ? (own.sharedFallback ? "No — this connection's own Codex home could not be isolated" : "No — this connection uses the shared Codex config") : "Not reported by the service"],
       ["Locks", locks],
-      ["Read-only", own.readOnly ? "Yes — edits are refused; all managed keys are non-editable" : "No — unmanaged keys can be edited; locked keys are never written"],
+      ["Read-only", own.readOnly ? "Yes — edits are refused; all managed keys are non-editable" : "No — unlocked managed keys can be edited; locked keys are never written"],
     );
     if (own.sharedFallback) {
       facts.push(["Edits", "Blocked — read-only shared config; nothing is written"]);
@@ -46,7 +57,11 @@ export function ownershipFacts(view: ProviderConfigView, own: ConfigOwnershipCop
   }
   facts.push(
     ["Overrides", view.active_profile ? `Active profile ${view.active_profile} overrides base values` : "None reported"],
-    ["Compatibility", view.supported ? `Supported ${view.format?.toUpperCase() ?? "profile"} · preview and validate available` : "Unsupported profile · provider's own configuration"],
+    ["Compatibility", !view.supported
+      ? "Unsupported profile · provider's own configuration"
+      : own.readOnly
+        ? `Supported ${view.format?.toUpperCase() ?? "profile"} · read-only (${readOnlySummaryReason(own)})`
+        : `Supported ${view.format?.toUpperCase() ?? "profile"} · preview and validate available`],
     ["Prior version", priorVersionFact(view.previous, { supported: view.supported })],
     ["Restore", restoreFact(view.previous, view.supported, editing)],
   );
@@ -145,6 +160,7 @@ export function ConfigOwnershipEditBox({
   const invalid = Object.keys(errors).length > 0;
   const mcpPending = mcpPendingCount ?? 0;
   const noPending = pendingCount === 0 && mcpPending === 0;
+  const resetBlockedReason = readOnly ? null : resetBlockedReasonOf(view);
   return (
     <>
       <h3 className="pw-h">{readOnly ? "Managed keys" : "Edit managed keys"}</h3>
@@ -215,8 +231,11 @@ export function ConfigOwnershipEditBox({
       {!readOnly ? (
         <div className="pw-controls">
           <NativeButton size="sm" variant="primary" data-config-preview busy={busy === "preview"} disabled={busy !== null || noPending || invalid || mcpBlocked === true} onClick={onPreview}>Preview changes</NativeButton>
-          <NativeButton size="sm" data-config-reset disabled={busy !== null || !view.generation} onClick={onReset}>Reset to Orbyn defaults</NativeButton>
+          <NativeButton size="sm" data-config-reset disabled={busy !== null || !view.generation || resetBlockedReason !== null} aria-describedby={resetBlockedReason ? "pw-config-reset-reason" : undefined} onClick={onReset}>Reset to Orbyn defaults</NativeButton>
         </div>
+      ) : null}
+      {!readOnly && resetBlockedReason ? (
+        <p id="pw-config-reset-reason" className="pw-muted" data-config-reset-blocked>{resetBlockedReason}</p>
       ) : null}
       {readOnly ? (
         <p className="pw-muted" role="status" data-ownership-readonly-note>
@@ -228,7 +247,7 @@ export function ConfigOwnershipEditBox({
         <p className="pw-muted" role="alert" data-mcp-validation="true">Fix the highlighted MCP server value before previewing. Nothing is written.</p>
       ) : pendingCount > 0 || mcpPending > 0 ? (
         <p className="pw-muted" role="status">{pendingCount > 0 ? `${pendingCount} managed key${pendingCount === 1 ? "" : "s"} changed in the draft` : ""}{pendingCount > 0 && mcpPending > 0 ? " and " : ""}{mcpPending > 0 ? `${mcpPending} MCP server change${mcpPending === 1 ? "" : "s"} staged` : ""}; nothing is written until the preview is applied.</p>
-      ) : own.lockedKeys.length > 0 ? (
+      ) : !resetBlockedReason && own.lockedKeys.length > 0 ? (
         <p className="pw-muted">Locked keys are never written; preview and reset cannot bypass a lock. Only editable keys are written.</p>
       ) : null}
     </>

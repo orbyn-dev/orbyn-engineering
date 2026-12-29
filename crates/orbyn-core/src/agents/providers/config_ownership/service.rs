@@ -203,9 +203,10 @@ impl Core {
             Resolution::Supported(plan) => *plan,
             Resolution::Unsupported(_) => return Ok(None),
         };
-        let project_path = project_id
-            .and_then(|id| self.store.project(id).ok())
-            .map(|project| std::path::PathBuf::from(project.path));
+        let project_path = match project_id {
+            Some(id) => Some(std::path::PathBuf::from(self.store.project(id)?.path)),
+            None => None,
+        };
         Ok(Some(native_policy::read(&plan, project_path.as_deref())))
     }
 

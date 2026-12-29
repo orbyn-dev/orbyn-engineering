@@ -123,8 +123,8 @@ export async function invokeNativeVoiceStatus(): Promise<VoiceStatus | null> {
   return parseVoiceStatus(await invokeBridge("voice_status"));
 }
 
-export async function invokeNativeVoiceStart(req: VoiceStartRequest): Promise<VoiceStartResponse | null> {
-  return parseVoiceStartResponse(await invokeBridge("voice_start", { options: req }));
+export async function invokeNativeVoiceStart(req: VoiceStartRequest, startupId?: number): Promise<VoiceStartResponse | null> {
+  return parseVoiceStartResponse(await invokeBridge("voice_start", { options: startupId ? { ...req, startup_id: startupId } : req }));
 }
 
 export interface DesktopLiveCaptureOptions {
@@ -176,8 +176,8 @@ export async function stopDesktopLiveCapture(): Promise<boolean> {
   return true;
 }
 
-export async function invokeNativeVoiceStop(cancel: boolean): Promise<VoiceStopResponse | null> {
-  return parseVoiceStopResponse(await invokeBridge(cancel ? "voice_cancel" : "voice_stop"));
+export async function invokeNativeVoiceStop(cancel: boolean, startupId?: number): Promise<VoiceStopResponse | null> {
+  return parseVoiceStopResponse(await invokeBridge(cancel ? "voice_cancel" : "voice_stop", cancel && startupId ? { startupId } : undefined));
 }
 
 /** Configures the native desktop global voice hotkey (returns true if registered; false outside Tauri). */

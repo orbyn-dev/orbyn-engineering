@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use super::secrets::{account_home, proof_secrets};
+use super::secrets::proof_secrets;
 use super::{Confinement, ResolvedCommand};
 use orbyn_util::error::{CoreError, Result};
 
@@ -59,13 +59,9 @@ pub(super) fn profile(confinement: &Confinement) -> String {
             ));
         }
     }
-    if confinement.transcripts.is_some() {
+    if let Some(transcripts) = &confinement.transcripts {
         text.push_str(TRANSCRIPTS);
-        if confinement
-            .transcripts
-            .as_ref()
-            .is_some_and(|t| t.session.is_some())
-        {
+        if transcripts.session.is_some() {
             text.push_str(OWN_SESSION);
         }
     }
@@ -266,7 +262,7 @@ fn wrap_with(
 /// Whether the proof's credential denials can be built on this machine (`None`), or why not. Checked before a proof is allowed to
 /// count as confined, so an unresolvable `HOME` leaves the check waiting for a person's approval instead of running without them.
 pub fn proof_unavailable() -> Option<String> {
-    proof_secrets(std::env::var_os("HOME"), account_home())
+    proof_secrets(std::env::var_os("HOME"), orbyn_util::util::account_home())
         .err()
         .map(|error| error.to_string())
 }
@@ -277,7 +273,7 @@ pub fn wrap_proof(confinement: &Confinement, command: &mut ResolvedCommand) -> R
         confinement,
         command,
         std::env::var_os("HOME"),
-        account_home(),
+        orbyn_util::util::account_home(),
     )
 }
 
@@ -336,11 +332,7 @@ mod proof_tests {
     use super::*;
     use orbyn_util::testing::TempDir;
 
-    fn run_under(
-        home: Option<OsString>,
-        account: Option<PathBuf>,
-        script: &str,
-    ) -> Result<Option<bool>> {
+    fn run_under(home: Option<OsString>, account: Option<PathBuf>, script: &str) -> Result<bool> {
         let dir = TempDir::new();
         let data = std::fs::canonicalize(dir.path()).unwrap().join("data");
         let run = data.join("runs/p");
@@ -357,7 +349,7 @@ mod proof_tests {
             .current_dir(&run)
             .status()
             .unwrap();
-        Ok(Some(status.success()))
+        Ok(status.success())
     }
 
     #[test]
@@ -418,10 +410,10 @@ mod proof_tests {
         // The probe reads the same files unrestricted first, so a denial is the restriction and not a broken command.
         assert!(std::fs::read(&through_target).is_ok());
         for path in [&through_link, &through_target] {
-            assert_eq!(run(&at(path)), Some(false), "{}", path.display());
+            assert!(!run(&at(path)), "{}", path.display());
         }
         // A toolchain folder at the same kind of link stays readable.
-        assert_eq!(run(&at(&home.join(".cargo/file"))), Some(true));
+        assert!(run(&at(&home.join(".cargo/file"))));
     }
 
     /// A credential folder too big to check for links makes the proof unconfined (a person approves it) rather than half checked.
@@ -455,8 +447,8 @@ mod proof_tests {
         let account = Some(home.clone());
         assert!(std::fs::read(&target).is_ok());
         let script = format!("/bin/cat '{}'", target.display());
-        let denied = run_under(Some(home.into_os_string()), account, &script).unwrap();
-        assert_eq!(denied, Some(false));
+        let allowed = run_under(Some(home.into_os_string()), account, &script).unwrap();
+        assert!(!allowed);
     }
 
     /// The service may start with another `HOME`: the account's own home folder, from the user database, is denied as well.
@@ -471,7 +463,7 @@ mod proof_tests {
         std::fs::create_dir_all(account.join(".aws")).unwrap();
         std::fs::write(account.join(".aws/credentials"), "key").unwrap();
         let script = format!("/bin/cat '{}'", account.join(".aws/credentials").display());
-        let denied = run_under(Some(home.into_os_string()), Some(account), &script).unwrap();
-        assert_eq!(denied, Some(false));
+        let allowed = run_under(Some(home.into_os_string()), Some(account), &script).unwrap();
+        assert!(!allowed);
     }
 }

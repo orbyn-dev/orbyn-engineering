@@ -2,10 +2,10 @@ use std::{path::Path, sync::Arc};
 
 use orbyn_contracts::{
     CounterexampleFixture, CounterexampleRun, RunStatus, ScenarioCache, ScenarioDecision,
-    ScenarioDraft, ScenarioItem, ScenarioRevise, ScenarioRule, ScenarioSpec, ScenarioStatus,
-    ScenarioStep,
+    ScenarioItem, ScenarioRevise, ScenarioStatus, ScenarioStep,
 };
 
+use super::test_support::{scenario_draft, scenario_spec};
 use crate::{Core, CoreConfig, crew::fixtures, error::CoreError, testing::TempDir};
 
 fn open(data: &Path) -> Arc<Core> {
@@ -13,41 +13,6 @@ fn open(data: &Path) -> Arc<Core> {
     config.crew_preview = true;
     config.crew_confine_workers = false;
     Arc::new(Core::open(config).unwrap())
-}
-
-fn spec() -> ScenarioSpec {
-    ScenarioSpec {
-        fixture: CounterexampleFixture::ReviewsSwitchIdentity,
-        items: vec![
-            ScenarioItem {
-                key: "old".into(),
-                label: "#41".into(),
-                title: "First layer".into(),
-            },
-            ScenarioItem {
-                key: "new".into(),
-                label: "#42".into(),
-                title: "Second layer".into(),
-            },
-        ],
-        rule: ScenarioRule::Identity,
-        steps: vec![
-            ScenarioStep::Open,
-            ScenarioStep::Select { item: "old".into() },
-            ScenarioStep::Select { item: "new".into() },
-        ],
-        cache: ScenarioCache::Cold,
-    }
-}
-
-fn draft(title: &str) -> ScenarioDraft {
-    ScenarioDraft {
-        title: title.into(),
-        spec: spec(),
-        thread_id: None,
-        message_id: None,
-        decision_id: None,
-    }
 }
 
 fn setup() -> (TempDir, Arc<Core>, String) {
@@ -96,7 +61,7 @@ fn fixtures_pin_their_names_versions_and_digests() {
 #[tokio::test]
 async fn calibration_fixture_scenario_binds_its_name_and_digest() {
     let (_dir, core, project) = setup();
-    let mut calibration = draft("Calibration: broken Reviews page");
+    let mut calibration = scenario_draft("Calibration: broken Reviews page", None, None);
     calibration.spec.fixture = CounterexampleFixture::ReviewsSwitchIdentityFixture;
     let created = core
         .crew_counterexample_create(&project, calibration, true)
@@ -119,14 +84,18 @@ async fn calibration_fixture_scenario_binds_its_name_and_digest() {
 async fn scenarios_version_supersede_and_evidence_binds_the_exact_version() {
     let (dir, core, project) = setup();
     let created = core
-        .crew_counterexample_create(&project, draft("Switching reviews keeps the detail"), true)
+        .crew_counterexample_create(
+            &project,
+            scenario_draft("Switching reviews keeps the detail", None, None),
+            true,
+        )
         .unwrap();
     assert_eq!(created.version, 1);
     assert_eq!(created.status, ScenarioStatus::Active);
     assert_eq!(created.fixture_digest.len(), 64);
 
     // A revision must name the version it replaces; a wrong digest is stale.
-    let mut wrong = draft("Switching reviews keeps the detail");
+    let mut wrong = scenario_draft("Switching reviews keeps the detail", None, None);
     wrong.spec.cache = ScenarioCache::Warm;
     let stale = ScenarioRevise {
         title: "Switching reviews keeps the detail".into(),
@@ -185,7 +154,11 @@ async fn scenarios_version_supersede_and_evidence_binds_the_exact_version() {
 async fn drafts_need_a_person_to_accept_and_retired_scenarios_do_not_revise() {
     let (_dir, core, project) = setup();
     let draft_one = core
-        .crew_counterexample_create(&project, draft("Proposed from a correction"), false)
+        .crew_counterexample_create(
+            &project,
+            scenario_draft("Proposed from a correction", None, None),
+            false,
+        )
         .unwrap();
     assert_eq!(draft_one.status, ScenarioStatus::Draft);
     let accepted = core
@@ -212,7 +185,7 @@ async fn drafts_need_a_person_to_accept_and_retired_scenarios_do_not_revise() {
     let revised = ScenarioRevise {
         title: "Proposed from a correction".into(),
         spec: {
-            let mut next = spec();
+            let mut next = scenario_spec();
             next.cache = ScenarioCache::Warm;
             next
         },
@@ -233,7 +206,7 @@ async fn scenarios_reject_secrets_hostile_shapes_and_cross_project_sources() {
         &core,
         fixtures::ThreadSeed::new(&other.id, "Other", "codex", &other.path),
     );
-    let mut cross = draft("Cross project");
+    let mut cross = scenario_draft("Cross project", None, None);
     cross.thread_id = Some(thread.id.clone());
     assert!(matches!(
         core.crew_counterexample_create(&project, cross, false),
@@ -244,19 +217,19 @@ async fn scenarios_reject_secrets_hostile_shapes_and_cross_project_sources() {
         &core,
         fixtures::ThreadSeed::new(&project, "Reviews", "codex", &_dir.path().to_string_lossy()),
     );
-    let mut thread_only = draft("Thread only");
+    let mut thread_only = scenario_draft("Thread only", None, None);
     thread_only.thread_id = Some(own.id.clone());
     assert!(matches!(
         core.crew_counterexample_create(&project, thread_only, false),
         Err(CoreError::Invalid(_))
     ));
-    let mut secret = draft("Use sk-abcdefghijklmnopqrstuvwxyz1234567890");
+    let mut secret = scenario_draft("Use sk-abcdefghijklmnopqrstuvwxyz1234567890", None, None);
     secret.title = "token sk-abcdefghijklmnopqrstuvwxyz1234567890".into();
     assert!(matches!(
         core.crew_counterexample_create(&project, secret, true),
         Err(CoreError::Invalid(_))
     ));
-    let mut too_many = draft("Too many items");
+    let mut too_many = scenario_draft("Too many items", None, None);
     while too_many.spec.items.len() < 5 {
         let at = too_many.spec.items.len();
         too_many.spec.items.push(ScenarioItem {
@@ -269,7 +242,7 @@ async fn scenarios_reject_secrets_hostile_shapes_and_cross_project_sources() {
         core.crew_counterexample_create(&project, too_many, true),
         Err(CoreError::Invalid(_))
     ));
-    let mut unknown = draft("Unknown item");
+    let mut unknown = scenario_draft("Unknown item", None, None);
     unknown.spec.steps.push(ScenarioStep::Select {
         item: "missing".into(),
     });
@@ -277,7 +250,7 @@ async fn scenarios_reject_secrets_hostile_shapes_and_cross_project_sources() {
         core.crew_counterexample_create(&project, unknown, true),
         Err(CoreError::Invalid(_))
     ));
-    let mut selector = draft("Selector injection");
+    let mut selector = scenario_draft("Selector injection", None, None);
     selector.spec.items[0].title = ".iss-rows > li".into();
     // A selector-looking title is harmless display text, never an instruction to the runner.
     let created = core
@@ -300,7 +273,7 @@ async fn scenarios_reject_secrets_hostile_shapes_and_cross_project_sources() {
 async fn a_run_left_running_is_inconclusive_after_restart() {
     let (dir, core, project) = setup();
     let scenario = core
-        .crew_counterexample_create(&project, draft("Restart safety"), true)
+        .crew_counterexample_create(&project, scenario_draft("Restart safety", None, None), true)
         .unwrap();
     let created = crate::util::now();
     let run = CounterexampleRun {

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openDetails, openPanelTab, send, settled, startProject, threadIdOf, type Service } from "./service";
 
-/** The thread's surroundings: details rows, the linked family (chip, Activity, phone sheet), new messages and watched pulls. */
+/** The thread's surroundings: details rows, the linked family (Thread menu, Activity, phone dialog), new messages and watched pulls. */
 
 interface Listed {
   id: string;
@@ -21,6 +21,14 @@ let projectId = "";
 const box = (page: Page) => page.getByRole("textbox", { name: /^Message/ });
 const details = (page: Page) => page.getByRole("group", { name: "Thread details" });
 const row = (page: Page, id: string) => page.locator(`li[data-thread-item="${id}"]`);
+async function openFamilyDialog(page: Page) {
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Linked threads", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Linked threads" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 async function openLinkedThreads(page: Page) {
   const panel = await openPanelTab(page, "Activity");
   const linked = panel.getByRole("button", { name: "Linked threads", exact: true });
@@ -81,19 +89,23 @@ test("details shows linked pull requests, and right-click turns rows off and bac
   await expect(details(page).getByRole("button", { name: "Pull requests" })).toContainText("#42");
 });
 
-test("Linked threads shows the family, and the fork says what it is a fork of", async ({ page }) => {
+test("Linked threads marks the current thread on a round trip between root and fork", async ({ page }) => {
   const id = await fresh(page, "[scene:usage] root");
   await settled(service, id);
   const fork = await service.api<Listed>("POST", `/api/threads/${id}/fork`, { title: "The fork" });
   await page.reload();
-  await page.getByRole("button", { name: "Linked threads" }).click();
-  const family = page.getByRole("dialog", { name: "Linked threads" });
-  await expect(family).toBeVisible();
+  const family = await openFamilyDialog(page);
+  await expect(family.getByRole("link", { name: /Root/ })).toHaveAttribute("aria-current", "true");
   await family.getByRole("link", { name: /The fork/ }).click();
   await expect(page).toHaveURL(new RegExp(fork.id));
-  await expect(page.locator(".fam-line")).toContainText("Fork of");
-  await page.getByRole("button", { name: "Linked threads" }).click();
-  await expect(page.getByRole("dialog", { name: "Linked threads" }).getByRole("link", { name: /Root/ })).toBeVisible();
+  await expect(family).toBeHidden();
+  const reopened = await openFamilyDialog(page);
+  const current = reopened.getByRole("link", { name: /The fork/ });
+  await expect(current).toHaveAttribute("aria-current", "true");
+  await expect(current.locator(".fam-pill")).toHaveText("Fork");
+  await reopened.getByRole("link", { name: /Root/ }).click();
+  await expect(page).toHaveURL(new RegExp(id));
+  await expect(reopened).toBeHidden();
 });
 
 test("Linked threads in Activity reuses the family without flashing loading bars", async ({ page }) => {
@@ -129,26 +141,22 @@ test("Linked threads explains delegation without offering a direct side conversa
   expect(family.threads.map((thread) => thread.id)).toEqual([id]);
 });
 
-test("the Linked chip opens the family as a sheet on a phone", async ({ page }) => {
+test("the Thread menu opens the family in a modal dialog on a phone", async ({ page }) => {
   const id = await fresh(page, "[scene:usage] root");
   await settled(service, id);
   await service.api("POST", `/api/threads/${id}/fork`, { title: "The phone fork" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  const chip = page.getByRole("button", { name: "Linked threads", exact: true });
-  await expect(chip).toContainText("Linked 1");
-  await chip.click();
-  const sheet = page.getByRole("dialog", { name: "Linked threads" });
-  await expect(sheet).toBeVisible();
-  await expect(sheet).toHaveAttribute("aria-modal", "true");
-  await expect(sheet.locator("[data-sheet-handle]")).toBeVisible();
-  const rows = sheet.getByRole("link");
+  const dialog = await openFamilyDialog(page);
+  await expect(dialog).toHaveJSProperty("open", true);
+  expect(await dialog.evaluate((el) => el.matches(":modal"))).toBe(true);
+  const rows = dialog.getByRole("link");
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText("Root");
   await expect(rows.nth(1)).toContainText("Fork");
   await expect(rows.nth(1)).toContainText("The phone fork");
-  await sheet.getByRole("button", { name: "Close" }).click();
-  await expect(sheet).toBeHidden();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
 });
 
 test("a thread you left shows where the new messages start", async ({ page }) => {
@@ -189,7 +197,7 @@ test("a watched pull stays checked when its active chat is reopened", async ({ p
   await row(page, id).getByRole("link").first().click();
   await expect(page).toHaveURL(new RegExp(`#/threads/${id}$`));
   await page.locator(".pr-chip").click();
-  await expect(page.getByRole("dialog", { name: "Pull requests" }).getByRole("switch", { name: "Watch", exact: true })).toBeChecked();
+  await expect(page.getByRole("dialog", { name: "Pull requests" }).getByRole("switch", { name: "Watch #77", exact: true })).toBeChecked();
 });
 
 test("user messages keep same-thread editing and assistant responses keep forks", async ({ page }) => {

@@ -162,7 +162,7 @@ impl Core {
                     }
                     (id.to_owned(), live)
                 }
-                None => return (self.code_resume_without_live(id, thread), false),
+                None => return self.code_resume_without_live(id, thread),
             },
             (Some(code), resume) => {
                 if code.len() > MAX_SOURCE_BYTES {
@@ -186,18 +186,7 @@ impl Core {
             Some(step) => {
                 // A cancel that won the record while this step was already on its way wins the reply
                 // too: the engine must not read `completed` for a run the person ended.
-                let cancelled = self
-                    .store
-                    .code_run(&run_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|run| {
-                        run.error
-                            .as_deref()
-                            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                            .is_some_and(|error| error["kind"] == "cancelled")
-                    });
-                if cancelled {
+                if self.code_run_cancelled(&run_id) {
                     reply::cancelled(&run_id)
                 } else {
                     reply::finished(&run_id, &step, super::MAX_RESULT_BYTES)
@@ -206,18 +195,7 @@ impl Core {
             None => {
                 // A cancel drops the run's task, which ends the wait without a Step. The record is
                 // the truth: the outer call answers the same cancelled reply a resume does.
-                let cancelled = self
-                    .store
-                    .code_run(&run_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|run| {
-                        run.error
-                            .as_deref()
-                            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                            .is_some_and(|error| error["kind"] == "cancelled")
-                    });
-                if cancelled {
+                if self.code_run_cancelled(&run_id) {
                     reply::cancelled(&run_id)
                 } else {
                     if let Err(error) = self.store.code_run_set_status(&run_id, "paused", false) {
@@ -231,22 +209,20 @@ impl Core {
     }
 
     /// A resume of a run that is not in memory: a finished one answers from its record, any other is lost.
-    fn code_resume_without_live(&self, run_id: &str, thread: &str) -> String {
-        let stored = self
-            .store
-            .code_run(run_id)
-            .ok()
-            .flatten()
-            .filter(|run| run.thread_id == thread);
+    fn code_resume_without_live(&self, run_id: &str, thread: &str) -> (String, bool) {
+        let stored = match self.store.code_run(run_id) {
+            Ok(run) => run.filter(|run| run.thread_id == thread),
+            Err(error) => return (error.public_message(), true),
+        };
         let Some(run) = stored else {
-            return reply::lost(run_id, LOST).to_string();
+            return (reply::lost(run_id, LOST).to_string(), false);
         };
         let error: Value = run
             .error
             .as_deref()
             .and_then(|text| serde_json::from_str(text).ok())
             .unwrap_or(Value::Null);
-        match run.status.as_str() {
+        let text = match run.status.as_str() {
             "completed" => {
                 let result = run
                     .result
@@ -270,7 +246,8 @@ impl Core {
                 "status": "error", "runId": run_id, "error": error, "logs": run.logs, "truncated": run.truncated })
             .to_string(),
             _ => reply::lost(run_id, LOST).to_string(),
-        }
+        };
+        (text, false)
     }
 
     async fn code_start_new(
@@ -322,12 +299,10 @@ impl Core {
                 true,
             ));
         }
-        let stored = self
-            .store
-            .code_run(run_id)
-            .ok()
-            .flatten()
-            .filter(|run| run.thread_id == *thread);
+        let stored = match self.store.code_run(run_id) {
+            Ok(run) => run.filter(|run| run.thread_id == *thread),
+            Err(error) => return Err((error.public_message(), true)),
+        };
         let Some(run) = stored else {
             return Err((reply::lost(run_id, LOST).to_string(), false));
         };
@@ -374,11 +349,8 @@ impl Core {
             .map(|live| (run_id.to_owned(), live))
     }
 
-    /// The answer for a replay whose restart lost the compare-and-set: it never says `completed`;
-    /// a cancelled row answers cancelled, anything else stays lost.
-    pub(crate) fn code_replay_taken(&self, run_id: &str) -> String {
-        let cancelled = self
-            .store
+    fn code_run_cancelled(&self, run_id: &str) -> bool {
+        self.store
             .code_run(run_id)
             .ok()
             .flatten()
@@ -387,8 +359,13 @@ impl Core {
                     .as_deref()
                     .and_then(|text| serde_json::from_str::<Value>(text).ok())
                     .is_some_and(|error| error["kind"] == "cancelled")
-            });
-        if cancelled {
+            })
+    }
+
+    /// The answer for a replay whose restart lost the compare-and-set: it never says `completed`;
+    /// a cancelled row answers cancelled, anything else stays lost.
+    pub(crate) fn code_replay_taken(&self, run_id: &str) -> String {
+        if self.code_run_cancelled(run_id) {
             reply::cancelled(run_id)
         } else {
             reply::lost(run_id, LOST)

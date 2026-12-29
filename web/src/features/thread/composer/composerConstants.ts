@@ -12,12 +12,7 @@ export const LOCAL_COMMANDS: Suggestion[] = [
   { value: "usage-limits", detail: "Show usage limits" },
   { value: "fork", detail: "Fork this thread from the latest turn" },
 ];
-/** Below this secondary Crew action buttons fold into the overflow menu first. */
-export const CREW_FOLD_BAR = 670;
-/** Below this Model, Effort, and Access fold into the overflow menu. */
-export const NARROW_BAR = 480;
 export const WIDE = 1000;
-export const MENU_LIFT = 150;
 export const COMPOSER_MAX_PX = 260;
 export const MAX_HEIGHT_RATIO = 0.42;
 export const MENU_ROWS = 6;

@@ -17,17 +17,124 @@ export type UsageDays = (typeof USAGE_PERIODS)[number]["days"];
 export const modelTokens = (model: ModelUsage) =>
   model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens + (model.unknown_tokens ?? 0);
 
-/**
- * A model's total cost as the legacy page shows it: the rate-card estimate plus any
- * provider-reported charge. The Cost view separates them; this keeps the old total honest
- * until the four-reading layout replaces it.
- */
-export function modelCost(model: ModelUsage): number | null {
-  const estimated = model.estimated_cost;
-  const reported = model.reported_cost ?? null;
-  if (estimated === null && reported === null) return null;
-  return (estimated ?? 0) + (reported ?? 0);
+type Prices = Partial<Pick<ModelUsage, "cost_currency" | "reported_currency" | "estimated_cost" | "reported_cost" | "costs_by_currency">>;
+type Component = "estimated_cost" | "reported_cost";
+
+const currency = (code?: string) => code?.trim().toUpperCase() || "USD";
+const valid = (amount?: number | null): amount is number => typeof amount === "number" && Number.isFinite(amount) && amount >= 0;
+
+function sumKnown(values: Iterable<number | null>): number | null {
+  let sum: number | null = null;
+  for (const value of values) if (valid(value)) sum = (sum ?? 0) + value;
+  return sum;
 }
+
+// Older reports omit currency codes. Inherit a code only if the parent is unambiguous.
+function unit(row: Prices, key: Component): string | null {
+  if (row.costs_by_currency?.length) {
+    const units = new Set(row.costs_by_currency.filter((item) => valid(item[key])).map((item) => currency(item.currency)));
+    if (units.size > 1) return null;
+    if (units.size === 1) return [...units][0]!;
+  }
+  return currency(key === "estimated_cost" ? row.cost_currency : row.reported_currency);
+}
+
+// Keep completely unlabeled legacy reports in USD, but never use that default
+// when the same component has conflicting labels. XXX denotes no currency.
+function legacyUnit(row: EngineUsage | ModelUsage, key: Component, parent?: EngineUsage) {
+  const field = key === "estimated_cost" ? "cost_currency" : "reported_currency";
+  if (row[field]?.trim()) return row[field];
+  const codes = new Set(row.days.flatMap((day) =>
+    valid(day[key]) && day[field]?.trim() ? [currency(day[field])] : []));
+  if (codes.has("USD")) {
+    if ("models" in row && row.models.some((model) => unit(model, key) !== "USD" ||
+      model.days.some((day) => valid(day[key]) && unit(day, key) !== "USD"))) return "XXX";
+    if (parent && unit(parent, key) !== "USD") return "XXX";
+  }
+  if (codes.size > 1) return "XXX";
+  if (codes.size === 1) return [...codes][0];
+  return parent ? unit(parent, key) ?? "XXX" : undefined;
+}
+
+function resolveCurrencies(report: EngineUsage): EngineUsage {
+  const engine = {
+    ...report,
+    cost_currency: legacyUnit(report, "estimated_cost"),
+    reported_currency: legacyUnit(report, "reported_cost"),
+  };
+  return {
+    ...engine,
+    models: report.models.map((model) => ({
+      ...model,
+      cost_currency: legacyUnit(model, "estimated_cost", engine),
+      reported_currency: legacyUnit(model, "reported_cost", engine),
+    })),
+  };
+}
+
+function usdPart(row: Prices, key: Component, parent?: Prices): number | null {
+  if (row.costs_by_currency?.length) {
+    return sumKnown(row.costs_by_currency.map((item) => currency(item.currency) === "USD" ? item[key] : null));
+  }
+  const amount = row[key];
+  if (!valid(amount)) return null;
+  const code = key === "estimated_cost" ? row.cost_currency : row.reported_currency;
+  const resolved = !code?.trim() && parent ? unit(parent, key) : currency(code);
+  return resolved === "USD" ? amount : null;
+}
+
+function usdCost(row: Prices): number | null {
+  return sumKnown([usdPart(row, "estimated_cost"), usdPart(row, "reported_cost")]);
+}
+
+export function hasOtherCurrency(row: Prices): boolean {
+  if (row.costs_by_currency?.length) {
+    return row.costs_by_currency.some((item) => currency(item.currency) !== "USD" &&
+      (valid(item.estimated_cost) || valid(item.reported_cost)));
+  }
+  return (valid(row.estimated_cost) && currency(row.cost_currency) !== "USD") ||
+    (valid(row.reported_cost) && currency(row.reported_currency) !== "USD");
+}
+
+function usdSplitAvailable(model: ModelUsage): boolean {
+  return unit(model, "estimated_cost") === "USD";
+}
+
+/** Daily totals can omit a mixed-currency component. Use dated model rows
+ * for that component only, without counting the engine rollup twice. */
+function dailyUsd(engine: EngineUsage): Map<string, number> {
+  const estimates = new Map<string, number>();
+  const charges = new Map<string, number>();
+  for (const model of engine.models) {
+    for (const day of model.days) {
+      const estimate = usdPart(day, "estimated_cost", model);
+      const charge = usdPart(day, "reported_cost", model);
+      if (estimate !== null) estimates.set(day.date, (estimates.get(day.date) ?? 0) + estimate);
+      if (charge !== null) charges.set(day.date, (charges.get(day.date) ?? 0) + charge);
+    }
+  }
+  // Legacy daily rows may lack codes even when the models identify foreign amounts.
+  const inheritEstimate = Boolean(engine.cost_currency?.trim() || engine.costs_by_currency?.some((item) => valid(item.estimated_cost)))
+    || engine.models.every((model) => unit(model, "estimated_cost") === "USD");
+  const inheritCharge = Boolean(engine.reported_currency?.trim() || engine.costs_by_currency?.some((item) => valid(item.reported_cost)))
+    || engine.models.every((model) => unit(model, "reported_cost") === "USD");
+  for (const day of engine.days) {
+    const estimate = day.cost_currency?.trim() || inheritEstimate ? usdPart(day, "estimated_cost", engine) : null;
+    const charge = day.reported_currency?.trim() || inheritCharge ? usdPart(day, "reported_cost", engine) : null;
+    if (estimate !== null) estimates.set(day.date, estimate);
+    if (charge !== null) charges.set(day.date, charge);
+  }
+  for (const [date, charge] of charges) estimates.set(date, (estimates.get(date) ?? 0) + charge);
+  return estimates;
+}
+
+/** USD estimates and reported charges cover disjoint requests. */
+export function modelCost(model: ModelUsage): number | null {
+  return usdCost(model);
+}
+
+const isUnpriced = (model: ModelUsage) =>
+  model.unpriced_tokens > 0 || (modelCost(model) === null && !hasOtherCurrency(model));
 
 /** Cached input as a share of all input, or null with no input. */
 export function cacheHit(model: ModelUsage): number | null {
@@ -37,6 +144,7 @@ export function cacheHit(model: ModelUsage): number | null {
 
 /** Dollars per million priced tokens, or null when nothing is priced. */
 export function costPerMillion(model: ModelUsage): number | null {
+  if (hasOtherCurrency(model)) return null;
   const priced = modelTokens(model) - model.unpriced_tokens;
   const cost = modelCost(model);
   return cost === null || priced <= 0 ? null : (cost / priced) * 1e6;
@@ -56,7 +164,7 @@ export interface ModelRow extends ModelUsage {
 export interface EngineTotals {
   engine: string;
   tokens: number;
-  /** Null when no model of this engine has a price. */
+  /** Known USD subtotal, absent when no dollar price is available. */
   cost: number | null;
   /** Billed amount in cents reported by the engine's account API, when available. */
   billedCents: number | null;
@@ -95,7 +203,7 @@ export function costBreakdown(models: readonly ModelUsage[]): { split: TokenCost
   let split: TokenCosts | null = null;
   const tiers = new Map<string, TierTotal>();
   for (const model of models) {
-    if (model.cost_split) {
+    if (model.cost_split && usdSplitAvailable(model)) {
       split ??= zeroCosts();
       split.input += model.cost_split.input;
       split.output += model.cost_split.output;
@@ -105,10 +213,13 @@ export function costBreakdown(models: readonly ModelUsage[]): { split: TokenCost
     for (const tier of model.tiers) {
       const known = tiers.get(tier.tier) ?? { tier: tier.tier, tokens: 0, cost: null, unpricedTokens: 0 };
       known.tokens += tier.tokens;
-      const tierEstimated = tier.estimated_cost ?? null;
-      const tierReported = tier.reported_cost ?? null;
-      if (tierEstimated === null && tierReported === null) known.unpricedTokens += tier.tokens;
-      else known.cost = (known.cost ?? 0) + (tierEstimated ?? 0) + (tierReported ?? 0);
+      const tierEstimated = usdPart(tier, "estimated_cost", model);
+      const tierReported = usdPart(tier, "reported_cost", model);
+      if (tierEstimated !== null || tierReported !== null) {
+        known.cost = (known.cost ?? 0) + (tierEstimated ?? 0) + (tierReported ?? 0);
+      } else if (tier.estimated_cost == null && tier.reported_cost == null && !hasOtherCurrency(model)) {
+        known.unpricedTokens += tier.tokens;
+      }
       tiers.set(tier.tier, known);
     }
   }
@@ -147,11 +258,12 @@ export function periodDates(days: number, today: Date): string[] {
 export function usageTotals(reports: readonly EngineUsage[], days: number, today: Date): UsageTotals {
   const engines = reports
     .filter((report) => report.status !== "no_history")
+    .map(resolveCurrencies)
     .map((report): EngineTotals => {
       const models = report.models
         .map((model) => ({ ...model, engine: report.engine, tokens: modelTokens(model) }))
         .sort((a, b) => b.tokens - a.tokens);
-      const priced = models.filter((model) => modelCost(model) !== null);
+      const prices = models.map(modelCost);
       const billedCents =
         typeof report.billed_cents === "number" && Number.isFinite(report.billed_cents) && report.billed_cents >= 0
           ? report.billed_cents
@@ -160,19 +272,14 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
       return {
         engine: report.engine,
         tokens: models.reduce((sum, model) => sum + model.tokens, 0),
-        cost: priced.length > 0 ? priced.reduce((sum, model) => sum + (modelCost(model) ?? 0), 0) : null,
+        cost: report.costs_by_currency?.length ? usdCost(report) : sumKnown(prices),
         billedCents,
         billedRead,
         billedPartial: billedRead?.complete === false,
-        unpriced: priced.length < models.length || models.some((model) => model.unpriced_tokens > 0),
+        unpriced: models.some(isUnpriced),
         models,
         daily: new Map(report.days.map((day) => [day.date, day.tokens])),
-        dailyCost: new Map(
-          report.days.flatMap((day) => {
-            const cost = (day.estimated_cost ?? 0) + (day.reported_cost ?? 0);
-            return day.estimated_cost === null && (day.reported_cost ?? null) === null ? [] : [[day.date, cost] as const];
-          }),
-        ),
+        dailyCost: dailyUsd(report),
       };
     })
     .filter((engine) => engine.tokens > 0 || engine.billedCents !== null || engine.billedRead !== null)
@@ -207,74 +314,57 @@ export interface SpendProviderSummary {
 }
 
 export interface UsageSpendSummary {
-  /** Sum of priced spend across active engines in the period. */
-  periodCost: number;
-  /** Sum of priced spend for `today` (UTC YYYY-MM-DD) across active engines. */
-  dailyCost: number;
+  /** Known USD subtotal across active engines in the period. */
+  periodCost: number | null;
+  /** Known USD subtotal for today (UTC), absent when unavailable. */
+  dailyCost: number | null;
+  otherCurrencies: boolean;
   /** Total tokens across active engines in the period. */
   totalTokens: number;
   /** Per-engine spend summary ordered by tokens descending. */
   byProvider: SpendProviderSummary[];
 }
 
-/**
- * Canonical spend totals for Usage and Settings › Budgets.
- * Reads `usageTotals()` (which sums each model's `estimated_cost` + `reported_cost` and each day's cost)
- * with fallback to daily or top-level engine totals only when an engine has no priced model rows.
- */
+/** USD spend for the selected report. Prefer the provider currency split,
+ * then model rows, falling back to daily or engine-only legacy reports. */
 export function usageSpendSummary(
   reports: readonly EngineUsage[],
-  days: number,
+  _days: number,
   today: Date = new Date(),
 ): UsageSpendSummary {
   const todayKey = today.toISOString().slice(0, 10);
-  const totals = usageTotals(reports, days, today);
-  const rawById = new Map(reports.map((report) => [report.engine, report]));
-  const seen = new Set<string>();
   const byProvider: SpendProviderSummary[] = [];
-  let periodCost = 0;
-  let dailyCost = 0;
-  let totalTokens = 0;
-
-  for (const engine of totals.engines) {
-    seen.add(engine.engine);
-    const raw = rawById.get(engine.engine);
-    const daySum = engine.dailyCost.size > 0
-      ? [...engine.dailyCost.values()].reduce((sum, value) => sum + value, 0)
-      : null;
-    const hasTopCost = raw !== undefined && ((raw.estimated_cost ?? null) !== null || (raw.reported_cost ?? null) !== null);
-    const topCost = hasTopCost ? (raw.estimated_cost ?? 0) + (raw.reported_cost ?? 0) : null;
-    const cost = engine.cost ?? daySum ?? topCost;
-    if (cost !== null) periodCost += cost;
-    dailyCost += engine.dailyCost.get(todayKey) ?? 0;
-    totalTokens += engine.tokens;
-    byProvider.push({ id: engine.engine, tokens: engine.tokens, cost, unpriced: cost === null || engine.unpriced });
-  }
+  const todayCosts: number[] = [];
+  let otherCurrencies = false;
 
   for (const raw of reports) {
-    if (raw.status === "no_history" || seen.has(raw.engine)) continue;
-    let tokens = 0;
-    let daySum: number | null = null;
-    for (const day of raw.days) {
-      tokens += Number(day.tokens ?? 0);
-      if ((day.estimated_cost ?? null) !== null || (day.reported_cost ?? null) !== null) {
-        const amt = (day.estimated_cost ?? 0) + (day.reported_cost ?? 0);
-        daySum = (daySum ?? 0) + amt;
-        if (day.date === todayKey) dailyCost += amt;
-      }
-    }
-    const hasTopCost = (raw.estimated_cost ?? null) !== null || (raw.reported_cost ?? null) !== null;
-    const topCost = hasTopCost ? (raw.estimated_cost ?? 0) + (raw.reported_cost ?? 0) : null;
-    const cost = daySum ?? topCost;
-    if (tokens > 0 || cost !== null) {
-      if (cost !== null) periodCost += cost;
-      totalTokens += tokens;
-      byProvider.push({ id: raw.engine, tokens, cost, unpriced: cost === null });
+    if (raw.status === "no_history") continue;
+    const report = resolveCurrencies(raw);
+    const { models, days } = report;
+    const daily = dailyUsd(report);
+    const todayCost = daily.get(todayKey);
+    if (todayCost !== undefined) todayCosts.push(todayCost);
+    const tokens = models.reduce((sum, model) => sum + modelTokens(model), 0)
+      || days.reduce((sum, day) => sum + day.tokens, 0);
+    const foreign = hasOtherCurrency(report) || models.some(hasOtherCurrency) || days.some(hasOtherCurrency);
+    otherCurrencies ||= foreign;
+    const modelUsd = sumKnown(models.map(modelCost));
+    const cost = report.costs_by_currency?.length ? usdCost(report)
+      : modelUsd ?? (models.some(hasOtherCurrency) ? null : sumKnown(daily.values()) ?? usdCost(report));
+    if (tokens > 0 || cost !== null || foreign) {
+      const unpriced = (cost === null && !foreign) || models.some(isUnpriced);
+      byProvider.push({ id: report.engine, tokens, cost, unpriced });
     }
   }
 
   byProvider.sort((a, b) => b.tokens - a.tokens);
-  return { periodCost, dailyCost, totalTokens, byProvider };
+  return {
+    periodCost: sumKnown(byProvider.map((entry) => entry.cost)),
+    dailyCost: sumKnown(todayCosts),
+    totalTokens: byProvider.reduce((sum, entry) => sum + entry.tokens, 0),
+    otherCurrencies,
+    byProvider,
+  };
 }
 
 export const formatUsd = (value: number) =>

@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startProject, threadIdOf, type PullFixture, type Service } from "./service";
+import { startReviewProject } from "./workspace/reviewFixtures";
+import { threadIdOf, type PullFixture, type Service } from "./service";
 
 /**
  * Pull request screen actions against the real service and stand-in forge:
@@ -40,11 +41,11 @@ let projectId = "";
 const detail = (page: Page) => page.getByRole("article", { name: "Failing check pull" });
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ fakeEngines: true, forge: fixtures }));
+  ({ service, projectId } = await startReviewProject(fixtures));
   mkdirSync(join(service.repo, "src"), { recursive: true });
   writeFileSync(join(service.repo, "src/a.ts"), "export const a = 1;\n");
 });
-test.afterAll(() => service.stop());
+test.afterAll(() => service?.stop());
 test.beforeEach(({ page }) => page.setViewportSize({ width: 1500, height: 1000 }));
 
 test("failing checks offer View log, Re-run, and Fix in a thread", async ({ page }) => {
@@ -83,7 +84,7 @@ test("Open the file on a PR file header opens the file in Code", async ({ page }
   await expect(article).toBeVisible({ timeout: 30_000 });
 
   await article.getByRole("tab", { name: /^Files changed/ }).click();
-  await article.getByRole("button", { name: "Open the file src/a.ts" }).click();
+  await article.getByRole("button", { name: "Open in Code: src/a.ts" }).click();
   const code = page.getByRole("region", { name: "Code workspace" });
   const editor = code.getByRole("textbox", { name: "src/a.ts", exact: true });
   await expect(editor).toBeVisible({ timeout: 30_000 });

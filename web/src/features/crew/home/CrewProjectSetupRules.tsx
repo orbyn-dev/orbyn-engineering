@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
 import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { projectPolicyView } from "./execution/crewExecutionPolicy";
@@ -47,6 +47,9 @@ export function SetupRulesCard({
   const workModeRef = useRef<HTMLDivElement>(null);
   const threadModeRef = useRef<HTMLDivElement>(null);
   const commsModeRef = useRef<HTMLDivElement>(null);
+  const addCheckBtnRef = useRef<HTMLButtonElement>(null);
+  const checkInputRef = useRef<HTMLInputElement>(null);
+  const pendingFocusRef = useRef<"add-check" | "check-input" | "thread-mode" | "comms-mode" | null>(null);
   const rafRef = useRef<number | null>(null);
 
   const activeThreadMode: CrewThreadMode = draft.defaultThreadMode ?? global.defaultThreadMode;
@@ -61,6 +64,26 @@ export function SetupRulesCard({
   useEffect(() => () => {
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
   }, []);
+
+  useLayoutEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    if (target === "add-check" && addingCheck) return;
+    if (target === "thread-mode" && threadModeOverridden) return;
+    if (target === "comms-mode" && commsOverridden) return;
+    pendingFocusRef.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    if (target === "add-check") {
+      addCheckBtnRef.current?.focus({ preventScroll: true });
+    } else if (target === "check-input") {
+      checkInputRef.current?.focus({ preventScroll: true });
+    } else if (target === "thread-mode") {
+      threadModeRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus({ preventScroll: true });
+    } else if (target === "comms-mode") {
+      commsModeRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus({ preventScroll: true });
+    }
+  }, [draft.checks, addingCheck, threadModeOverridden, commsOverridden]);
 
   const toggleRadioKeyDown = <T extends string>(
     event: KeyboardEvent<HTMLDivElement>,
@@ -96,6 +119,7 @@ export function SetupRulesCard({
     if (trimmed && !draft.checks.includes(trimmed)) {
       onAddCheck(trimmed);
     }
+    pendingFocusRef.current = "add-check";
     setCheckDraft("");
     setAddingCheck(false);
   };
@@ -184,7 +208,10 @@ export function SetupRulesCard({
                   type="button"
                   className="ch-check-remove"
                   aria-label={`Remove ${check}`}
-                  onClick={() => onRemoveCheck(check)}
+                  onClick={() => {
+                    pendingFocusRef.current = addingCheck ? "check-input" : "add-check";
+                    onRemoveCheck(check);
+                  }}
                 >
                   <X size={12} aria-hidden="true" />
                 </button>
@@ -199,6 +226,7 @@ export function SetupRulesCard({
                 }}
               >
                 <input
+                  ref={checkInputRef}
                   type="text"
                   className="ch-check-input"
                   aria-label="New check command"
@@ -207,6 +235,7 @@ export function SetupRulesCard({
                   onChange={(event) => setCheckDraft(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Escape") {
+                      pendingFocusRef.current = "add-check";
                       setCheckDraft("");
                       setAddingCheck(false);
                     }
@@ -219,6 +248,7 @@ export function SetupRulesCard({
               </form>
             ) : (
               <NativeButton
+                ref={addCheckBtnRef}
                 variant="ghost"
                 size="sm"
                 onClick={() => setAddingCheck(true)}
@@ -229,7 +259,7 @@ export function SetupRulesCard({
           </div>
         </div>
 
-        <div className="ch-rule-row">
+        <div className="ch-rule-row" id="crew-default-new-thread-mode" tabIndex={-1}>
           <div className="ch-rule-copy">
             <b>Default mode for new threads</b>
             <small>
@@ -239,7 +269,14 @@ export function SetupRulesCard({
           </div>
           <div className="ch-rule-controls">
             {threadModeOverridden ? (
-              <NativeButton variant="ghost" size="sm" onClick={() => onDefaultThreadMode(null)}>
+              <NativeButton
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  pendingFocusRef.current = "thread-mode";
+                  onDefaultThreadMode(null);
+                }}
+              >
                 Use inherited value
               </NativeButton>
             ) : null}
@@ -276,7 +313,7 @@ export function SetupRulesCard({
           </div>
         </div>
 
-        <div className="ch-rule-row">
+        <div className="ch-rule-row" id="crew-chief-communication" tabIndex={-1}>
           <div className="ch-rule-copy">
             <b>Chief communication</b>
             <small>
@@ -286,7 +323,14 @@ export function SetupRulesCard({
           </div>
           <div className="ch-rule-controls">
             {commsOverridden ? (
-              <NativeButton variant="ghost" size="sm" onClick={() => onChiefCommsMode(null)}>
+              <NativeButton
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  pendingFocusRef.current = "comms-mode";
+                  onChiefCommsMode(null);
+                }}
+              >
                 Inherit ({globalCommsLabel})
               </NativeButton>
             ) : null}

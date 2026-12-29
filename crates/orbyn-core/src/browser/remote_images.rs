@@ -95,7 +95,7 @@ impl ImageProxy {
         cache.push_back(Entry {
             url: url.into(),
             at: Instant::now(),
-            image: image.clone(),
+            image,
         });
         Ok(())
     }

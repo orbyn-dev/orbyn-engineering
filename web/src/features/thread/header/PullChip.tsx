@@ -1,5 +1,5 @@
 import { Check, CloudOff, GitPullRequest, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { ApiFailure } from "../api";
 import { pullsApi } from "../api";
@@ -193,7 +193,7 @@ function Row({ thread, row, onOpen, stepWatch, canWatch, keepOpenWhenEmpty }: { 
         <input
           type="checkbox"
           role="switch"
-          aria-label="Watch"
+          aria-label={`Watch ${name}${numberLabel(pull)}`}
           checked={watching}
           disabled={offline || !!stepWatch}
           onChange={(event) => {
@@ -203,7 +203,7 @@ function Row({ thread, row, onOpen, stepWatch, canWatch, keepOpenWhenEmpty }: { 
           }}
         />
       </label>
-      <button type="button" className="pr-unlink" aria-label={`Unlink ${numberLabel(pull)}`} onClick={(event) => void unlink(event.currentTarget)}>
+      <button type="button" className="pr-unlink" aria-label={`Unlink ${numberLabel(pull)}${repo.name ? ` (${repo.name})` : ""}`} onClick={(event) => void unlink(event.currentTarget)}>
         Unlink
       </button>
       {canWatch && (pull.state === "open" || stepWatch) && <PullStepWatch
@@ -236,18 +236,48 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false, keepOpenWh
   const watches = useStepWatches(thread.project_id, thread.id, repos);
   const loaded = entry.pulls !== null;
   const multi = entry.repos !== null;
+  const firstFailed = !multi && entry.pulls === null && entry.failed;
+  const hasRetry = firstFailed || (multi && entry.failedRepos.length > 0);
   // Leaving the form (Cancel, or a pull request linked) puts focus back on "Link a pull request…".
   const wasLinking = useRef(false);
+  const didFocus = useRef(false);
+  const autoFocused = useRef<HTMLElement | null>(null);
+  const awaitingPrimary = useRef(false);
   useEffect(() => {
     if (linking) wasLinking.current = true;
     else if (wasLinking.current) {
       wasLinking.current = false;
+      awaitingPrimary.current = false;
       root.current?.querySelector<HTMLElement>(".pr-link")?.focus();
     }
   }, [linking]);
   useEffect(() => {
-    if (focusFirst) root.current?.querySelector<HTMLElement>(".pr-open, .pr-retry, .pr-link")?.focus();
-  }, [focusFirst, loaded]);
+    if (!focusFirst || linking) return;
+    const container = root.current;
+    if (!container) return;
+    const active = document.activeElement;
+    const panel = container.closest<HTMLElement>(".pulls-pop") ?? container;
+    const focusDropped =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      (active instanceof Element && active.matches(":disabled"));
+    const focusInPanel = !!active && panel.contains(active);
+    if (didFocus.current && !focusDropped && !focusInPanel) return;
+    const shouldFocus =
+      !didFocus.current ||
+      focusDropped ||
+      (awaitingPrimary.current && active === autoFocused.current);
+    if (!shouldFocus) return;
+    const target = container.querySelector<HTMLElement>(
+      ".pr-open:not(:disabled), .pr-retry:not(:disabled), .pr-link:not(:disabled)",
+    );
+    if (!target) return;
+    didFocus.current = true;
+    if (active !== target) target.focus();
+    autoFocused.current = target;
+    awaitingPrimary.current = target.classList.contains("pr-link") && (entry.busy || !loaded);
+  }, [focusFirst, linking, loaded, entry.busy, rows.length, hasRetry]);
   // Opening the list reads it again, so what it shows is current.
   useEffect(() => {
     void load(thread);
@@ -268,7 +298,6 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false, keepOpenWh
   const title = pulls.length === 1 ? null : pulls.length > 1 ? `${pulls.length} linked pull requests` : "Linked pull requests";
   const primary = entry.rows?.find((row) => row.repo.primary);
   const host = forgeName(primary?.pull.url ?? pulls[0]?.url);
-  const firstFailed = !multi && entry.pulls === null && entry.failed;
   if (linking) return <div className="pr-pop" ref={root} data-sheet={sheet || undefined}><LinkForm thread={thread} host={host} onDone={() => setLinking(false)} onCancel={() => setLinking(false)} /></div>;
   return (
     <div className="pr-pop" ref={root} data-sheet={sheet || undefined} onKeyDown={move}>
@@ -354,7 +383,7 @@ export function PullChip({ thread }: { thread: Thread }) {
       <button
         type="button"
         className="pr-chip"
-        aria-label="Pull requests"
+        aria-label={`${label}, Pull requests`}
         aria-haspopup="dialog"
         aria-expanded={open !== null}
         data-pressed={open !== null || undefined}
@@ -438,12 +467,43 @@ export function PullsRow({ thread }: { thread: Thread }) {
   // A pull request linked from the empty row turns it into the count row: focus goes there.
   const linkedFromEmpty = useRef(false);
   const rowButton = useRef<HTMLDivElement>(null);
+  const emptyActions = useRef<HTMLSpanElement>(null);
+  const pendingRetryFocus = useRef<{ threadId: string; trigger: HTMLElement | null; seenBusy: boolean } | null>(null);
   useEffect(() => {
     if (count > 0 && linkedFromEmpty.current) {
       linkedFromEmpty.current = false;
       captureFocusReturn(rowButton.current?.querySelector("button") ?? null).restore();
     }
   }, [count]);
+  useLayoutEffect(() => {
+    const pending = pendingRetryFocus.current;
+    if (!pending) return;
+    if (pending.threadId !== thread.id) {
+      pendingRetryFocus.current = null;
+      return;
+    }
+    if (entry.busy || loading) {
+      pending.seenBusy = true;
+      return;
+    }
+    const triggerGone = !pending.trigger || !pending.trigger.isConnected;
+    if (!pending.seenBusy && !triggerGone) return;
+    pendingRetryFocus.current = null;
+    if (!triggerGone) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active.isConnected) return;
+    const target =
+      rowButton.current?.querySelector<HTMLElement>('button[aria-label="Pull requests"]') ??
+      emptyActions.current?.querySelector<HTMLElement>("button");
+    target?.focus();
+  }, [thread.id, entry.busy, loading, failed, count]);
+  const retryPulls = (trigger: HTMLElement) => {
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || active === trigger || trigger.contains(active)) {
+      pendingRetryFocus.current = { threadId: thread.id, trigger, seenBusy: false };
+    }
+    void load(thread);
+  };
   const icon = <GitPullRequest size={16} aria-hidden />;
   if (loading) return <DRow icon={icon} label="Pull requests" loading waited={waited} skeleton={70} />;
   if (failed) {
@@ -454,7 +514,7 @@ export function PullsRow({ thread }: { thread: Thread }) {
         value={<span className="t3">{offline ? "Offline" : `${forgeName(undefined)} didn’t answer`}</span>}
         extra={
           offline ? null : (
-            <Button small tone="quiet" onClick={() => void load(thread)}>
+            <Button small tone="quiet" onClick={(event) => retryPulls(event.currentTarget)}>
               Try again
             </Button>
           )
@@ -470,7 +530,7 @@ export function PullsRow({ thread }: { thread: Thread }) {
           label="Pull requests"
           value={<span className="t3">No pull request yet</span>}
           sub={
-            <span className="dlinks">
+            <span ref={emptyActions} className="dlinks">
               {gitAvailable ? (
                 <>
                   <button type="button" className="dlink" onClick={() => setCreating(true)}>

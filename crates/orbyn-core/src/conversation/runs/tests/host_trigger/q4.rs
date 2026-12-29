@@ -83,7 +83,7 @@ async fn channel_bot_never_host_triggers_or_retries() {
     );
     f.core
         .runs
-        .recovery_after_run(&child, &first.id, "hello")
+        .recovery_after_run(&child, &first.id, Some("hello"))
         .await;
     assert_eq!(f.core.store.run_count(&child).unwrap(), 1);
     assert_eq!(count_code(&f.core, &child, "host_compaction_requested"), 0);

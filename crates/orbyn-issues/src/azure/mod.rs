@@ -141,8 +141,10 @@ impl IssueSource for Azure {
                 // Azure DevOps 7.1 addresses a create by the literal `$` and the type: `/workitems/$Task`.
                 &format!("{base}/_apis/wit/workitems/${}", encode_segment(&kind)),
                 &[("api-version", "7.1".to_owned())],
-                Some(Value::Array(fields).to_string()),
-                "application/json-patch+json",
+                Some((
+                    "application/json-patch+json",
+                    Value::Array(fields).to_string(),
+                )),
                 "project",
             )
             .await
@@ -190,8 +192,7 @@ impl IssueSource for Azure {
                     ("format", "markdown".to_owned()),
                     ("api-version", "7.1-preview.4".to_owned()),
                 ],
-                Some(json!({ "text": body }).to_string()),
-                "application/json",
+                Some(("application/json", json!({ "text": body }).to_string())),
                 "work item",
             )
             .await?;
@@ -230,7 +231,6 @@ impl IssueSource for Azure {
                 &path,
                 &[("api-version", "7.1-preview.1".to_owned())],
                 None,
-                "application/json",
                 "work item",
             )
             .await
@@ -281,7 +281,7 @@ impl IssueSource for Azure {
         key_ok(key)?;
         let base = self.project_base(&org, &project)?;
         let fetched = self
-            .fetch(
+            .send(
                 Method::GET,
                 &format!("{base}/_apis/wit/workitems/{key}"),
                 &[("api-version", "7.1".to_owned())],
@@ -293,7 +293,7 @@ impl IssueSource for Azure {
         // Linked pull requests are Planned, so relations are not expanded. A 404 on the preview comments read
         // means the endpoint is not there, not that the work item is missing: the comments are empty.
         let comments = match self
-            .fetch(
+            .send(
                 Method::GET,
                 &format!("{base}/_apis/wit/workItems/{key}/comments"),
                 &[

@@ -112,7 +112,7 @@ pub fn parse_auth_callback_reply(reply: &Value) -> McpAuthCallbackResult {
     let connected = reply
         .get("connected")
         .and_then(Value::as_bool)
-        .unwrap_or(true);
+        .unwrap_or(false);
     McpAuthCallbackResult { connected }
 }
 
@@ -188,5 +188,7 @@ mod tests {
 
         assert!(parse_auth_callback_reply(&json!({ "connected": true })).connected);
         assert!(!parse_auth_callback_reply(&json!({ "connected": false })).connected);
+        assert!(!parse_auth_callback_reply(&json!({})).connected);
+        assert!(!parse_auth_callback_reply(&json!({ "connected": "yes" })).connected);
     }
 }

@@ -1,4 +1,4 @@
-import type { VoiceEngineKind, VoiceInputMode, VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
+import type { VoiceEngineKind, VoiceInputMode, VoiceStatus, VoiceStopResponse, VoiceTranscriptEvent } from "../../../api/types";
 import type { BotState } from "../../crew";
 import { DEFAULT_VOICE_HOTKEY, type VoiceActiveWindow } from "../api/voiceBridge";
 
@@ -23,9 +23,11 @@ export interface VoiceState {
   vadActive: boolean;
   partialText: string;
   finalText: string;
+  finalUtteranceSeq: number | null;
   activeSessionId: string | null;
   routedByServerSessionId: string | null;
   includeActiveWindow: boolean;
+  includeActiveWindowDefault: boolean | null;
   activeWindow: VoiceActiveWindow | null;
   activeThreadId: string | null;
   error: string | null;
@@ -42,6 +44,8 @@ export interface VoiceState {
   stopListening(opts?: {
     send?: boolean;
     cancel?: boolean;
+    pause?: boolean;
+    onDraftFinal?: (text: string) => void;
     onTranscriptFinal?: TranscriptFinalCallback;
   }): Promise<boolean>;
   toggleRecording(threadId?: string): Promise<boolean>;
@@ -78,9 +82,11 @@ export const INITIAL_VOICE_DATA = {
   vadActive: false,
   partialText: "",
   finalText: "",
+  finalUtteranceSeq: null as number | null,
   activeSessionId: null as string | null,
   routedByServerSessionId: null as string | null,
   includeActiveWindow: false,
+  includeActiveWindowDefault: null,
   activeWindow: null as VoiceActiveWindow | null,
   activeThreadId: null as string | null,
   error: null as string | null,
@@ -90,12 +96,16 @@ export const INITIAL_VOICE_DATA = {
 };
 
 export const DISABLED_VOICE_RESET = {
+  includeActiveWindow: false,
+  includeActiveWindowDefault: null,
+  activeWindow: null,
   phase: "idle" as VoicePhase,
   paused: false,
   pillOpen: false,
   vadActive: false,
   partialText: "",
   finalText: "",
+  finalUtteranceSeq: null as number | null,
   activeSessionId: null as string | null,
   routedByServerSessionId: null as string | null,
   sessionContinuous: false,
@@ -117,8 +127,20 @@ export function botStateForVoicePhase(phase: VoicePhase, vadActive = false): Bot
   }
 }
 
+/** A manual capture has one utterance. Stop and the stream can report the same final. */
+export function draftFinal(stopped: VoiceStopResponse, latest: VoiceState, before: VoiceState): string {
+  const sameSession = !stopped.session_id || stopped.session_id === before.activeSessionId;
+  const sameUtterance = stopped.utterance_seq == null || latest.finalUtteranceSeq == null ||
+    stopped.utterance_seq === latest.finalUtteranceSeq;
+  const correction = sameSession && sameUtterance ? stopped.last_transcript?.trim() : "";
+  return correction || latest.finalText.trim();
+}
+
 export function sessionMatchesEvent(state: VoiceState, event: VoiceTranscriptEvent): boolean {
+  // A stopped capture cannot own further speech while its send is pending.
+  if (!state.activeSessionId && state.phase === "thinking") return false;
   const incomingSessionId = event.session_id.trim();
+  if (!state.autoDeliver && !state.activeSessionId && incomingSessionId) return false;
   if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
     return false;
   }
@@ -173,6 +195,7 @@ export function reduceTranscriptEvent(
     state.sessionContinuous && !runtimeError && state.phase === "listening";
 
   return {
+    finalUtteranceSeq: event.utterance_seq ?? null,
     finalText: runtimeError && !event.text ? state.finalText : event.text,
     partialText: "",
     vadActive: false,
@@ -201,5 +224,15 @@ export function reduceStatusEvent(
     phase: nextPhase,
     vadActive: nextPhase === "listening" ? state.vadActive : false,
     ...(nextPhase !== "listening" ? { sessionContinuous: false } : {}),
+  };
+}
+
+// A refresh of unrelated settings must preserve the user's choice on the pill.
+export function reduceWindowSharing(state: VoiceState, includeActiveWindowDefault: boolean) {
+  return {
+    includeActiveWindowDefault,
+    includeActiveWindow: state.includeActiveWindowDefault === includeActiveWindowDefault
+      ? state.includeActiveWindow
+      : includeActiveWindowDefault,
   };
 }

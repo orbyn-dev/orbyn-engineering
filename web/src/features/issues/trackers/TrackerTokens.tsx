@@ -166,10 +166,10 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
         <span role="cell"><span className="name">{name}</span><br /><span className="sub">{trackerLine(row)}</span></span>
         <span role="cell" className="trk-chip">{saving ? <StatusPill tone="working" label="Saving" /> : <StatusChip status={status} />}</span>
         <span role="cell" className="trk-acts">
-          {idle && needsToken && status === "not_connected" ? <Button small onClick={() => setStep("enter")}>Add token…</Button> : null}
-          {idle && status === "attention" ? <Button small tone="quiet" onClick={refresh}>Retry</Button> : null}
-          {idle && holds ? <Button small tone="quiet" onClick={() => setStep("enter")}>Replace…</Button> : null}
-          {idle && (status === "saved" || status === "attention") ? <Button small tone="quiet" onClick={() => setStep("remove")}>Remove…</Button> : null}
+          {idle && needsToken && status === "not_connected" ? <Button small aria-label={`Add token… for ${name}`} onClick={() => setStep("enter")}>Add token…</Button> : null}
+          {idle && status === "attention" ? <Button small tone="quiet" aria-label={`Retry ${name}`} onClick={refresh}>Retry</Button> : null}
+          {idle && holds ? <Button small tone="quiet" aria-label={`Replace… ${name} token`} onClick={() => setStep("enter")}>Replace…</Button> : null}
+          {idle && (status === "saved" || status === "attention") ? <Button small tone="quiet" aria-label={`Remove… ${name} token`} onClick={() => setStep("remove")}>Remove…</Button> : null}
         </span>
       </div>
       {step === "enter" ? <TokenDialog tracker={row.tracker} replacing={holds} address={row.host ?? null} scope={row.scope ?? null} busy={saving} error={error} onCancel={close} onSave={save} /> : null}

@@ -107,6 +107,12 @@
   flex-direction: column;
   min-width: 0;
 }
+.cm-sec:focus-visible,
+.cm-sec[tabindex]:focus-visible,
+.cm-c:focus-visible,
+.cm-c[tabindex]:focus-visible {
+  outline-offset: -2px;
+}
 .cm-h {
   padding: 6px 12px 2px;
   color: var(--color-textSoft);
@@ -165,6 +171,7 @@
 .cm-c .cr {
   display: flex;
   min-width: 0;
+  overflow: hidden;
   color: var(--color-textSoft);
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -363,6 +370,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+}
+.cm-run-top > .cm-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cm-run-status {
   flex: 0 0 auto;

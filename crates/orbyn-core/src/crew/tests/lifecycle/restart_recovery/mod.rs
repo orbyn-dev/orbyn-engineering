@@ -55,7 +55,7 @@ async fn dead_task(w: &World, member: &str, minutes: u32) -> (String, String) {
     // The lead that resumes the task leads its crew; the direct fixture names it as the crew.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET crew_id = ?2 WHERE id = ?1",
             params![task.id, w.lead],
@@ -395,7 +395,7 @@ async fn unknown_writes_with_a_pending_write_hold_the_task_and_refuse_resume() {
             .unwrap();
         first
             .store
-            .reader()
+            .writer_for_test()
             .execute(
                 "UPDATE crew_tasks SET crew_id = ?2 WHERE id = ?1",
                 params![task.id, lead.id],
@@ -460,7 +460,7 @@ async fn unknown_writes_with_a_pending_write_hold_the_task_and_refuse_resume() {
             .unwrap();
         first
             .store
-            .reader()
+            .writer_for_test()
             .execute(
                 "UPDATE crew_tasks SET crew_id = ?2 WHERE id = ?1",
                 params![other_task.id, lead.id],

@@ -39,23 +39,7 @@ pub struct AcquireLeaseParams<'a> {
     pub stuck_deadline_at: &'a str,
 }
 
-pub(super) fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
-    let owner = tx
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(tx, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
-}
-
-pub(super) fn check_trusted_conn(conn: &Connection, project_id: &str) -> Result<()> {
+pub(crate) fn check_trusted_conn(conn: &Connection, project_id: &str) -> Result<()> {
     let owner = conn
         .query_row(
             "SELECT * FROM projects WHERE id = ?1",
@@ -69,6 +53,10 @@ pub(super) fn check_trusted_conn(conn: &Connection, project_id: &str) -> Result<
         return Err(CoreError::FolderUntrusted);
     }
     Ok(())
+}
+
+pub(super) fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
+    check_trusted_conn(tx, project_id)
 }
 
 pub(super) fn audit(

@@ -2,8 +2,12 @@
 //! window lifecycle, and routing actions back to the main application window.
 
 mod overlays;
-mod window_placement;
-pub(crate) use overlays::{hide_overlays, hide_window};
+pub(crate) mod window_placement;
+#[cfg(test)]
+use overlays::overlay_background_color;
+pub(crate) use overlays::{
+    dispatch_open_launcher, dispatch_toggle_menubar, hide_overlays, hide_window,
+};
 #[cfg(test)]
 pub use window_placement::{
     LogicalBounds, launcher_position_in_bounds, popover_position_in_bounds,
@@ -14,7 +18,6 @@ use serde_json::json;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::ipc::{InvokeBody, Request};
-use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Emitter, Manager, Rect, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
@@ -96,6 +99,7 @@ pub enum MenubarAction {
     },
     OpenOrbyn,
     OpenQuickLauncher,
+    PointAndChat,
     OpenSettingsQuickLauncher,
     NewThread {
         project_id: Option<String>,
@@ -187,11 +191,6 @@ pub fn format_shortcut_label(chord: &Chord, platform: &str) -> String {
     }
 }
 
-pub fn shortcut_conflict_message(chord: &Chord, platform: &str) -> String {
-    let label = format_shortcut_label(chord, platform);
-    format!("Global shortcut {label} is held by another app — choose a new key in Settings.")
-}
-
 /// Records whether the requested shortcut registered while keeping any rolled-back live slot.
 fn record_shortcut_result(
     reg: &mut Registration,
@@ -246,13 +245,13 @@ impl QuickLauncher {
         settings: QuickLauncherSettings,
     ) -> Result<QuickLauncherState, &'static str> {
         settings.validate()?;
-        match self.settings.lock() {
-            Ok(mut stored) => *stored = settings,
-            Err(_) => return Err(UNAVAILABLE),
-        }
+        *self.settings.lock().map_err(|_| UNAVAILABLE)? = settings;
         self.apply_shortcut(app);
         if let Some(snap) = app.try_state::<crate::snapshot::SnapShot>() {
             snap.retry_if_unregistered(app);
+        }
+        if let Some(voice) = app.try_state::<crate::voice::DesktopVoiceState>() {
+            voice.retry_if_unregistered(app);
         }
         let state = self.state();
         emit_state_changed(app);
@@ -298,7 +297,10 @@ impl QuickLauncher {
         let owner = crate::desktop_coord::ShortcutOwner::QuickLauncher;
         let result = chord_helpers::apply_app_chord(app, owner, &chord, &mut reg.shortcut, |app| {
             let handle = app.clone();
-            let _ = app.run_on_main_thread(move || toggle_quick_launcher(&handle));
+            overlays::dispatch_or_log(
+                app.run_on_main_thread(move || toggle_quick_launcher(&handle)),
+                |error| overlays::log_dispatch_failure(LAUNCHER_WINDOW, "dispatch_shortcut", error),
+            );
         });
         let label = format_shortcut_label(&chord, platform);
         record_shortcut_result(&mut reg, &label, result);
@@ -332,38 +334,6 @@ pub fn destroy_overlay_windows(app: &AppHandle) -> Result<(), String> {
         .map_err(|_| "Cannot close old overlay windows: the main thread stopped.".to_owned())?
 }
 
-fn overlay_background_color(theme: Option<tauri::Theme>) -> tauri::window::Color {
-    match theme {
-        Some(tauri::Theme::Light) => tauri::window::Color(255, 255, 255, 255),
-        _ => tauri::window::Color(10, 10, 10, 255),
-    }
-}
-
-fn build_overlay_window(
-    app: &AppHandle,
-    label: &str,
-    title: &str,
-    target: url::Url,
-    width: f64,
-    height: f64,
-) -> tauri::Result<WebviewWindow> {
-    let theme = crate::main_window(app).and_then(|window| window.theme().ok());
-    let bg = overlay_background_color(theme);
-    let builder = WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(target))
-        .title(title)
-        .inner_size(width, height)
-        .resizable(false)
-        .decorations(false)
-        .shadow(true)
-        .background_color(bg)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible(false);
-    let window = crate::links::route_links(builder, app, label).build()?;
-    window_placement::configure_window(&window);
-    Ok(window)
-}
-
 pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
     hide_window(app, LAUNCHER_WINDOW);
     if let Some(window) = app.get_webview_window(MENUBAR_WINDOW) {
@@ -379,31 +349,37 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
         }
         window_placement::configure_window(&window);
         window_placement::position_menubar_window(app, &window, rect);
-        let _ = window.show();
-        overlays::note_active(app, MENUBAR_WINDOW);
-        let _ = window.set_focus();
-        let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
+        if overlays::show_window(app, &window) {
+            let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
+        } else {
+            overlays::fallback_reveal(app, MENUBAR_WINDOW, "show", "overlay failed to open");
+        }
         return;
     }
     let Some(core_url) = crate::core_app_url(app) else {
-        crate::reveal(app);
+        overlays::fallback_reveal(app, MENUBAR_WINDOW, "core_unavailable", "core not ready");
         return;
     };
     let target = crate::desktop_origin::menubar(&core_url);
-    if let Ok(window) = build_overlay_window(
+    let built = overlays::build_overlay_window(
         app,
         MENUBAR_WINDOW,
         "Orbyn",
         target,
         MENUBAR_WIDTH,
         MENUBAR_HEIGHT,
-    ) {
-        window_placement::position_menubar_window(app, &window, rect);
-        let _ = window.show();
-        overlays::note_active(app, MENUBAR_WINDOW);
-        let _ = window.set_focus();
-        let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
-    }
+    );
+    overlays::finish_overlay_open(
+        built,
+        |window| {
+            window_placement::position_menubar_window(app, &window, rect);
+            overlays::show_window(app, &window)
+        },
+        || {
+            let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
+        },
+        |stage, detail| overlays::fallback_reveal(app, MENUBAR_WINDOW, stage, detail),
+    );
 }
 
 pub fn open_quick_launcher(app: &AppHandle) {
@@ -411,30 +387,37 @@ pub fn open_quick_launcher(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LAUNCHER_WINDOW) {
         window_placement::configure_window(&window);
         window_placement::position_launcher_window(app, &window);
-        let _ = window.show();
-        overlays::note_active(app, LAUNCHER_WINDOW);
-        let _ = window.set_focus();
-        let _ = app.emit_to(LAUNCHER_WINDOW, "quick_launcher://opened", json!({}));
+        if overlays::show_window(app, &window) {
+            let _ = app.emit_to(LAUNCHER_WINDOW, "quick_launcher://opened", json!({}));
+        } else {
+            overlays::fallback_reveal(app, LAUNCHER_WINDOW, "show", "overlay failed to open");
+        }
         return;
     }
     let Some(core_url) = crate::core_app_url(app) else {
-        crate::reveal(app);
+        overlays::fallback_reveal(app, LAUNCHER_WINDOW, "core_unavailable", "core not ready");
         return;
     };
     let target = crate::desktop_origin::quick_launcher(&core_url);
-    if let Ok(window) = build_overlay_window(
+    let built = overlays::build_overlay_window(
         app,
         LAUNCHER_WINDOW,
         "Quick launcher",
         target,
         LAUNCHER_WIDTH,
         LAUNCHER_HEIGHT,
-    ) {
-        window_placement::position_launcher_window(app, &window);
-        let _ = window.show();
-        overlays::note_active(app, LAUNCHER_WINDOW);
-        let _ = window.set_focus();
-    }
+    );
+    overlays::finish_overlay_open(
+        built,
+        |window| {
+            window_placement::position_launcher_window(app, &window);
+            overlays::show_window(app, &window)
+        },
+        || {
+            let _ = app.emit_to(LAUNCHER_WINDOW, "quick_launcher://opened", json!({}));
+        },
+        |stage, detail| overlays::fallback_reveal(app, LAUNCHER_WINDOW, stage, detail),
+    );
 }
 
 pub fn toggle_quick_launcher(app: &AppHandle) {
@@ -533,7 +516,12 @@ pub async fn quick_launcher_setup(
 pub fn quick_launcher_open(app: AppHandle, window: WebviewWindow) -> Result<(), &'static str> {
     require_shell_surface_caller(&window)?;
     let handle = app.clone();
-    let _ = app.run_on_main_thread(move || open_quick_launcher(&handle));
+    if !overlays::dispatch_or_log(
+        app.run_on_main_thread(move || open_quick_launcher(&handle)),
+        |error| overlays::log_dispatch_failure(LAUNCHER_WINDOW, "dispatch_open", error),
+    ) {
+        return Err(UNAVAILABLE);
+    }
     Ok(())
 }
 
@@ -548,14 +536,10 @@ fn validate_action(action: &MenubarAction) -> Result<(), &'static str> {
     match action {
         MenubarAction::FocusThread { thread_id } if !valid_id(thread_id) => Err(INVALID_ACTION),
         MenubarAction::NewThread { project_id, draft } => {
-            if let Some(pid) = project_id
-                && !valid_id(pid)
-            {
-                return Err(INVALID_ACTION);
-            }
-            if draft
-                .as_ref()
-                .is_some_and(|text| text.chars().count() > MAX_DRAFT_CHARS)
+            if project_id.as_ref().is_some_and(|pid| !valid_id(pid))
+                || draft
+                    .as_ref()
+                    .is_some_and(|text| text.chars().count() > MAX_DRAFT_CHARS)
             {
                 return Err(INVALID_ACTION);
             }
@@ -587,9 +571,12 @@ pub fn menubar_action(
             hide_overlays(&app);
             crate::reveal(&app);
         }
-        MenubarAction::OpenQuickLauncher => {
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || open_quick_launcher(&handle));
+        MenubarAction::OpenQuickLauncher => return quick_launcher_open(app, window),
+        MenubarAction::PointAndChat => {
+            // Leave the target app visible. Revealing Orbyn here would cover the selection.
+            hide_overlays(&app);
+            app.emit_to("main", "snapshot://requested", json!({}))
+                .map_err(|_| UNAVAILABLE)?;
         }
         MenubarAction::OpenSettingsQuickLauncher => {
             hide_overlays(&app);
@@ -597,7 +584,7 @@ pub fn menubar_action(
             let _ = app.emit_to(
                 "main",
                 "launcher://navigate",
-                json!({ "href": "#/settings/maintenance/quick-launcher" }),
+                json!({ "href": "#/settings/keybindings/quick-launcher" }),
             );
         }
         MenubarAction::NewThread { project_id, draft } => {

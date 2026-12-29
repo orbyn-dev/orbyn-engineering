@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api, importHistorySession, scanHistory } from "../api";
 import type { HistoryScan } from "../../../generated/HistoryScan";
 import type { HistorySession } from "../../../generated/HistorySession";
@@ -22,6 +22,10 @@ export function HistoryImport({ inSettings = false }: { inSettings?: boolean } =
   const [scan, setScan] = useState<HistoryScan | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
+  // Import belongs to the service. Only the initiating view may open its result.
+  const pendingNavigation = useRef<symbol | null>(null);
+  useLayoutEffect(() => () => { pendingNavigation.current = null; }, []);
+
   const find = async () => {
     setBusy("scan");
     try {
@@ -33,11 +37,16 @@ export function HistoryImport({ inSettings = false }: { inSettings?: boolean } =
     }
   };
   const importSession = async (session: HistorySession) => {
+    const request = Symbol();
+    const route = window.location.hash;
+    pendingNavigation.current = request;
     setBusy(`${session.engine}:${session.session_id}`);
     try {
       const done = await importHistorySession(session.engine, session.session_id);
       await useWorkspace.getState().refreshAll();
-      navigate({ name: "thread", id: done.thread_id });
+      if (pendingNavigation.current === request && window.location.hash === route) {
+        navigate({ name: "thread", id: done.thread_id });
+      }
     } catch (failure) {
       pushToast(`Couldn't import the session: ${toFailure(failure).message}`);
     } finally {
@@ -79,19 +88,19 @@ export function HistoryImport({ inSettings = false }: { inSettings?: boolean } =
             description={`${ENGINE_NAMES[session.engine] ?? session.engine} · ${session.cwd} · ${fullTime(session.updated_at)}`}
           >
             {session.thread_id ? (
-              <Button small tone="quiet" onClick={() => navigate({ name: "thread", id: session.thread_id ?? "" })}>
+              <Button small tone="quiet" aria-label={`Open ${session.title}`} onClick={() => navigate({ name: "thread", id: session.thread_id ?? "" })}>
                 Open
               </Button>
             ) : session.importable ? (
-              <Button small disabled={busy !== null} onClick={() => void importSession(session)}>
+              <Button small disabled={busy !== null} aria-label={`${busy === key ? "Importing…" : "Import"} ${session.title}`} onClick={() => void importSession(session)}>
                 {busy === key ? "Importing…" : "Import"}
               </Button>
             ) : session.project_id ? (
-              <Button small tone="quiet" onClick={() => navigate({ name: "trust", projectId: session.project_id ?? "", threadId: null })}>
+              <Button small tone="quiet" aria-label={`Trust folder for ${session.title}`} onClick={() => navigate({ name: "trust", projectId: session.project_id ?? "", threadId: null })}>
                 Trust folder
               </Button>
             ) : (
-              <Button small tone="quiet" disabled={busy !== null} onClick={() => void addFolder(session)}>
+              <Button small tone="quiet" disabled={busy !== null} aria-label={`${busy === key ? "Adding…" : "Add folder"} for ${session.title}`} onClick={() => void addFolder(session)}>
                 {busy === key ? "Adding…" : "Add folder"}
               </Button>
             )}

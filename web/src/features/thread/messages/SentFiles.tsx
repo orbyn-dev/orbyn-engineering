@@ -121,7 +121,16 @@ export function SentFiles({
                   </span>
                 )}
                 {file.source ? (
-                  <small className="sent-snapshot-source">Snap Shot · {file.source.app_name} · {file.source.window_title}</small>
+                  <details className="sent-snapshot-source">
+                    <summary>
+                      Point and Chat
+                      <span>{[file.source.app_name, file.source.window_title].filter(Boolean).join(" · ")}</span>
+                    </summary>
+                    <div tabIndex={0}>
+                      <div>{file.source.app_name}</div>
+                      <div>{file.source.window_title}</div>
+                    </div>
+                  </details>
                 ) : null}
               </li>
             );

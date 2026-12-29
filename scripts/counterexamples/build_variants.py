@@ -32,6 +32,9 @@ HEADING_TITLE = '{pageHead(<h1 data-page-title>Pull request #{number}</h1>)}'
 SKELETON_BODY = '<PullDetailBlocksSkeleton />'
 LOADING_BODY = '<div className="pull-page-body"><div role="status">Loading pull request…</div></div>'
 VALIDATED_BODY = '                {loaded.body ? <MarkdownPreview text={loaded.body} /> : <p className="muted">No description provided.</p>}\n'
+CHECKING_STATUS = '<span role="status">Checking for updates…</span>'
+CHECKING_DECLARATION = f"  const checking = {CHECKING_STATUS};\n"
+CHECKING_FALLBACK = "    ) : checking;\n"
 VALIDATED_START = "  if (page && !validated) {\n"
 VALIDATED_END = "  const link = hostLink(current);\n"
 VALIDATED_NOTICE = "    const notice = failed ? (\n"
@@ -83,10 +86,17 @@ def variant_sources(parts, detail):
     if detail.count(VALIDATED_START) != 1 or detail.count(VALIDATED_END) != 1:
         raise mismatch("validated loading page")
     first, last = detail.index(VALIDATED_START), detail.index(VALIDATED_END)
+    if detail.count(CHECKING_STATUS) != 1 or not detail[:first].endswith(CHECKING_DECLARATION):
+        raise mismatch("shared checking status")
     checking = detail[first:last]
+    notice_start = VALIDATED_NOTICE + '      <span role="alert">'
+    notice_end = "Retry</button></span>\n" + CHECKING_FALLBACK
+    if (detail.count(CHECKING_FALLBACK) != 1 or notice_start not in checking
+            or notice_end not in checking or checking.index(notice_start) >= checking.index(notice_end)):
+        raise mismatch("validated checking fallback")
     if not checking.endswith("      </article>\n    );\n  }\n"):
         raise mismatch("validated loading page")
-    for marker in ('data-page-title>{pull.title}</h1>', 'role="status">Checking for updates…',
+    for marker in ('data-page-title>{pull.title}</h1>', '{notice}</PullsBanner>', '{!banner && notice}',
                    '<div className="pull-card pull-summary">', VALIDATED_BODY):
         if checking.count(marker) != 1:
             raise mismatch("validated loading body")

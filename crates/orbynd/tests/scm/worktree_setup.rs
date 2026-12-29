@@ -10,33 +10,9 @@ use std::{
 };
 use support::{Options, Service, TempDir, run_git};
 
-fn options(dir: &TempDir) -> Options {
-    Options {
-        env: vec![
-            ("HOME".into(), dir.path().to_string_lossy().into_owned()),
-            (
-                "CODEX_HOME".into(),
-                dir.path().join("codex").to_string_lossy().into_owned(),
-            ),
-            (
-                "CLAUDE_CONFIG_DIR".into(),
-                dir.path().join("claude").to_string_lossy().into_owned(),
-            ),
-            (
-                "ORBYN_FAKE_LAUNCH_FILE".into(),
-                dir.path()
-                    .join("launch.ndjson")
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
-        ],
-        ..Options::default()
-    }
-}
-
 /// A repository whose setup waits for a `release` file, then exits with its code.
 async fn fixture(dir: &TempDir, asynchronous: bool) -> (Service, String, PathBuf) {
-    let service = Service::start(&dir.path().join("data"), options(dir));
+    let service = Service::start(&dir.path().join("data"), Options::isolated(dir));
     let repo = dir.path().join("project");
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::write(
@@ -214,7 +190,7 @@ async fn cancelling_an_async_setup_leaves_the_first_turn_free() {
 #[tokio::test]
 async fn a_thread_without_setup_reports_none_and_unknown_threads_are_not_found() {
     let dir = TempDir::new();
-    let service = Service::start(&dir.path().join("data"), options(&dir));
+    let service = Service::start(&dir.path().join("data"), Options::isolated(&dir));
     let repo = dir.path().join("plain");
     std::fs::create_dir_all(&repo).unwrap();
     let project = service.project(Path::new(&repo), true).await;

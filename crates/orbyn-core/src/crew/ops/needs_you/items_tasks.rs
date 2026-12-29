@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
@@ -11,7 +10,6 @@ use crate::crew::flow::scrub::Scrub;
 use crate::crew::wire_name;
 use crate::error::Result;
 use crate::plugins::kernel::CallCancel;
-use crate::redaction::Redactor;
 use crate::store::{ManualCheckState, NeedsYouTask};
 use crate::util::format_unix;
 
@@ -19,7 +17,6 @@ impl NeedsYouReader<'_> {
     pub(super) fn collect_task_needs_you(
         &self,
         (scope, cancel): (Scope<'_>, Option<CallCancel<'_>>),
-        _person: &Arc<Redactor>,
         scrubs: &mut BTreeMap<String, Scrub>,
         seen: &mut BTreeSet<String>,
         items: &mut Vec<wire::NeedsYouItem>,
@@ -268,7 +265,7 @@ impl NeedsYouReader<'_> {
         // book and not a store read; a command held for a worker's task is a wait of its own (the task may keep working
         // beside it, so it is not a task wait and does not take the task's place in the list).
         check_cancelled(cancel)?;
-        let holds = self.held_waiting(self.now());
+        let holds = self.held_waiting();
         if !holds.is_empty() {
             let task_ids: Vec<String> = holds.iter().map(|hold| hold.task_id.clone()).collect();
             let projects = self.store.crew_projects_of_tasks(&task_ids)?;

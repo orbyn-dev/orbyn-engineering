@@ -1,67 +1,31 @@
 mod titles;
 
 use orbyn_contracts::{
-    BotEffort, CrewBotRole, CrewGoal, CrewGoalPlan, CrewGoalStep, DelegationOrigin, PermissionMode,
-    RunState, SessionPlan, SessionPlanStep, ShellEvent, UpdateSessionPlan,
+    BotEffort, CrewBotRole, CrewGoal, CrewGoalPlan, CrewGoalStep, DelegationOrigin, RunState,
+    SessionPlan, SessionPlanStep, ShellEvent, UpdateSessionPlan,
 };
 use serde_json::json;
 
-use super::{NewProject, NewThread, TempDir, stub_core, test_bot, test_profile};
+use super::{
+    NewThread, TempDir, add_project_and_thread, cos_binding, stub_core, test_bot, test_profile,
+};
 use crate::crew::channel_runner::ActiveChannelBotRun;
 use crate::crew::flow::helpers::NativeSubagentTracker;
 use crate::crew::goal::CrewGoalStore;
-use crate::governance::approvals::RunScope;
 use crate::store::Admission;
-use crate::tools::mcp::McpBinding;
 
 fn setup_team_thread(dir: &TempDir) -> (std::sync::Arc<crate::app::Core>, String, String) {
     let core = stub_core(dir, Vec::new());
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let parent = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "Ship billing fix".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, parent) = add_project_and_thread(
+        &core,
+        dir,
+        "project",
+        "project",
+        false,
+        "Ship billing fix",
+        "alpha",
+    );
     (core, project.id, parent.id)
-}
-
-fn cos_binding(project_id: &str, thread_id: &str, run_id: &str) -> McpBinding {
-    McpBinding {
-        scope: RunScope {
-            run_id: run_id.into(),
-            thread_id: thread_id.into(),
-            project_id: project_id.into(),
-            engine: "alpha".into(),
-            family: "alpha".into(),
-            mode: PermissionMode::FullAccess,
-            write_scope: None,
-        },
-        permission_prompt: false,
-        skills: Vec::new(),
-    }
 }
 
 fn drain_plan_events(watch: &mut orbyn_host::shell::ShellWatch, thread_id: &str) -> usize {
@@ -179,6 +143,68 @@ async fn cos_crew_delegate_auto_attaches_session_plan_and_emits_live_event() {
         drain_plan_events(&mut watch, &parent_id) >= 1,
         "auto-attach must emit session_plan DataChanged event"
     );
+}
+
+#[tokio::test]
+async fn worker_progress_waits_for_the_lead_plan_receipt() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = TempDir::new();
+    let (core, project_id, parent_id) = setup_team_thread(&dir);
+    let profile = test_profile(&project_id, test_bot(BotEffort::Default));
+    core.crew_save_project_profile(&project_id, profile)
+        .await
+        .unwrap();
+    let parent = core.store.thread(&parent_id).unwrap();
+    core.sync_session_plan_on_delegate(&parent, "task", None, "builder", "Fix export", false);
+    let run = core
+        .store
+        .admit_run(Admission {
+            thread_id: &parent_id,
+            prompt: "Review progress",
+            actor: "crew",
+        })
+        .unwrap();
+
+    std::thread::scope(|scope| {
+        let guard = core.guard_lead_plan(&parent, true).expect("Crew lead");
+        let state = core.store.session_plan(&parent_id).unwrap();
+        let stamp = crate::store::SoloPlanStamp {
+            plan_id: Some(state.plan.unwrap().id),
+            revision: state.revision,
+            constraints_masked: false,
+        };
+        let (started, waiting) = mpsc::sync_channel(0);
+        let (finished, done) = mpsc::channel();
+        let worker = core.clone();
+        let thread = parent_id.clone();
+        scope.spawn(move || {
+            started.send(()).unwrap();
+            worker.sync_session_plan_step_status(
+                &thread,
+                "task",
+                "builder",
+                "completed",
+                None,
+                false,
+            );
+            finished.send(()).unwrap();
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            done.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        core.store
+            .prepare_solo_plan(&run.id, &parent_id, &project_id, &stamp, false)
+            .unwrap();
+        drop(guard);
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    let updated = core.store.session_plan(&parent_id).unwrap();
+    assert_eq!(updated.revision, 2);
+    assert!(updated.plan.unwrap().steps[0].completed);
 }
 
 #[tokio::test]

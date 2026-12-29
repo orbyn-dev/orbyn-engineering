@@ -11,7 +11,7 @@ import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { markReachable, markUnreachable, useConnectionKind } from "../../product/state/connection";
 import { routeHref } from "../../product/state/route";
 import { useThreadLogs } from "../../product/state/threadLogs";
-import { SESSION_TAB, useUi } from "../../product/state/ui";
+import { parseBotTab, SESSION_TAB, useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { StarterPrompts } from "../../product/ui/StarterPrompts";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
@@ -20,7 +20,7 @@ import { useEscapeClose } from "../../ui/useEscapeClose";
 import { CrewSummaryCard, clearLiveHumanStop, liveHumanStopOf, useBotSessionFocus, useCrewFlag, useLiveHumanStopsRevision } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
-import { SideThreadActions } from "./view/SideChatPanel";
+import { SideChatPanel, SideThreadActions } from "./view/SideChatPanel";
 import { AskChief, isHistoricalRecord } from "./crew/AskChief";
 import { openActivityDetails, openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { ArchivedBanner, CompactingStep } from "./ThreadStates";
@@ -35,7 +35,7 @@ import { hasChiefWorkLogData, isChiefEligibleThread } from "./crew/chiefComms/ch
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
 import { ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
-import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct/quoteContext";
+import { availableBotTargets, CrewQuoteContext, liveBotTarget, quoteToBotAction, type CrewQuoteTarget } from "./crew/direct/quoteContext";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { StopTaskDialog } from "./crew/continuity/StopTaskDialog";
@@ -53,7 +53,10 @@ import { useVisit } from "./useVisit";
 import { ThreadFind } from "./view/ThreadFind";
 import { BackgroundWorkLine, GoalLine, RunStatusLine } from "./view/ThreadStatusLines";
 import { TopBar } from "./view/ThreadTopBar";
+import { usePanelOverlayTop } from "./view/overlay/usePanelOverlayTop";
 import { useProactivePanels } from "./view/useProactivePanels";
+
+const EMPTY_QUOTE_TARGETS: readonly CrewQuoteTarget[] = [];
 
 function DraftHero({
   project,
@@ -144,8 +147,28 @@ export function ThreadView({ id }: { id: string }) {
     onStopBot: requestStopBot,
     goalActive,
   });
+  // On swapped layouts (phone / maximized) the bot panel hides the Chief transcript, so closing
+  // the panel to read Chief's reply preserves the chosen bot tab (or exposes available live bots).
+  const swappedClosed = (phone || maximized) && !panelPref;
+  const rememberedBotId = swappedClosed && panelTab ? parseBotTab(panelTab) : null;
+  const rememberedBot = useMemo(
+    () => (rememberedBotId ? liveBotTarget(crewChannel.bots, rememberedBotId) : null),
+    [crewChannel.bots, rememberedBotId],
+  );
+  const swappedQuoteTargetsKey = swappedClosed
+    ? availableBotTargets(crewChannel.bots)
+        .map((target) => `${target.botId}\0${target.botName}`)
+        .join("\n")
+    : "";
+  const swappedQuoteTargets = useMemo<readonly CrewQuoteTarget[]>(() => {
+    if (!swappedQuoteTargetsKey) return EMPTY_QUOTE_TARGETS;
+    return swappedQuoteTargetsKey.split("\n").map((entry) => {
+      const [botId = "", botName = ""] = entry.split("\0");
+      return { botId, botName, available: true };
+    });
+  }, [swappedQuoteTargetsKey]);
   const crewQuote = useMemo(() => {
-    const chosenId = botPanelTabs.activeBotId ?? focusedBot?.id ?? null;
+    const chosenId = botPanelTabs.activeBotId ?? focusedBot?.id ?? rememberedBot?.botId ?? null;
     const live = chosenId ? liveBotTarget(crewChannel.bots, chosenId) : null;
     return {
       threadId: id,
@@ -156,7 +179,7 @@ export function ThreadView({ id }: { id: string }) {
         : null,
       openBotTab: botPanelTabs.openBotTab,
     };
-  }, [id, thread?.project_id, crewChannel.bots, botPanelTabs.activeBotId, botPanelTabs.openBotTab, focusedBot]);
+  }, [id, thread?.project_id, crewChannel.bots, botPanelTabs.activeBotId, botPanelTabs.openBotTab, focusedBot, rememberedBot]);
   // Built from the chosen bot's own fields so a bots poll never hands message rows a fresh action.
   const quoteProjectId = crewQuote.projectId;
   const quoteThreadId = crewQuote.threadId;
@@ -171,8 +194,9 @@ export function ThreadView({ id }: { id: string }) {
         quoteBotId && quoteBotName !== undefined && quoteBotAvailable !== undefined
           ? { botId: quoteBotId, botName: quoteBotName, available: quoteBotAvailable }
           : null,
+        swappedQuoteTargets,
       ),
-    [quoteProjectId, quoteThreadId, quoteBotId, quoteBotName, quoteBotAvailable],
+    [quoteProjectId, quoteThreadId, quoteBotId, quoteBotName, quoteBotAvailable, swappedQuoteTargets],
   );
   useProactivePanels(id, thread?.active_run?.id ?? null);
   const lastVisit = useVisit(id, thread?.lifecycle?.visited_at ?? null, thread?.updated_at);
@@ -279,6 +303,10 @@ export function ThreadView({ id }: { id: string }) {
     return cancelledRunStopView({ goalStatus: crewChannel.goalStatus, liveBotIds });
   }, [id, thread?.last_run_state, crewChannel.policy, crewChannel.goalStatus, anyBotLive, crewBots, liveStopsRevision]);
   const engine = useMemo(() => (thread ? engineById(engines, thread.engine) : null), [engines, thread]);
+  // The panel takes the thread's place on the phone and when maximised; otherwise it docks or floats over it.
+  const swapped = effectivePanelOpen && (phone || maximized);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  usePanelOverlayTop(layoutRef, thread ? `${thread.project_id}:${thread.id}` : null, Boolean(thread) && !swapped);
 
   if (!thread) {
     if (missing) {
@@ -301,9 +329,6 @@ export function ThreadView({ id }: { id: string }) {
     );
   }
 
-  // The panel takes the thread's place on the phone and when maximised; otherwise it docks or floats over it.
-  const swapped = effectivePanelOpen && (phone || maximized);
-
   const beforeSend = async () => {
     if (!hero) return;
     recordStart();
@@ -321,7 +346,7 @@ export function ThreadView({ id }: { id: string }) {
     !thread.lifecycle?.archived_at;
 
   return (
-    <div className="thread-layout">
+    <div className="thread-layout" ref={layoutRef}>
       <ProjectActionShortcuts threadId={id} />
       <FavoriteEditorShortcut threadId={id} />
       <section
@@ -351,7 +376,7 @@ export function ThreadView({ id }: { id: string }) {
           bots={crewChannel.bots}
           chiefComms={chiefComms}
         />
-        {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
+        {thread.lifecycle?.relation === "side" || thread.lifecycle?.relation === "side_chat" ? <SideThreadActions key={id} side={thread} /> : null}
         {finding ? <ThreadFind threadId={id} onClose={() => setFinding(false)} /> : null}
         <div className="thread-stage" data-hero={hero || undefined} data-connection={connection ?? undefined}>
           {project && !project.trusted ? (
@@ -481,6 +506,7 @@ export function ThreadView({ id }: { id: string }) {
           maximized={maximized}
           botTabMeta={botPanelTabs.botTabMeta}
           renderBotTab={botPanelTabs.renderBotTab}
+          renderSideChat={() => <SideChatPanel key={thread.id} parent={thread} />}
           renderSessionPanel={() => (
             <SessionPanel key={thread.id} thread={thread} goal={crewChannel.goal ?? null} bots={crewChannel.bots} goalActive={goalActive} />
           )}

@@ -26,6 +26,7 @@ import {
   firstLines,
   lessonsOnly,
   lessonsWord,
+  linesWord,
   proposalName,
   skillText,
   sourceLessons,
@@ -236,7 +237,7 @@ export const isNarrow = (layout: LayoutWidth): boolean => layout === "phone" || 
 /** The lines a card previews of the text, and the label that says so: 8 when wide, 6 when narrow. */
 const previewOf = (lines: number, narrow: boolean): { shown: number; label: string } => {
   const most = narrow ? 6 : 8;
-  return lines > most ? { shown: most, label: `first ${most} of ${lines} lines` } : { shown: lines, label: `${lines} lines` };
+  return lines > most ? { shown: most, label: `first ${most} of ${lines} lines` } : { shown: lines, label: linesWord(lines) };
 };
 
 /** One proposal: its name and one line, what it is based on, the text as proposed, and the person's three acts. */
@@ -304,7 +305,13 @@ function ProposalCard({
             )}
           </b>
           {sources.length > 0 ? (
-            <button type="button" className="cx-pptoggle" aria-expanded={shown} onClick={() => setShown((open) => !open)}>
+            <button
+              type="button"
+              className="cx-pptoggle"
+              aria-expanded={shown}
+              aria-label={`${shown ? "Hide" : "Show"} the ${lessonsWord(shownCount)}: ${title}`}
+              onClick={() => setShown((open) => !open)}
+            >
               <Ic n={shown ? "down" : "right"} sm />
               <span>
                 {shown ? "Hide" : "Show"} the {lessonsWord(shownCount)}
@@ -332,7 +339,7 @@ function ProposalCard({
                   <button
                     type="button"
                     className="cx-ghost cx-sm"
-                    aria-label="Open this lesson"
+                    aria-label={`Open lesson: ${lesson.text}`}
                     onClick={() =>
                       navigate({ name: "settings", section: "crew", crewPage: "lesson", repo: project, id: lesson.id })
                     }
@@ -369,14 +376,14 @@ function ProposalCard({
         <span>{SCAN_NOTE}</span>
       </div>
       <div className="cx-ppacts">
-        <button type="button" className="cx-btn" onClick={onReview}>
+        <button type="button" className="cx-btn" aria-label={`Review ${title}`} onClick={onReview}>
           <Ic n="doc" sm />
           Review
         </button>
-        <button type="button" className="cx-ghost" disabled={!proposal.can_approve} onClick={onApprove}>
+        <button type="button" className="cx-ghost" aria-label={`Approve ${title}`} disabled={!proposal.can_approve} onClick={onApprove}>
           Approve
         </button>
-        <button type="button" className="cx-ghost cx-ppdismiss" onClick={onDismiss}>
+        <button type="button" className="cx-ghost cx-ppdismiss" aria-label={`Dismiss ${title}`} onClick={onDismiss}>
           Dismiss
         </button>
       </div>
@@ -423,7 +430,7 @@ function ApproveConfirm({
           <b>Threads on it can use the skill</b>
           <span>Text</span>
           <b>
-            As proposed, {text.lines} lines.{" "}
+            As proposed, {linesWord(text.lines)}.{" "}
             <button
               type="button"
               className="cx-pptoggle"

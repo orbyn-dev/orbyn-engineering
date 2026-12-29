@@ -396,4 +396,7 @@ pub fn normalize_skill_file(file: Option<&str>) -> Option<String> {
 mod selection_tests;
 
 #[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(test)]
 mod tests;

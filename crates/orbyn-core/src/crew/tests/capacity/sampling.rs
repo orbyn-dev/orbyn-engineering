@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use super::api::{project, quiet};
 use crate::crew::capacity::{
     BATCH_SIZE, CapacitySettings, Sampling, close_batch, sample_after_merge,
 };
@@ -14,10 +15,6 @@ use crate::crew::tests::support::harness::{Turn, World, brief, key, world};
 use crate::store::MergeRecord;
 
 const NOW: i64 = 1_800_000_000;
-
-fn project(w: &World) -> String {
-    w.core.store.thread(&w.lead).unwrap().project_id
-}
 
 fn set_sampling(w: &World, sampling: Sampling) {
     w.core
@@ -48,10 +45,6 @@ async fn landed(w: &World, i: usize, risk: &str) -> MergeRecord {
     merge.crew_id = w.task(task).crew_id;
     merge.id = w.core.store.add_crew_merge(&merge).unwrap();
     merge
-}
-
-async fn quiet() -> World {
-    world(true, Arc::new(|_, _| Turn::Hang)).await
 }
 
 fn rows(w: &World) -> i64 {
@@ -356,7 +349,7 @@ fn set_sampling_of(w: &World, project_id: &str, sampling: Sampling, limit: u32, 
         .unwrap()
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap();
-    let conn = w.core.store.reader();
+    let conn = w.core.store.writer_for_test();
     conn.execute_batch("DROP TRIGGER IF EXISTS audit_events_no_update")
         .unwrap();
     conn.execute(
@@ -372,7 +365,7 @@ async fn landed_at(w: &World, i: usize, risk: &str, at: i64) -> MergeRecord {
     let merge = landed(w, i, risk).await;
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_merges SET merged_unix = ?1 WHERE id = ?2",
             rusqlite::params![at, merge.id],
@@ -464,16 +457,13 @@ async fn sampling_off_then_on_again_resets_the_boundary() {
         w.core.store.crew_sampling_since(&project(&w)).unwrap(),
         Some(T1 + 2000)
     );
-    let mut last = None;
     let mut picked = Vec::new();
     let mut fresh = Vec::new();
     for i in 20..24 {
         let m = landed_at(&w, i, "low", T1 + 2010).await;
         picked = sample_after_merge(&w.core.store, &m, NOW).unwrap();
-        fresh.push(m.clone());
-        last = Some(m);
+        fresh.push(m);
     }
-    assert!(last.is_some());
     assert_eq!(picked.len(), 1);
     assert_eq!(rows(&w), 4);
     assert!(fresh.iter().all(|m| recorded(&w, m) == 1));
@@ -555,7 +545,7 @@ async fn turning_sampling_on_in_another_project_does_not_move_this_projects_boun
     let a = project(&w);
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "INSERT INTO projects (id, name, path, trusted, is_git, created_at) VALUES ('project-b', 'B', '/b', 1, 1, 't')",
             [],
@@ -580,7 +570,7 @@ async fn with_no_readable_start_time_nothing_older_than_now_is_sampled() {
     set_sampling(&w, Sampling::OneInFour);
     // Sampling is on but its audit row is gone (the case the fallback guards).
     {
-        let conn = w.core.store.reader();
+        let conn = w.core.store.writer_for_test();
         conn.execute_batch("DROP TRIGGER IF EXISTS audit_events_no_delete")
             .unwrap();
         conn.execute(
@@ -626,7 +616,7 @@ async fn with_the_preview_flag_off_the_hook_samples_nothing_though_the_same_merg
         let task = format!("sha256:{n:064x}");
         w.core
             .store
-            .reader()
+            .writer_for_test()
             .execute(
                 "INSERT INTO crew_tasks (id, crew_id, run_id, created_at, updated_at) VALUES (?1, 'crew-1', ?2, 't', 't')",
                 rusqlite::params![task, format!("run-{n}")],

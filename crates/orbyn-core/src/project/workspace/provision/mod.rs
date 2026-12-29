@@ -29,7 +29,7 @@ use archive::{
     UNKNOWN, clear_staging, commit_snapshot, read_bundle, recover_replacement, settle_replaced,
     trace_phase, unpack, write_empty_library,
 };
-pub(super) use archive::{UNBUNDLED, idle_poll};
+pub(super) use archive::{IDLE_POLL, UNBUNDLED};
 
 impl Workspace {
     /// Runs fast recovery and returns `true` when the managed library markers exist on disk.
@@ -64,8 +64,7 @@ impl Workspace {
         recover_replacement(&data)?;
         clear_staging(&data)?;
         let root = data.join(LIBRARY_DIR);
-        let mut url =
-            migrate_library_url(&self.default_url).unwrap_or_else(|| self.default_url.clone());
+        let mut url = self.default_url.clone();
         match self.current() {
             Some(state) if state.adopted => return Ok(()),
             Some(state) if state.root.exists() => return self.settle_state(state).await,
@@ -150,8 +149,7 @@ impl Workspace {
     async fn keep_found_library(&self, root: PathBuf) -> Result<()> {
         let tracked = upstream_of(&root).await.is_some();
         let origin = git(&root, &["remote", "get-url", "origin"]).await;
-        let fallback =
-            migrate_library_url(&self.default_url).unwrap_or_else(|| self.default_url.clone());
+        let fallback = self.default_url.clone();
         let url = match origin {
             Ok(bytes) => {
                 let current = text(&bytes);
@@ -173,7 +171,7 @@ impl Workspace {
             }
             Err(_) => fallback,
         };
-        self.clear_skill_library_overlay()?;
+        self.skill_library.clear_overlay()?;
         self.save(WorkspaceState {
             root,
             adopted: false,
@@ -213,7 +211,7 @@ impl Workspace {
         // State first: a crash here reads as a library that went missing, and a
         // finished folder never exists with nothing saying what it is.
         trace_phase("snapshot.state", "begin");
-        self.clear_skill_library_overlay()?;
+        self.skill_library.clear_overlay()?;
         self.save(WorkspaceState {
             root: root.to_path_buf(),
             adopted: false,
@@ -362,7 +360,7 @@ impl Workspace {
                 let err = match self.skill_library.restore_overlay(checkpoint) {
                     Ok(()) => error,
                     Err(re) => {
-                        let _ = self.clear_skill_library_overlay();
+                        let _ = self.skill_library.clear_overlay();
                         CoreError::Invalid(format!(
                             "The snapshot swap failed and the overlay was cleared: {error}; restore: {re}."
                         ))

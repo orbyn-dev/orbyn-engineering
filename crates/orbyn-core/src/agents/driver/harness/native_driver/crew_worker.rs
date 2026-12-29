@@ -39,6 +39,7 @@ pub(crate) struct NativeWorkerEnv {
     pub parent_checkout: PathBuf,
     pub run_dir: PathBuf,
     pub data_dir: Option<PathBuf>,
+    pub turn_policy: super::TurnPolicy,
     pub admitted_plan: AdmittedProviderPlan,
     pub raw_endpoint_url: String,
     pub credentials: Arc<dyn HarnessCredentialResolver>,
@@ -291,6 +292,7 @@ impl CrewWorkerExecutor for NativeCrewWorkerExecutor {
             Arc::clone(&self.env.credentials),
             tools,
             &self.env.raw_endpoint_url,
+            &self.env.turn_policy,
         );
         let transport = match tr {
             Ok(t) => Arc::new(t),
@@ -311,6 +313,7 @@ impl CrewWorkerExecutor for NativeCrewWorkerExecutor {
         let mut limits = self.env.limits.clone();
         limits.max_steps = limits.max_steps.clamp(4, 12);
         let input = TurnInput {
+            images: Vec::new(),
             run_id: child_id.clone(),
             thread_id: self.env.thread_id.clone(),
             user_prompt: spec.prompt.clone(),

@@ -378,8 +378,8 @@ fn identity_check_flags_can_be_disabled() {
         Verdict::Pass
     );
 
-    // With the body check disabled, a mismatched body passes; the detail check
-    // still catches the selected/detail disagreement.
+    // With detail and body checks disabled, a mismatched body is ignored while
+    // the enabled actions check still catches stale actions.
     let body_off = ScenarioSpec::new(
         "body check off",
         FixtureKind::ReviewsSwitchIdentity,

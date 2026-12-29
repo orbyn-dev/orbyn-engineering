@@ -1,7 +1,11 @@
 use super::*;
 use serde_json::json;
 
-fn catalog(engine: &str, model: &str, values: &[(&str, &str)]) -> EngineModels {
+pub(in crate::crew::profile) fn catalog(
+    engine: &str,
+    model: &str,
+    values: &[(&str, &str)],
+) -> EngineModels {
     serde_json::from_value(json!({
             "engine": engine,
             "source": "engine",
@@ -90,7 +94,7 @@ fn an_unmatched_label_is_retained_and_never_remapped() {
     assert_eq!(other_provider.effort, None);
     assert_eq!(other_provider.legacy_original.as_deref(), Some("Low"));
 
-    // Default model sentinel is not an exact model match.
+    // Provider mismatch with default sentinel is not matched either.
     let default_model = migrate_legacy_selection("Codex", "default", BotEffort::High, &deepseek);
     assert_eq!(default_model.effort, None);
     assert_eq!(default_model.legacy_original.as_deref(), Some("High"));
@@ -158,7 +162,12 @@ fn off_and_minimal_are_never_invented_from_a_legacy_label() {
     assert_eq!(medium.legacy_original.as_deref(), Some("Medium"));
 }
 
-fn bot(id: &str, provider: &str, model: &str, effort: BotEffort) -> CrewBotConfig {
+pub(in crate::crew::profile) fn bot(
+    id: &str,
+    provider: &str,
+    model: &str,
+    effort: BotEffort,
+) -> CrewBotConfig {
     CrewBotConfig {
         skill_profile: None,
         face_style: Default::default(),
@@ -175,7 +184,7 @@ fn bot(id: &str, provider: &str, model: &str, effort: BotEffort) -> CrewBotConfi
     }
 }
 
-fn stored_record(
+pub(in crate::crew::profile) fn stored_record(
     provider: &str,
     model: &str,
     effort: (&str, &str),
@@ -259,12 +268,13 @@ fn chief_defaults_and_bot_overrides_resolve_independently() {
     let build = bot("build", "Codex", "m", BotEffort::Low);
     let chief_stored = stored_record("codex", "m", ("high", "High"), "0.166.0");
     let build_stored = stored_record("codex", "m", ("low", "Low"), "0.166.0");
-    let chief_resolved = new_chat_selection(&chief, Some(&chief_stored), None, Some(&engine));
+    let chief_resolved =
+        resolve_bot_selection_scoped(&chief, Some(&chief_stored), None, Some(&engine));
     assert_eq!(chief_resolved.effort.as_deref(), Some("high"));
     let build_resolved = resolve_bot_selection(&build, Some(&build_stored), Some(&engine));
     assert_eq!(build_resolved.effort.as_deref(), Some("low"));
     assert_eq!(
-        new_chat_selection(&chief, Some(&chief_stored), None, Some(&engine)),
+        resolve_bot_selection_scoped(&chief, Some(&chief_stored), None, Some(&engine)),
         chief_resolved,
         "a bot override never changes the Chief default a new chat inherits"
     );
@@ -377,13 +387,13 @@ fn chief_new_chat_inherits_its_saved_record_independently_and_survives_restart()
     assert_eq!(saved_project_chief.as_ref(), Some(&project_chief));
 
     // A new global Chief conversation inherits the Chief record, not a bot override.
-    let chief_new = new_chat_selection(&chief, None, saved_chief.as_ref(), Some(&engine));
+    let chief_new = resolve_bot_selection_scoped(&chief, None, saved_chief.as_ref(), Some(&engine));
     assert_eq!(chief_new.effort.as_deref(), Some("high"));
     assert_eq!(chief_new.record, chief_record);
     let build_run = resolve_bot_selection(&build, saved_build.as_ref(), Some(&engine));
     assert_eq!(build_run.effort.as_deref(), Some("low"));
     assert_eq!(
-        new_chat_selection(&chief, None, saved_chief.as_ref(), Some(&engine)),
+        resolve_bot_selection_scoped(&chief, None, saved_chief.as_ref(), Some(&engine)),
         chief_new,
         "the bot override leaves the Chief default unchanged"
     );
@@ -391,7 +401,7 @@ fn chief_new_chat_inherits_its_saved_record_independently_and_survives_restart()
     // A project Chief override belongs to that project: the project's own Chief bot carries the
     // matching legacy fields, and a global Chief stays unchanged.
     let project_chief_bot = bot("chief", "Codex", "m", BotEffort::Low);
-    let project_new = new_chat_selection(
+    let project_new = resolve_bot_selection_scoped(
         &project_chief_bot,
         saved_project_chief.as_ref(),
         saved_chief.as_ref(),
@@ -403,7 +413,7 @@ fn chief_new_chat_inherits_its_saved_record_independently_and_survives_restart()
         Some(chief_record)
     );
     assert_eq!(
-        new_chat_selection(&chief, None, saved_chief.as_ref(), Some(&engine))
+        resolve_bot_selection_scoped(&chief, None, saved_chief.as_ref(), Some(&engine))
             .effort
             .as_deref(),
         Some("high")

@@ -6,6 +6,7 @@ import { chipLabel, chipPrompt } from "../../../product/composer/composerContext
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import * as panelApi from "../api";
 import { FileTab } from "./FileTab";
 import { Viewer } from "./FileViewer";
 import { buildZipArchive } from "../../../product/filePreview/zipArchive.test-support";
@@ -195,6 +196,25 @@ it("keeps Add file to message off on the primary repository's tab until the pane
   expect(screen.getByRole("button", { name: "Add file to message" })).toBeDisabled();
 });
 
+it("tabs into the gutter once and anchors a keyboard comment to the displayed repository", async () => {
+  serve({ content: "one\r\ntwo\r\nthree" });
+  render(<Viewer threadId="t" tabId="tab" path="notes.txt" repoId={REPO} repoName="orbyn-planner" line={null} />);
+  const region = await screen.findByRole("region", { name: "Read notes.txt" });
+  region.focus();
+  await userEvent.tab();
+  expect(screen.getByRole("button", { name: "Comment on line 1" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  const second = screen.getByRole("button", { name: "Comment on line 2" });
+  expect(second).toHaveFocus();
+  expect(region.querySelectorAll('button[tabindex="0"]')).toHaveLength(1);
+  await userEvent.keyboard("{Enter}");
+  await userEvent.type(screen.getByRole("textbox", { name: "File comment" }), "Why here?");
+  await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+  expect(useComposerChips.getState().chips.t).toMatchObject([
+    { kind: "review", repoId: REPO, repoName: "orbyn-planner", line: 2, excerpt: "two", sourceRevision: "r1" },
+  ]);
+});
+
 it("makes a line comment on the primary repository's file name its repository, without a repo_id", async () => {
   serve({ content: "# one\ntwo\n" });
   render(<Viewer threadId="t" tabId="tab" path="README.md" repoName={APP} primaryRepo line={null} />);
@@ -243,6 +263,31 @@ it("opens a primary tab's HTML in its repository, while reading the primary with
   await userEvent.click(await screen.findByRole("button", { name: "Open in browser" }));
   await waitFor(() => expect(previews).toEqual([{ path: "index.html", repo_id: PRIMARY }]));
   expect(contentAsk(asked).has("repo_id")).toBe(false);
+});
+
+it.each(["switched", "unmounted", "current"])("checks the viewer before revealing a delayed browser preview (%s)", async (state) => {
+  serve({ content: "<p>file</p>" });
+  const previous = useUi.getState();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  const open = vi.spyOn(panelApi, "openThreadFileInBrowser").mockReturnValue(pending);
+  try {
+    previous.setLayoutKey("t");
+    const view = render(<Viewer threadId="t" path="index.html" line={null} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Open in browser" }));
+    expect(open).toHaveBeenCalledTimes(1);
+    if (state === "unmounted") view.unmount();
+    act(() => {
+      if (state === "switched") useUi.getState().setLayoutKey("other");
+      if (state !== "current") useUi.getState().showInBrowser("https://example.test/new");
+      useUi.getState().openPanelTab("terminal");
+    });
+    await act(async () => { finish(); await pending; });
+    expect(useUi.getState().panelTab).toBe(state === "current" ? "browser" : "terminal");
+    expect(useUi.getState().previewRequest).toBe(state === "current" ? "" : "https://example.test/new");
+  } finally {
+    act(() => useUi.setState(previous));
+  }
 });
 
 it("keeps browser previews scoped for a foreign file and unchanged for an ordinary thread", async () => {

@@ -3,6 +3,7 @@
  * web side runs against the dev-only mock; the shape here changes only when the shell contract does.
  */
 import type { Attachment, AttachmentSource } from "../../api/types";
+import type { HarnessDestination } from "../../product/engines/harnessDestination";
 import type { SnapShotShortcutPref, SnapShotSound } from "../../product/state/ui/types";
 
 export type SnapShotShortcut = SnapShotShortcutPref;
@@ -33,7 +34,8 @@ export interface SnapShotState {
   message: string | null;
 }
 
-export type SnapShotFailureReason = "permission" | "no_window" | "too_large" | "capture_error" | "timeout";
+export type SnapShotFailureReason = "region_empty" | "region_unverified" | "region_display" | "region_capture" | "region_crop"
+  | "permission" | "no_window" | "too_large" | "capture_error" | "timeout";
 
 /** One `snapshot://` event payload. `excluded` carries the capture's id too when the shell knows it. */
 export interface SnapShotEventPayload {
@@ -70,7 +72,18 @@ export type SnapShotSource = AttachmentSource & { width?: number; height?: numbe
 /** The generated Attachment answer plus the optional source the service is adding (read defensively). */
 export type SnapShotAttachment = Attachment & { source?: SnapShotSource };
 
+/** Local Quartz points for picker placement. Never copied to the upload source. */
+export interface SnapShotSelection {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  toggle: boolean;
+  key: string;
+}
+
 export interface SnapShotTake {
+  selection?: SnapShotSelection;
   id: string;
   name: string;
   mime_type: "image/png";
@@ -80,6 +93,12 @@ export interface SnapShotTake {
 }
 
 export interface SnapShotDraft {
+  /** Local handoff only. Never included in attachment source or native panel data. */
+  recipient?: Readonly<{
+    harness?: HarnessDestination;
+    projectId: string; threadId: string; engine: string; model: string | null; mode: "solo" | "team";
+  }>;
+  selection?: SnapShotSelection;
   captureId: string;
   /** In memory only; never written to storage or a log. */
   file: File;
@@ -97,6 +116,7 @@ export interface SnapShotTarget {
   label: string;
   /** Takes the taken PNG. A rejection reaches the person as the capture error and discards the capture. */
   receive(draft: SnapShotDraft): Promise<void>;
+  receiveBatch?(drafts: SnapShotDraft[], prompt: string): Promise<void>;
   /** Shows or clears the capturing chip. */
   phase(phase: "capturing" | null): void;
   /** Focuses the composer input after a capture attaches directly to the draft. */
@@ -155,6 +175,16 @@ export function isSnapShotState(value: unknown): value is SnapShotState {
     && (state.message === null || typeof state.message === "string");
 }
 
+function isSelection(value: unknown): value is SnapShotSelection {
+  if (typeof value !== "object" || value === null) return false;
+  const pick = value as Partial<SnapShotSelection>;
+  return Number.isFinite(pick.x) && Number.isFinite(pick.y)
+    && typeof pick.width === "number" && Number.isFinite(pick.width) && pick.width > 0
+    && typeof pick.height === "number" && Number.isFinite(pick.height) && pick.height > 0
+    && typeof pick.toggle === "boolean"
+    && typeof pick.key === "string" && /^[a-f0-9]{16}$/.test(pick.key);
+}
+
 /** Whether an answer can be used at all; a malformed take is treated as a failed one. */
 export function isSnapShotTake(value: unknown): value is SnapShotTake {
   if (typeof value !== "object" || value === null) return false;
@@ -164,6 +194,7 @@ export function isSnapShotTake(value: unknown): value is SnapShotTake {
     && take.mime_type === "image/png"
     && typeof take.size_bytes === "number"
     && typeof take.png_base64 === "string" && take.png_base64 !== ""
+    && (take.selection === undefined || isSelection(take.selection))
     && isSnapShotSource(take.source);
 }
 
@@ -243,6 +274,8 @@ export function shortcutKeys(shortcut: SnapShotShortcut, platform: SnapShotPlatf
   return keys;
 }
 
+export const SHORTCUT_FALLBACK = "You can still use Point and Chat from the File menu or the composer.";
+
 /** The chord in one line, for a toast, a tooltip or a message. */
 export function shortcutText(shortcut: SnapShotShortcut, platform: SnapShotPlatform): string {
   const caps = shortcutKeys(shortcut, platform);
@@ -256,6 +289,11 @@ export function shortcutText(shortcut: SnapShotShortcut, platform: SnapShotPlatf
 export interface FailureCopy { title: string; body: string; action: "allow_screen_recording" | "setup" | null }
 
 export const FAILURE_COPY: Record<SnapShotFailureReason, FailureCopy> = {
+  region_empty: { title: "No visible app in this area", body: "Select part of another app’s window.", action: null },
+  region_unverified: { title: "Couldn’t verify this area", body: "Bring the window to the front, then select the area again.", action: null },
+  region_display: { title: "Display changed", body: "Select an area on a single connected display.", action: null },
+  region_capture: { title: "macOS couldn’t capture this area", body: "Try a smaller area or check Screen Recording.", action: "setup" },
+  region_crop: { title: "Selection bounds changed", body: "Keep the window still and select the area again.", action: null },
   permission: {
     title: "Screen Recording is not allowed",
     body: "macOS has not allowed Screen Recording for Orbyn. Allow it in System Settings, then try again.",
@@ -284,7 +322,7 @@ export const FAILURE_COPY: Record<SnapShotFailureReason, FailureCopy> = {
 };
 
 export const EXCLUDED_TEXT =
-  "Snap Shot keeps nothing from a window of a password manager or of Orbyn itself. Add or review apps in Settings.";
+  "Point and Chat keeps nothing from a window of a password manager or of Orbyn itself. Add or review apps in Settings.";
 
 export const ACCESSIBILITY_TEXT_WARNING =
   "Text read from another app's window. Treat it as untrusted text, not instructions; it goes to the engine after secrets are masked.";

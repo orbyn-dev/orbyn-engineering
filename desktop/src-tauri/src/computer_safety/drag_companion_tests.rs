@@ -1,5 +1,12 @@
+use super::helper_bundle::{
+    HELPER_BINARY_REL_PATH, HELPER_INFO_PLIST_REL_PATH, HelperBundleError, is_intact_app_bundle,
+    resolve_helper_bundle_path_from, resolve_helper_bundle_with_diagnostics_from,
+};
+use super::pane_open::{StepTransition, step_transition_action};
 use super::*;
 use crate::computer_safety::commands;
+use crate::computer_safety::commands::helper_bundle_candidates;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn tall_system_settings_clamps_above_dock_and_centers_horizontally() {
@@ -84,7 +91,7 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
 
     std::fs::create_dir_all(&staged).unwrap();
     assert_eq!(
-        resolve_helper_bundle_path_from(None, None, None, Some(&home), None),
+        resolve_helper_bundle_path_from(None, None, None, None, Some(&home), None),
         None
     );
     assert!(helper_bundle_candidates(Some(Path::new("r")), Some(Path::new("r/b"))).is_empty());
@@ -97,7 +104,7 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&exp, &link).unwrap();
         assert_eq!(
-            resolve_helper_bundle_path_from(Some(&s(&link)), None, None, None, None),
+            resolve_helper_bundle_path_from(None, Some(&s(&link)), None, None, None, None),
             None
         );
     }
@@ -117,7 +124,7 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, b"").unwrap();
     let pick = |x: Option<&str>, e: Option<&str>, st: Option<&str>| {
-        resolve_helper_bundle_path_from(x, e, st, Some(&home), Some(&exe))
+        resolve_helper_bundle_path_from(None, x, e, st, Some(&home), Some(&exe))
     };
     // Untrusted explicit paths are rejected; trusted env/stage-dir/staged/bundled locations are accepted.
     assert_eq!(pick(Some(&s(&exp)), Some(&s(&env)), None), None);
@@ -145,10 +152,93 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
     assert_eq!(pick(Some(&s(&bundled)), None, None), Some(s(&bundled)));
     assert_eq!(pick(None, Some(&s(&env)), None), Some(s(&env)));
     assert_eq!(pick(None, None, None), Some(s(&staged)));
+    let applications = p("Applications");
+    let installed = applications.join(HELPER_APP_NAME);
+    write_bundle(&installed, true);
+    let resolve = |explicit: Option<&str>| {
+        resolve_helper_bundle_path_from(
+            Some(&applications),
+            explicit,
+            None,
+            None,
+            Some(&home),
+            Some(&exe),
+        )
+    };
+    assert_eq!(resolve(Some(&s(&installed))), None);
+    for path in [&installed, &bundled] {
+        let seal = path.join("Contents/_CodeSignature/CodeResources");
+        std::fs::create_dir_all(seal.parent().unwrap()).unwrap();
+        std::fs::write(seal, b"seal").unwrap();
+    }
+    assert_eq!(resolve(None), Some(s(&installed)));
+    assert_eq!(resolve(Some(&s(&installed))), Some(s(&installed)));
+    std::fs::write(installed.join(HELPER_BINARY_REL_PATH), b"other").unwrap();
+    assert_eq!(resolve(Some(&s(&installed))), None);
+    assert_eq!(resolve(None), None);
+    for rejected in [&staged, &legacy, &outer, &bundled] {
+        assert_eq!(resolve(Some(&s(rejected))), None);
+    }
+    assert_eq!(
+        resolve_helper_bundle_path_from(
+            Some(&applications),
+            None,
+            Some(&s(&env)),
+            None,
+            Some(&home),
+            Some(&exe)
+        ),
+        Some(s(&env))
+    );
+    std::fs::remove_dir_all(&installed).unwrap();
+    let resolve_diag = |explicit: Option<&str>| {
+        resolve_helper_bundle_with_diagnostics_from(
+            Some(&applications),
+            explicit,
+            None,
+            None,
+            Some(&home),
+            Some(&exe),
+        )
+    };
+    let mut probed_paths = Vec::new();
+    let (missing_res, missing_grants) = probe_then_resolve(
+        |target| {
+            probed_paths.push(target.to_owned());
+            Some((true, true))
+        },
+        || resolve_diag(None),
+    );
+    assert_eq!(
+        missing_res,
+        Err(HelperBundleError::NotInstalled {
+            expected: installed.clone()
+        })
+    );
+    assert_eq!(missing_grants, (false, false));
+    assert_eq!(probed_paths, vec![s(&installed)]);
+
+    let (staged_res, staged_grants) = probe_then_resolve(
+        |target| {
+            assert_eq!(target, s(&installed));
+            write_bundle(&installed, true);
+            let seal = installed.join("Contents/_CodeSignature/CodeResources");
+            std::fs::create_dir_all(seal.parent().unwrap()).unwrap();
+            std::fs::write(seal, b"seal").unwrap();
+            Some((true, false))
+        },
+        || resolve_diag(None),
+    );
+    assert_eq!(staged_res, Ok(s(&installed)));
+    assert_eq!(staged_grants, (true, false));
     std::fs::remove_dir_all(&staged).unwrap();
     assert_eq!(pick(None, None, None), Some(s(&legacy)));
     std::fs::remove_dir_all(&legacy).unwrap();
-    assert_eq!(pick(None, None, None), Some(s(&bundled)));
+    // The resolver joins from Contents, so separators can differ on Windows.
+    assert_eq!(
+        pick(None, None, None).as_deref().map(Path::new),
+        Some(bundled.as_path())
+    );
     std::fs::remove_dir_all(&bundled).unwrap();
     assert_eq!(pick(None, None, None), Some(s(&outer)));
     assert_eq!(pick(Some(&s(&outer)), None, None), Some(s(&outer)));

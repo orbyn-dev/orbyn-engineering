@@ -193,6 +193,63 @@ async fn autopilot_approves_sem_read_tools_inside_worktree_and_rejects_escaped_f
         &worktree,
     );
 
+    // OpenCode's host correlates the read ID and arguments before replacing a path title.
+    let path = worktree.join("src/lib.rs").to_string_lossy().into_owned();
+    let read = |title: &str, file: &str| {
+        crate::agents::driver::acp::permission_action(&json!({
+            "toolCall": { "toolCallId": "a", "kind": "read", "title": title, "rawInput": { "path": file } }
+        }))
+    };
+    let mut researcher = scope(
+        "bot-sem-1",
+        &project.id,
+        PermissionMode::FullAccess,
+        &worktree,
+    );
+    researcher.engine = "opencode".into();
+    researcher.family = "acp".into();
+    let valid = read("read", &path);
+    assert_eq!(valid.summary, format!("Read {path}"));
+    assert_eq!(
+        core.crew_review_action(&researcher, &valid).await,
+        Review::Pass
+    );
+    let location_read = |title: &str, file: &str| {
+        crate::agents::driver::acp::permission_action(&json!({
+            "toolCall": { "kind": "read", "title": title, "locations": [{ "path": file }] }
+        }))
+    };
+    let located = location_read("Read", &path);
+    assert_eq!(
+        core.crew_review_action(&researcher, &located).await,
+        Review::Pass
+    );
+    for denied in [
+        read(&path, &path),
+        read("read", "../outside.rs"),
+        read("Read", "../outside.rs"),
+        location_read("read", "../outside.rs"),
+        location_read("rEaD", "../outside.rs"),
+        location_read("rEaD", ""),
+    ] {
+        assert!(matches!(
+            core.crew_review_action(&researcher, &denied).await,
+            Review::Deny(_)
+        ));
+    }
+    researcher.write_scope = None;
+    for denied in [
+        valid,
+        located,
+        read("Read", &path),
+        location_read("read", &path),
+    ] {
+        assert!(matches!(
+            core.crew_review_action(&researcher, &denied).await,
+            Review::Deny(_)
+        ));
+    }
+
     let safe_asks = [
         classify_tool(
             "sem_find",

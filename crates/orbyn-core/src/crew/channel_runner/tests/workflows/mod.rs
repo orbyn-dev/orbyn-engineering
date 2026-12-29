@@ -10,7 +10,7 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 
-use super::{NewProject, NewThread, TempDir, stub_core, test_bot, test_profile};
+use super::{NewProject, TempDir, add_project_and_thread, stub_core, test_bot, test_profile};
 use crate::app::Core;
 use crate::crew::autopilot::{Mode, ModeScope};
 use crate::crew::goal::CrewGoalStore;
@@ -59,33 +59,15 @@ fn fixture() -> Fixture {
             "initial",
         ],
     );
-    let path = repo.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &path,
-            name: "calendar",
-            is_git: true,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let thread = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, thread) = add_project_and_thread(
+        &core,
+        &dir,
+        "workflow-repo",
+        "calendar",
+        true,
+        "chief",
+        "alpha",
+    );
     let bot = test_bot(BotEffort::Default);
     let mut profile = test_profile(&project.id, bot.clone());
     profile.checks = vec!["cargo test".into()];

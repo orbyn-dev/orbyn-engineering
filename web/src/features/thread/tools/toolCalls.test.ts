@@ -83,6 +83,20 @@ describe("tool call rows", () => {
     const commands = callRuns([call("Bash", { command: "a" }), call("Bash", { command: "b" })])[0]!;
     expect(runLabel(commands, false).verb).toBe("Ran 2 commands");
     expect(runLabel(commands, true).verb).toBe("Running 2 commands");
+    expect(runLabel(commands, 1).verb).toBe("Running 1 of 2 commands");
+    expect(runLabel(commands, 2).verb).toBe("Running 2 commands");
+    expect(runLabel(commands, 0).verb).toBe("Ran 2 commands");
+    const fourCommands = callRuns([
+      call("Bash", { command: "a" }),
+      call("Bash", { command: "b" }),
+      call("Bash", { command: "c" }),
+      call("Bash", { command: "d" }),
+    ])[0]!;
+    expect(runLabel(fourCommands, 2).verb).toBe("Running 2 of 4 commands");
+    expect(runLabel(callRuns([call("Grep", { pattern: "a" })])[0]!, false).verb).toBe("Searched the code 1 time");
+    expect(runLabel(callRuns([call("Grep", { pattern: "a" }), call("Grep", { pattern: "b" })])[0]!, false).verb).toBe("Searched the code 2 times");
+    expect(runLabel(callRuns([call("mcp__srv__tool", {})])[0]!, false).verb).toBe("1 MCP call");
+    expect(runLabel(callRuns([call("mcp__srv__tool", {}), call("mcp__srv__tool", {})])[0]!, false).verb).toBe("2 MCP calls");
   });
 
   it("counts a group's unmet outcomes apart from the calls its count names", () => {

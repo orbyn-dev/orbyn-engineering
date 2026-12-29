@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../../../api/types";
 import { clockTime, fullTime } from "../../../../lib/format";
 import { useLayoutWidth } from "../../../../lib/useLayout";
@@ -20,6 +20,7 @@ import {
   type WorkLogEntry, type WorkLogFilter, type WorkLogRunGroup,
 } from "./chiefWorkLogModel";
 import { openChiefActivity } from "./openChiefActivity";
+import { focusIfDropped } from "../../focus/focusRestore";
 import "./chiefComms.css";
 
 const KIND_LABELS: Record<string, string> = { update: "Update", question: "Question", final: "Final" };
@@ -180,6 +181,10 @@ export function ChiefWorkLogView({ threadId, activeRunId }: { threadId: string; 
   const phone = useLayoutWidth() === "phone";
   const workLogTarget = useWorkLogTarget(threadId);
   const rootRef = useRef<HTMLDivElement>(null);
+  const allFilterBtnRef = useRef<HTMLButtonElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const clearFilterBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<{ threadId: string; target: "search" | "all" } | null>(null);
   const [filter, setFilter] = useState<WorkLogFilter>("all");
   const [query, setQuery] = useState("");
   const [toggledRuns, setToggledRuns] = useState<Readonly<Record<string, boolean>>>({});
@@ -189,7 +194,15 @@ export function ChiefWorkLogView({ threadId, activeRunId }: { threadId: string; 
   const isFiltered = filter !== "all" || query.trim().length > 0;
   const newestRunKey = runs[0]?.runId ?? null;
 
-  useEffect(() => { setToggledRuns({}); setFilter("all"); setQuery(""); }, [threadId]);
+  useEffect(() => { pendingFocusRef.current = null; setToggledRuns({}); setFilter("all"); setQuery(""); }, [threadId]);
+
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || isFiltered) return;
+    pendingFocusRef.current = null;
+    if (pending.threadId !== threadId) return;
+    focusIfDropped(pending.target === "search" ? searchInputRef.current ?? allFilterBtnRef.current : allFilterBtnRef.current ?? searchInputRef.current);
+  }, [isFiltered, threadId]);
 
   useEffect(() => {
     if (!workLogTarget) return;
@@ -220,7 +233,7 @@ export function ChiefWorkLogView({ threadId, activeRunId }: { threadId: string; 
             <div className="chief-wl-filters" role="radiogroup" aria-label="Work log filter" data-worklog-filters={WORK_LOG_FILTERS.length}>
               {WORK_LOG_FILTERS.map((option, index) => (
                 <button
-                  key={option.id} type="button" className="chief-wl-chip" role="radio"
+                  key={option.id} ref={option.id === "all" ? allFilterBtnRef : undefined} type="button" className="chief-wl-chip" role="radio"
                   tabIndex={filter === option.id ? 0 : -1} aria-checked={filter === option.id}
                   onClick={() => setFilter(option.id)}
                   onKeyDown={(event) => {
@@ -237,13 +250,16 @@ export function ChiefWorkLogView({ threadId, activeRunId }: { threadId: string; 
               ))}
             </div>
             <div className="chief-wl-search-row">
-              <input type="search" className="chief-wl-search" aria-label="Search work log" placeholder="Search work log…"
+              <input ref={searchInputRef} type="search" className="chief-wl-search" aria-label="Search work log" placeholder="Search work log…"
                 value={query} onChange={(event) => setQuery(event.target.value)} />
             </div>
             {isFiltered ? (
               <div className="chief-wl-matches">
                 <span role="status">{matchedEntries} of {totalEntries} {totalEntries === 1 ? "entry" : "entries"}</span>
-                <Button small tone="quiet" onClick={() => { setFilter("all"); setQuery(""); }}>Clear filter</Button>
+                <Button ref={clearFilterBtnRef} small tone="quiet" onClick={() => {
+                  if (clearFilterBtnRef.current === document.activeElement) pendingFocusRef.current = { threadId, target: query.trim().length > 0 ? "search" : "all" };
+                  setFilter("all"); setQuery("");
+                }}>Clear filter</Button>
               </div>
             ) : null}
           </div>

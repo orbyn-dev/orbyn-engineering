@@ -9,7 +9,8 @@ use super::protocol::{
 };
 use super::text;
 use crate::agents::driver::{
-    EngineEvent, EngineOutcome, ItemRecord, diagnostics, diff_activity, proposed_plan_events,
+    EngineEvent, EngineOutcome, ItemRecord, acp::non_empty_str, diagnostics, diff_activity,
+    proposed_plan_events,
 };
 use crate::util::new_id;
 
@@ -501,13 +502,6 @@ fn snapshot(message_id: String, activity_type: &str, content: Value) -> EngineEv
         replace: Some(true),
     }
     .into()
-}
-
-fn non_empty_str(value: Option<&Value>) -> Option<&str> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
 }
 
 fn first_non_empty<'a>(item: &'a Value, ptrs: &[&str]) -> Option<&'a str> {

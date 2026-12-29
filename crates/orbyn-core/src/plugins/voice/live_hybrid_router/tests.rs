@@ -172,6 +172,7 @@ async fn say(core: &Core, text: &str) {
     core.ingest_live_transcript(LiveTalkerTranscriptRequest {
         text: text.into(),
         is_final: true,
+        ..Default::default()
     })
     .await
     .unwrap();

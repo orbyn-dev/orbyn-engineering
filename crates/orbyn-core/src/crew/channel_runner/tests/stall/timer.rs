@@ -8,7 +8,7 @@ use crate::util::unix_now;
 
 #[tokio::test(start_paused = true)]
 async fn bounded_timer_pauses_one_failure_episode_at_grace_without_sleeping_for_real() {
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     for n in 0..3 {
         failed_call(&f, &format!("timer-{n}"), "Bash", "{\"cmd\":\"false\"}");
     }
@@ -48,7 +48,7 @@ async fn bounded_timer_pauses_one_failure_episode_at_grace_without_sleeping_for_
 
 #[tokio::test(start_paused = true)]
 async fn human_stop_cancels_the_pending_bounded_timer() {
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     for n in 0..3 {
         failed_call(&f, &format!("cancel-{n}"), "Bash", "{\"cmd\":\"false\"}");
     }

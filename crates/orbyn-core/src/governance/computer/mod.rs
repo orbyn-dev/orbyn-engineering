@@ -24,6 +24,9 @@ mod policy_tests;
 #[cfg(test)]
 #[path = "tests/stream_overlay_tests.rs"]
 mod stream_overlay_tests;
+#[cfg(test)]
+#[path = "tests/support.rs"]
+mod test_support;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -186,7 +189,7 @@ pub struct ComputerGateway {
     idle: Notify,
     instant_scroll: std::sync::Mutex<instant::InstantScrollMemory>,
     helper_events: helper::HelperEventBridge,
-    safety_sync_lock: tokio::sync::Mutex<()>,
+    safety_synced: tokio::sync::Mutex<bool>,
 }
 
 /// Keeps an action counted until its dispatch and result audit finish.
@@ -228,7 +231,7 @@ impl ComputerGateway {
             idle: Notify::new(),
             instant_scroll: std::sync::Mutex::new(instant::InstantScrollMemory::new()),
             helper_events,
-            safety_sync_lock: tokio::sync::Mutex::new(()),
+            safety_synced: tokio::sync::Mutex::new(false),
         }
     }
 
@@ -262,19 +265,25 @@ impl ComputerGateway {
     }
     pub async fn sync_safety_monitor_from_store(&self) {
         self.ensure_helper_listener();
-        let _guard = self.safety_sync_lock.lock().await;
+        let mut synced = self.safety_synced.lock().await;
         let cfg = self.store.computer_use_config().unwrap_or_default();
         self.backend.sync_safety_monitor(&cfg).await;
+        *synced = true;
     }
 
-    pub async fn sync_safety_monitor(&self, config: &ComputerUseConfig) {
-        self.ensure_helper_listener();
-        let _guard = self.safety_sync_lock.lock().await;
-        let cfg = self
-            .store
-            .computer_use_config()
-            .unwrap_or_else(|_| config.clone());
-        self.backend.sync_safety_monitor(&cfg).await;
+    // A daemon restart preserves settings but loses the driver's monitor intent.
+    // Restore once only. A takeover must never re-arm on the next action.
+    async fn restore_safety_for_input(&self) {
+        let mut synced = self.safety_synced.lock().await;
+        if *synced || self.last_interrupt().is_some() {
+            return;
+        }
+        let cfg = self.config();
+        if cfg.enabled && cfg.mode == ComputerMode::Controlled {
+            self.ensure_helper_listener();
+            self.backend.sync_safety_monitor(&cfg).await;
+            *synced = true;
+        }
     }
 
     pub fn status(&self) -> ComputerStatus {
@@ -324,19 +333,6 @@ impl ComputerGateway {
         since_seq: Option<u64>,
     ) -> Result<Option<CapturedFrame>> {
         self.backend.latest_stream_frame(since_seq).await
-    }
-
-    /// Pauses Computer Use by immediately halting any active capture stream and waiting for
-    /// in-flight actions to finish.
-    pub async fn pause(&self) {
-        self.backend.stop_stream().await;
-        self.wait_for_idle().await;
-    }
-
-    /// Aborts active Computer Use work by immediately halting capture and waiting for idle.
-    pub async fn abort(&self) {
-        self.backend.stop_stream().await;
-        self.wait_for_idle().await;
     }
 
     /// Counts an action before its final gate check so a disabling config write can wait for
@@ -458,6 +454,9 @@ impl ComputerGateway {
                 ((*thread_id).to_owned(), None, (*actor).to_owned(), false)
             }
         };
+        if resolved.kind == ActionKind::Computer && !policy::is_guide_only_action(&action.action) {
+            self.restore_safety_for_input().await;
+        }
         // Register before the final gate check: pause writes disabled config first
         // and then waits for in-flight actions, so an action that passes this check
         // either finishes before pause confirms or sees the disabled config here.

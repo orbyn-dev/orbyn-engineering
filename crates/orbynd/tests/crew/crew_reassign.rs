@@ -33,7 +33,7 @@ fn options(checkout: &Path) -> Options {
     }
 }
 
-fn project(dir: &TempDir) -> PathBuf {
+pub(super) fn project(dir: &TempDir) -> PathBuf {
     let path = dir.path().join("project");
     std::fs::create_dir_all(&path).unwrap();
     run_git(&path, &["init", "-q", "-b", "main"]);
@@ -46,18 +46,11 @@ fn project(dir: &TempDir) -> PathBuf {
     support::canonical(&path)
 }
 
-/// The lead starts one task that pins an engine this machine does not have. Returns the task id and the start's answer.
-async fn unstartable_task(service: &Service, lead: &str) -> (String, Value) {
-    let brief = json!({
-        "kind": "implement",
-        "outcome": "Write note.txt and commit it.",
-        "inputs": [],
-        "files": [{ "path": "note.txt", "mode": "write" }],
-        "allowed_effects": ["read_repo", "write_leased"],
-        "stop_when": ["The note is committed."],
-        "budget": { "turns": 5, "minutes": 10 },
-        "engine": { "id": "ghost", "assigned_by": "lead" }
-    });
+pub(super) async fn start_crew_task(
+    service: &Service,
+    lead: &str,
+    brief: Value,
+) -> (String, Value) {
     let answer_key = json!({
         "checks": [{
             "id": "chk-ok", "kind": "command", "params": { "run": "exit 0" },
@@ -87,6 +80,25 @@ async fn unstartable_task(service: &Service, lead: &str) -> (String, Value) {
     (task, started)
 }
 
+/// The lead starts one task that pins an engine this machine does not have. Returns the task id and the start's answer.
+async fn unstartable_task(service: &Service, lead: &str) -> (String, Value) {
+    start_crew_task(
+        service,
+        lead,
+        json!({
+            "kind": "implement",
+            "outcome": "Write note.txt and commit it.",
+            "inputs": [],
+            "files": [{ "path": "note.txt", "mode": "write" }],
+            "allowed_effects": ["read_repo", "write_leased"],
+            "stop_when": ["The note is committed."],
+            "budget": { "turns": 5, "minutes": 10 },
+            "engine": { "id": "ghost", "assigned_by": "lead" }
+        }),
+    )
+    .await
+}
+
 async fn reassign(service: &Service, task: &str, engine: &str) -> (u16, Value) {
     service
         .send(
@@ -96,9 +108,8 @@ async fn reassign(service: &Service, task: &str, engine: &str) -> (u16, Value) {
         .await
 }
 
-async fn cancel_rows(service: &Service, lead: &str) -> usize {
+async fn cancel_rows(service: &Service) -> usize {
     // The person's cancel is not a row of the lead's thread: read the whole log.
-    let _ = lead;
     service
         .json("/api/audit?limit=500")
         .await
@@ -159,7 +170,7 @@ async fn a_task_that_could_not_start_is_reassigned_or_refused_through_the_real_r
         .json(&format!("/api/crew/flow/tasks/{task}/run"))
         .await;
     assert_eq!(page["state"], "needs_person", "{page}");
-    assert_eq!(cancel_rows(&service, &lead).await, 0, "nothing was written");
+    assert_eq!(cancel_rows(&service).await, 0, "nothing was written");
 
     // A body that names no engine is refused by the contract, not by the core.
     let (status, _) = service
@@ -189,7 +200,7 @@ async fn a_task_that_could_not_start_is_reassigned_or_refused_through_the_real_r
             .json(&format!("/api/crew/flow/tasks/{task}/run"))
             .await;
         assert_eq!(page["state"], "needs_person", "{page}");
-        assert_eq!(cancel_rows(&service, &lead).await, 0, "nothing was written");
+        assert_eq!(cancel_rows(&service).await, 0, "nothing was written");
         service.stop().await;
     }
 
@@ -205,10 +216,7 @@ async fn a_task_that_could_not_start_is_reassigned_or_refused_through_the_real_r
             .json(&format!("/api/crew/flow/tasks/{task}/run"))
             .await;
         assert_eq!(page["state"], "cancelled", "{page}");
-        assert!(
-            cancel_rows(&service, &lead).await >= 2,
-            "intent and done rows"
-        );
+        assert!(cancel_rows(&service).await >= 2, "intent and done rows");
 
         // The lead is asked: its thread takes the note as turns of its own: its first (the crew_start), the cancelled task's final result, then the person's note. The stream replays from the start and ends at the third finish.
         let finishes = std::cell::Cell::new(0);
@@ -232,14 +240,14 @@ async fn a_task_that_could_not_start_is_reassigned_or_refused_through_the_real_r
         );
 
         // A second drop: the task is cancelled now, so it did not "start" as the route reads it, and nothing more is written.
-        let rows = cancel_rows(&service, &lead).await;
+        let rows = cancel_rows(&service).await;
         let (status, body) = reassign(&service, &task, "claude").await;
         assert_eq!(
             (status, body["code"].as_str()),
             (409, Some("task_busy")),
             "{body}"
         );
-        assert_eq!(cancel_rows(&service, &lead).await, rows);
+        assert_eq!(cancel_rows(&service).await, rows);
         service.stop().await;
     }
 }

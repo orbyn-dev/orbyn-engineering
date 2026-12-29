@@ -14,9 +14,14 @@ for (const { starred, close } of [{ starred: false, close: "button" }, { starred
       const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: project.id, engine: "codex", model: null, title: "Star fixture", worktree: null, skill_profile: null });
       await page.goto(`${service.page}#/threads/${thread.id}`);
       const notice = page.getByRole("group", { name: "Enjoying Orbyn Engineering?", exact: true });
+      const message = page.getByRole("textbox", { name: "Message Star fixture", exact: true });
+      const composer = page.locator("form.composer").filter({ has: message });
       for (let index = 0; index < 5; index++) {
         await send(page, `star fixture ${index}`); await settled(service, thread.id);
-        await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+        // An idle, empty composer can show voice chat instead of Send.
+        await expect(message).toHaveValue("");
+        await expect(composer.getByRole("button", { name: "Stop", exact: true })).toBeHidden();
+        await expect(composer.getByRole("button", { name: "Start voice chat", exact: true })).toBeVisible();
       }
       await expect(notice).toHaveCount(0);
       await send(page, "sixth successful prompt"); await settled(service, thread.id);

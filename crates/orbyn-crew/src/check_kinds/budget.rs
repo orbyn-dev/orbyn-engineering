@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use orbyn_contracts::{BudgetParams, CheckOutcome};
 
-use crate::browser::{HostFailure, PageHost, PageMetrics, PageRequest, VIEWPORT, unobserved};
+use crate::browser::{
+    PageHost, PageLoad, PageMetrics, PageRequest, VIEWPORT, load_page, unobserved,
+};
 use crate::checks::{Ran, Site, ran};
 use crate::preview::Served;
 
@@ -62,17 +64,9 @@ async fn measure(
             metrics: true,
             probe: None,
         };
-        let report = match tokio::time::timeout(allowed, page.host.page(request)).await {
-            Ok(Ok(report)) => report,
-            Ok(Err(HostFailure(why))) => {
-                return Ok(unobserved(
-                    description.to_owned(),
-                    "The browser could not load the page.",
-                    started,
-                )
-                .with_log(why));
-            }
-            Err(_) => return Err("The browser ran out of time and was stopped.".into()),
+        let report = match load_page(page, request, allowed, description, started).await? {
+            PageLoad::Report(report) => report,
+            PageLoad::Unobserved(done) => return Ok(done),
         };
         if !(200..300).contains(&report.status) {
             return Err(format!("The page answered {}.", report.status));

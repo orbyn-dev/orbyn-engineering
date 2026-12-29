@@ -9,6 +9,8 @@ mod runtime_install;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_install_cleanup;
+#[cfg(test)]
 mod tests_runtime;
 
 use std::collections::HashMap;

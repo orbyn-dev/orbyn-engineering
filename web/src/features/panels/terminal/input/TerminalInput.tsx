@@ -1,5 +1,5 @@
 import { History, Sparkles, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../../../../api/client";
 import { isMacClient } from "../../../../lib/platform";
 import { toFailure } from "../../../../lib/useAsync";
@@ -9,7 +9,7 @@ import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { controlsOf } from "../terminalControls";
 import { takeReportedCommands, useReportedCommands } from "../shellOutcomes";
-import { completeAt, applyCompletion, resolveDir } from "./completions";
+import { completeAt, applyCompletion, completionPath } from "./completions";
 import { HistoryPop, type HistoryScope } from "./HistoryPop";
 import { historyAcross, recordCommand, recordExitCode, suggestion, useHistory } from "./history";
 import { tokenize } from "./highlight";
@@ -53,7 +53,16 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const [askedRun, setAskedRun] = useState<string | null>(null);
   const [dismissedProposal, setDismissedProposal] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const completionCaret = useRef<number | null>(null);
+  // Apply the caret with the completed value, before another keystroke can move it.
+  useLayoutEffect(() => {
+    const at = completionCaret.current;
+    if (at === null) return;
+    completionCaret.current = null;
+    field.current?.setSelectionRange(at, at);
+  });
   const sending = useRef(false);
   const undoing = useRef(false);
   const retrying = useRef(false);
@@ -77,17 +86,22 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     }
   }, [reported, keyOf]);
   const full = held === null ? line : line === "" ? held : `${held}\n${line}`;
+  // A response may only replace the draft it started with, including a held paste.
+  const draftRevision = useRef(0);
+  useLayoutEffect(() => {
+    draftRevision.current += 1;
+  }, [line, held]);
   const route = useMemo(() => routeLine(mode, full, engine, keepInShell), [mode, full, engine, keepInShell]);
   const tokens = useMemo(() => (route.target === "engine" ? [] : tokenize(line)), [route.target, line]);
 
   const word = useMemo(() => line.slice(0, cursor).split(/\s/).pop() ?? "", [line, cursor]);
   // Relative paths start from the folder the shell is in, when it has said (OSC 7) and it is inside the worktree.
-  const cwd = useShellDir(threadId, keyOf);
-  const wantDir = resolveDir(cwd, word.includes("/") ? word.slice(0, word.lastIndexOf("/") + 1) : "");
+  const { cwd, windows } = useShellDir(threadId, keyOf);
+  const { dir: wantDir } = completionPath(word, cwd, windows);
   const { listDir, state: listing } = usePathListing(threadId, wantDir);
   const completion = useMemo(
-    () => (held !== null || searching !== null || dismissed || route.target === "engine" ? null : completeAt(line, cursor, { history: history.map((entry) => entry.command), listDir, cwd }, explicit)),
-    [line, cursor, held, searching, dismissed, route.target, history, listDir, cwd, explicit],
+    () => (held !== null || searching !== null || dismissed || route.target === "engine" ? null : completeAt(line, cursor, { history: history.map((entry) => entry.command), listDir, cwd, windows }, explicit)),
+    [line, cursor, held, searching, dismissed, route.target, history, listDir, cwd, windows, explicit],
   );
   const ghost = mode !== "engine" && cursor === line.length && held === null ? suggestion(history, line) : "";
   const projectIds = useMemo(() => {
@@ -138,12 +152,13 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const sendToEngine = async () => {
     if (sending.current || !thread) return;
     sending.current = true;
+    const revision = draftRevision.current;
     const text = full.trim();
     try {
       const to = await sendPrompt(thread, text);
       setSent({ text: full, to });
       setAskedRun(to.kind === "run" ? to.id : null);
-      clear();
+      if (draftRevision.current === revision) clear();
       void useWorkspace.getState().refreshThread(threadId);
     } catch (failure) {
       // The text stays where it is, so nothing is lost and nothing ran.
@@ -156,19 +171,27 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const undo = async () => {
     if (!sent || undoing.current) return;
     undoing.current = true;
+    const revision = draftRevision.current;
     const back = sent;
     const stopped = back.to.kind === "run";
     setSent(null);
     try {
       await takeBack(back.to);
-      if (stopped) setAskedRun(null);
-      pushToast(`${stopped ? "Stopped the run that started" : "Took it out of the queue"}. Your text is back in the line.`);
-      edit(back.text);
-      field.current?.focus();
+      if (back.to.kind === "run") {
+        const runId = back.to.id;
+        setAskedRun((id) => id === runId ? null : id);
+      }
+      const restored = full === "" && draftRevision.current === revision;
+      const result = stopped ? "Stopped the run that started." : "Took it out of the queue.";
+      pushToast(restored ? `${result} Your text is back in the line.` : result);
+      if (restored) {
+        edit(back.text);
+        field.current?.focus();
+      }
       void useWorkspace.getState().refreshThread(threadId);
     } catch (failure) {
       // It was not taken back, so the offer stays and nothing is claimed.
-      setSent(back);
+      setSent((latest) => latest ?? back);
       pushToast(`${stopped ? "Couldn't stop the run" : "Couldn't take it out of the queue"}. ${toFailure(failure).message}`);
     } finally {
       undoing.current = false;
@@ -188,9 +211,11 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const tryAgain = async () => {
     if (retrying.current) return;
     retrying.current = true;
+    const revision = draftRevision.current;
     try {
       await api.refreshEngines();
       await useWorkspace.getState().refreshEngines();
+      if (revision !== draftRevision.current) return;
       const fresh = readEngineTarget(threadId);
       const next = routeLine(mode, full, fresh, keepInShell);
       if (next.target === "blocked") pushToast(`${fresh.name} still can't be reached.`);
@@ -202,6 +227,13 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     }
   };
 
+  const focusFieldIfInside = () => {
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || root.current?.contains(active)) {
+      field.current?.focus();
+    }
+  };
+
   const runProposal = () => {
     if (!offered || offered.proposal.secret || ranProposal.current === offered.key) return;
     const controls = controlsOf(keyOf);
@@ -210,6 +242,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     controls.write(`${offered.proposal.command}\r`);
     recordCommand(keyOf, offered.proposal.command);
     setDismissedProposal(offered.key);
+    focusFieldIfInside();
   };
   const editProposal = () => {
     if (!offered || offered.proposal.secret) return;
@@ -231,8 +264,8 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     const item = completion?.items[index];
     if (!completion || !item) return;
     const next = applyCompletion(line, completion, item);
+    completionCaret.current = next.cursor;
     edit(next.line, next.cursor);
-    requestAnimationFrame(() => field.current?.setSelectionRange(next.cursor, next.cursor));
   };
 
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -249,14 +282,14 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     } else if (event.ctrlKey && event.key.toLowerCase() === "r") {
       event.preventDefault();
       setSearching(event.shiftKey ? "project" : "shell");
-    } else if (meta && event.key.toLowerCase() === "z" && sent && line === "") {
+    } else if (meta && event.key.toLowerCase() === "z" && sent && full === "") {
       event.preventDefault();
       void undo();
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       if (picked >= 0 && completion) insert(picked);
       else submit();
-    } else if (event.key === "Tab" && !event.shiftKey) {
+    } else if (event.key === "Tab" && !event.shiftKey && (completion || line.trim() !== "")) {
       event.preventDefault();
       if (completion) insert(Math.max(picked, 0));
       else {
@@ -285,7 +318,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const plainEnglishChip = mode === "suggest" && route.target === "engine" && !route.confirm && held === null;
 
   return (
-    <div className="term-input" data-target={route.target}>
+    <div ref={root} className="term-input" data-target={route.target}>
       {sent ? (
         <div className="term-input-undo" role="status">
           <Sparkles size={14} aria-hidden />
@@ -329,7 +362,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
           <span>
             Pasted {held.split("\n").length} lines, {held.length} characters
           </span>
-          <button type="button" aria-label="Remove the pasted text" className="text-action" onClick={() => { setHeld(null); setReviewing(false); }}>
+          <button type="button" aria-label="Remove the pasted text" className="text-action" onClick={() => { setHeld(null); setReviewing(false); focusFieldIfInside(); }}>
             <X size={14} aria-hidden />
           </button>
           <pre>{reviewing ? held : held.split("\n").slice(0, 2).join("\n")}</pre>
@@ -401,7 +434,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
         </div>
       ) : null}
       {offered && offered.key !== dismissedProposal ? (
-        <ProposalCard engine={engine.name} proposal={offered.proposal} busy={ranProposal.current === offered.key} onRun={runProposal} onEdit={editProposal} onCancel={() => setDismissedProposal(offered.key)} />
+        <ProposalCard engine={engine.name} proposal={offered.proposal} busy={ranProposal.current === offered.key} onRun={runProposal} onEdit={editProposal} onCancel={() => { setDismissedProposal(offered.key); focusFieldIfInside(); }} />
       ) : null}
       <p className="term-input-note" role="status" aria-live="polite">
         {route.note}
@@ -434,7 +467,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
           )
         ) : null}
         {route.target === "blocked" && route.canRunInShell && route.why !== "secret" ? (
-          <button type="button" className="text-action" onClick={() => { setMode("shell"); }}>
+          <button type="button" className="text-action" onClick={() => { setMode("shell"); focusFieldIfInside(); }}>
             Run in the shell instead
           </button>
         ) : null}

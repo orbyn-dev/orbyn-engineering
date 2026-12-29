@@ -101,7 +101,7 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     expect(screen.getAllByText("DEEPSEEK_API_KEY").length).toBeGreaterThan(0);
 
     // Opt in and save DEEPSEEK_API_KEY -> triggers readiness refresh.
-    await user.click(screen.getByRole("button", { name: "Choose…" }));
+    await user.click(screen.getByRole("button", { name: "Choose… key storage for DeepSeek" }));
     const askDialog = await screen.findByRole("dialog", { name: /Let Orbyn keep DeepSeek’s API key in your keychain/ });
     await user.click(within(askDialog).getByRole("button", { name: "Continue" }));
     const keyDialog = await screen.findByRole("dialog", { name: "DeepSeek API key" });
@@ -112,7 +112,7 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     expect(onRecheck).toHaveBeenCalledTimes(1);
 
     // Remove the saved key -> triggers readiness refresh again.
-    await user.click(screen.getByRole("button", { name: "Remove…" }));
+    await user.click(screen.getByRole("button", { name: "Remove… DeepSeek API key" }));
     const removeDialog = await screen.findByRole("dialog", { name: /Remove DeepSeek’s API key from the keychain/ });
     expect(within(removeDialog).getByText("Deletes the saved key and stops running DeepSeek threads, including named accounts.")).toBeVisible();
     await user.click(within(removeDialog).getByRole("button", { name: "Remove key" }));
@@ -164,6 +164,9 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     expect(builtInRow).not.toBeNull();
     expect(within(builtInRow).getByText("Connected")).toBeVisible();
     expect(screen.getByText("DeepSeek Work · router endpoint")).toBeVisible();
+    const editNamed = screen.getByRole("button", { name: "Edit account: DeepSeek Work" });
+    expect(editNamed).toHaveTextContent("Edit account");
+    expect(editNamed.getAttribute("aria-label")?.startsWith("Edit account")).toBe(true);
     await user.click(screen.getByRole("button", { name: "Named account" }));
     expect(onAddAccount).toHaveBeenCalledExactlyOnceWith("deepseek");
   });

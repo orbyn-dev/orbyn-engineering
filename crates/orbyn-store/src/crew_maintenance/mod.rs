@@ -3,10 +3,11 @@
 //! Disabling a feature watcher preserves all health state and verification evidence.
 
 use orbyn_contracts::{CrewFeatureHealth, FeatureHealthState};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use serde_json::json;
 
-use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
+use super::{AuditRecord, Store, insert_audit};
+use crate::crew_always_on::check_trusted_conn;
 use crate::error::{CoreError, Result};
 
 mod batch;
@@ -63,38 +64,6 @@ pub struct FeatureRepairProposal {
     pub attempt: u32,
     pub reason: String,
     pub created_at: String,
-}
-
-fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
-    let owner = tx
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(tx, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
-}
-
-fn check_trusted_conn(conn: &Connection, project_id: &str) -> Result<()> {
-    let owner = conn
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(conn, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
 }
 
 fn audit(
@@ -243,7 +212,7 @@ impl Store {
         let paths_json = serde_json::to_string(p.bound_paths)?;
         let frames_json = serde_json::to_string(p.bound_design_frames)?;
         self.commit(|tx, _| {
-            check_trusted(tx, p.project_id)?;
+            check_trusted_conn(tx, p.project_id)?;
             let existing = fetch_feature_by_key(tx, p.project_id, p.feature_key)?;
             let target_id = existing
                 .as_ref()
@@ -324,7 +293,7 @@ impl Store {
         updated_at: &str,
     ) -> Result<CrewFeatureHealth> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let current = fetch_feature(tx, project_id, feature_id)?;
             audit(
                 tx,
@@ -352,7 +321,7 @@ impl Store {
         p: RevalidateFeatureParams<'_>,
     ) -> Result<CrewFeatureHealth> {
         self.commit(|tx, _| {
-            check_trusted(tx, p.project_id)?;
+            check_trusted_conn(tx, p.project_id)?;
             let current = fetch_feature(tx, p.project_id, p.feature_id)?;
             let next_state = if p.passed {
                 FeatureHealthState::Restored
@@ -424,7 +393,7 @@ impl Store {
         proposal: &NewFeatureRepairProposal<'_>,
     ) -> Result<(bool, u32, Option<String>)> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let current = fetch_feature(tx, project_id, feature_id)?;
             let current_repair_rev: Option<String> = tx.query_row(
                 "SELECT repair_revision FROM crew_feature_health WHERE project_id = ?1 AND id = ?2",
@@ -546,7 +515,7 @@ impl Store {
         updated_at: &str,
     ) -> Result<CrewFeatureHealth> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             fetch_feature(tx, project_id, feature_id)?;
             audit(
                 tx,

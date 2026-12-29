@@ -1,9 +1,5 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// shrink.rs
-// ---------------------------------------------------------------------------
-
 pub(super) fn stale_app_run(spec: &ScenarioSpec, schedule: &Schedule) -> ScheduleResult {
     match schedule.target() {
         Some(target) if target == NEW => judge(spec, schedule, &stale_observation(NEW, OLD)),

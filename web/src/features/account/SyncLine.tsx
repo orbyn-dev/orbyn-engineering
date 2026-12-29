@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { navigate } from "../../product/state/route";
 import { IconButton } from "../../ui/controls";
 import { NativeButton } from "../../ui/native";
-import { usePopover } from "../../ui/usePopover";
+import { usePopover, viewportBounds, type ViewportBounds } from "../../ui/usePopover";
 import type { AccountView } from "../../generated/AccountView";
 import { accountApi } from "./api";
 import { Failure } from "./Card";
@@ -20,11 +20,6 @@ export function useSignedInAccount(): { view: AccountView; reload(): void } | nu
   const account = useAccount();
   const view = account.data;
   return view?.available && view.session ? { view, reload: account.reload } : null;
-}
-
-/** Whether the Settings list shows the Account category: only when the gate is on and a backend answers. */
-export function useAccountAvailable(): boolean {
-  return useAccount().data?.available === true;
 }
 
 /**
@@ -57,6 +52,20 @@ function Status({ view }: { view: AccountView }) {
   );
 }
 
+const POPOVER_MARGIN = 8;
+const POPOVER_WIDTH = 304;
+
+function syncPopoverStyle(rect: DOMRect, place: "above" | "below", bounds: ViewportBounds) {
+  const { scale, width: viewportWidth, height: viewportHeight } = bounds;
+  const width = Math.min(POPOVER_WIDTH, Math.max(0, viewportWidth - POPOVER_MARGIN * 2));
+  const maxLeft = Math.max(POPOVER_MARGIN, viewportWidth - POPOVER_MARGIN - width);
+  const desiredLeft = place === "above" ? rect.left / scale : rect.right / scale - width;
+  const left = Math.min(Math.max(POPOVER_MARGIN, desiredLeft), maxLeft);
+  return place === "above"
+    ? { left, bottom: viewportHeight - rect.top / scale + POPOVER_MARGIN }
+    : { left, top: rect.bottom / scale + POPOVER_MARGIN };
+}
+
 function SyncPopover({ view, anchor, place, reload, onClose }: { view: AccountView; anchor: HTMLElement; place: "above" | "below"; reload(): void; onClose(): void }) {
   const root = useRef<HTMLDivElement>(null);
   usePopover({ kind: "fields", root, trigger: () => anchor, onClose });
@@ -64,10 +73,7 @@ function SyncPopover({ view, anchor, place, reload, onClose }: { view: AccountVi
   const [problem, setProblem] = useState<string | null>(null);
   const sync = view.sync;
   const rect = anchor.getBoundingClientRect();
-  const style =
-    place === "above"
-      ? { left: Math.max(8, rect.left), bottom: window.innerHeight - rect.top + 8 }
-      : { right: Math.max(8, window.innerWidth - rect.right), top: rect.bottom + 8 };
+  const style = syncPopoverStyle(rect, place, viewportBounds());
   const refused = sync.kind === "paused" && (sync.reason === "zone_failed" || sync.reason === "too_large");
   const paused = sync.kind === "paused" && !refused;
   const pause = paused ? pauseInfo(sync, view.deletion_scheduled) : null;
@@ -163,7 +169,17 @@ export function SyncFooter({ view, reload, settingsCurrent }: { view: AccountVie
         aria-expanded={open}
         aria-label={`Account and sync: ${line.label}`}
         data-on={open || undefined}
-        onClick={() => setOpen((was) => !was)}
+        onClick={(event) => {
+          // Returning from Settings can leave the sidebar sliding under the first click.
+          // Settle its entrance before the popover measures and watches the trigger.
+          if (!open) {
+            const sidebar = event.currentTarget.closest(".sidebar");
+            for (const motion of sidebar?.getAnimations?.() ?? []) {
+              if ("transitionProperty" in motion && motion.transitionProperty === "translate") motion.finish();
+            }
+          }
+          setOpen((was) => !was);
+        }}
       >
         <span className="ac-avs" aria-hidden>{email.slice(0, 1).toUpperCase()}</span>
         <Status view={view} />

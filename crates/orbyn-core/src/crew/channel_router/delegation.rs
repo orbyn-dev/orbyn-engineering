@@ -4,13 +4,13 @@ use orbyn_contracts::{
 };
 
 use crate::conversation::automations::rfc3339;
-use crate::crew::channel_runner::parallel;
+use crate::crew::channel_runner::{is_writer_bot_config, parallel};
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, unix_now};
 
 use super::ThreadChannelService;
 use super::handoff::DirectCaller;
-use super::state::{TrackedTask, is_builder_writer, summary_from_config};
+use super::state::{TrackedTask, summary_from_config};
 
 impl ThreadChannelService {
     /// Dispatches a live bot delegation with explicit `owned_paths` and `depth`, validating
@@ -214,7 +214,7 @@ impl ThreadChannelService {
 
             // A claimed goal owns its own review and check steps at the integrated
             // revision. It must never open or certify an ordinary Team batch.
-            let builder_root = !goal_step && is_builder_writer(cfg);
+            let builder_root = !goal_step && is_writer_bot_config(cfg);
             rec.tasks.push(TrackedTask {
                 task_id: task_id.clone(),
                 bot_id: cfg.id.clone(),

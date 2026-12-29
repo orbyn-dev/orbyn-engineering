@@ -69,3 +69,29 @@ pub(super) fn hydrated_thread_row(row: &Row<'_>) -> rusqlite::Result<Thread> {
     }
     Ok(thread)
 }
+
+impl crate::Store {
+    /// One query for this project and outside sessions that can block shared checkouts.
+    pub fn explorer_threads(
+        &self,
+        project_id: &str,
+        consoles: &[String],
+    ) -> crate::Result<Vec<Thread>> {
+        let sql = format!(
+            "{} WHERE t.archived_at IS NULL AND t.id IN (
+                SELECT id FROM threads WHERE project_id = ?1 AND archived_at IS NULL
+                UNION SELECT thread_id FROM runs WHERE state IN {}
+                UNION SELECT value FROM json_each(?2)
+            ) ORDER BY (t.pinned_at IS NULL), t.position, t.created_at DESC",
+            hydrated_select("FROM threads t"),
+            crate::ACTIVE_STATES
+        );
+        let conn = self.reader();
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params![project_id, serde_json::to_string(consoles)?],
+            hydrated_thread_row,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}

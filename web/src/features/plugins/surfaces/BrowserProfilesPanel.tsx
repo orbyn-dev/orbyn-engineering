@@ -197,9 +197,22 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
   const [step, setStep] = useState<Step | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const pending = useRef(false);
+  const newProfileBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreNewProfileFocusRef = useRef<"immediate" | "after-refresh" | null>(null);
 
   const profiles = read.status === "ready" ? profilesOf(read.data) : [];
   const renaming = step?.kind === "rename" ? step.profile : null;
+
+  useEffect(() => {
+    const mode = restoreNewProfileFocusRef.current;
+    if (adding || !mode || !newProfileBtnRef.current) return;
+    if (mode === "after-refresh" && read.refreshing) return;
+    restoreNewProfileFocusRef.current = null;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement) {
+      newProfileBtnRef.current.focus();
+    }
+  }, [adding, read.refreshing, read.status, profiles.length]);
 
   const renamed = (profile: BrowserProfile, name: string) => {
     pushToast(`Renamed the profile ${cap(profile.name, NAME_SHOWN)} to ${cap(name, NAME_SHOWN)}.`);
@@ -245,7 +258,7 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
       <div className="bp-head" id={headingId} tabIndex={headingId ? -1 : undefined}>
         <span className="set-grp">Profiles</span>
         {read.status === "ready" && profiles.length > 0 && !adding ? (
-          <Button small icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>
+          <Button ref={newProfileBtnRef} small icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>
             New profile
           </Button>
         ) : null}
@@ -266,7 +279,7 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
       {read.status === "ready" && profiles.length === 0 && !adding ? (
         <div className="set-empty">
           <b>No profiles yet</b>
-          <Button icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>
+          <Button ref={newProfileBtnRef} icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>
             New profile
           </Button>
         </div>
@@ -280,8 +293,12 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
           </div>
           {adding ? (
             <NewProfileRow
-              onCancel={() => setAdding(false)}
+              onCancel={() => {
+                restoreNewProfileFocusRef.current = "immediate";
+                setAdding(false);
+              }}
               onDone={() => {
+                restoreNewProfileFocusRef.current = "after-refresh";
                 setAdding(false);
                 read.reload();
               }}
@@ -305,7 +322,7 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
                   <Button
                     small
                     tone="quiet"
-                    aria-label={`Rename ${shown}…`}
+                    aria-label={`Rename ${shown}`}
                     onClick={() => setStep({ kind: "rename", profile })}
                   >
                     Rename…
@@ -313,7 +330,7 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
                   <Button
                     small
                     tone="quiet"
-                    aria-label={`Clear ${shown}…`}
+                    aria-label={`Clear ${shown}`}
                     onClick={() => setStep({ kind: "clear", profile })}
                   >
                     Clear…
@@ -321,7 +338,7 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
                   <Button
                     small
                     tone="quiet"
-                    aria-label={`Delete ${shown}…`}
+                    aria-label={`Delete ${shown}`}
                     onClick={() => setStep({ kind: "delete", profile })}
                   >
                     Delete…

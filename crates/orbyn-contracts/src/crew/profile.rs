@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ts_rs::TS;
 
 use super::chief_comms::ChiefCommsMode;
+use crate::serde_helpers::default_true;
 
 /// Default maximum spawn depth for Crew Task Leads (`StrictDepthOne`).
 pub const CREW_MAX_DEPTH: u8 = 1;
@@ -265,10 +266,6 @@ pub struct CrewGlobalSettings {
 }
 }
 
-fn default_true() -> bool {
-    true
-}
-
 fn default_max_parallel_bots() -> u32 {
     DEFAULT_MAX_PARALLEL_BOTS
 }
@@ -476,10 +473,6 @@ pub struct CrewPolicyRead {
     pub saved_policy: Option<CrewExecutionPolicy>,
     /// The policy this build actually runs: always continuous version 1.
     pub effective_policy: CrewExecutionPolicy,
-    /// Legacy fallback indicator; always `false` under continuous-only execution.
-    pub fallback: bool,
-    /// Legacy per-task turn budget value kept for backward-compatible profile reads.
-    pub turn_budget: u32,
     /// Effective consecutive Chief-of-Staff wake ceiling (explicit positive value, else the
     /// legacy effective cap, else the default).
     pub chief_wake_ceiling: u32,
@@ -492,8 +485,6 @@ impl ProjectCrewProfile {
         CrewPolicyRead {
             saved_policy: self.execution_policy.clone(),
             effective_policy: self.effective_execution_policy(),
-            fallback: false,
-            turn_budget: self.turn_budget,
             chief_wake_ceiling: self.effective_chief_wake_ceiling(),
         }
     }
@@ -526,8 +517,6 @@ pub enum CrewStopCode {
     Stalled,
     StoppedByYou,
     RestartInterrupted,
-    /// Reserved for a later checkpoint-status read; P0 never emits it (unknown stays `None`).
-    PausedForOwner,
     Failed,
     Stopped,
     WakeCeilingReached,

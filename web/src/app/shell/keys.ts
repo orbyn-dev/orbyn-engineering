@@ -1,5 +1,5 @@
 import { acceptsCommand, inCode } from "./navigation/surface";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { api, setSlowRequestHandler } from "../../api/client";
 import { canSendPersonKey } from "../../api/personKey";
 import { inDesktopApp, zoomKeyAction } from "../../api/shell";
@@ -14,8 +14,10 @@ import { useUi } from "../../product/state/ui";
 // eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling voice overlay/crew barrels into initial boot
 import { DEFAULT_VOICE_HOTKEY, matchesVoiceHotkey } from "../../features/voice/api/voiceBridge";
 // eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling voice overlay/crew barrels into initial boot
+import { useDictationStore } from "../../features/voice/state/dictationStore";
+// eslint-disable-next-line architecture/boundaries -- keep the voice runtime lazy
 import { isNativeVoiceHotkeyRegistered, useVoiceStore } from "../../features/voice/state/voiceStore";
-import { FALLBACK_RULES, actionIdFromCommand, actionShortcutAllowed, isReservedCloseEvent, matchesKey, ruleMatches, runHandlers, setActiveKeybindingRules, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
+import { FALLBACK_RULES, actionIdFromCommand, actionShortcutAllowed, isReservedCloseEvent, matchesKey, notifyKeybindingsReloaded, ruleMatches, runHandlers, setActiveKeybindingRules, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
 import { SCREEN_SHARE_PRIVACY_SHORTCUT } from "../../lib/privacy/screenSharePrivacy";
 import { PANEL_KEYS, editing, openThread, runShellCommand } from "./commands";
 
@@ -135,12 +137,23 @@ function useSlowRequestToast() {
 
 export function useGlobalKeys(route: Route) {
   useSlowRequestToast();
-  const keymap = useAsync("keybindings", loadKeybindings, {
+  const pendingSilentRef = useRef(false);
+  const lastLoadSilentRef = useRef(false);
+  const loadKeymap = useCallback((signal: AbortSignal, context: LoadContext) => {
+    const silent = !context.background && pendingSilentRef.current;
+    if (!context.background) pendingSilentRef.current = false;
+    return loadKeybindings(signal, context).then((data) => {
+      if (!signal.aborted) lastLoadSilentRef.current = silent;
+      return data;
+    });
+  }, []);
+  const keymap = useAsync("keybindings", loadKeymap, {
     refreshOn: (what) => what === AWAKE,
     equal: sameJson,
   });
   const reload = keymap.reload;
-  useCommand("keybindings.reload", () => {
+  useCommand("keybindings.reload", (source) => {
+    pendingSilentRef.current = source === "silent";
     invalidateKeybindingsCache(true);
     void reload();
   });
@@ -156,9 +169,11 @@ export function useGlobalKeys(route: Route) {
     const data = keymap.data;
     if (!data) return;
     const signature = JSON.stringify([data.rules, data.issues]);
+    const changed = seenFile.current !== null && signature !== seenFile.current;
     if (data.issues.length > 0 && signature !== seenFile.current) pushToast(`The keybindings file has a problem. ${data.issues[0] ?? ""}`);
-    else if (seenFile.current !== null && signature !== seenFile.current) pushToast("Keybindings reloaded");
+    else if (changed && !lastLoadSilentRef.current) pushToast("Keybindings reloaded");
     seenFile.current = signature;
+    if (changed && !lastLoadSilentRef.current) notifyKeybindingsReloaded(data);
   }, [keymap.data, pushToast]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -207,6 +222,14 @@ export function useGlobalKeys(route: Route) {
           const action = actionIdFromCommand(rule.command) !== null;
           if ((!modified && !action) || (action && !actionAllowed())) continue;
           if (rule.remove || !ruleMatches(rule.key, event, inDesktopApp()) || !whenHolds(rule.when, context)) continue;
+          // Main composer commands are bound to the page thread, even when a side draft has focus.
+          if (document.activeElement?.closest("[data-side-chat]") &&
+              (rule.command.startsWith("composer.") || rule.command === "modelPicker.toggle" ||
+                rule.command === "thread.stop" || rule.command === "thread.editQueuedMessage" ||
+                rule.command === "thread.steerQueuedMessage")) {
+            event.preventDefault();
+            return;
+          }
           if (runHandlers(rule.command) || (action && runHandlers("projectActions.pending", rule.command)) || runShellCommand(rule.command, route)) {
             event.preventDefault();
             return;
@@ -246,12 +269,15 @@ export function useGlobalKeys(route: Route) {
       const voiceState = useVoiceStore.getState();
       if (
         !event.repeat &&
+        !useDictationStore.getState().active &&
         voiceState.voiceEnabled &&
         voiceState.modelReady &&
         !isNativeVoiceHotkeyRegistered() &&
         canSendPersonKey() &&
         matchesVoiceHotkey(event, voiceState.hotkey || DEFAULT_VOICE_HOTKEY)
       ) {
+        // Let VoiceRuntime handle the press and release before shell fallbacks.
+        if (voiceState.voiceMode === "push_to_talk") return;
         event.preventDefault();
         void voiceState.togglePill(route.name === "thread" ? route.id : undefined);
         return;

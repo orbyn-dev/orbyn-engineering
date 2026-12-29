@@ -66,11 +66,13 @@ interface PullDetailProps {
   topNotice?: ReactNode;
   /** In the panel: back to the thread's linked pull requests. */
   onClose?(): void;
+  /** On a standalone/addressed page: returns to the pull requests list. */
+  onBack?(): void;
   /** Moves to another pull request in the same stack. */
   onOpen?(number: number): void;
 }
 
-function PullDetailView({ projectId, number, layout = "panel", initialTab, topNotice, onClose, onOpen }: PullDetailProps) {
+function PullDetailView({ projectId, number, layout = "panel", initialTab, topNotice, onClose, onBack, onOpen }: PullDetailProps) {
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
   // Quiet refreshes normally preserve the previous result, even on error. Keep the page
@@ -151,8 +153,24 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
     setMerging(true);
   };
   const [editing, setEditing] = useState<string | null>(null);
+  const titleHeading = useRef<HTMLHeadingElement>(null);
+  const editTitleBtn = useRef<HTMLButtonElement>(null);
+  const wasEditingTitle = useRef(false);
+  useEffect(() => {
+    if (editing !== null) { wasEditingTitle.current = true; }
+    else if (wasEditingTitle.current) {
+      wasEditingTitle.current = false;
+      if (!document.activeElement || document.activeElement === document.body) (page ? titleHeading.current : editTitleBtn.current)?.focus();
+    }
+  }, [editing, page]);
   const [changingBase, setChangingBase] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [reviewPending, setReviewPendingState] = useState(false);
+  const reviewPendingRef = useRef(false);
+  const setReviewPending = (next: boolean) => {
+    reviewPendingRef.current = next;
+    setReviewPendingState(next);
+  };
   const pushToast = useUi((state) => state.pushToast);
   const refreshAll = useWorkspace((state) => state.refreshAll);
   const engines = useWorkspace((state) => state.engines.data);
@@ -204,7 +222,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
     />
   );
   if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead, topNotice });
-  if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, topNotice, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
+  if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, topNotice, signedOut, forgeLabel, failure: detail.error, onBack, onRetry: () => {
     void detail.reloadNow();
     void extras.reloadNow();
   } });
@@ -391,7 +409,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
         projectId={projectId} number={number} current={current} pull={pull} open={open}
         canMerge={canMerge} scoped={scoped} mergeable={mergeable} gate={gate}
         additions={additions} deletions={deletions} files={files} link={link}
-        editing={editing} setEditing={setEditing} titleForm={titleForm} baseBranch={baseBranch}
+        editing={editing} setEditing={setEditing} titleForm={titleForm} editTitleRef={editTitleBtn} baseBranch={baseBranch}
         moreActions={moreActions} reviewNotice={reviewNotice} onOpen={onOpen} onClose={onClose}
         tabsId={tabsId} tab={tab} setTab={setTab} order={order} tabs={tabs}
         description={description} people={people} checkList={checkList} review={review}
@@ -409,7 +427,10 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
   const mineAsked = requested !== null || mine?.viewer_review_state === "changes_requested";
   const askedHint = requestedByMeHint(gate.hint, mineAsked) ?? mergeHint;
   const submitReview = () => {
-    if (review.head && allows(current, "review")) void run(api.review(projectId, number, "approve", "", [], undefined, review.head), "Approved", review.reject);
+    if (reviewPendingRef.current || !review.head || !allows(current, "review")) return;
+    setReviewPending(true);
+    void run(api.review(projectId, number, "approve", "", [], undefined, review.head), "Approved", review.reject)
+      .finally(() => setReviewPending(false));
   };
   const forgeAction = openHostLabel(forge);
   const forgeLink = link && (
@@ -426,7 +447,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
       statusWord={statusWord} changingBase={changingBase} baseBranch={baseBranch} requested={requested}
       state={state} viewers={viewers} mineAsked={mineAsked} approvals={approvals} mergeable={mergeable}
       offline={offline} forges={forges} scoped={scoped} checkList={checkList} tab={tab}
-      waitingForChecks={waitingForChecks} reviewing={reviewing} canMerge={canMerge} open={open}
+      waitingForChecks={waitingForChecks} reviewing={reviewing} reviewPending={reviewPending}
+      onReviewPendingChange={setReviewPending} canMerge={canMerge} open={open}
       method={method} setMergeMethod={setMergeMethod} auto={auto} setAuto={setAuto}
       deleteAfter={deleteAfter} setDeleteAfter={setDeleteAfter} gate={gate} askedHint={askedHint}
       mergeMenu={mergeMenu} setMergeMenu={setMergeMenu} openMerge={openMerge} review={review}
@@ -439,7 +461,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
     <article className="pull-page" aria-label={pull.title} data-state={state}>
       <PullPageHead
         actions={<>{forgeLink}{moreActions}</>}
-        title={editing !== null ? titleForm : <h1 tabIndex={-1} data-page-title>{pull.title}</h1>}
+        title={editing !== null ? titleForm : <h1 ref={titleHeading} tabIndex={-1} data-page-title>{pull.title}</h1>}
         mark={runMark}
         sub={
           <>
@@ -470,12 +492,12 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
           <PullsBanner icon={null} actions={actionSpace}>{checking}</PullsBanner>
         ) : (
           <PullStateBanner
-            pull={pull} state={state} failed={failedCheck} own={own} reviewing={reviewing} approvalCount={approvals}
+            pull={pull} state={state} failed={failedCheck} own={own} reviewing={reviewing} reviewPending={reviewPending} approvalCount={approvals}
             actions={{
               reopen: () => void act("reopen", "Reopened"),
               ready: () => void update({ draft: false }, "Ready for review"),
               approve: review.head ? submitReview : undefined,
-              requestChanges: () => setReviewing(true),
+              requestChanges: () => { if (!reviewPendingRef.current) setReviewing(true); },
               deleteBranch: () => setConfirm("delete_branch"),
               fix: (check) => void fixCheckInThread({ projectId, repoId, number, pullTitle: pull.title, check, engines, refreshAll, pushToast }),
             }}

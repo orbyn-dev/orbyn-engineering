@@ -98,8 +98,10 @@ impl GitHub {
         let listed = listed?;
         let issues = listed
             .as_array()
-            .map(|a| a.iter().filter_map(|v| summary(scope, v)).collect())
-            .unwrap_or_default();
+            .ok_or_else(unreadable)?
+            .iter()
+            .filter_map(|v| summary(scope, v))
+            .collect();
         Ok(ScopeList {
             issues,
             counts: open
@@ -261,6 +263,7 @@ impl IssueSource for GitHub {
     /// writes and list controls"). GitHub addresses a person by login, so an assignee candidate's `id` is its login.
     async fn candidates(&self, scope: &str) -> Result<IssueCandidates> {
         scope_ok(scope)?;
+        let limit = (MAX_CANDIDATES + 1).to_string();
         let label_args: Vec<String> = [
             "label",
             "list",
@@ -269,7 +272,7 @@ impl IssueSource for GitHub {
             "--json",
             "name,color",
             "--limit",
-            "200",
+            limit.as_str(),
         ]
         .map(str::to_owned)
         .into();

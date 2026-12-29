@@ -1,6 +1,20 @@
 use super::overlays::{HiddenOverlays, OVERLAY_IDLE_TIMEOUT, Overlay};
 use super::*;
 
+fn shortcut_conflict_message(chord: &Chord, platform: &str) -> String {
+    let failure = crate::desktop_coord::ShortcutApplyError::RegisterFailed {
+        error: String::from("busy"),
+        restored: None,
+        restore_error: None,
+    };
+    chord_helpers::coord_error(
+        &format_shortcut_label(chord, platform),
+        &failure,
+        true,
+        false,
+    )
+}
+
 #[test]
 fn default_shortcut_is_cmd_shift_k_on_mac_and_ctrl_shift_k_on_windows() {
     let chord = default_shortcut();
@@ -277,13 +291,14 @@ fn state_serializes_expected_fields() {
 }
 
 #[test]
-fn quick_launcher_settings_deep_link_targets_maintenance_section() {
+fn quick_launcher_settings_deep_link_targets_keybindings_section() {
     let source = std::fs::read_to_string(format!(
         "{}/src/quick_launcher/mod.rs",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
-    assert!(source.contains("#/settings/maintenance/quick-launcher"));
+    assert!(source.contains("#/settings/keybindings/quick-launcher"));
+    assert!(!source.contains("#/settings/maintenance/quick-launcher"));
     assert!(!source.contains("#/settings/general/quick-launcher"));
 }
 
@@ -393,6 +408,31 @@ fn repeated_hides_keep_the_first_instant_and_forget_all_drops_clocks() {
 }
 
 #[test]
+fn eviction_retries_failed_visibility_and_destroy_without_destroying_visible_windows() {
+    use super::overlays::evict_if_hidden;
+
+    assert_eq!(
+        evict_if_hidden(Err("visibility"), || panic!("unknown visibility")),
+        Err("visibility")
+    );
+    assert_eq!(
+        evict_if_hidden(Ok(true), || -> Result<(), &str> { panic!("visible") }),
+        Ok(())
+    );
+    assert_eq!(
+        evict_if_hidden(Ok(false), || Err("destroy")),
+        Err("destroy")
+    );
+    let mut destroyed = false;
+    evict_if_hidden(Ok(false), || {
+        destroyed = true;
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    assert!(destroyed);
+}
+
+#[test]
 fn eviction_wiring_keeps_destroys_on_main_thread_and_marks_shows_and_hides() {
     let source = |path: &str| {
         std::fs::read_to_string(format!("{}/src/{path}", env!("CARGO_MANIFEST_DIR")))
@@ -413,15 +453,22 @@ fn eviction_wiring_keeps_destroys_on_main_thread_and_marks_shows_and_hides() {
         "visible windows are preserved before destroy"
     );
     assert!(sweep.contains("take_due("));
+    assert!(sweep.contains("mark_hidden("));
     let launcher = source("quick_launcher/mod.rs");
-    for label in ["MENUBAR_WINDOW", "LAUNCHER_WINDOW"] {
-        let call = format!("overlays::note_active(app, {label})");
-        assert_eq!(
-            launcher.matches(&call).count(),
-            2,
-            "both show paths mark {label} active"
-        );
-    }
+    assert_eq!(
+        launcher
+            .matches("overlays::show_window(app, &window)")
+            .count(),
+        4
+    );
+    let show = overlays
+        .split_once("fn show_window(")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map(|(body, _)| body)
+        .expect("all overlay opens share one show path");
+    assert!(show.contains("window.show().is_err()"));
+    assert!(show.contains("mark_hidden("));
+    assert!(show.contains("mark_active("));
     let main = source("main.rs");
     let hide = "quick_launcher::hide_window(window.app_handle(), window.label())";
     assert_eq!(
@@ -461,7 +508,7 @@ fn conflict_or_rollback_keeps_live_shortcut_but_marks_requested_unregistered_wit
     assert_eq!(reg.shortcut, Some(sc_a));
     assert!(reg.message.is_none());
 
-    // Claiming Point & Chat's default (Alt+Space) causes conflict if Quick Launcher requests it, while A stays live.
+    // Claiming Point and Chat's default (Alt+Space) causes conflict if Quick Launcher requests it, while A stays live.
     coord
         .try_claim(
             ShortcutOwner::PointAndChat,
@@ -479,6 +526,6 @@ fn conflict_or_rollback_keeps_live_shortcut_but_marks_requested_unregistered_wit
     assert_eq!(reg.shortcut, Some(sc_a));
     assert!(!reg.registered);
     let msg = reg.message.as_deref().expect("conflict banner message");
-    assert!(msg.contains("Point & Chat"));
+    assert!(msg.contains("Point and Chat"));
     assert!(msg.contains("Previous shortcut remains active."));
 }

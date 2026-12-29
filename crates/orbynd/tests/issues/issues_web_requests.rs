@@ -140,7 +140,8 @@ fn every_request_the_web_sends_is_one_the_service_reads() {
                     BTreeSet::from(["tracker", "scope"]),
                     "{name}"
                 );
-                tracker(&query[0].1);
+                let (_, value) = query.iter().find(|(k, _)| k == "tracker").unwrap();
+                tracker(value);
             }
             "GET /api/issues/candidates" => {
                 // The not-offered probe sends neither name; a real read sends both.
@@ -149,8 +150,8 @@ fn every_request_the_web_sends_is_one_the_service_reads() {
                     given.is_empty() || given == BTreeSet::from(["tracker", "scope"]),
                     "{name}: {given:?}"
                 );
-                if !query.is_empty() {
-                    tracker(&query[0].1);
+                if let Some((_, value)) = query.iter().find(|(k, _)| k == "tracker") {
+                    tracker(value);
                 }
             }
             "GET /api/issues/find" => {

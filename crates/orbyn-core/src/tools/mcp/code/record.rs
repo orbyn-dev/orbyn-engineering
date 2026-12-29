@@ -64,7 +64,7 @@ impl Core {
     }
 
     pub fn code_mode_setting(&self, engine: &str) -> Result<CodeModeSetting> {
-        self.code_mode_flag()?;
+        self.code_mode_required()?;
         if !valid_engine_id(engine) {
             return Err(CoreError::NotFound("engine".into()));
         }
@@ -74,7 +74,7 @@ impl Core {
     }
 
     pub fn set_code_mode(&self, engine: &str, enabled: bool) -> Result<CodeModeSetting> {
-        self.code_mode_flag()?;
+        self.code_mode_required()?;
         if !valid_engine_id(engine) {
             return Err(CoreError::NotFound("engine".into()));
         }
@@ -83,7 +83,9 @@ impl Core {
         Ok(CodeModeSetting { enabled })
     }
 
-    fn code_mode_flag(&self) -> Result<()> {
+    /// The flag check a route makes before it reads a body, so a service with Code Mode off has no
+    /// cancel route at all, even for a malformed request.
+    pub fn code_mode_required(&self) -> Result<()> {
         if self.config.code_mode {
             Ok(())
         } else {
@@ -91,15 +93,9 @@ impl Core {
         }
     }
 
-    /// The flag check a route makes before it reads a body, so a service with Code Mode off has no
-    /// cancel route at all, even for a malformed request.
-    pub fn code_mode_required(&self) -> Result<()> {
-        self.code_mode_flag()
-    }
-
     /// One run, as the run log draws it. A run id that is not one of ours is not found.
     pub fn code_run_record(&self, run_id: &str) -> Result<CodeRunRecord> {
-        self.code_mode_flag()?;
+        self.code_mode_required()?;
         if !valid_run_id(run_id) {
             return Err(CoreError::NotFound("run".into()));
         }
@@ -135,7 +131,7 @@ impl Core {
     /// through the same path a person's denial takes, stops its task and keeps its calls. A second
     /// cancel answers the same record; a run that already ended, or is no longer live, is `409`.
     pub async fn code_run_cancel(&self, run_id: &str) -> Result<CodeRunRecord> {
-        self.code_mode_flag()?;
+        self.code_mode_required()?;
         if !valid_run_id(run_id) {
             return Err(CoreError::NotFound("run".into()));
         }
@@ -252,7 +248,7 @@ impl Core {
     }
 
     pub fn code_runs_list(&self, thread_id: &str) -> Result<CodeRunList> {
-        self.code_mode_flag()?;
+        self.code_mode_required()?;
         let runs = self
             .store
             .code_runs_of(thread_id, LIST_LIMIT)?

@@ -570,17 +570,17 @@ async fn a_git_revision_is_fetched_by_pinned_commit_and_a_short_revision_is_refu
         .unwrap_err();
     assert!(error.public_message().contains("full commit"), "{error:?}");
 
+    let expected = skill_library_digest(&root).unwrap();
     let outcome = store
-        .refresh(SkillLibraryRefresh::git(
-            root.to_string_lossy().into_owned(),
-            &commit,
-        ))
+        .refresh(
+            SkillLibraryRefresh::git(root.to_string_lossy().into_owned(), &commit)
+                .with_expected_digest(&expected),
+        )
         .await
         .unwrap();
     assert!(outcome.published);
     assert_eq!(
-        outcome.tree_digest,
-        skill_library_digest(&root).unwrap(),
+        outcome.tree_digest, expected,
         "the pinned Git tree validates to the same content digest as the directory"
     );
     assert_eq!(store.current().unwrap().revision, commit);

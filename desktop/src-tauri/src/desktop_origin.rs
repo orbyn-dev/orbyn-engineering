@@ -47,12 +47,6 @@ pub fn quick_launcher(service: &Url) -> Url {
     target
 }
 
-pub fn live_pill(service: &Url) -> Url {
-    let mut target = application(service);
-    target.set_fragment(Some("/live-pill"));
-    target
-}
-
 pub fn startup() -> Url {
     Url::parse(if cfg!(windows) {
         "http://orbyn-startup.localhost/index.html"
@@ -156,7 +150,7 @@ pub fn is_application(url: &Url) -> bool {
 }
 
 /// The bundled product document's one main window is the only caller of the product
-/// commands (`crew_presence`, `person_key`, `pick_folder`, `save_run_page`, `reveal_saved_run_page` and the six `snapshot_*` ones).
+/// commands (`crew_presence`, `person_key`, `pick_folder`, `pick_local_file`, `save_run_page`, `reveal_saved_run_page` and the six `snapshot_*` ones).
 pub fn is_product_caller(label: &str, url: &Url) -> bool {
     label == "main" && is_application(url)
 }
@@ -421,7 +415,7 @@ mod tests {
             allow-computer-safety-status allow-computer-safety-stop allow-computer-use-tcc-status allow-crew-presence \
             allow-live-pill-hide allow-live-pill-set-bounds allow-live-pill-show \
             allow-live-pill-state allow-live-pill-sync allow-live-pill-toggle \
-            allow-menubar-action allow-open-computer-use-grant-companion allow-person-key allow-pick-folder \
+            allow-menubar-action allow-open-computer-use-grant-companion allow-person-key allow-pick-folder allow-pick-local-file allow-point-chat-panel \
             allow-quick-launcher-configure allow-quick-launcher-hide allow-quick-launcher-open \
             allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core allow-resolve-code-reload \
             allow-restart-core allow-reveal-saved-run-page allow-save-run-page allow-set-code-menu-state \
@@ -440,10 +434,11 @@ mod tests {
         let handlers: Vec<_> = list.split(',').map(str::trim).collect();
         let expected_handlers: Vec<&str> = "\
             restart_core show_core_log quit_core window_actions::quit::code_quit_guard window_actions::quit::resolve_code_reload menu::set_code_menu_state \
-            presence::crew_presence person_key::person_key folder_picker::pick_folder \
+            presence::crew_presence person_key::person_key folder_picker::pick_folder folder_picker::pick_local_file \
             run_page_save::save_run_page run_page_save::reveal_saved_run_page \
             snapshot::snapshot_state snapshot::snapshot_configure snapshot::snapshot_capture \
             snapshot::snapshot_take snapshot::snapshot_discard snapshot::snapshot_setup \
+            desktop_coord::point_chat::point_chat_panel desktop_coord::point_chat::point_chat_action \
             quick_launcher::quick_launcher_state quick_launcher::quick_launcher_configure \
             quick_launcher::quick_launcher_setup quick_launcher::quick_launcher_open \
             quick_launcher::quick_launcher_hide quick_launcher::menubar_action \
@@ -490,8 +485,7 @@ mod tests {
                 "core:window:allow-is-maximized"
             ])
         );
-        // The config lists the capabilities that apply: one left out of `app.security.capabilities` is built but never
-        // granted, which left the unified title bar unable to move the window.
+        // Built capabilities must also be explicitly granted by the configuration.
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(
@@ -502,7 +496,8 @@ mod tests {
                 "main-windows",
                 "shell-windows",
                 "computer-overlay",
-                "live-pill"
+                "live-pill",
+                "point-chat"
             ])
         );
         let overlay_cap: serde_json::Value =
@@ -559,13 +554,12 @@ mod tests {
                 assert!(!text.contains(permission), "{} grants {permission}", path.display());
             }
         }
-        // The commands are listed in the build script, so no other capability file or
-        // plugin default can grant them silently.
+        // Register every command explicitly to avoid implicit plugin grants.
         let build = include_str!("../build.rs");
         for command in "\
             restart_core show_core_log quit_core code_quit_guard resolve_code_reload set_code_menu_state crew_presence person_key \
-            pick_folder save_run_page reveal_saved_run_page snapshot_state snapshot_configure \
-            snapshot_capture snapshot_take snapshot_discard snapshot_setup quick_launcher_state \
+            pick_folder pick_local_file save_run_page reveal_saved_run_page snapshot_state snapshot_configure \
+            snapshot_capture snapshot_take snapshot_discard snapshot_setup point_chat_panel point_chat_action quick_launcher_state \
             quick_launcher_configure quick_launcher_setup quick_launcher_open quick_launcher_hide \
             menubar_action window_menu_run window_set_maximize_rect window_set_theme \
             voice_status voice_start voice_stop voice_cancel voice_configure_hotkey voice_list_models voice_live_capture_start voice_live_capture_set_muted voice_live_capture_set_speaking voice_live_capture_stop \

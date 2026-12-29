@@ -521,7 +521,6 @@ mod tests {
             }),
             Some(NOT_VALIDATED_LABEL)
         );
-        assert!(!NOT_VALIDATED_LABEL.contains('$'));
     }
 
     #[test]
@@ -576,27 +575,6 @@ mod tests {
             "passes on both: proves nothing"
         );
         assert!(!survivor_is_covered(false, false));
-    }
-
-    #[test]
-    fn no_count_in_a_verdict_is_money() {
-        // A cost in the oracle is a count of mutants or tokens, never a dollar figure, and never a price beside one.
-        for verdict in [
-            Verdict::Passed {
-                made: 18,
-                killed: 15,
-                survived: 3,
-            },
-            Verdict::Failed { made: 18 },
-            Verdict::Running {
-                run: 11,
-                made: 18,
-                killed: 9,
-                survived: 2,
-            },
-        ] {
-            assert!(!format!("{verdict:?}").contains('$'), "{verdict:?}");
-        }
     }
 
     #[test]

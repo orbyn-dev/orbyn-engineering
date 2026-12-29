@@ -127,11 +127,7 @@ async fn a_crash_holds_the_queue_across_restart() {
     let data = dir.path().join("data");
     let (mut service, thread) = setup(&dir, Options::default(), "codex").await;
     service.admit(&thread, "[hang]").await;
-    support::poll_until(Duration::from_secs(10), || async {
-        queue(&service, &thread).await.is_empty().then_some(())
-    })
-    .await
-    .unwrap();
+    until_running(&service, &thread).await;
     enqueue(&service, &thread, "kept").await;
     service.kill();
     let reopened = Service::start(&data, Options::default());

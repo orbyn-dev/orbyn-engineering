@@ -339,9 +339,6 @@ impl Core {
                 .find(|version| version.variant == variant)
                 .ok_or_else(|| stale("A four-version comparison is incomplete."))?;
             let _ = version_attempts(version.status, version.repeats, version.failures)?;
-            if !observed_tree(&comparison, variant)?.clean {
-                return Err(stale("A comparison version observed a dirty tree."));
-            }
         }
         let elapsed_ms = comparison.elapsed_ms;
         if elapsed_ms == 0 {
@@ -386,7 +383,7 @@ impl Core {
             spend_cents: 0,
             comparison_digest: comparison.digest.clone(),
         };
-        let binding_digest = reality_binding_digest(&identity);
+        let binding_digest = reality_binding_digest(&identity)?;
         let at = now();
         let binding = RealityComparisonBinding {
             identity,

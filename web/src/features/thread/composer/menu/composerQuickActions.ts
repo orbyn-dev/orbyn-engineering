@@ -15,7 +15,7 @@ export function appendRoutinePrompt(currentDraft: string): string {
 
 /**
  * Triggers the real interactive Point and Chat capture overlay (`snapshot_capture`) on desktop.
- * Routes to Snap Shot settings when disabled or running in browser-only mode.
+ * Routes to Point and Chat settings when disabled or running in browser-only mode.
  */
 export function triggerPointAndChat(): void {
   const snapshot = useSnapshot.getState();
@@ -30,7 +30,7 @@ export function triggerPointAndChat(): void {
   useUi.getState().pushToast(
     "Point and Chat requires the Orbyn desktop app.",
     "done",
-    { label: "Open Snap Shot", run: () => navigate({ name: "plugins", plugin: "snap_shot" }) },
+    { label: "Open Point and Chat", run: () => navigate({ name: "plugins", plugin: "snap_shot" }) },
   );
 }
 

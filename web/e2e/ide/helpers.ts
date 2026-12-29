@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, type Response } from "@playwright/test";
 
+export const WORKSPACE_LOAD_TIMEOUT = 25_000;
 export const APP_PROJECT_NAME = "orbyn-engineering-app";
 export const APP_PROJECT_PATH = "/Users/dev/code/orbyn-engineering-app";
 export const THREAD_DONE_TITLE = "Explain how the event log resumes";
@@ -27,9 +28,6 @@ export const editorBox = (page: Page, path: string): Locator =>
   codeRegion(page).getByRole("textbox", { name: path, exact: true });
 
 export const dockedThreadPane = (page: Page): Locator => page.locator(".ide-thread-pane");
-
-export const dockedThreadBar = (page: Page): Locator =>
-  page.locator('.ide-dock-bar[aria-label="Docked thread context"]');
 
 export interface PageHealthMonitor {
   ideStatuses: Array<{ method: string; path: string; status: number }>;
@@ -122,7 +120,7 @@ export async function bootMockApp(
   }
   const to = options.to ?? "/?mock=1";
   await page.goto(`/__mock/scenario/default?to=${encodeURIComponent(to)}`);
-  await expect(modeSwitch(page)).toBeVisible({ timeout: 25_000 });
+  await expect(modeSwitch(page)).toBeVisible({ timeout: WORKSPACE_LOAD_TIMEOUT });
 }
 
 /** Switches theme live on the mounted document to exercise CSS tokens + CM6/xterm observers. */
@@ -153,7 +151,8 @@ export async function enterAppCodeWorkspace(page: Page): Promise<void> {
   if (!(await code.isVisible())) {
     await modeSwitch(page).getByRole("button", { name: "Code", exact: true }).click();
   }
-  await expect(code).toBeVisible();
+  // The first switch loads the Code workspace bundle after the shell is already visible.
+  await expect(code).toBeVisible({ timeout: WORKSPACE_LOAD_TIMEOUT });
   const projectPill = codeTopBar(page)
     .locator(".code-checkout-pill")
     .filter({ hasText: APP_PROJECT_NAME });

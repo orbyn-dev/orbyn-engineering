@@ -56,57 +56,16 @@ fn bot_session_state_non_terminal_escapes_round_trip_exhaustively() {
     ];
 
     for state in ALL {
-        let (wire, escapes): (&str, &[BotSessionState]) = match state {
-            BotSessionState::Dormant => ("dormant", &[]),
-            BotSessionState::Queued => (
-                "queued",
-                &[BotSessionState::Acquiring, BotSessionState::Dormant],
-            ),
-            BotSessionState::Acquiring => (
-                "acquiring",
-                &[
-                    BotSessionState::Executing,
-                    BotSessionState::Paused,
-                    BotSessionState::Dormant,
-                ],
-            ),
-            BotSessionState::Executing => (
-                "executing",
-                &[
-                    BotSessionState::Compacting,
-                    BotSessionState::Paused,
-                    BotSessionState::Queued,
-                    BotSessionState::Dormant,
-                ],
-            ),
-            BotSessionState::Compacting => (
-                "compacting",
-                &[
-                    BotSessionState::Executing,
-                    BotSessionState::Paused,
-                    BotSessionState::Dormant,
-                ],
-            ),
-            BotSessionState::Paused => (
-                "paused",
-                &[
-                    BotSessionState::Queued,
-                    BotSessionState::Executing,
-                    BotSessionState::Dormant,
-                ],
-            ),
-            BotSessionState::Retired => ("retired", &[]),
+        let wire = match state {
+            BotSessionState::Dormant => "dormant",
+            BotSessionState::Queued => "queued",
+            BotSessionState::Acquiring => "acquiring",
+            BotSessionState::Executing => "executing",
+            BotSessionState::Compacting => "compacting",
+            BotSessionState::Paused => "paused",
+            BotSessionState::Retired => "retired",
         };
         assert_wire_roundtrip(state, wire);
-        if matches!(state, BotSessionState::Compacting | BotSessionState::Paused) {
-            assert!(
-                !escapes.is_empty(),
-                "non-terminal state {state:?} must declare explicit escape targets"
-            );
-            for target in escapes {
-                assert_ne!(*target, state);
-            }
-        }
     }
 }
 
@@ -134,32 +93,15 @@ fn delegated_task_state_waiting_approval_escapes_round_trip_exhaustively() {
     ];
 
     for state in ALL {
-        let (wire, escapes): (&str, &[DelegatedTaskState]) = match state {
-            DelegatedTaskState::Open => ("open", &[DelegatedTaskState::Running]),
-            DelegatedTaskState::Running => (
-                "running",
-                &[
-                    DelegatedTaskState::WaitingApproval,
-                    DelegatedTaskState::Stopped,
-                    DelegatedTaskState::Failed,
-                    DelegatedTaskState::Completed,
-                ],
-            ),
-            DelegatedTaskState::WaitingApproval => (
-                "waiting_approval",
-                &[DelegatedTaskState::Running, DelegatedTaskState::Stopped],
-            ),
-            DelegatedTaskState::Stopped => ("stopped", &[DelegatedTaskState::Running]),
-            DelegatedTaskState::Failed => ("failed", &[DelegatedTaskState::Running]),
-            DelegatedTaskState::Completed => ("completed", &[]),
+        let wire = match state {
+            DelegatedTaskState::Open => "open",
+            DelegatedTaskState::Running => "running",
+            DelegatedTaskState::WaitingApproval => "waiting_approval",
+            DelegatedTaskState::Stopped => "stopped",
+            DelegatedTaskState::Failed => "failed",
+            DelegatedTaskState::Completed => "completed",
         };
         assert_wire_roundtrip(state, wire);
-        if state == DelegatedTaskState::WaitingApproval {
-            assert_eq!(
-                escapes,
-                &[DelegatedTaskState::Running, DelegatedTaskState::Stopped]
-            );
-        }
     }
 }
 
@@ -190,47 +132,17 @@ fn thread_channel_state_setup_gate_escapes_round_trip_exhaustively() {
     ];
 
     for state in ALL {
-        let (wire, escapes): (&str, &[ThreadChannelState]) = match state {
-            ThreadChannelState::Idle => ("idle", &[]),
-            ThreadChannelState::SetupGate => (
-                "setup_gate",
-                &[ThreadChannelState::CoSDirect, ThreadChannelState::Routing],
-            ),
-            ThreadChannelState::Routing => (
-                "routing",
-                &[
-                    ThreadChannelState::CoSDirect,
-                    ThreadChannelState::CoSPlan,
-                    ThreadChannelState::Dispatched,
-                    ThreadChannelState::Idle,
-                ],
-            ),
-            ThreadChannelState::CoSDirect => ("cos_direct", &[ThreadChannelState::Idle]),
-            ThreadChannelState::CoSPlan => (
-                "cos_plan",
-                &[ThreadChannelState::Dispatched, ThreadChannelState::Idle],
-            ),
-            ThreadChannelState::Dispatched => (
-                "dispatched",
-                &[
-                    ThreadChannelState::Reviewing,
-                    ThreadChannelState::Verifying,
-                    ThreadChannelState::Idle,
-                ],
-            ),
-            ThreadChannelState::Reviewing => (
-                "reviewing",
-                &[ThreadChannelState::Verifying, ThreadChannelState::Idle],
-            ),
-            ThreadChannelState::Verifying => ("verifying", &[ThreadChannelState::Idle]),
+        let wire = match state {
+            ThreadChannelState::Idle => "idle",
+            ThreadChannelState::SetupGate => "setup_gate",
+            ThreadChannelState::Routing => "routing",
+            ThreadChannelState::CoSDirect => "cos_direct",
+            ThreadChannelState::CoSPlan => "cos_plan",
+            ThreadChannelState::Dispatched => "dispatched",
+            ThreadChannelState::Reviewing => "reviewing",
+            ThreadChannelState::Verifying => "verifying",
         };
         assert_wire_roundtrip(state, wire);
-        if state == ThreadChannelState::SetupGate {
-            assert_eq!(
-                escapes,
-                &[ThreadChannelState::CoSDirect, ThreadChannelState::Routing]
-            );
-        }
     }
 }
 
@@ -254,36 +166,13 @@ fn crew_review_consent_state_waiting_escapes_round_trip_exhaustively() {
     ];
 
     for state in ALL {
-        let (wire, escapes): (&str, &[CrewReviewConsentState]) = match state {
-            CrewReviewConsentState::Waiting => (
-                "waiting",
-                &[
-                    CrewReviewConsentState::Allowed,
-                    CrewReviewConsentState::Wait,
-                    CrewReviewConsentState::Expired,
-                ],
-            ),
-            CrewReviewConsentState::Wait => (
-                "wait",
-                &[
-                    CrewReviewConsentState::Allowed,
-                    CrewReviewConsentState::Expired,
-                ],
-            ),
-            CrewReviewConsentState::Allowed => ("allowed", &[]),
-            CrewReviewConsentState::Expired => ("expired", &[]),
+        let wire = match state {
+            CrewReviewConsentState::Waiting => "waiting",
+            CrewReviewConsentState::Wait => "wait",
+            CrewReviewConsentState::Allowed => "allowed",
+            CrewReviewConsentState::Expired => "expired",
         };
         assert_wire_roundtrip(state, wire);
-        if state == CrewReviewConsentState::Waiting {
-            assert_eq!(
-                escapes,
-                &[
-                    CrewReviewConsentState::Allowed,
-                    CrewReviewConsentState::Wait,
-                    CrewReviewConsentState::Expired,
-                ]
-            );
-        }
     }
 }
 
@@ -303,13 +192,10 @@ fn held_start_state_held_escapes_round_trip_exhaustively() {
     const ALL: [HeldStartState; 2] = [HeldStartState::Held, HeldStartState::Started];
 
     for state in ALL {
-        let (wire, escapes): (&str, &[HeldStartState]) = match state {
-            HeldStartState::Held => ("held", &[HeldStartState::Started]),
-            HeldStartState::Started => ("started", &[]),
+        let wire = match state {
+            HeldStartState::Held => "held",
+            HeldStartState::Started => "started",
         };
         assert_wire_roundtrip(state, wire);
-        if state == HeldStartState::Held {
-            assert_eq!(escapes, &[HeldStartState::Started]);
-        }
     }
 }

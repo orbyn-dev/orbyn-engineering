@@ -282,8 +282,12 @@ describe("long content never builds an unbounded tree", () => {
     const list = await screen.findByRole("group", { name: "Calls" });
     expect(within(list).getByText("Calls · 112")).toBeInTheDocument();
     expect(list.querySelectorAll(".cm-c")).toHaveLength(4);
-    await userEvent.click(within(list).getByRole("button", { name: "109 more calls · Show all" }));
+    const showAll = within(list).getByRole("button", { name: "109 more calls · Show all" });
+    showAll.focus();
+    await userEvent.keyboard("{Enter}");
     expect(list.querySelectorAll(".cm-c")).toHaveLength(112);
+    expect(within(list).getByRole("group", { name: "Call 4, orbyn_thread_read" })).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it("caps a call preview to one short line and says how much of a large result was kept", async () => {
@@ -303,8 +307,11 @@ describe("long content never builds an unbounded tree", () => {
     const button = await screen.findByRole("button", { name: /^Show all 412 lines · \d+ KiB of 64 KiB$/ });
     await userEvent.click(button);
     expect(document.querySelectorAll(".cm-line")).toHaveLength(400);
-    await userEvent.click(screen.getByRole("button", { name: "Show 12 more lines" }));
+    const showMore = screen.getByRole("button", { name: "Show 12 more lines" });
+    showMore.focus();
+    await userEvent.keyboard("{Enter}");
     expect(document.querySelectorAll(".cm-line")).toHaveLength(412);
+    expect(screen.getByRole("button", { name: "Hide script" })).toHaveFocus();
   });
 
   it("keeps the newest 500 log lines and says the older ones were dropped", async () => {

@@ -29,8 +29,8 @@ test("an outside checkout and commit move the title bar, Code and the Changes pa
   });
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${id}`);
-  const crumb = page.locator(".page-sub");
-  await expect(crumb).toContainText(before, { timeout: 30_000 });
+  const branch = page.getByRole("button", { name: /^Git(:|$)/ });
+  await expect(branch).toContainText(before, { timeout: 30_000 });
   const panel = await openPanelTab(page, "Diff");
   await expect(panel.locator("[data-diff-file]")).toHaveCount(0);
 
@@ -51,8 +51,8 @@ test("an outside checkout and commit move the title bar, Code and the Changes pa
 
   await expect(status).toContainText(next, { timeout: 30_000 });
   await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Chat", exact: true }).click();
-  await expect(crumb).toContainText(next, { timeout: 30_000 });
-  await expect(crumb).not.toContainText(before);
+  await expect(branch).toContainText(next, { timeout: 30_000 });
+  await expect(branch).not.toContainText(before);
   await expect(panel.locator("[data-diff-file='live.txt']")).toBeVisible({ timeout: 30_000 });
   expect(page.url()).toBe(url);
   expect(await page.evaluate(() => (window as unknown as { __liveBranch?: string }).__liveBranch)).toBe(marker);

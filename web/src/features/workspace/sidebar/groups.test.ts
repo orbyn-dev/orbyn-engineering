@@ -75,6 +75,36 @@ describe("sidebar sections", () => {
     );
     expect(sections.active.map((t) => t.id)).toEqual(["first", "later"]);
   });
+
+  it("breaks equal-position ties by threadSort while keeping explicit drag positions authoritative", () => {
+    const olderCreatedNewerReply = thread(
+      "old-created",
+      { position: 0 },
+      { created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-31T11:00:00Z" },
+    );
+    const newerCreatedOlderReply = thread(
+      "new-created",
+      { position: 0 },
+      { created_at: "2026-10-20T00:00:00Z", updated_at: "2026-10-25T00:00:00Z" },
+    );
+    const draggedFirst = thread(
+      "dragged",
+      { position: -1 },
+      { created_at: "2026-09-01T00:00:00Z", updated_at: "2026-09-01T00:00:00Z" },
+    );
+    const input = [olderCreatedNewerReply, newerCreatedOlderReply, draggedFirst];
+
+    expect(arrangeThreads(input, now, false, false, undefined, "updated_at").active.map((t) => t.id)).toEqual([
+      "dragged",
+      "old-created",
+      "new-created",
+    ]);
+    expect(arrangeThreads(input, now, false, false, undefined, "created_at").active.map((t) => t.id)).toEqual([
+      "dragged",
+      "new-created",
+      "old-created",
+    ]);
+  });
 });
 
 describe("drops", () => {

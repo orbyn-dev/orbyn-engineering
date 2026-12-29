@@ -335,12 +335,17 @@ pub(crate) fn asks(prompt: &str) -> Vec<String> {
         .collect()
 }
 
+/// Expands the token placeholder in an ask prompt right before sending the approval request.
+fn expand_ask_question(question: &str) -> String {
+    question.replace(TOKEN_MARK, FAKE_TOKEN)
+}
+
 /// Asks each question as an `AskUserQuestion` approval request, one after the other, each blocking until the person
 /// answers it, and answers with what came back (`allow` and the answer, or `deny` and its words), one line per question.
 fn send_asks(url: &str, questions: &[String]) -> String {
     let mut lines = Vec::new();
     for (index, question) in questions.iter().enumerate() {
-        let question = &question.replace(TOKEN_MARK, FAKE_TOKEN);
+        let question = expand_ask_question(question);
         let (_, reply) = mcp_call(
             url,
             200 + index as u64,
@@ -351,7 +356,7 @@ fn send_asks(url: &str, questions: &[String]) -> String {
                     "tool_name": "AskUserQuestion",
                     "tool_use_id": format!("toolu_ask_{index}"),
                     "input": { "questions": [{
-                        "question": question,
+                        "question": &question,
                         "header": "Question",
                         "multiSelect": false,
                         "options": [
@@ -517,8 +522,10 @@ mod tests {
     #[test]
     fn the_token_mark_is_kept_in_the_prompt_for_the_worker_to_expand() {
         let prompt = format!("{WORKER_PROMPT}\n{ASK}Use {TOKEN_MARK} here?]");
-        assert_eq!(asks(&prompt), [format!("Use {TOKEN_MARK} here?")]);
-        let expanded = asks(&prompt)[0].replace(TOKEN_MARK, FAKE_TOKEN);
+        let parsed = asks(&prompt);
+        assert_eq!(parsed, [format!("Use {TOKEN_MARK} here?")]);
+        let expanded = expand_ask_question(&parsed[0]);
+        assert_eq!(expanded, format!("Use {FAKE_TOKEN} here?"));
         assert!(expanded.contains("ghp_"), "{expanded}");
         assert!(!expanded.contains(TOKEN_MARK));
     }

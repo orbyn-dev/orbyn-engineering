@@ -19,7 +19,12 @@ Orbyn Engineering is local-first with one core service (`orbynd`) shared by all 
 
 Key boundaries:
 
-- **Account gate:** Release builds compile with `AccountGate::Off`. Debug builds support `AccountGate::LocalOnly` via `ORBYN_ENGINE_URL` (with `--features engine-client`, loopback IP literals `127.0.0.0/8` or `::1` only — never `localhost`) or `ORBYN_ACCOUNT_DEV=1` ([account.md#sign-in-gate](account.md#sign-in-gate)).
+- **Account gate:** The [default daemon build](../crates/orbynd/Cargo.toml) includes `engine-client`.
+  In release builds, [startup](../crates/orbynd/src/core_config.rs) sets `AccountGate::On` and selects
+  [the default Engine](../crates/orbyn-core/src/account/mod.rs) at `https://api.orbyn.dev` unless overridden.
+  Signing in is optional. A release built without `engine-client` keeps the gate off and rejects a nonempty
+  `ORBYN_ENGINE_URL`. Debug builds start with the gate off unless a developer selects a local backend
+  (see [local staging](#local-orbyn-engine-staging) and the [sign-in gate](account.md#sign-in-gate)).
 - **Desktop vs. browser permissions:** Routes classified as `Person` in `crates/orbynd/src/routes/classes/mod.rs` require the per-launch `x-orbyn-person` key held only by the Tauri desktop shell and return `403 desktop_required` in browser/headless `orbynd` deployments.
 
 ## 2. Local and staging setup
@@ -182,7 +187,7 @@ Desktop bundles are built manually via [`.github/workflows/release.yml`](../.git
 | `ORBYN_DATA_DIR` | `orbynd`, `orbyn` | Overrides default app-data dir (`~/Library/Application Support/Orbyn` on macOS, `%LOCALAPPDATA%\Orbyn` on Windows, `$XDG_DATA_HOME/orbyn` / `~/.local/share/orbyn` on Linux) |
 | `ORBYN_LOG` | `orbynd` | `tracing` `EnvFilter` directive (default: `info`) |
 | `ORBYN_OFFLINE` | `orbynd` | `1` or `true` disables outbound version/dependency checks |
-| `ORBYN_ENGINE_URL` | `orbynd` (debug + `engine-client` only) | Loopback IP literal URL for local `orbyn-engine` staging (e.g. `http://127.0.0.1:8080`); sets `AccountGate::LocalOnly` |
+| `ORBYN_ENGINE_URL` | `orbynd` with `engine-client` | Release overrides the default with an HTTPS origin or HTTP on a loopback IP literal. Debug requires a loopback IP literal (e.g. `http://127.0.0.1:8080`, not `localhost`) and selects `LocalOnly`. Omit credentials, paths and queries. |
 | `ORBYN_ACCOUNT_DEV` | `orbynd` (debug only) | `1` or `true` enables in-memory account stand-in (`AccountGate::LocalOnly`; mutually exclusive with `ORBYN_ENGINE_URL`) |
 | `ORBYN_DEV_DISABLE_PERSON_KEY` | `orbynd` (debug only) | `1` or `true` bypasses `x-orbyn-person` enforcement for local dev/tests |
 | `ORBYN_LIBRARY_BUNDLE` | `orbynd` (`--library-bundle`) | Path to bundled skills library snapshot |

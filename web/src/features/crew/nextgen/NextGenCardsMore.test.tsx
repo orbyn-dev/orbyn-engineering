@@ -1,10 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as client from "../../../api/client";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
+import { ActivityRecords } from "./ActivityRecords";
 import {
   FeatureHealthCard,
   ProjectReturnBriefing,
@@ -92,6 +93,87 @@ const sampleMaintenance: CrewMaintenanceState = {
     expect(onToggleAllWatchers).toHaveBeenLastCalledWith(true);
   });
 
+  it("restores keyboard focus to the Pause watcher checkbox after an async disable cycle unless focus moved elsewhere", async () => {
+    const user = userEvent.setup();
+    const pausedState: CrewMaintenanceState = {
+      ...sampleMaintenance,
+      features: sampleMaintenance.features.map((feature) => ({ ...feature, watcherEnabled: false })),
+    };
+
+    const { rerender } = render(
+      <>
+        <FeatureHealthCard state={sampleMaintenance} disabled={false} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+
+    const checkbox = screen.getByRole("checkbox", { name: "Pause watcher" });
+    checkbox.focus();
+    expect(checkbox).toHaveFocus();
+    await user.keyboard(" ");
+
+    // Async save disables the checkbox; real browsers drop focus to document.body (jsdom does not auto-blur on disabled).
+    checkbox.blur();
+    rerender(
+      <>
+        <FeatureHealthCard state={sampleMaintenance} disabled={true} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+    expect(checkbox).toBeDisabled();
+    expect(document.activeElement).toBe(document.body);
+
+    // Once the save completes and re-enables the checkbox, focus returns to it.
+    rerender(
+      <>
+        <FeatureHealthCard state={pausedState} disabled={false} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+    expect(checkbox).toHaveFocus();
+
+    // Toggling again, then deliberately moving focus elsewhere while disabled, must NOT steal focus back.
+    await user.keyboard(" ");
+    rerender(
+      <>
+        <FeatureHealthCard state={pausedState} disabled={true} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    rerender(
+      <>
+        <FeatureHealthCard state={sampleMaintenance} disabled={false} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+    expect(outside).toHaveFocus();
+  });
+
+  it("restores focus to the Pause watcher checkbox when an async save rejects with allPaused unchanged", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <FeatureHealthCard state={sampleMaintenance} disabled={false} onToggleAllWatchers={vi.fn()} />,
+    );
+
+    const checkbox = screen.getByRole("checkbox", { name: "Pause watcher" });
+    checkbox.focus();
+    await user.keyboard(" ");
+    checkbox.blur();
+
+    // Save enters busy/disabled state, then rejects so disabled returns to false with unchanged state.
+    rerender(<FeatureHealthCard state={sampleMaintenance} disabled={true} onToggleAllWatchers={vi.fn()} />);
+    expect(checkbox).toBeDisabled();
+    expect(document.activeElement).toBe(document.body);
+
+    rerender(<FeatureHealthCard state={sampleMaintenance} disabled={false} onToggleAllWatchers={vi.fn()} />);
+    expect(checkbox).not.toBeDisabled();
+    expect(checkbox).toHaveFocus();
+  });
+
   it("validates API path segments strictly and calls typed endpoints", async () => {
     for (const bad of ["", ".", "..", "a/b", "a\\b", "a..b", "foo%2fbar"]) {
       expect(() => validatePathSegment(bad)).toThrow("Invalid Crew Next-Gen path segment.");
@@ -169,10 +251,83 @@ it("approves a paused routine from the Activity briefing through the Person rout
   }) as never);
   render(<ProjectReturnBriefing projectId="p1" />);
   await screen.findByRole("region", { name: "Return Briefing" });
-  await user.click(screen.getByRole("button", { name: "Approve next step" }));
+  await user.click(screen.getByRole("button", { name: "Approve next step for Deploy staging preview" }));
   await waitFor(() => expect(calls).toContainEqual([
     "POST", "/api/crew/projects/p1/routines/rt-1/approve", { sourceRevision: "rev-1" },
   ]));
+});
+
+it("UX-325: emits status confirmation, restores focus when approve unmounts, refreshes ActivityRecords, and preserves historical text", async () => {
+  const user = userEvent.setup();
+  let approved = false;
+  const onBriefingChanged = vi.fn();
+  const empty: Record<string, unknown> = {
+    "/api/crew/projects/p1/continuity": { projectId: "p1", checkpoints: [], activeHolds: [], policies: [] },
+    "/api/crew/projects/p1/profile": { project_id: "p1", roster: [] },
+    "/api/crew/projects/p1/workspaces": { projectId: "p1", workspaces: [], grants: [], takeovers: [] },
+    "/api/crew/projects/p1/always-on": { projectId: "p1", observations: [], runnerLeases: [] },
+    "/api/crew/projects/p1/reality": { projectId: "p1", runs: [] },
+    "/api/crew/projects/p1/maintenance": { projectId: "p1", features: [] },
+  };
+  vi.spyOn(client, "request").mockImplementation(async (method, url) => {
+    if (method === "GET" && url === "/api/crew/projects/p1/briefing") {
+      return {
+        ...sampleBriefing,
+        unresolvedBlockers: [{ id: "blk-1", source: "routine", title: "Approval needed", summary: "Historical pause record from earlier run.", severity: "warn", updatedAt: TS }],
+        pausedRoutineReceipts: approved ? [] : sampleBriefing.pausedRoutineReceipts,
+      };
+    }
+    if (method === "POST" && url === "/api/crew/projects/p1/routines/rt-1/approve") { approved = true; return {}; }
+    if (method === "GET" && url in empty) return empty[url];
+    throw new Error(`unexpected ${method} ${url}`);
+  });
+
+  render(<><ActivityRecords projectId="p1" /><ProjectReturnBriefing projectId="p1" onBriefingChanged={onBriefingChanged} /></>);
+  expect(await screen.findByText(/1 blocker · 1 approval needed/)).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: "Approve next step for Deploy staging preview" }));
+
+  const status = await screen.findByTestId("routine-approval-status");
+  expect(status).toHaveAttribute("role", "status");
+  expect(status).toHaveTextContent("Approved next step for Deploy staging preview.");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Approve next step for Deploy staging preview" })).toBeNull());
+  await waitFor(() => expect(status).toHaveFocus());
+  expect(screen.getByText(/Approval needed: Historical pause record from earlier run\./)).toBeVisible();
+  expect(onBriefingChanged).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.queryByText(/1 approval needed/)).toBeNull());
+  expect(within(screen.getByRole("region", { name: "Project records" })).getByText(/1 blocker/)).toBeVisible();
+});
+
+it("UX-325: reports rejection with alert without false confirmation and never steals external focus", async () => {
+  const user = userEvent.setup();
+  let failApprove = true, approved = false;
+  let releaseApprove!: () => void;
+  const gate = new Promise<void>((resolve) => { releaseApprove = resolve; });
+  const onBriefingChanged = vi.fn();
+  vi.spyOn(client, "request").mockImplementation(async (method, url) => {
+    if (method === "GET" && url === "/api/crew/projects/p1/briefing") {
+      return { ...sampleBriefing, pausedRoutineReceipts: approved ? [] : sampleBriefing.pausedRoutineReceipts };
+    }
+    if (method === "POST" && url === "/api/crew/projects/p1/routines/rt-1/approve") {
+      if (failApprove) throw new Error("approval rejected");
+      await gate; approved = true; return {};
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  });
+
+  render(<><button type="button">Outside control</button><ProjectReturnBriefing projectId="p1" onBriefingChanged={onBriefingChanged} /></>);
+  await user.click(await screen.findByRole("button", { name: "Approve next step for Deploy staging preview" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not approve routine.");
+  expect(screen.queryByTestId("routine-approval-status")).toBeNull();
+  expect(onBriefingChanged).not.toHaveBeenCalled();
+
+  failApprove = false;
+  await user.click(screen.getByRole("button", { name: "Approve next step for Deploy staging preview" }));
+  const outside = screen.getByRole("button", { name: "Outside control" });
+  outside.focus();
+  await act(async () => { releaseApprove(); });
+  expect(await screen.findByTestId("routine-approval-status")).toHaveTextContent("Approved next step for Deploy staging preview.");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Approve next step for Deploy staging preview" })).toBeNull());
+  expect(outside).toHaveFocus();
 });
 
   it("registers a feature watcher from the inline form", async () => {
@@ -193,6 +348,46 @@ it("approves a paused routine from the Activity briefing through the Person rout
       boundPaths: ["export/csv.ts"],
       boundDesignFrames: ["crew-activity"],
     });
+  });
+
+  it("preserves register-feature inputs when the async write fails and resets after it succeeds", async () => {
+    const user = userEvent.setup();
+    const onRegisterFeature = vi.fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    render(<FeatureHealthCard state={{ projectId: "p1", features: [] }} onRegisterFeature={onRegisterFeature} />);
+    await user.click(screen.getByText("Register feature"));
+    await user.type(screen.getByLabelText("Feature key"), "csv-export");
+    await user.type(screen.getByLabelText("Title"), "Invoice CSV export");
+
+    await user.click(screen.getByRole("button", { name: "Register watcher" }));
+    await waitFor(() => expect(onRegisterFeature).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText("Feature key")).toHaveValue("csv-export");
+    expect(screen.getByLabelText("Title")).toHaveValue("Invoice CSV export");
+
+    await user.click(screen.getByRole("button", { name: "Register watcher" }));
+    await waitFor(() => expect(screen.getByLabelText("Feature key")).toHaveValue(""));
+    expect(screen.getByLabelText("Title")).toHaveValue("");
+  });
+
+  it("blocks duplicate same-tick submits while a feature registration write is in flight", async () => {
+    const user = userEvent.setup();
+    let finish!: (ok: boolean) => void;
+    const onRegisterFeature = vi.fn(
+      () => new Promise<boolean>((resolve) => { finish = resolve; }),
+    );
+    render(<FeatureHealthCard state={{ projectId: "p1", features: [] }} onRegisterFeature={onRegisterFeature} />);
+    await user.click(screen.getByText("Register feature"));
+    await user.type(screen.getByLabelText("Feature key"), "csv-export");
+    await user.type(screen.getByLabelText("Title"), "Invoice CSV export");
+
+    const form = screen.getByRole("form", { name: "Register feature watcher" });
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(onRegisterFeature).toHaveBeenCalledTimes(1);
+
+    finish(true);
+    await waitFor(() => expect(screen.getByLabelText("Feature key")).toHaveValue(""));
   });
 
 it("uses the configured bounds and ignores optional checks in the hard gate count", () => {
@@ -233,3 +428,63 @@ it.each([["queued", "Queued"], ["running", "Running"], ["timed_out", "Timed out"
     expect(gates).not.toHaveTextContent(/Pass|Fail/);
   },
 );
+
+it("UX-515: requires confirmation before deleting a saved routine, restores focus on Cancel/Escape, and recovers from failure", async () => {
+  const user = userEvent.setup();
+  let deleted = false;
+  let failDelete = true;
+  const deleteCalls: string[] = [];
+  const onBriefingChanged = vi.fn();
+
+  vi.spyOn(client, "request").mockImplementation(async (method, url) => {
+    if (method === "GET" && url === "/api/crew/projects/p1/briefing") {
+      return {
+        ...sampleBriefing,
+        routines: deleted ? [] : sampleBriefing.routines,
+        pausedRoutineReceipts: deleted ? [] : sampleBriefing.pausedRoutineReceipts,
+      };
+    }
+    if (method === "DELETE" && url === "/api/crew/projects/p1/routines/rt-1") {
+      deleteCalls.push(url);
+      if (failDelete) throw new Error("delete failed");
+      deleted = true;
+      return null;
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  });
+
+  render(<ProjectReturnBriefing projectId="p1" onBriefingChanged={onBriefingChanged} />);
+  const trigger = await screen.findByRole("button", { name: "Delete routine Deploy staging preview" });
+  expect(screen.queryByRole("button", { name: /Stop routine/ })).toBeNull();
+
+  // Opening confirmation does not issue DELETE and focuses Cancel first.
+  await user.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: /Delete routine “Deploy staging preview”\?/ });
+  expect(dialog).toHaveTextContent(/permanently removes the saved routine/i);
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  expect(deleteCalls).toHaveLength(0);
+
+  // Cancel preserves the paused card, issues zero DELETE requests, and returns focus to trigger.
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(deleteCalls).toHaveLength(0);
+  expect(screen.getByText("Routine chain paused · Approval needed")).toBeVisible();
+  await waitFor(() => expect(trigger).toHaveFocus());
+
+  // Failed DELETE shows alert inside the dialog, keeps routine intact, and allows retry after recovery.
+  await user.click(trigger);
+  const retryDialog = await screen.findByRole("dialog", { name: /Delete routine “Deploy staging preview”\?/ });
+  await user.click(within(retryDialog).getByRole("button", { name: "Delete routine" }));
+  expect(await within(retryDialog).findByRole("alert")).toHaveTextContent("Could not delete routine.");
+  expect(screen.queryByTestId("routine-approval-status")).toBeNull();
+  expect(onBriefingChanged).not.toHaveBeenCalled();
+
+  failDelete = false;
+  await user.click(within(retryDialog).getByRole("button", { name: "Delete routine" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const status = await screen.findByTestId("routine-approval-status");
+  expect(status).toHaveTextContent("Deleted routine Deploy staging preview.");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Delete routine Deploy staging preview" })).toBeNull());
+  await waitFor(() => expect(status).toHaveFocus());
+  expect(onBriefingChanged).toHaveBeenCalledTimes(1);
+});

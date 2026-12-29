@@ -1,3 +1,4 @@
+import { hasSnapshotReplay } from "../../snapshot";
 import { useId } from "react";
 import type { Project } from "../../../api/types";
 import { SCRATCH, useDraftStore } from "../../../product/state/draftStore";
@@ -36,11 +37,12 @@ export function ReviewLaunch({ onDismiss }: { onDismiss(): void }) {
   const launch = useDraftStore((state) => state.launch);
   const missing = useDraftStore((state) => state.missingAttachments);
   const unavailable = useDraftStore((state) => state.recoveryUnavailable);
+  const shots = useDraftStore((state) => state.snapShots);
   const attached = useDraftStore((state) => state.files.length + state.snapShots.length);
   return <>
     {unavailable && <p role="status">Recovery is unavailable after a reload. Check recent threads and attachments before sending.</p>}
     {missing && <div className="composer-error" role="alert">
-      <p>Attachments didn’t survive the reload. Reattach files or capture a new Snap Shot before sending.</p>
+      <p>Attachments didn’t survive the reload. Reattach files or use Point and Chat again before sending.</p>
       <NativeButton size="sm" onClick={() => useDraftStore.setState({ missingAttachments: false })}>
         {attached ? "Use current attachments" : "Continue without attachments"}
       </NativeButton>
@@ -52,7 +54,7 @@ export function ReviewLaunch({ onDismiss }: { onDismiss(): void }) {
       <NativeButton size="sm" onClick={() => {
         useDraftStore.setState({ launch: null });
         onDismiss();
-      }}>Allow a new thread</NativeButton>
+      }}>{hasSnapshotReplay(shots) ? "Review draft for retry" : "Allow a new thread"}</NativeButton>
     </div>}
   </>;
 }

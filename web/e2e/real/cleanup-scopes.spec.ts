@@ -114,10 +114,10 @@ test("stale retention edits keep the draft and preserve concurrent fields", asyn
 // old form without reloading the document and cancelling its pending request.
 async function leaveMaintenance(page: Page, key: string) {
   await page.evaluate((hash) => { location.hash = hash; }, `#/settings/projects?project=${encodeURIComponent(key)}`);
-  await expect(page.getByRole("button", { name: /^Project scope:/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Back to All projects", exact: true })).toBeEnabled();
   await expect(logs(page)).toHaveCount(0);
   await expect(deleteNow(page)).toHaveCount(0);
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "System & About", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "System", exact: true }).click();
 }
 
 test("a delayed cleanup setting response cannot replace a new environment draft", async ({ page }) => {

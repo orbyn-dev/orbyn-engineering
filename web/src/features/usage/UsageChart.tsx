@@ -12,12 +12,14 @@ const shortDate = (date: string) =>
 
 /** Stacked daily tokens or priced cost per engine. Hovering reads one day. */
 export function UsageChart({
+  title,
   engines,
   dates,
   colorOf,
   nameOf,
   metric = "tokens",
 }: {
+  title: string;
   engines: readonly EngineTotals[];
   dates: readonly string[];
   colorOf(engine: string): string;
@@ -71,7 +73,7 @@ export function UsageChart({
       }}
       onPointerLeave={() => setHover(null)}
     >
-      <svg width={width} height={HEIGHT} role="img" aria-label={metric === "cost" ? "Daily estimated cost by engine" : "Daily processed tokens by engine"}>
+      <svg width={width} height={HEIGHT} role="img" aria-label={`${title} by engine`}>
         {ticks.map((tick) => (
           <g key={tick}>
             <line className="usage-grid" x1={PAD.left} x2={width} y1={y(tick)} y2={y(tick)} />
@@ -125,7 +127,9 @@ export function UsageChart({
             <span key={engine.engine}>
               <span className="usage-dot" style={{ background: colorOf(engine.engine) }} />
               {nameOf(engine.engine)}
-              <b>{format(valueOf(engine, hovered))}</b>
+              <b>{metric === "cost" && engine.daily.has(hovered) && !engine.dailyCost.has(hovered)
+                ? "Unavailable"
+                : format(valueOf(engine, hovered))}</b>
             </span>
           ))}
         </div>

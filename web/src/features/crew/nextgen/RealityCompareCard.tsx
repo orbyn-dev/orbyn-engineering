@@ -1,4 +1,4 @@
-import type { JSX } from "react";
+import type { JSX, RefObject } from "react";
 import type { CrewRealityCandidate } from "../../../generated/CrewRealityCandidate";
 import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
 import type { RealityEvaluationCriteria } from "../../../generated/RealityEvaluationCriteria";
@@ -8,6 +8,9 @@ export interface RealityCompareCardProps {
   run: CrewRealityRun;
   onCancelRun?: (run: CrewRealityRun) => void;
   onInspectCandidate?: (candidate: CrewRealityCandidate) => void;
+  inspectingCandidateId?: string | null;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
+  inspectButtonRef?: (candidateId: string, button: HTMLButtonElement | null) => void;
   disabled?: boolean;
 }
 
@@ -45,7 +48,7 @@ function hardGates(candidate: CrewRealityCandidate, criteria: RealityEvaluationC
 }
 
 function gateCell(candidate: CrewRealityCandidate, value: boolean | undefined, required = true): JSX.Element {
-  if (!evaluated(candidate)) return <span className="cng-tag cng-tag-muted">—</span>;
+  if (!evaluated(candidate)) return <span className="cng-tag cng-tag-muted" aria-label="Not evaluated yet">—</span>;
   if (value === undefined) {
     return <span className="cng-tag cng-tag-muted">{required ? "Unknown" : "N/A"}</span>;
   }
@@ -60,11 +63,19 @@ function outcomeTitle(run: CrewRealityRun): string {
     case "cancelled":
       return "Comparison cancelled";
     case "proposed":
+      return "Comparison queued · Waiting for measurements";
     case "running":
       return "Comparison running";
     case "compared":
       return "Comparison complete · Owner decision required";
   }
+}
+
+function outcomeIntro(run: CrewRealityRun): string {
+  if (run.status === "proposed") {
+    return "Waiting for candidate measurements on this base revision.";
+  }
+  return "Compare the reported results for this base revision.";
 }
 
 /** Pass 614 (`crew-reality-compare`): Side-by-side Parallel Reality Testing candidate matrix.
@@ -73,23 +84,30 @@ export function RealityCompareCard({
   run,
   onCancelRun,
   onInspectCandidate,
+  inspectingCandidateId = null,
+  headingRef,
+  inspectButtonRef,
   disabled = false,
 }: RealityCompareCardProps): JSX.Element {
   const isInconclusive = run.status === "no_winner" || run.status === "inconclusive";
   const bannerClass = isInconclusive ? "cng-card cng-card-amber" : "cng-card cng-card-surface";
+  const hasUnevaluated = run.candidates.some((candidate) => !evaluated(candidate));
+  const leadingCandidate = run.status === "compared" && run.winningCandidateId
+    ? run.candidates.find((candidate) => candidate.id === run.winningCandidateId)
+    : undefined;
 
   return (
     <section className="cng-section" aria-label="Parallel Reality Testing comparison">
       <div className={bannerClass} role="status" aria-label="Comparison outcome">
         <div className="cng-line">
-          <h3 className="cng-title">{outcomeTitle(run)}</h3>
+          <h3 ref={headingRef} tabIndex={-1} className="cng-title">{outcomeTitle(run)}</h3>
           <div className="cng-tags">
             <span className="cng-tag cng-tag-muted">Base rev {run.baseRevision}</span>
             <span className="cng-tag cng-tag-muted">Same test suite</span>
           </div>
         </div>
         <p className="cng-body">
-          Compare the reported results for this base revision. {run.requirement}
+          {outcomeIntro(run)} {run.requirement}
         </p>
       </div>
 
@@ -172,9 +190,26 @@ export function RealityCompareCard({
           </table>
         </div>
 
+        {hasUnevaluated ? (
+          <p className="cng-muted">“—” indicates no measurement or gate result has been recorded yet.</p>
+        ) : null}
+
         <div className="cng-card">
           <strong className="cng-lead">Trade-off summary</strong>
           <p className="cng-body">{run.tradeOffSummary || "No trade-off summary recorded yet."}</p>
+          {run.status === "compared" ? (
+            <p className="cng-muted">
+              {leadingCandidate ? (
+                <>
+                  The deterministic comparison rules singled out <strong>{leadingCandidate.label}</strong> (
+                  <code className="cng-mono">{leadingCandidate.worktreeBranch}</code>) (by passing gates, primary metric, or strict dominance), but Orbyn never selects or merges a candidate branch automatically.{" "}
+                </>
+              ) : (
+                <>No single candidate was singled out by the comparison rules (candidates may be tied, trade off, or use a custom or missing primary metric). </>
+              )}
+              Next step: {onInspectCandidate ? "use Inspect below to review" : "review"} each candidate’s branch, worktree path, and evidence, then adopt or merge your chosen branch in Git or your pull-request workflow.
+            </p>
+          ) : null}
         </div>
 
         <div className="cng-actions">
@@ -182,10 +217,15 @@ export function RealityCompareCard({
             ? run.candidates.map((candidate) => (
                 <button
                   key={candidate.id}
+                  ref={(button) => inspectButtonRef?.(candidate.id, button)}
                   type="button"
                   className="cng-btn"
-                  disabled={disabled}
-                  onClick={() => onInspectCandidate(candidate)}
+                  aria-disabled={disabled || undefined}
+                  aria-busy={inspectingCandidateId === candidate.id || undefined}
+                  onClick={() => {
+                    if (disabled) return;
+                    onInspectCandidate(candidate);
+                  }}
                 >
                   Inspect {candidate.label}
                 </button>

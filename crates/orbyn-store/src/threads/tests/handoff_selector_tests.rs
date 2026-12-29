@@ -422,7 +422,6 @@ fn select_history_respects_byte_budget_with_20_plus_omitted_ids_and_utf8_safety(
         let selected = select_history("thread-utf8", &candidates, &[], None, &budget);
         assert!(selected.summary_text.len() <= budget.available_bytes);
         assert!(selected.estimated_tokens <= budget.available_tokens);
-        assert!(std::str::from_utf8(selected.summary_text.as_bytes()).is_ok());
 
         if available_bytes >= 600 {
             assert!(selected.omitted_count >= 20);

@@ -123,9 +123,29 @@ describe("popoverAge & extractPlanUsage", () => {
         },
       ],
     };
+    const unavailable = { text: "Plan usage unavailable", plan: null, usedPercent: null, resetsLabel: null, unavailable: true };
     expect(extractPlanUsage(withPlan).text).toBe("Pro · 38% of weekly limit");
     expect(extractPlanUsage({ pooled: [], engines: [], unavailable: [] }).text).toBe("Free / local engines");
-    expect(extractPlanUsage(null).text).toBe("Free / local engines");
+    expect(extractPlanUsage({ pooled: [], engines: [], unavailable: [{ engine: "codex", reason: "offline" }] })).toEqual(unavailable);
+    expect(extractPlanUsage(null)).toEqual(unavailable);
+  });
+
+  it("matches displayed duration and reset labels to the selected window (UX-492)", () => {
+    const oneWindow = (win: LimitsOverview["engines"][number]["windows"][number], plan: string | null): LimitsOverview => ({
+      pooled: [], unavailable: [],
+      engines: [{ engine: "codex", checked_at: minutesAgo(1), limits: {}, plan, windows: [win] }],
+    });
+    const sameDayReset = new Date(NOW + 2 * 3_600_000).toISOString();
+    const expectedTime = `${String(new Date(sameDayReset).getHours()).padStart(2, "0")}:${String(new Date(sameDayReset).getMinutes()).padStart(2, "0")}`;
+    expect(extractPlanUsage(oneWindow({ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: sameDayReset }, "Pro"), NOW)).toEqual({
+      text: "Pro · 42% of 5-hour limit", plan: "Pro", usedPercent: 42, resetsLabel: `Resets ${expectedTime}`,
+    });
+    expect(extractPlanUsage(oneWindow({ id: "custom", label: "Monthly credit", used_percent: 61, window_minutes: null, resets_at: null }, "Max"), NOW)).toEqual({
+      text: "Max · 61% of monthly credit", plan: "Max", usedPercent: 61, resetsLabel: null,
+    });
+    expect(extractPlanUsage(oneWindow({ id: "session", label: "", used_percent: 25, window_minutes: null, kind: "session", resets_at: null }, null), NOW)).toEqual({
+      text: "25% of session limit", plan: null, usedPercent: 25, resetsLabel: null,
+    });
   });
 
   it("extracts structured plan usage, clamping, and reset labels", () => {
@@ -166,10 +186,11 @@ describe("popoverAge & extractPlanUsage", () => {
       resetsLabel: null,
     });
     expect(extractPlanUsage(null)).toEqual({
-      text: "Free / local engines",
+      text: "Plan usage unavailable",
       plan: null,
       usedPercent: null,
       resetsLabel: null,
+      unavailable: true,
     });
   });
 
@@ -178,6 +199,12 @@ describe("popoverAge & extractPlanUsage", () => {
       text: "Pro · 38% of weekly limit",
       plan: "Pro",
       usedPercent: 38,
+      resetsLabel: null,
+    });
+    expect(parsePlanUsageText("Pro · 42% of 5-hour limit")).toEqual({
+      text: "Pro · 42% of 5-hour limit",
+      plan: "Pro",
+      usedPercent: 42,
       resetsLabel: null,
     });
     expect(parsePlanUsageText("95% of weekly limit")).toEqual({

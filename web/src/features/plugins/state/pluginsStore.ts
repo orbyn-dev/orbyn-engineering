@@ -13,7 +13,7 @@ import type {
   VoiceStatus,
 } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
-import { setComputerSafetyHelperOwned } from "../../computer";
+import { beginComputerConfigWrite, commitComputerConfig, isComputerConfigWriteCurrent, setComputerSafetyHelperOwned, subscribeComputerConfigSync } from "../../computer";
 import { ApiFailure, api } from "../api";
 import {
   openPermissionPane as openPermissionPaneBridge,
@@ -105,7 +105,7 @@ function toBridgeFailure(failure: unknown): ApiFailure {
 }
 
 function syncHelperSafety(status: PermissionsGuideStatus | null): void {
-  setComputerSafetyHelperOwned(status?.helper_installed === true);
+  if (status) setComputerSafetyHelperOwned(status.helper_installed === true);
 }
 
 function clearPollSubscription(): void {
@@ -118,6 +118,14 @@ function clearPollSubscription(): void {
 /** Whether the store's own permissions poll listener is currently subscribed to live updates. */
 export function hasActivePermissionPollListener(): boolean {
   return stopPermissionsListener !== null;
+}
+
+function applyCommittedComputer(state: PluginsState, saved: ComputerUseConfig): Partial<PluginsState> {
+  return {
+    savingIds: clearSaving(state.savingIds, COMPUTER_USE_ID),
+    computerConfig: saved,
+    overview: state.overview ? { ...state.overview, computer_use: saved, plugins: updatePluginList(state.overview.plugins, COMPUTER_USE_ID, { enabled: saved.enabled }) } : null,
+  };
 }
 
 function applyScopedUpdate(
@@ -195,6 +203,8 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     overviewSeq += 1;
     const toggleSeq = (toggleSeqById.get(id) ?? 0) + 1;
     toggleSeqById.set(id, toggleSeq);
+    const isComputerToggle = id === COMPUTER_USE_ID;
+    const computerWriteGen = isComputerToggle ? beginComputerConfigWrite() : 0;
 
     const prevOverview = get().overview;
     const prevDescriptor = prevOverview?.plugins.find((plugin) => plugin.id === id) ?? null;
@@ -204,7 +214,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     set((state) => {
       const savingIds = { ...state.savingIds, [id]: true };
       if (!state.overview) return { savingIds, error: null };
-      const nextComputer = id === COMPUTER_USE_ID ? applyComputerOptimistic(state.overview.computer_use, enabled, config) : null;
+      const nextComputer = isComputerToggle ? applyComputerOptimistic(state.overview.computer_use, enabled, config) : null;
       const nextVoice = id === STREAMING_VOICE_ID ? applyVoiceOptimistic(state.overview.voice, enabled, config) : null;
       const nextEnabled = nextComputer?.enabled ?? nextVoice?.enabled ?? enabled;
       return { savingIds, error: null, ...applyScopedUpdate(state, id, { enabled: nextEnabled }, nextComputer, nextVoice) };
@@ -213,22 +223,25 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
 
     try {
       const updated = await api.togglePlugin(id, config !== undefined ? { enabled, config } : { enabled });
-      if (rSeq !== resetSeq || toggleSeq !== toggleSeqById.get(id)) return updated;
+      if (rSeq !== resetSeq || toggleSeq !== toggleSeqById.get(id) || (isComputerToggle && !isComputerConfigWriteCurrent(computerWriteGen))) return updated;
       overviewSeq += 1;
+      let committed: ComputerUseConfig | null = null;
       set((state) => {
         const savingIds = clearSaving(state.savingIds, id);
         if (!state.overview) return { savingIds };
-        const nextComputer = id === COMPUTER_USE_ID ? applyComputerOptimistic(state.overview.computer_use, updated.enabled, config) : null;
+        const nextComputer = isComputerToggle ? applyComputerOptimistic(state.overview.computer_use, updated.enabled, config) : null;
+        if (nextComputer) committed = nextComputer;
         const nextVoice = id === STREAMING_VOICE_ID ? applyVoiceOptimistic(state.overview.voice, updated.enabled, config) : null;
         return { savingIds, ...applyScopedUpdate(state, id, updated, nextComputer, nextVoice) };
       });
+      if (committed) commitComputerConfig(committed, computerWriteGen, "plugins");
       if (id === SNAP_SHOT_ID) snapshotPrefSync.onToggleSettled(get().overview, updated.enabled);
       if (id === COMPUTER_USE_ID || id === STREAMING_VOICE_ID || id === SNAP_SHOT_ID) {
         notifyPluginsUpdated();
       }
       return updated;
     } catch (failure: unknown) {
-      if (rSeq !== resetSeq || toggleSeq !== toggleSeqById.get(id)) return null;
+      if (rSeq !== resetSeq || toggleSeq !== toggleSeqById.get(id) || (isComputerToggle && !isComputerConfigWriteCurrent(computerWriteGen))) return null;
       const rollbackEnabled = prevDescriptor?.enabled ?? !enabled;
       set((state) => {
         const savingIds = clearSaving(state.savingIds, id);
@@ -281,23 +294,19 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
   async saveComputerConfig(next) {
     const rSeq = resetSeq;
     const saveSeq = ++computerSaveSeq;
+    const writeGen = beginComputerConfigWrite();
     overviewSeq += 1;
     set((state) => ({ savingIds: { ...state.savingIds, [COMPUTER_USE_ID]: true }, error: null }));
     try {
       const saved = await api.updateComputerConfig(next);
-      if (rSeq !== resetSeq || saveSeq !== computerSaveSeq) return saved;
+      if (rSeq !== resetSeq || saveSeq !== computerSaveSeq || !isComputerConfigWriteCurrent(writeGen)) return saved;
       overviewSeq += 1;
-      set((state) => ({
-        savingIds: clearSaving(state.savingIds, COMPUTER_USE_ID),
-        computerConfig: saved,
-        overview: state.overview
-          ? { ...state.overview, computer_use: saved, plugins: updatePluginList(state.overview.plugins, COMPUTER_USE_ID, { enabled: saved.enabled }) }
-          : null,
-      }));
+      set((state) => applyCommittedComputer(state, saved));
+      commitComputerConfig(saved, writeGen, "plugins");
       notifyPluginsUpdated();
       return saved;
     } catch (failure: unknown) {
-      if (rSeq !== resetSeq || saveSeq !== computerSaveSeq) return null;
+      if (rSeq !== resetSeq || saveSeq !== computerSaveSeq || !isComputerConfigWriteCurrent(writeGen)) return null;
       set((state) => ({ savingIds: clearSaving(state.savingIds, COMPUTER_USE_ID), error: toFailure(failure) }));
       return null;
     }
@@ -313,10 +322,14 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
       const [grants, history, permissions] = await Promise.all([
         api.listComputerGrants(),
         api.listComputerHistory(historyParams),
-        readPermissionsGuideStatus(),
+        readPermissionsGuideStatus().catch((failure: unknown) => {
+          // A newer poll owns permissions, but the grants and history are still current.
+          if (pSeq !== permissionsSeq) return null;
+          throw failure;
+        }),
       ]);
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
-      const applyPermissions = pSeq === permissionsSeq;
+      const applyPermissions = permissions !== null && pSeq === permissionsSeq;
       if (applyPermissions) syncHelperSafety(permissions);
       set(() => ({
         ...(gSeq === grantsSeq ? { grants: sortGrants(grants) } : {}),
@@ -543,7 +556,6 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     snapshotPrefSync.reset();
     clearPollSubscription();
     resetPermissionsBridge();
-    syncHelperSafety(null);
     set({
       overview: null,
       voiceConfig: null,
@@ -563,6 +575,19 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
 }));
 
 const snapshotPrefSync = createSnapshotPrefSync(() => usePluginsStore.getState());
+
+subscribeComputerConfigSync((event) => {
+  if (event.kind === "stop_started") {
+    computerSaveSeq += 1;
+    overviewSeq += 1;
+    toggleSeqById.set(COMPUTER_USE_ID, (toggleSeqById.get(COMPUTER_USE_ID) ?? 0) + 1);
+    usePluginsStore.setState((state) => (state.savingIds[COMPUTER_USE_ID] ? { savingIds: clearSaving(state.savingIds, COMPUTER_USE_ID) } : state));
+  } else if (event.kind === "config_committed" && event.source === "control") {
+    computerSaveSeq += 1;
+    overviewSeq += 1;
+    usePluginsStore.setState((state) => applyCommittedComputer(state, event.config));
+  }
+});
 
 /** Resets all plugins store state and inflight requests (intended for tests). */
 export function resetPluginsStore(): void {

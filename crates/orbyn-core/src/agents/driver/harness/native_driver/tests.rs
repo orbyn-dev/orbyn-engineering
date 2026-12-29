@@ -228,7 +228,7 @@ fn engine_manager_registers_harness_by_default_without_local_endpoint() {
     assert!(desc.capabilities.managed);
 }
 
-fn local_profile_spec(
+pub(super) fn local_profile_spec(
     id: &str,
     url: &str,
     model: &str,
@@ -243,6 +243,8 @@ fn local_profile_spec(
         credential_ref: None,
         api_key: None,
         model_id: model.into(),
+        model_settings: None,
+        clear_context_limit: false,
         allowed_models: None,
         explicit_local_trust: true,
         extra_headers: std::collections::BTreeMap::new(),
@@ -250,7 +252,7 @@ fn local_profile_spec(
     }
 }
 
-fn test_run_spec(
+pub(super) fn test_run_spec(
     thread_id: &str,
     resume: Option<String>,
     model: Option<String>,
@@ -298,12 +300,9 @@ fn routing_session_binding_and_revocation_fail_closed() {
         creds.clone(),
     ));
 
-    mgr.upsert_profile(local_profile_spec(
-        "p1",
-        "http://127.0.0.1:18081",
-        "m-global",
-    ))
-    .expect("p1");
+    let mut global = local_profile_spec("p1", "http://127.0.0.1:18081", "m-global");
+    global.allowed_models = Some(vec!["vendor/model:8b".into()]);
+    mgr.upsert_profile(global).expect("p1");
     mgr.set_scope_selection(EffectiveScope::Global, Some("p1".into()), None)
         .expect("global sel");
 
@@ -340,6 +339,74 @@ fn routing_session_binding_and_revocation_fail_closed() {
     let decoded = decode_session_binding(&encoded).expect("decoded");
     assert_eq!((decoded.profile_id.as_str(), decoded.revision), ("p1", 1));
 
+    let mut legacy = mgr.get_profile("p1").unwrap();
+    legacy.allowed_models.clear();
+    assert!(legacy.allows_model("m-global"));
+    assert!(!legacy.allows_model("m-other"));
+
+    let denied = |model: Option<&str>, session: Option<String>| {
+        let run = test_run_spec("t-missing", session, model.map(str::to_owned));
+        resolve_admitted_route(
+            &run,
+            &store,
+            Some(&mgr),
+            creds.clone(),
+            None,
+            &ro_policy,
+            &[],
+            false,
+        )
+        .is_err()
+    };
+    assert!(!denied(Some("vendor/model:8b"), None));
+    assert!(!denied(Some("vendor/model:8b"), Some(encoded.clone())));
+    for model in [
+        "p1:",
+        ":m-global",
+        "missing:m-global",
+        "p1:m-other",
+        "m-other",
+        "p1:M-global",
+    ] {
+        assert!(denied(Some(model), None), "{model}");
+    }
+    assert!(denied(None, Some(encoded.replace("m-global", "removed"))));
+    assert!(denied(Some("m-other"), Some(encoded.clone())));
+
+    // A resumed chat keeps its saved account ahead of project settings.
+    mgr.upsert_profile(local_profile_spec(
+        "p2",
+        "http://127.0.0.1:18083",
+        "m-project",
+    ))
+    .unwrap();
+    mgr.set_scope_selection(
+        EffectiveScope::Project {
+            project_id: "project".into(),
+        },
+        Some("p2".into()),
+        None,
+    )
+    .unwrap();
+    let voice = |model: Option<&str>, session: Option<&str>| {
+        super::routing::resolve_chat_profile(&mgr, "project", model, session, None)
+            .map(|(profile, model, _)| (profile.profile_id, model))
+    };
+    assert_eq!(voice(None, None), Some(("p2".into(), "m-project".into())));
+    assert_eq!(
+        voice(None, Some(&encoded)),
+        Some(("p1".into(), "m-global".into()))
+    );
+    assert_eq!(
+        voice(Some("p2:m-project"), Some(&encoded)),
+        Some(("p2".into(), "m-project".into()))
+    );
+    assert_eq!(voice(Some("m-project"), None), voice(None, None));
+    for invalid in ["p2:", ":m-project", "missing:m-project", "not-allowed"] {
+        assert_eq!(voice(Some(invalid), None), None);
+    }
+    assert_eq!(voice(None, Some("orbyn-harness:v99:corrupt")), None);
+
     // Editing endpoint bumps revision to 2 -> existing session MUST fail closed!
     let edited = mgr
         .upsert_profile(local_profile_spec(
@@ -349,6 +416,8 @@ fn routing_session_binding_and_revocation_fail_closed() {
         ))
         .expect("edit p1");
     assert_eq!(edited.revision, 2);
+    assert_eq!(voice(None, Some(&encoded)), None);
+    assert_eq!(voice(Some("p1:m-global"), Some(&encoded)), None);
     let err = resolve_admitted_route(
         &test_run_spec("t-missing", Some(encoded), None),
         &store,
@@ -365,6 +434,7 @@ fn routing_session_binding_and_revocation_fail_closed() {
 
     // Revoking profile and malformed harness bindings MUST fail closed.
     mgr.revoke_profile_credential("p1").expect("revoke");
+    assert_eq!(voice(Some("p1:m-global"), None), None);
     let rev_err = resolve_admitted_route(
         &spec,
         &store,
@@ -442,12 +512,11 @@ fn routing_scope_precedence_global_project_crew_and_thread_override() {
         ("p-crew", 18103, "m-crew"),
         ("p-thr", 18104, "m-thr"),
     ] {
-        mgr.upsert_profile(local_profile_spec(
-            id,
-            &format!("http://127.0.0.1:{port}"),
-            model,
-        ))
-        .unwrap();
+        let mut profile = local_profile_spec(id, &format!("http://127.0.0.1:{port}"), model);
+        if id == "p-thr" {
+            profile.allowed_models = Some(vec!["vendor/M:override".into()]);
+        }
+        mgr.upsert_profile(profile).unwrap();
     }
 
     let resolve = |model: Option<&str>, crew: Option<&str>, preset: Option<&str>| {
@@ -512,7 +581,11 @@ fn routing_scope_precedence_global_project_crew_and_thread_override() {
         ("p-crew".into(), "m-crew".into())
     );
     assert_eq!(
-        resolve(Some("p-thr:m-override"), Some("task-1"), Some("reviewer")),
-        ("p-thr".into(), "m-override".into())
+        resolve(
+            Some("p-thr:vendor/M:override"),
+            Some("task-1"),
+            Some("reviewer")
+        ),
+        ("p-thr".into(), "vendor/M:override".into())
     );
 }

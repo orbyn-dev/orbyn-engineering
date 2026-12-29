@@ -129,7 +129,13 @@ const sendThread = (title: string) =>
     skill_profile: null,
   });
 
-test("Run again in a new tab opens one terminal, selects and focuses it, and types the command without Enter", async ({ page }) => {
+for (const layout of ["narrow", "wide"] as const) {
+  test(`Run again in a new tab focuses one new terminal and types without Enter (${layout} panel)`, async ({ page }) => {
+    await rerunInNewTab(page, layout);
+  });
+}
+
+async function rerunInNewTab(page: Page, layout: "narrow" | "wide") {
   test.setTimeout(90_000);
   const thread = await sendThread("Run again in a new tab");
   await page.goto(`${service.page}#/threads/${thread.id}`);
@@ -141,7 +147,16 @@ test("Run again in a new tab opens one terminal, selects and focuses it, and typ
   const output = "RERUN_G17_TEXT";
   await runMarked(page, command, output, 0);
   const block = await blockCard(page, command, thread.id, first.id);
-  const runAgain = block.getByRole("button", { name: "Run again in a new tab", exact: true });
+  // The command block moves New tab into More when the drawer is narrower than 480px.
+  await page.getByRole("separator", { name: "Resize panel" }).press(layout === "wide" ? "End" : "Home");
+  const action = { name: "Run again in a new tab", exact: true };
+  const button = block.getByRole("button", action);
+  if (layout === "narrow") {
+    await expect(button).toBeHidden();
+    await block.getByRole("button", { name: "More", exact: true }).click();
+  }
+  const runAgain = layout === "wide" ? button : page.getByRole("menuitem", action);
+  await expect(runAgain).toBeVisible();
   await expect(runAgain).toBeEnabled();
 
   const posts: string[] = [];
@@ -174,7 +189,7 @@ test("Run again in a new tab opens one terminal, selects and focuses it, and typ
   expect(text.split(/\r?\n/).map((line) => line.trim())).not.toContain(output);
 
   expect(posts).toHaveLength(1);
-});
+}
 
 test("Start a crew sends the failed block's ids and never its output, and shows the service's no-engine refusal", async ({ page }) => {
   test.setTimeout(90_000);

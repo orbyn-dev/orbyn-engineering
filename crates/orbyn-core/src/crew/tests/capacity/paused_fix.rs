@@ -4,7 +4,8 @@
 
 use serde_json::json;
 
-use crate::crew::capacity::{CapacitySettings, PausedKind, Sampling};
+use super::api::{capacity_frees, one, project, save};
+use crate::crew::capacity::PausedKind;
 use crate::crew::fixtures::merge_record;
 use crate::crew::tests::forge::merge_queue::{merging, passed};
 use crate::crew::tests::review::support::{arc, built, crew, finding, fixed, reviewed};
@@ -13,16 +14,6 @@ use crate::crew::{MergeOutcome, Mode, ReviewAnswer};
 use crate::testing::run_git;
 
 const NOW: i64 = 1_800_000_000;
-
-/// The one row a read returned, unpacked by pattern so a test never reads a place in the list. A read that returns none
-/// or several fails here with the rows attached.
-fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
-    match rows {
-        [row] => row,
-        [] => panic!("no {what}: {rows:?}"),
-        _ => panic!("{} {what}s where one is expected: {rows:?}", rows.len()),
-    }
-}
 
 /// The review task of the one lane a test asks for, found by the name it asked for: a review answer lists its lanes in
 /// start order, not in a fixture's order, so a lane a repo rule adds must not stand in for the lane the test waits on.
@@ -50,23 +41,9 @@ async fn one_lane(w: &World, subject: &str, asked: &str) -> String {
         .to_owned()
 }
 
-fn project(w: &World) -> String {
-    w.core.store.thread(&w.lead).unwrap().project_id
-}
-
 /// Pause on, with a limit of 1: two waiting medium merges are over it.
 fn pause_over_the_limit(w: &World) {
-    w.core
-        .store
-        .set_crew_capacity_settings(
-            &project(w),
-            CapacitySettings {
-                limit: 1,
-                sampling: Sampling::Off,
-                pause_enabled: true,
-            },
-        )
-        .unwrap();
+    save(w, 1, true);
 }
 
 /// A medium merge of `task` that waits for a person.
@@ -75,16 +52,6 @@ fn wait_for_a_person(w: &World, task: &str) {
     merge.risk = "medium".into();
     merge.crew_id = w.task(task).crew_id;
     w.core.store.add_crew_merge(&merge).unwrap();
-}
-
-fn capacity_frees(w: &World) {
-    w.core
-        .store
-        .reader()
-        .execute_batch(
-            "UPDATE crew_merges SET review_state = 'looks_good' WHERE review_state = 'waiting'",
-        )
-        .unwrap();
 }
 
 #[tokio::test]
@@ -140,10 +107,14 @@ async fn a_paused_comment_fix_says_it_is_waiting_for_capacity_and_a_later_commen
     assert_eq!(refused.key, id, "the row is the refused fix's own trigger");
     assert!(!refused.started);
 
-    // No timer retries it: nothing changes by itself.
+    // No timer retries it: freeing capacity, yielding, and ticking the merge processor leave the
+    // refused fix untouched until a later trigger asks for it.
     let events = || m.w.core.store.crew_autopilot_events(&id).unwrap().len();
     let ledger = events();
-    assert_eq!(tasks(), before);
+    capacity_frees(&m.w);
+    tokio::task::yield_now().await;
+    let _ = m.process(NOW + 3).await;
+    assert_eq!(tasks(), before, "freeing capacity alone does not retry it");
     assert_eq!(events(), ledger, "no second attempt left a ledger row");
     assert_eq!(
         m.w.core
@@ -156,7 +127,6 @@ async fn a_paused_comment_fix_says_it_is_waiting_for_capacity_and_a_later_commen
     );
 
     // A later trigger (the lead's tool) after capacity frees starts it, and the waiting note goes.
-    capacity_frees(&m.w);
     let (answer, error) =
         m.w.call(
             &m.w.lead_token,

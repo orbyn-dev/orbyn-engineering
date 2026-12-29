@@ -50,11 +50,13 @@ const onQuitGuardLoadError = () => {
 };
 
 const loadCodeQuitGuard = () => import("./shell/quit/CodeQuitGuard").then((m) => m.CodeQuitGuard);
+const loadPointChat = () => import("../features/point-chat").then((m) => m.PointChatRuntime);
 const loadSnapshotRuntime = () => import("../features/snapshot").then((m) => m.SnapshotRuntime);
 const loadLauncherRuntime = () => import("../features/launcher").then((m) => m.LauncherRuntime);
 const LauncherWindowHost = lazy(() => import("../features/launcher").then((module) => ({ default: module.LauncherWindowHost })));
 const DesktopOverlayView = lazy(() => import("../features/computer").then((module) => ({ default: module.DesktopOverlayView })));
 const LivePillView = lazy(() => import("../features/live-pill").then((module) => ({ default: module.LivePillView })));
+const PointChatWindow = lazy(() => import("../features/point-chat"));
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
@@ -187,6 +189,11 @@ export function App() {
   if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
     return <DevPreviewHost hash={hash} fallback={<BootedApp auxiliary={auxiliary} />} />;
   }
+  if (hash.startsWith("#/point-chat/")) {
+    const session = hash.slice("#/point-chat/".length);
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(session)) return null;
+    return <Suspense fallback={null}><PointChatWindow key={session} session={session} /></Suspense>;
+  }
   if (isLivePillRoute(hash)) {
     return <LivePillHost />;
   }
@@ -234,6 +241,14 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
     preflightedRef.current = false;
     const abort = new AbortController();
     bootAbortRef.current = abort;
+    // Each sign-in or retry owns its 401 handler, including concurrent preflight reads.
+    setUnauthorizedHandler(() => {
+      if (abort.signal.aborted) return;
+      abort.abort();
+      clearBootPrefetch();
+      preflightedRef.current = false;
+      setBoot({ state: "sign-in" });
+    });
     setBoot({ state: "loading" });
     const preflight = canPreflightBoot();
     preflightedRef.current = preflight;
@@ -244,6 +259,7 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
     }
     api.info(abort.signal).then(
       (info) => {
+        if (abort.signal.aborted) return;
         adoptEnvironmentTheme(info.environment_theme);
         useConnection.setState({ remote: info.remote, crewPreview: info.crew_preview === true });
         const upgraded = upgradeToast(info);
@@ -266,15 +282,7 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
     };
   }, []);
 
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
-      bootAbortRef.current?.abort();
-      clearBootPrefetch();
-      preflightedRef.current = false;
-      setBoot({ state: "sign-in" });
-    });
-    return start();
-  }, [start]);
+  useEffect(start, [start]);
 
   const ready = boot.state === "ready";
   useEffect(() => {
@@ -357,7 +365,7 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
       return (
         <>
           <BootWindowChrome />
-          <main className="standalone service-boot-failed">
+          <main className="standalone">
             <div className="standalone-card">
               <span className="standalone-brand">
                 <Logo size={28} />
@@ -396,6 +404,7 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
             </Suspense>
           ) : (
             <>
+              <DeferredHost label="PointChatRuntime" load={loadPointChat} />
               <DeferredHost label="LauncherRuntime" load={loadLauncherRuntime} />
               <Shell />
             </>

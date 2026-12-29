@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use orbyn_contracts::{AgUiEvent, CrewGoal, ProjectCrewProfile, Thread};
+use orbyn_crew::goal::policy;
 use serde_json::Value;
 
 use super::policy_gate::{
-    in_checkout, is_disallowed_verifier_tool, is_shell_tool, matches_check, requests_changes,
-    verify_review_independence, verify_review_task_independence,
+    in_checkout, matches_check, requests_changes, verify_review_task_independence,
 };
 use crate::app::Core;
 use crate::crew::{channel_runner::ActiveChannelBotRun, goal::CrewGoalStore, tool::invalid};
@@ -68,7 +68,7 @@ impl GoalProof {
                 }
                 let name = tool_call_name.to_ascii_lowercase();
                 if matches!(self.kind.as_str(), "check" | "review")
-                    && is_disallowed_verifier_tool(&name)
+                    && policy::is_disallowed_read_only_tool(&name)
                 {
                     self.policy_violation =
                         Some("Read-only verification role invoked a disallowed tool.");
@@ -76,7 +76,7 @@ impl GoalProof {
                     return;
                 }
                 let call = self.calls.entry(tool_call_id.clone()).or_default();
-                call.shell |= is_shell_tool(&name);
+                call.shell |= policy::is_shell_tool_name(&name);
             }
             AgUiEvent::ToolCallArgs {
                 tool_call_id,
@@ -538,7 +538,7 @@ pub(super) fn require_verified(
                 && a.superseded_at.is_none()
                 && a.evidence.as_deref().and_then(|s| s.lines().next()) == Some(marker.as_str())
                 && (step.kind != "review"
-                    || verify_review_independence(goal, &step.id, &a.bot_id).is_ok())
+                    || policy::verify_independent_review(goal, &step.id, &a.bot_id).is_ok())
         });
         if !verified {
             return Err(invalid(format!(

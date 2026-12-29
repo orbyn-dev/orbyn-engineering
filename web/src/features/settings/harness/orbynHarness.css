@@ -204,6 +204,8 @@
   padding-top: 10px;
   border-top: 1px solid var(--color-divider);
 }
+.oh-probe-model { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.oh-probe-model > * { min-width: 0; max-width: 100%; }
 .oh-action-cluster { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .oh-inline-edit-wrap { padding-top: 4px; }
 .oh-dialog-copy { margin: 0 0 12px; font-size: var(--text-small); color: var(--color-textSoft); line-height: 1.5; }

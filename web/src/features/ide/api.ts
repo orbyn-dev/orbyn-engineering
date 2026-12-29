@@ -31,6 +31,8 @@ export interface CodeRoot {
   projectId: string;
   repoId?: string;
   worktreeId: string;
+  /** Absolute checkout captured alongside its opaque revision for local file annotations. */
+  worktreePath?: string;
   revision: string;
 }
 

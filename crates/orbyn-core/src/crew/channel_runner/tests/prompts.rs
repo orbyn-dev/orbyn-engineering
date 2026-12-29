@@ -130,7 +130,7 @@ async fn chief_of_staff_context_directs_crew_delegate_and_bans_internal_subagent
     let project = core
         .store
         .add_project(NewProject {
-            path: "/project",
+            path: &dir.path().to_string_lossy(),
             name: "project",
             is_git: false,
             managed: false,
@@ -144,7 +144,7 @@ async fn chief_of_staff_context_directs_crew_delegate_and_bans_internal_subagent
             title: "lead".into(),
             engine: "alpha".into(),
             model: None,
-            cwd: "/project".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
             worktree: None,
             skill_profile: None,
             parent_thread_id: None,

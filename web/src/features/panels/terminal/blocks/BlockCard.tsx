@@ -276,7 +276,7 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           <IconButton label="Run again" disabled={!canRerun} onClick={stop(runAgain)}>
             <RotateCw size={14} aria-hidden />
           </IconButton>
-          <IconButton label="Run again in a new tab" disabled={!canRerunInNewTab} onClick={stop(runAgainInNewTab)}>
+          <IconButton className="cb-new-tab" label="Run again in a new tab" disabled={!canRerunInNewTab} onClick={stop(runAgainInNewTab)}>
             <SquareArrowOutUpRight size={14} aria-hidden />
           </IconButton>
           {block.fullscreen ? null : (
@@ -491,6 +491,18 @@ function Output({ reading, showAll, running, block, onShowAll, onRetry, filtered
   matches: TextMatch[];
   current: number;
 }) {
+  const outputRef = useRef<HTMLPreElement>(null);
+  const pendingShowAllFocus = useRef(false);
+
+  useEffect(() => {
+    if (!showAll || !pendingShowAllFocus.current) return;
+    pendingShowAllFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      outputRef.current?.focus({ preventScroll: true });
+    }
+  }, [showAll]);
+
   if (reading.status === "error") {
     return (
       <div className="cb-note">
@@ -521,12 +533,20 @@ function Output({ reading, showAll, running, block, onShowAll, onRetry, filtered
   ].filter((note): note is string => note !== null);
   return (
     <>
-      <pre className="cb-out" data-faded={cut || undefined}>{tail ? tail.text : output.text}</pre>
+      <pre ref={outputRef} tabIndex={-1} className="cb-out" data-faded={cut || undefined}>{tail ? tail.text : output.text}</pre>
       {notes.length > 0 || showAll ? (
         <div className="cb-more">
           {notes.length > 0 ? <span>{notes.join(" · ")}</span> : null}
           {cut ? (
-            <Button small tone="quiet" onClick={(event) => { event.stopPropagation(); onShowAll(); }}>
+            <Button
+              small
+              tone="quiet"
+              onClick={(event) => {
+                event.stopPropagation();
+                pendingShowAllFocus.current = true;
+                onShowAll();
+              }}
+            >
               Show all
             </Button>
           ) : null}

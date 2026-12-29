@@ -67,8 +67,8 @@ test("the set is Planned in the list and on its page, and nothing claims a value
   await expect(library.getByText(NO_VALUE)).toHaveCount(2);
 
   // Nothing offers to set a value, and nothing reads as a saved one: a Planned set is names only.
-  await expect(library.getByRole("button", { name: "Add value", exact: true })).toHaveCount(0);
-  await expect(library.getByRole("button", { name: "Replace value", exact: true })).toHaveCount(0);
+  await expect(library.getByRole("button", { name: /^Add value/ })).toHaveCount(0);
+  await expect(library.getByRole("button", { name: /^Replace value/ })).toHaveCount(0);
   await expect(library.locator('[aria-label="A value is set"]')).toHaveCount(0);
 });
 

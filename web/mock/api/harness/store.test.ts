@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EngineModels, EngineStatus } from "../../../src/api/types.ts";
 import { createMockApi } from "../../api.ts";
 import { ORBYN_HARNESS_SETUP_PROBLEM } from "../../fixtures/core.ts";
+import { resolveEndpointUrls } from "./helpers.ts";
 import { createHarnessMock } from "./store.ts";
 
 describe("createHarnessMock", () => {
@@ -80,6 +81,14 @@ describe("createHarnessMock", () => {
     });
     expect(dup?.status).toBe(409);
 
+    for (const stale of [{ revision: 2 }, { probe_generation: "another" }, { capability_version: 2 }]) {
+      const rejected = mock.handle("POST", "/api/harness/profiles/openai/test", q(), {
+        expected: { revision: 1, probe_generation: "", capability_version: 1, ...stale },
+        allow_metered_tool_probe: true,
+      });
+      expect(rejected?.status).toBe(400);
+    }
+
     // Tool probe sets status & verification to tools_verified + tools_permitted: true and syncs dynamic catalog.
     const probed = mock.handle("POST", "/api/harness/profiles/openai/test", q(), {
       allow_metered_tool_probe: true,
@@ -93,7 +102,17 @@ describe("createHarnessMock", () => {
     expect(latestCatalog).not.toBeNull();
     expect(latestCatalog!.models.map((m) => m.id)).toEqual(["openai:gpt-5.2", "openai:o4-mini"]);
 
-    // Trailing-slash / model-only edit preserves revision, verification, and credential (normalized route unchanged).
+    expect(latestCatalog!.models.map((m) => m.supports_tools)).toEqual([true, false]);
+    expect(mock.handle("POST", "/api/harness/profiles/openai/test", q(), { model_id: "missing" })?.status).toBe(400);
+    const second = mock.handle("POST", "/api/harness/profiles/openai/test", q(), {
+      model_id: "o4-mini", allow_metered_text_probe: true,
+    });
+    expect(second?.body).toMatchObject({
+      model_id: "o4-mini", verification: "text_verified", capabilities: { observed_tools: null },
+      profile: { verification: "tools_verified", model_evidence: { "o4-mini": { verification: "text_verified" } } },
+    });
+
+    // Changing the primary model retains the credential but never inherits coding tool access.
     const modelEdit = mock.handle("POST", "/api/harness/profiles", q(), {
       profile_id: "openai",
       name: "OpenAI",
@@ -107,8 +126,8 @@ describe("createHarnessMock", () => {
     });
     expect(modelEdit?.body).toMatchObject({
       revision: 1,
-      verification: "tools_verified",
-      tools_permitted: true,
+      verification: "configured",
+      tools_permitted: false,
       has_credential: true,
     });
 
@@ -340,4 +359,41 @@ describe("createHarnessMock", () => {
     expect(readinessReset.first_failing_step).toBe("authenticated");
     expect(readinessReset.stages.find((s) => s.step === "runtime_reachable")?.status).toBe("ready");
   });
+});
+
+it("preserves sibling model settings and context until explicitly cleared", () => {
+  const mock = createHarnessMock({ now: () => "2026-12-24T10:00:00Z", onCatalogChanged: () => {} });
+  const save = (patch: Record<string, unknown>) => mock.handle("POST", "/api/harness/profiles", new URLSearchParams(), {
+    profile_id: "local", name: "Local", protocol: "open_ai_chat_completions", url_mode: "base_url",
+    endpoint_url: "http://localhost:8080/v1", auth_mode: "none_local_trusted", explicit_local_trust: true,
+    model_id: "a", allowed_models: ["a", "b"], ...patch,
+  })?.body;
+  const a = { overrides: { id: "a", context_window: 2048 } };
+  save({ max_context_tokens: 4096, model_settings: { a, b: { preferred_effort: "high" } } });
+  const updated = save({ max_context_tokens: null, model_settings: { b: {} } });
+  expect(updated).toMatchObject({ capabilities: { max_context_tokens: 4096 } });
+  expect(updated).toHaveProperty("model_settings", { a });
+  const cleared = save({ clear_context_limit: true, model_settings: {} });
+  expect(cleared).toHaveProperty("model_settings", {});
+  expect(cleared).toHaveProperty("capabilities.max_context_tokens", null);
+});
+it("previews DeepSeek Messages on the official root and discovers models outside the Anthropic prefix", () => {
+  const base = "https://api.deepseek.com";
+  expect(resolveEndpointUrls("anthropic_messages", "base_url", base + "/")).toEqual({
+    normalizedRoute: base + "/anthropic/v1/messages", modelsProbeUrl: base + "/models",
+  });
+  for (const custom of [base + ".example", base + "/custom"]) {
+    expect(resolveEndpointUrls("anthropic_messages", "base_url", custom)).toEqual({
+      normalizedRoute: custom + "/v1/messages", modelsProbeUrl: custom + "/v1/models",
+    });
+  }
+  expect(resolveEndpointUrls("anthropic_messages", "full_route", base + "/v1/messages")).toEqual({
+    normalizedRoute: base + "/v1/messages", modelsProbeUrl: null,
+  });
+  const mock = createHarnessMock({ now: () => "2026-12-24T10:00:00Z", onCatalogChanged: () => {} });
+  const result = mock.handle("POST", "/api/harness/discover-models", new URLSearchParams(), {
+    protocol: "anthropic_messages", url_mode: "base_url", endpoint_url: base,
+    auth_mode: "anthropic_api_key", api_key: "fixture", explicit_local_trust: false,
+  });
+  expect(result?.body).toMatchObject({ models_probe_url: base + "/models", error: null });
 });

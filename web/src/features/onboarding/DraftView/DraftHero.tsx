@@ -16,6 +16,7 @@ export function DraftHero({
   onOpenPicker,
   onScratch,
   onSuggestion,
+  onDismissTipFocus,
 }: {
   project: Project | null;
   pending: boolean;
@@ -26,6 +27,7 @@ export function DraftHero({
   onOpenPicker: (rect: DOMRect) => void;
   onScratch: () => void;
   onSuggestion: (text: string) => void;
+  onDismissTipFocus?: () => void;
 }) {
   return (
     <div className="hero">
@@ -71,7 +73,7 @@ export function DraftHero({
         )}
       </p>
       <SkillsNotice />
-      <PointAndChatTip />
+      <PointAndChatTip onDismissFocus={onDismissTipFocus} />
       {(project || pending) && !prompt && !naming ? (
         <details className="draft-ideas">
           <summary>

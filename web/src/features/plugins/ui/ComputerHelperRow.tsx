@@ -1,4 +1,5 @@
 import { RotateCw } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Button } from "../../../ui/controls";
 import { StatusPill } from "../../../ui/native";
 
@@ -17,6 +18,25 @@ export function ComputerHelperRow({
   error,
   onRestart,
 }: ComputerHelperRowProps) {
+  const restartButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef(false);
+  const wasRestartingRef = useRef(restarting);
+
+  useEffect(() => {
+    if (restarting) {
+      wasRestartingRef.current = true;
+      return;
+    }
+    const finished = wasRestartingRef.current && pendingFocusRef.current;
+    wasRestartingRef.current = false;
+    pendingFocusRef.current = false;
+    if (!finished) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || active === restartButtonRef.current) {
+      restartButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [restarting]);
+
   return (
     <div className="plugins-helper-block" data-testid="computer-helper-row">
       <div className="plugins-helper-row">
@@ -38,11 +58,15 @@ export function ComputerHelperRow({
         </div>
         <div className="plugins-grant-actions">
           <Button
+            ref={restartButtonRef}
             small
             busy={restarting}
             disabled={restarting}
             icon={<RotateCw size={13} aria-hidden />}
-            onClick={onRestart}
+            onClick={() => {
+              pendingFocusRef.current = true;
+              onRestart();
+            }}
           >
             Restart helper
           </Button>

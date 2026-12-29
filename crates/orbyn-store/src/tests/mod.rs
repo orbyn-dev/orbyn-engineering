@@ -13,11 +13,16 @@ use crate::{Admission, NewApproval, NewThread, Store};
 mod approvals_and_migrations;
 mod chief_comms;
 mod chief_comms_reply;
+mod corrupt_json;
+
 mod crew_batch_budgets;
+mod hydration;
 mod migration_checksums;
 mod perf_budgets;
+mod permissions;
 mod read_pool;
 mod runs_and_admission;
+mod scrub_reads;
 mod store_cascades;
 mod store_integrity;
 mod thread_tool_events;
@@ -30,6 +35,42 @@ pub(super) struct Fixture {
     pub(super) store: Store,
     pub(super) thread: String,
     _dir: TempDir,
+}
+
+/// Opens a pre-migration SQLite database with `MIGRATIONS` replayed through `through` (inclusive).
+pub(crate) fn legacy_db_at(
+    filename: &str,
+    through: i64,
+    foreign_keys: bool,
+) -> (TempDir, PathBuf, rusqlite::Connection) {
+    let dir = TempDir::new();
+    let path = dir.path().join(filename);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    if foreign_keys {
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    }
+    // Commit the historical fixture before the test opens or upgrades it. On
+    // Windows each autocommitted statement can require another disk flush.
+    let fixture = conn.unchecked_transaction().unwrap();
+    fixture
+        .execute_batch(
+            "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+        )
+        .unwrap();
+    for (version, sql) in crate::migrations::MIGRATIONS
+        .iter()
+        .filter(|(version, _)| *version <= through)
+    {
+        fixture.execute_batch(sql).unwrap();
+        fixture
+            .execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'fixture')",
+                [version],
+            )
+            .unwrap();
+    }
+    fixture.commit().unwrap();
+    (dir, path, conn)
 }
 
 pub(super) fn fixture() -> Fixture {
@@ -114,4 +155,15 @@ pub(super) fn delta() -> AgUiEvent {
         message_id: "m".into(),
         delta: "x".into(),
     }
+}
+
+pub(crate) fn seed_attachment(store: &crate::Store, thread: &str, id: &str) {
+    store
+        .writer()
+        .execute(
+            "INSERT INTO attachments (id,thread_id,name,mime,size,path,created_at)
+         VALUES (?1,?2,'shot.png','image/png',4,'test','now')",
+            [id, thread],
+        )
+        .unwrap();
 }

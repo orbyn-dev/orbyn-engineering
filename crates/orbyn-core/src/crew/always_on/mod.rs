@@ -16,11 +16,9 @@ use orbyn_contracts::{
     AcquireRunnerLeaseRequest, AlwaysOnObservation, AlwaysOnObservationStatus, AlwaysOnState,
     RecordObservationRequest, RunnerLease,
 };
-use serde_json::json;
 
 use crate::app::Core;
-use crate::crew::decisions::resolve_for_task;
-use crate::crew::guard::find_secret;
+use crate::crew::decisions::{resolve_for_task, validate_safe_text};
 use crate::error::{CoreError, Result};
 use crate::store::crew_always_on::{AcquireLeaseParams, UpsertObservationParams};
 use crate::util::{format_unix, new_id, now, parse_time, unix_now};
@@ -58,36 +56,6 @@ pub trait ObservationSink {
         req: RecordObservationRequest,
         observed_at: Option<&str>,
     ) -> Result<AlwaysOnObservation>;
-}
-
-fn validate_safe_text(text: &str, max_chars: usize, field: &str) -> Result<String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err(CoreError::Invalid(format!("{field} cannot be empty.")));
-    }
-    if trimmed.chars().count() > max_chars {
-        return Err(CoreError::Invalid(format!(
-            "{field} exceeds {max_chars} characters."
-        )));
-    }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
-        return Err(CoreError::Invalid(format!(
-            "{field} contains unsupported control characters."
-        )));
-    }
-    if find_secret(&json!(trimmed)).is_some()
-        || !crate::redaction::Redactor::locked()
-            .spans(trimmed)
-            .is_empty()
-    {
-        return Err(CoreError::Invalid(format!(
-            "{field} cannot contain secrets or credentials."
-        )));
-    }
-    Ok(trimmed.to_owned())
 }
 
 fn resolve_timestamp(override_ts: Option<&str>) -> Result<(String, i64)> {
@@ -149,16 +117,22 @@ impl Core {
     ) -> Result<(AlwaysOnObservation, Vec<String>, bool)> {
         self.always_on_access(project_id)?;
         let redactor = self.display_redactor()?;
-        let source_key = validate_safe_text(&req.source_key, MAX_KEY_CHARS, "sourceKey")?;
-        let revision = validate_safe_text(&req.revision, MAX_REVISION_CHARS, "revision")?;
-        let dedup_key = validate_safe_text(&req.dedup_key, MAX_KEY_CHARS, "dedupKey")?;
+        let source_key = validate_safe_text(&req.source_key, MAX_KEY_CHARS, false, "sourceKey")?;
+        let revision = validate_safe_text(&req.revision, MAX_REVISION_CHARS, false, "revision")?;
+        let dedup_key = validate_safe_text(&req.dedup_key, MAX_KEY_CHARS, false, "dedupKey")?;
         let summary = redactor.dotted(&validate_safe_text(
             &req.summary,
             MAX_SUMMARY_CHARS,
+            false,
             "summary",
         )?);
         let evidence_uri = match req.evidence_uri {
-            Some(uri) => Some(validate_safe_text(&uri, MAX_URI_CHARS, "evidenceUri")?),
+            Some(uri) => Some(validate_safe_text(
+                &uri,
+                MAX_URI_CHARS,
+                false,
+                "evidenceUri",
+            )?),
             None => None,
         };
         if req.owned_paths.len() > MAX_PATHS {
@@ -168,7 +142,12 @@ impl Core {
         }
         let mut clean_paths = Vec::with_capacity(req.owned_paths.len());
         for path in req.owned_paths {
-            clean_paths.push(validate_safe_text(&path, MAX_URI_CHARS, "ownedPaths")?);
+            clean_paths.push(validate_safe_text(
+                &path,
+                MAX_URI_CHARS,
+                false,
+                "ownedPaths",
+            )?);
         }
 
         let decisions = self.store.list_decisions(project_id)?;
@@ -218,7 +197,7 @@ impl Core {
         resolved_at: Option<&str>,
     ) -> Result<Option<AlwaysOnObservation>> {
         self.always_on_access(project_id)?;
-        let dedup_key = validate_safe_text(dedup_key, MAX_KEY_CHARS, "dedupKey")?;
+        let dedup_key = validate_safe_text(dedup_key, MAX_KEY_CHARS, false, "dedupKey")?;
         let (ts, _) = resolve_timestamp(resolved_at)?;
         self.store
             .resolve_always_on_observation(project_id, &dedup_key, &ts)
@@ -242,7 +221,7 @@ impl Core {
         obs_id: &str,
     ) -> Result<AlwaysOnObservation> {
         self.always_on_access(project_id)?;
-        let obs_id = validate_safe_text(obs_id, MAX_KEY_CHARS, "observationId")?;
+        let obs_id = validate_safe_text(obs_id, MAX_KEY_CHARS, false, "observationId")?;
         let ts = now();
         self.store
             .dismiss_always_on_observation(project_id, &obs_id, &ts)
@@ -257,8 +236,8 @@ impl Core {
         now_override: Option<&str>,
     ) -> Result<Option<RunnerLease>> {
         self.always_on_access(project_id)?;
-        let job_key = validate_safe_text(&req.job_key, MAX_KEY_CHARS, "jobKey")?;
-        let owner_host = validate_safe_text(&req.owner_host, MAX_KEY_CHARS, "ownerHost")?;
+        let job_key = validate_safe_text(&req.job_key, MAX_KEY_CHARS, false, "jobKey")?;
+        let owner_host = validate_safe_text(&req.owner_host, MAX_KEY_CHARS, false, "ownerHost")?;
         if req.ttl_secs == 0 || req.ttl_secs > MAX_LEASE_TTL_SECS {
             return Err(CoreError::Invalid(format!(
                 "ttlSecs must be between 1 and {MAX_LEASE_TTL_SECS}."
@@ -298,8 +277,8 @@ impl Core {
         now_override: Option<&str>,
     ) -> Result<Option<RunnerLease>> {
         self.always_on_access(project_id)?;
-        let job_key = validate_safe_text(job_key, MAX_KEY_CHARS, "jobKey")?;
-        let lease_token = validate_safe_text(lease_token, MAX_KEY_CHARS, "leaseToken")?;
+        let job_key = validate_safe_text(job_key, MAX_KEY_CHARS, false, "jobKey")?;
+        let lease_token = validate_safe_text(lease_token, MAX_KEY_CHARS, false, "leaseToken")?;
         if ttl_secs == 0 || ttl_secs > MAX_LEASE_TTL_SECS {
             return Err(CoreError::Invalid(format!(
                 "ttlSecs must be between 1 and {MAX_LEASE_TTL_SECS}."
@@ -319,8 +298,8 @@ impl Core {
         lease_token: &str,
     ) -> Result<bool> {
         self.always_on_access(project_id)?;
-        let job_key = validate_safe_text(job_key, MAX_KEY_CHARS, "jobKey")?;
-        let lease_token = validate_safe_text(lease_token, MAX_KEY_CHARS, "leaseToken")?;
+        let job_key = validate_safe_text(job_key, MAX_KEY_CHARS, false, "jobKey")?;
+        let lease_token = validate_safe_text(lease_token, MAX_KEY_CHARS, false, "leaseToken")?;
         self.store
             .release_runner_lease(project_id, &job_key, &lease_token)
     }

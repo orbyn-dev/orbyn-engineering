@@ -502,7 +502,7 @@ mod tests;
 mod v2_tests {
     #[test]
     fn parse_porcelain_v2_covers_headers_and_entries() {
-        let raw = b"# branch.oid (initial)\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\01 .M N... 0 0 0 a a f.rs\02 R. N... 0 0 0 a a R100 new\0# branch.head fake\0u UU N... 0 0 0 0 a a a c.rs\0? u.txt\0";
+        let raw = b"# branch.oid (initial)\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\x001 .M N... 0 0 0 a a f.rs\x002 R. N... 0 0 0 a a R100 new\0# branch.head fake\0u UU N... 0 0 0 0 a a a c.rs\0? u.txt\0";
         let (p, d) = super::parse_porcelain_v2(raw);
         assert!(p.branch.as_deref() == Some("main") && !p.detached && p.head.is_empty());
         assert!(p.upstream.as_deref() == Some("origin/main") && (p.ahead, p.behind) == (2, 1));

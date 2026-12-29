@@ -29,7 +29,7 @@ fn task_id(n: u32) -> String {
 
 fn add_task(store: &Store, n: u32) -> String {
     let id = task_id(n);
-    insert_task(&store.writer(), &id);
+    insert_task(&store.writer_for_test(), &id);
     id
 }
 
@@ -66,7 +66,7 @@ fn lead_thread(store: &Store, project_id: &str) -> String {
 
 #[test]
 fn migration_47_follows_46_and_applies_on_a_database_with_old_rows() {
-    let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
+    let versions: Vec<i64> = MIGRATIONS.iter().map(|(v, _)| *v).collect();
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&47));
 
@@ -74,7 +74,7 @@ fn migration_47_follows_46_and_applies_on_a_database_with_old_rows() {
     let path = dir.path().join("old.db");
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)").unwrap();
-    for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v <= 46) {
+    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= 46) {
         conn.execute_batch(sql).unwrap();
         conn.execute(
             "INSERT INTO schema_migrations VALUES (?1,'fixture')",
@@ -90,7 +90,7 @@ fn migration_47_follows_46_and_applies_on_a_database_with_old_rows() {
     let upgrade = store.upgrade().expect("an upgrade");
     assert_eq!(
         (upgrade.from, upgrade.to),
-        (46, migrations::MIGRATIONS.last().unwrap().0)
+        (46, MIGRATIONS.last().unwrap().0)
     );
     for n in [1, 2] {
         // An old task is Medium and was started by a person, so it can never be paused.
@@ -117,7 +117,7 @@ fn the_tables_refuse_values_outside_their_checks() {
     let (_dir, store) = open();
     let id = add_task(&store, 1);
     let p = project(&store, "/repo/a");
-    let conn = store.writer();
+    let conn = store.writer_for_test();
     for sql in [
         "UPDATE crew_tasks SET priority = 'urgent'",
         "UPDATE crew_tasks SET priority = NULL",
@@ -274,7 +274,7 @@ fn only_a_projects_waiting_high_and_medium_merges_are_loaded() {
         store.add_crew_merge(&record).unwrap();
         if state != "waiting" {
             store
-                .writer()
+                .writer_for_test()
                 .execute(
                     "UPDATE crew_merges SET review_state = ?2 WHERE task_id = ?1",
                     params![id, state],
@@ -345,7 +345,7 @@ fn migration_50_keeps_a_settings_row_saved_before_it_with_pausing_off() {
     let path = dir.path().join("old50.db");
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)").unwrap();
-    for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v <= 49) {
+    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= 49) {
         conn.execute_batch(sql).unwrap();
         conn.execute(
             "INSERT INTO schema_migrations VALUES (?1,'fixture')",

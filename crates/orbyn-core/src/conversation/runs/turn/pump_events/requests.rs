@@ -272,7 +272,7 @@ impl RequestUsage {
             overlap,
         };
         PreparedUsage::Insert(
-            Box::new(ledger_request_from_parsed(&identity, provider, &parsed)),
+            Box::new(ledger_request_from_parsed(&identity, &parsed)),
             parsed.tokens,
             session,
             fingerprint,
@@ -291,7 +291,7 @@ impl RequestUsage {
         thread_usage: Option<&ThreadUsage>,
         event: Option<&AgUiEvent>,
         gate: bool,
-    ) -> crate::Result<crate::store::UsageLedgerWrite> {
+    ) -> crate::Result<bool> {
         use crate::store::{UsageLedgerWrite, UsageSnapshotWrite};
         let was_replay = self.replay_only();
         let mut base = self.clone();
@@ -315,11 +315,11 @@ impl RequestUsage {
         if let PreparedUsage::Ready(sum) = prep {
             let ru = (!base.replay_only()).then(|| sum.unwrap_or_else(|| usage.clone()));
             let sn = mk_sn(thread_usage, ru.as_ref(), event, clear(&base));
-            let (l, _) = runs
-                .store
-                .record_usage_and_emit(&scope.run_id, None, &sn, None, None)?;
+            let (_, emitted) =
+                runs.store
+                    .record_usage_and_emit(&scope.run_id, None, &sn, None, None)?;
             *self = base;
-            return Ok(l);
+            return Ok(emitted.is_some());
         }
         let PreparedUsage::Insert(row, tokens, session, fp, seq) = &prep else {
             unreachable!()
@@ -342,7 +342,7 @@ impl RequestUsage {
         });
         let snaps =
             [0, 1, 2].map(|i| mk_sn(thread_usage, out[i].1.as_ref(), event, clear(&out[i].0)));
-        let (l, _) = runs.store.record_usage_and_emit(
+        let (l, emitted) = runs.store.record_usage_and_emit(
             &scope.run_id,
             Some(row),
             &snaps[0],
@@ -355,7 +355,7 @@ impl RequestUsage {
             UsageLedgerWrite::Duplicate => dup,
             UsageLedgerWrite::Failed => err,
         };
-        Ok(l)
+        Ok(emitted.is_some())
     }
 }
 

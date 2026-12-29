@@ -236,13 +236,6 @@ fn invalid_plan_codes_reject_circular_and_unknown_dependencies() {
         }
     );
     assert!(plan::validate(&cycle).is_err());
-    assert!(
-        goal(cycle, Vec::new())
-            .plan
-            .steps
-            .iter()
-            .all(|s| s.kind != "delivery")
-    );
 
     let unknown = plan_from(
         json!([

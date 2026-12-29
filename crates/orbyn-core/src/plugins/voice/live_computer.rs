@@ -17,7 +17,7 @@ use crate::governance::approvals::RunScope;
 use crate::governance::computer::Caller;
 
 enum LiveComputerCaller {
-    Run(RunScope),
+    Run(Box<RunScope>),
     Direct { thread_id: String },
 }
 
@@ -64,7 +64,7 @@ fn resolve_caller(
         .into_iter()
         .find(|run| run.thread_id == thread.id)
     {
-        return Ok(LiveComputerCaller::Run(RunScope {
+        return Ok(LiveComputerCaller::Run(Box::new(RunScope {
             run_id: active_run.id,
             thread_id: thread.id,
             project_id: thread.project_id,
@@ -76,7 +76,7 @@ fn resolve_caller(
                 .as_ref()
                 .map(|lifecycle| lifecycle.permission_mode)
                 .unwrap_or(PermissionMode::Supervised),
-        }));
+        })));
     }
 
     Ok(LiveComputerCaller::Direct {

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
@@ -105,4 +107,35 @@ it("shows readable assignments and evidence when the browser cannot draw SVG", a
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("keeps relationship link aria-label aligned with visible label for both worker evidence and source threads", async () => {
+  const user = userEvent.setup();
+  const withWorker = report("dates", { bot_name: "Reviewer", worker_thread_id: "worker-dates" });
+  const sourceOnly = report("source", { bot_name: "Builder", worker_thread_id: null });
+  render(<RunDiagramAction item={row(withWorker, sourceOnly)} />);
+  await user.click(screen.getByRole("button", { name: "Diagram this run" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Run diagram" }));
+  const evidenceLink = dialog.getByRole("link", { name: "Open evidence for Reviewer, relationship 1" });
+  expect(evidenceLink).toHaveTextContent("Open evidence");
+  expect(evidenceLink).toHaveAttribute("href", "#/threads/worker-dates");
+  const sourceLink = dialog.getByRole("link", { name: "Open source thread for Builder, relationship 2" });
+  expect(sourceLink).toHaveTextContent("Open source thread");
+  expect(sourceLink).toHaveAttribute("href", "#/threads/session");
+});
+
+it("UX-182: scales SVG to fit narrow viewports without min-width clipping and keeps reviewer nodes and focus ring accessible", async () => {
+  const user = userEvent.setup();
+  render(<RunDiagramAction item={row(report("dates"), report("fixture", { status_label: "Failed" }))} />);
+  await user.click(screen.getByRole("button", { name: "Diagram this run" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Run diagram" }));
+  const svg = dialog.getByRole("img", { name: /Reviewer 1 · Done.*Reviewer 2 · Failed/ });
+  expect(svg).toHaveAttribute("preserveAspectRatio", "xMidYMid meet");
+  expect(svg.querySelectorAll("rect")).toHaveLength(3);
+  expect(dialog.getByRole("region", { name: "Assignment diagram" })).toHaveAttribute("tabindex", "0");
+
+  const css = readFileSync(join(process.cwd(), "src/features/crew/home/runDiagram.css"), "utf8");
+  expect(css).not.toMatch(/\.run-drawing\s+svg[^{]*\{[^}]*min-width:\s*540px/);
+  expect(css).toMatch(/\.run-drawing\s+svg[^{]*\{[^}]*width:\s*100%;[^}]*height:\s*auto;/);
+  expect(css).toMatch(/\.run-drawing:focus-visible\s*\{[^}]*outline:/);
 });

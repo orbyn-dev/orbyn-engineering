@@ -47,7 +47,7 @@ export function HostRow({ forge, off, busy, offline, onTurn, onRescan }: {
       </span>
       <span role="cell" className="set-host-actions">
         {off ? (
-          <Button small tone="quiet" disabled={busy} onClick={() => onTurn(true)}>Turn on</Button>
+          <Button small tone="quiet" disabled={busy} aria-label={`Turn on ${forge.name}`} onClick={() => onTurn(true)}>Turn on</Button>
         ) : (
           <>
             <button

@@ -45,7 +45,34 @@ struct RunUsageRow {
     unknown: u64,
 }
 
-fn resolve_usage_engine(raw_engine: &str, instance_drivers: &BTreeMap<String, String>) -> String {
+pub(super) fn load_instance_drivers(
+    conn: &rusqlite::Connection,
+) -> Result<BTreeMap<String, String>> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'pref:provider_instances'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|text| serde_json::from_str::<Vec<orbyn_contracts::ProviderInstance>>(&text).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|inst| {
+            let driver = if inst.driver == "_local_acp" {
+                "acp".to_owned()
+            } else {
+                inst.driver
+            };
+            (inst.id, driver)
+        })
+        .collect())
+}
+
+pub(super) fn resolve_usage_engine(
+    raw_engine: &str,
+    instance_drivers: &BTreeMap<String, String>,
+) -> String {
     if raw_engine == "_local_acp" {
         "acp".to_owned()
     } else if let Some(driver) = instance_drivers.get(raw_engine) {
@@ -184,27 +211,7 @@ impl Store {
     /// base driver.
     pub fn run_usage_totals(&self, since: Option<&str>) -> Result<Vec<RunUsageTotal>> {
         let conn = self.reader();
-        let instance_drivers: BTreeMap<String, String> = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'pref:provider_instances'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .and_then(|text| {
-                serde_json::from_str::<Vec<orbyn_contracts::ProviderInstance>>(&text).ok()
-            })
-            .unwrap_or_default()
-            .into_iter()
-            .map(|inst| {
-                let driver = if inst.driver == "_local_acp" {
-                    "acp".to_owned()
-                } else {
-                    inst.driver
-                };
-                (inst.id, driver)
-            })
-            .collect();
+        let instance_drivers = load_instance_drivers(&conn)?;
 
         let row_mapper = |row: &rusqlite::Row<'_>| {
             Ok((
@@ -333,12 +340,13 @@ impl Store {
         type RunUsageKey = (String, String, String, String, String);
         type TokenTuple = (u64, u64, u64, u64, u64);
         let mut aggregated: BTreeMap<RunUsageKey, TokenTuple> = BTreeMap::new();
+        let since_day = since.map(|start| start.get(..10).unwrap_or(start));
         for row in direct_rows
             .into_iter()
             .chain(codex_by_session.into_values().map(|(_, row)| row))
             .chain(codex_sessionless_latest.into_values().map(|(_, row)| row))
         {
-            if since.is_some_and(|start| row.day.as_str() < start) {
+            if since_day.is_some_and(|start| row.day.as_str() < start) {
                 continue;
             }
             let entry = aggregated

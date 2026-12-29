@@ -1,6 +1,9 @@
+import { requireChiefChat } from "./chiefChat";
+import type { VoiceTranscriptEvent } from "../../../api/types";
 import { create } from "zustand";
 import { canSendPersonKey } from "../../../api/personKey";
 import {
+  cancelManualStart,
   deliverVoiceTranscript,
   loadVoiceBootstrapSnapshot,
   resetVoiceBridgeState,
@@ -23,8 +26,10 @@ import {
 import {
   DISABLED_VOICE_RESET,
   INITIAL_VOICE_DATA,
+  draftFinal,
   reduceStatusEvent,
   reduceTranscriptEvent,
+  reduceWindowSharing,
   sessionMatchesEvent,
   type VoiceState,
 } from "./voiceReducers";
@@ -49,7 +54,7 @@ let inFlightStartToken = 0;
 let inFlightStopPromise: Promise<boolean> | null = null;
 let inFlightStopToken = 0;
 let stopAwaitingStart = false;
-let pendingOrphanStop = false;
+let stopIntent: "pause" | "discard" | null = null;
 
 function clearStreamReconnectTimer(): void {
   if (streamReconnectTimer !== null) {
@@ -73,11 +78,29 @@ function teardownStream(): void {
   closeActiveStream();
 }
 
+// Starts and stops change this even before the microphone returns a session ID.
+export const voiceCaptureRevision = (): number => startSeq;
+export const voiceStopPending = (): boolean => inFlightStopPromise !== null;
 let nativeHotkeyRegistered = false;
 export const isNativeVoiceHotkeyRegistered = (): boolean => nativeHotkeyRegistered;
 export const setNativeVoiceHotkeyRegistered = (next: boolean): void => { nativeHotkeyRegistered = next; };
 
 export const useVoiceStore = create<VoiceState>((set, get) => {
+  let heldSessionId: string | null = null;
+  let earlyFinals: VoiceTranscriptEvent[] | null = null;
+  let discardedSession: string | null | undefined;
+  const dismissCapture = async (closePill: boolean) => {
+    const rSeq = resetSeq;
+    if (!inFlightStopPromise) startSeq += 1;
+    const s = get();
+    const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
+      ? s.stopListening({ send: false, cancel: true }) : null;
+    const myStartSeq = startSeq;
+    if ((stop && !(await stop)) || rSeq !== resetSeq || myStartSeq !== startSeq) return;
+    set({ ...(closePill ? { pillOpen: false } : {}), phase: "idle", paused: false, vadActive: false,
+      partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
+  };
+
   const scheduleReconnect = (rSeq: number) => {
     if (rSeq !== resetSeq || streamSubscribers <= 0 || stopStreamSubscription) return;
     if (streamReconnectTimer !== null) return;
@@ -157,6 +180,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const snapshot = await loadVoiceBootstrapSnapshot();
       if (rSeq !== resetSeq || bSeq !== bootstrapSeq || !snapshot.loaded) return;
 
+      if (snapshot.chiefChat) requireChiefChat(true);
       const disabledByConfig = snapshot.voiceConfigLoaded && !snapshot.voiceEnabled;
       const enabledByConfig = snapshot.voiceConfigLoaded && snapshot.voiceEnabled;
       if (disabledByConfig) {
@@ -176,10 +200,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               voiceLocale: snapshot.voiceLocale,
               turnEndSilenceMs: snapshot.turnEndSilenceMs,
               ttsReplies: snapshot.ttsReplies,
+              ...reduceWindowSharing(state, snapshot.includeActiveWindowDefault),
             }
           : {}),
         computerUseEnabled: snapshot.computerUseEnabled,
-        includeActiveWindow: state.includeActiveWindow || snapshot.includeActiveWindowDefault,
         modelReady: snapshot.modelReady,
         error: snapshot.modelReady && snapshot.status?.error ? snapshot.status.error : null,
         ...(disabledByConfig ? DISABLED_VOICE_RESET : {}),
@@ -206,7 +230,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     async startListening(threadId, opts) {
       const current = get();
-      if (!current.voiceEnabled) return false;
+      if (!current.voiceEnabled || stopIntent === "pause") return false;
       if (!canSendPersonKey()) {
         set({
           phase: "idle",
@@ -219,6 +243,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
       const rSeq = resetSeq;
       const sSeq = ++startSeq;
+      discardedSession = undefined;
       ensureStream();
 
       const explicitNoThread = threadId === null;
@@ -230,12 +255,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const sessionContinuous = current.voiceMode === "continuous" && opts?.manualStop !== true;
 
       utteranceTracker.clearLastSession();
+      heldSessionId = null;
+      earlyFinals = [];
       set({
-        phase: "listening",
-        paused: false,
-        vadActive: false,
-        partialText: "",
-        finalText: "",
+        phase: "listening", paused: false, vadActive: false,
+        activeSessionId: null, partialText: "",
+        finalText: "", finalUtteranceSeq: null,
         routedByServerSessionId: null,
         error: null,
         pillOpen: autoDeliver ? current.floatingPillEnabled : false,
@@ -251,54 +276,47 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const startToken = ++inFlightStartToken;
       const startTask: Promise<boolean> = (async () => {
         try {
-          if (prevStart) {
-            await prevStart.catch(() => undefined);
-          }
-          if (prevStop) {
-            await prevStop.catch(() => undefined);
-          }
-          if (rSeq !== resetSeq || sSeq !== startSeq) {
-            return false;
-          }
+          if (prevStart) await prevStart.catch(() => undefined);
+          if (prevStop) await prevStop.catch(() => undefined);
+          if (rSeq !== resetSeq || sSeq !== startSeq) return false;
 
           const response = await startVoiceSession(request);
-          if (rSeq !== resetSeq || sSeq !== startSeq) {
-            if (response.listening) {
-              if (stopAwaitingStart) {
-                pendingOrphanStop = true;
-              } else {
-                await stopVoiceSession({ cancel: true }).catch(() => undefined);
-              }
-            }
+          const released = stopAwaitingStart && rSeq === resetSeq && inFlightStartToken === startToken;
+          if (!released && (rSeq !== resetSeq || sSeq !== startSeq)) {
+            if (response.listening) await stopVoiceSession({ cancel: true }).catch(() => undefined);
             return false;
           }
           if (!response.listening) {
+            if (released) return false;
             set({
-              phase: "idle",
-              vadActive: false,
+              phase: "idle", vadActive: false, autoDeliver: true,
               activeSessionId: null, sessionContinuous: false,
               modelReady: response.ready,
               error: response.error ?? "Streaming Voice could not start.",
             });
             return false;
           }
-          set({
-            activeSessionId: response.session_id,
-            modelReady: response.ready,
-            error: response.error ?? null,
-          });
-          return true;
+          // Even after early release, keep the owner and its buffered final until Stop replies.
+          if (autoDeliver && opts?.manualStop) heldSessionId = response.session_id;
+          set({ activeSessionId: response.session_id, modelReady: response.ready, error: response.error ?? null });
+          if (released && !heldSessionId) return false;
+          const finals = earlyFinals;
+          earlyFinals = null;
+          for (const event of finals ?? []) {
+            if (event.session_id === response.session_id) get().handleTranscriptEvent(event);
+          }
+          return !released;
         } catch (failure: unknown) {
           if (rSeq !== resetSeq || sSeq !== startSeq) return false;
           set({
-            phase: "idle",
-            vadActive: false,
+            phase: "idle", vadActive: false, autoDeliver: true,
             activeSessionId: null, sessionContinuous: false,
             error: toVoiceErrorMessage(failure),
           });
           return false;
         } finally {
           if (inFlightStartToken === startToken) {
+            earlyFinals = null;
             inFlightStartPromise = null;
           }
         }
@@ -308,7 +326,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     async stopListening(opts) {
+      if (opts?.send && !get().autoDeliver) return false;
       if (inFlightStopPromise) {
+        // Join the same backend stop, but let cancellation veto pending delivery.
+        if (opts?.cancel && stopAwaitingStart) cancelManualStart();
+        if (opts?.cancel) stopIntent ??= opts.pause ? "pause" : "discard";
         return inFlightStopPromise;
       }
 
@@ -317,45 +339,54 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const myStopSeq = ++stopSeq;
       const before = get();
       const shouldSend = opts?.send === true;
-      const shouldCancel = opts?.cancel === true || !shouldSend;
+      const draft = !before.autoDeliver && !shouldSend && !opts?.cancel ? opts?.onDraftFinal : undefined;
+      const shouldCancel = !draft && (opts?.cancel === true || !shouldSend);
 
+      const retryDiscard = discardedSession === before.activeSessionId;
+      stopIntent = opts?.pause ? "pause" : opts?.cancel || retryDiscard ? "discard" : null;
       const stopToken = ++inFlightStopToken;
       const stopTask: Promise<boolean> = (async () => {
         try {
-          let needsDaemonStop =
-            inFlightStartPromise !== null ||
-            before.phase === "listening" ||
-            before.activeSessionId !== null;
+          let needsDaemonStop = before.phase === "listening" || before.activeSessionId !== null;
           if (inFlightStartPromise) {
             stopAwaitingStart = true;
-            pendingOrphanStop = false;
+            if (opts?.cancel) cancelManualStart();
             try {
               await inFlightStartPromise.catch(() => undefined);
             } finally {
               stopAwaitingStart = false;
             }
             if (rSeq !== resetSeq) return false;
-            needsDaemonStop = pendingOrphanStop || get().activeSessionId !== null;
-            pendingOrphanStop = false;
+            needsDaemonStop = get().activeSessionId !== null;
           }
 
+          const sessionId = get().activeSessionId;
           const stopped = needsDaemonStop
-            ? await stopVoiceSession({ cancel: shouldCancel })
+            ? await stopVoiceSession({ cancel: shouldCancel || stopIntent !== null })
             : { stopped: false, session_id: null, last_transcript: null };
           if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
 
-          const latest = get();
-          const transcript = extractStopTranscript(stopped, latest, before);
-          const sessionId = stopped.session_id ?? latest.activeSessionId ?? before.activeSessionId;
-
-          if (!shouldSend || !transcript) {
+          discardedSession = undefined;
+          if (stopIntent === "pause") {
             set({
-              phase: "idle",
-              paused: false,
-              vadActive: false,
+              phase: "idle", paused: true, vadActive: false, error: null,
               activeSessionId: null, sessionContinuous: false,
-              autoDeliver: true,
-              ...(shouldSend || shouldCancel ? { partialText: "", finalText: "" } : {}),
+            });
+            return true;
+          }
+
+          const latest = get();
+          const owned = stopped.stopped && sessionId && stopped.session_id === sessionId;
+          // Idle Send uses an already finalized local draft without calling Stop.
+          const local = !needsDaemonStop && before.phase === "idle";
+          const transcript = owned || local ? extractStopTranscript(stopped, latest, before) : "";
+
+          if (stopIntent || !shouldSend || !transcript) {
+            if (!stopIntent) draft?.(draftFinal(stopped, latest, before));
+            set({
+              phase: "idle", paused: false, vadActive: false,
+              activeSessionId: null, sessionContinuous: false, autoDeliver: true,
+              partialText: "", finalText: "",
             });
             return true;
           }
@@ -365,17 +396,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             utteranceTracker.isAlreadyDispatched(sessionId, stopped.utterance_seq)
           ) {
             set({
-              phase: "idle",
-              paused: false,
-              vadActive: false,
-              activeSessionId: null, sessionContinuous: false,
-              partialText: "",
-              finalText: "",
+              phase: "idle", paused: false, vadActive: false,
+              activeSessionId: null, sessionContinuous: false, partialText: "", finalText: "",
             });
             return true;
           }
-
-          utteranceTracker.markDispatched(sessionId, stopped.utterance_seq);
 
           set({
             phase: "thinking",
@@ -387,6 +412,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             error: null,
           });
 
+          // Synchronous store subscribers can cancel on the transition to thinking.
+          if (stopIntent) {
+            set({ phase: "idle", paused: stopIntent === "pause", finalText: "" });
+            return true;
+          }
+          utteranceTracker.markDispatched(sessionId, stopped.utterance_seq);
           try {
             await deliverVoiceTranscript(transcript, {
               threadId: latest.activeThreadId ?? before.activeThreadId,
@@ -398,12 +429,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               myStartSeq === startSeq &&
               get().voiceEnabled
             ) {
-              set({
-                phase: "idle",
-                vadActive: false,
-                activeSessionId: null,
-                finalText: "",
-              });
+              set({ phase: "idle", vadActive: false, activeSessionId: null, finalText: "" });
             }
           } catch (deliveryFailure) {
             if (
@@ -412,11 +438,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               myStartSeq === startSeq &&
               get().voiceEnabled
             ) {
-              set({
-                phase: "idle",
-                vadActive: false,
-                activeSessionId: null,
-              });
+              set({ phase: "idle", vadActive: false, activeSessionId: null });
             }
             throw deliveryFailure;
           }
@@ -424,21 +446,22 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           return true;
         } catch (failure: unknown) {
           if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
-          set({
-            phase: "idle",
-            vadActive: false,
-            activeSessionId: null, sessionContinuous: false,
-            error: toVoiceErrorMessage(failure),
-          });
+          // Keep cancelled audio out of late finals and any subsequent stop-and-send retry.
+          if (before.autoDeliver && (stopIntent || before.voiceMode === "push_to_talk")) discardedSession = get().activeSessionId;
+          set({ error: toVoiceErrorMessage(failure) });
           return false;
-        } finally {
-          if (inFlightStopToken === stopToken) {
-            inFlightStopPromise = null;
-          }
         }
       })();
+      // Even an idle stop can complete synchronously. Register it before cleanup.
       inFlightStopPromise = stopTask;
-      return stopTask;
+      try {
+        return await stopTask;
+      } finally {
+        if (inFlightStopToken === stopToken) {
+          stopIntent = null;
+          inFlightStopPromise = null;
+        }
+      }
     },
 
     async toggleRecording(threadId) {
@@ -450,7 +473,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     async togglePill(threadId) {
       const state = get();
-      if (!state.voiceEnabled || !canSendPersonKey()) return false;
+      if (!state.autoDeliver || !state.voiceEnabled || !canSendPersonKey()) return false;
       if (state.pillOpen && state.phase === "listening") {
         await get().pause();
         return false;
@@ -460,65 +483,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     async pause() {
-      const rSeq = resetSeq;
-      const myStartSeq = ++startSeq;
-      let needsDaemonStop = true;
-      if (inFlightStartPromise) {
-        stopAwaitingStart = true;
-        pendingOrphanStop = false;
-        try {
-          await inFlightStartPromise.catch(() => undefined);
-        } finally {
-          stopAwaitingStart = false;
-        }
-        if (rSeq !== resetSeq) return;
-        needsDaemonStop = pendingOrphanStop || get().activeSessionId !== null;
-        pendingOrphanStop = false;
-      }
-      if (myStartSeq !== startSeq || !get().voiceEnabled) {
-        if (needsDaemonStop) {
-          await stopVoiceSession({ cancel: true }).catch(() => undefined);
-        }
-        return;
-      }
-      set({
-        phase: "idle",
-        paused: true,
-        vadActive: false,
-        activeSessionId: null, sessionContinuous: false,
-      });
-      if (!needsDaemonStop) return;
-      try {
-        await stopVoiceSession({ cancel: true });
-      } catch (failure: unknown) {
-        if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return;
-        set({ error: toVoiceErrorMessage(failure) });
-      }
+      await get().stopListening({ cancel: true, pause: true });
     },
 
-    async closePill() {
-      const rSeq = resetSeq;
-      startSeq += 1;
-      const s = get();
-      const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
-        ? s.stopListening({ send: false, cancel: true }) : null;
-      const myStartSeq = startSeq;
-      if (stop) await stop;
-      if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
-      set({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
-    },
-
-    async dismissTray() {
-      const rSeq = resetSeq;
-      startSeq += 1;
-      const s = get();
-      const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
-        ? s.stopListening({ send: false, cancel: true }) : null;
-      const myStartSeq = startSeq;
-      if (stop) await stop;
-      if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
-      set({ phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
-    },
+    closePill: () => dismissCapture(true),
+    dismissTray: () => dismissCapture(false),
 
     toggleIncludeActiveWindow() {
       set((state) => ({
@@ -531,6 +500,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     setActiveThreadId(activeThreadId) {
+      // A late native final or stop response must never target the newly opened chat.
+      if (inFlightStopPromise && get().autoDeliver && activeThreadId !== get().activeThreadId) {
+        stopIntent ??= "discard";
+        if (stopAwaitingStart) cancelManualStart();
+      }
       set({ activeThreadId });
     },
 
@@ -548,7 +522,22 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     isTtsSuppressed() { return useLiveVoiceUiStore.getState().speakerMuted; },
 
     handleTranscriptEvent(event) {
+      // Pause cancels the turn. A late final must neither deliver it nor unlock Resume.
       const prev = get();
+      if (stopIntent || discardedSession === prev.activeSessionId) return;
+      // Until Start acknowledges ownership, a native final may belong to the previous draft.
+      if (earlyFinals && !prev.activeSessionId) {
+        if (event.is_final) earlyFinals.push(event);
+        return;
+      }
+      // A held shortcut sends only after a successful Stop for this capture.
+      if (heldSessionId && prev.activeSessionId === heldSessionId) {
+        if (event.session_id !== heldSessionId) return;
+        if (event.is_final && !event.routed_turn_id?.trim() && !event.error?.trim() && !event.route_error?.trim()) {
+          set({ finalText: event.routed_prompt ?? event.text, partialText: "", vadActive: false });
+          return;
+        }
+      }
       const matches = sessionMatchesEvent(prev, event);
       maybeStopTtsOnSpeechOnset(prev, event, matches, useLiveVoiceUiStore.getState().speakerMuted);
 
@@ -570,6 +559,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     handleStatusEvent(status) {
+      // A status snapshot may predate a pending start or stop. Only its acknowledgement
+      // can settle that transition.
+      if (inFlightStartPromise || inFlightStopPromise) return;
       const muted = useLiveVoiceUiStore.getState().speakerMuted;
       if (muted && get().phase === "speaking") void stopVoiceTts();
       set((state) => {
@@ -579,17 +571,20 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     reset() {
+      discardedSession = undefined;
       resetSeq += 1;
       bootstrapSeq += 1;
       startSeq += 1;
       stopSeq += 1;
       utteranceTracker.clear();
+      earlyFinals = null;
       inFlightStartPromise = null;
       inFlightStartToken += 1;
       inFlightStopPromise = null;
       inFlightStopToken += 1;
+      stopIntent = null;
       stopAwaitingStart = false;
-      pendingOrphanStop = false;
+      heldSessionId = null;
       resetVoiceBridgeState();
       teardownStream();
       set({ ...INITIAL_VOICE_DATA });

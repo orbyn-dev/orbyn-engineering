@@ -2,7 +2,6 @@
 //! No real Cursor account, key or network is used: the Cursor endpoint points at a loopback server
 //! that answers canned JSON, and the keychain is in memory.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -10,44 +9,16 @@ use axum::extract::State;
 use axum::http::Uri;
 use axum::response::Json;
 use orbyn_core::agents::usage::UsageCenter;
-use orbyn_core::credentials::{Credentials, DEV_SERVICE, Failure, SecretBackend};
+use orbyn_core::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use zeroize::Zeroizing;
 
 use super::fixture::{self, Served, TempDir};
 use crate::http::access::Access;
 
 const API_KEY: &str = "cursor-API-KEY-never-in-an-answer";
 const DASHBOARD_TOKEN: &str = "dashboard-ACCESS-token-456";
-
-#[derive(Default)]
-struct Memory(Mutex<HashMap<(String, String), Vec<u8>>>);
-
-impl SecretBackend for Memory {
-    fn get(&self, service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
-        let items = self.0.lock().unwrap();
-        Ok(items
-            .get(&(service.into(), account.into()))
-            .cloned()
-            .map(Zeroizing::new))
-    }
-    fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Failure> {
-        self.0
-            .lock()
-            .unwrap()
-            .insert((service.into(), account.into()), bytes.to_vec());
-        Ok(())
-    }
-    fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
-        self.0
-            .lock()
-            .unwrap()
-            .remove(&(service.into(), account.into()));
-        Ok(())
-    }
-}
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
@@ -98,7 +69,10 @@ async fn serve(name: &str, base: &str) -> Served {
     config.engines.known_engine_ids = Some(Vec::new());
     let mut core = Core::open(config)
         .unwrap()
-        .with_credentials(Credentials::new(Arc::new(Memory::default()), DEV_SERVICE));
+        .with_credentials(Credentials::new(
+            Arc::new(MemoryBackend::default()),
+            DEV_SERVICE,
+        ));
     core.usage = Arc::new(UsageCenter::new(&dir).unwrap().with_cursor_endpoint(base));
     fixture::serve_with_core(
         Arc::new(core),

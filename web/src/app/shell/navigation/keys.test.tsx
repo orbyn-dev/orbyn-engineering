@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import { startDataRefresh } from "../../../lib/dataRefresh";
 import { runHandlers } from "../../../product/shell/shortcuts";
+import { useUi } from "../../../product/state/ui";
 import { invalidateKeybindingsCache, useGlobalKeys } from "../keys";
 
 function KeyConsumer() {
@@ -60,5 +61,48 @@ describe("useGlobalKeys keybindings deduplication and AWAKE refresh", () => {
       await act(async () => { window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(250); });
       expect(spy).toHaveBeenCalledTimes(4);
     } finally { stop2(); }
+  });
+
+  it("suppresses Keybindings reloaded toast for silent in-app reloads while keeping external AWAKE and file-issue toasts (UX-274)", async () => {
+    useUi.setState({ toasts: [] });
+    const ruleA: Keymap = { path: "keybindings.json", rules: [{ key: "mod+b", command: "sidebar.toggle", when: null, remove: false }], issues: [], conflicts: [] };
+    const ruleB: Keymap = { path: "keybindings.json", rules: [{ key: "mod+k", command: "sidebar.toggle", when: null, remove: false }], issues: [], conflicts: [] };
+    const ruleC: Keymap = { path: "keybindings.json", rules: [{ key: "mod+j", command: "sidebar.toggle", when: null, remove: false }], issues: [], conflicts: [] };
+    const ruleBroken: Keymap = { path: "keybindings.json", rules: [], issues: ["Line 1: invalid rule"], conflicts: [] };
+
+    vi.spyOn(api, "keybindings")
+      .mockResolvedValueOnce(ruleA)
+      .mockResolvedValueOnce(ruleB)
+      .mockResolvedValueOnce(ruleC)
+      .mockResolvedValueOnce(ruleBroken);
+
+    render(<KeyConsumer />);
+    await act(async () => { await Promise.resolve(); });
+    expect(useUi.getState().toasts).toEqual([]);
+
+    // Silent in-app reload updates rules without pushing "Keybindings reloaded" or firing external reload event.
+    const reloadedEvents: unknown[] = [];
+    const onReloaded = (event: Event) => reloadedEvents.push((event as CustomEvent).detail);
+    window.addEventListener("orbyn:keymap-reloaded", onReloaded);
+    try {
+      await act(async () => { runHandlers("keybindings.reload", "silent"); await Promise.resolve(); });
+      expect(useUi.getState().toasts).toEqual([]);
+      expect(reloadedEvents).toEqual([]);
+
+      // Subsequent external AWAKE reload announces "Keybindings reloaded" and notifies mounted settings tables (UX-563).
+      const stopRefresh = startDataRefresh();
+      try {
+        await act(async () => { window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(250); });
+        expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Keybindings reloaded"]);
+        expect(reloadedEvents).toEqual([ruleC]);
+      } finally { stopRefresh(); }
+    } finally {
+      window.removeEventListener("orbyn:keymap-reloaded", onReloaded);
+    }
+
+    // File issues still announce even on a silent reload.
+    useUi.setState({ toasts: [] });
+    await act(async () => { runHandlers("keybindings.reload", "silent"); await Promise.resolve(); });
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["The keybindings file has a problem. Line 1: invalid rule"]);
   });
 });

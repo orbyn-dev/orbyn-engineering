@@ -109,6 +109,12 @@ it("cleans old browser recents in storage even after the preferences migration r
 });
 
 describe("Point & Chat / Quick Launcher shortcut-split upgrade migration", () => {
+  it("repairs a saved WebKit nonbreaking space without changing the Point and Chat modifiers", () => {
+    const shortcut = { ...defaults.snapshotShortcut, key: "\u00a0", shift: true };
+    putPrefs({ snapshotShortcut: shortcut });
+    expect(savedPrefs().snapshotShortcut).toEqual({ ...shortcut, key: " " });
+  });
+
   it("migrates legacy defaults (Alt+Space QL, Cmd+Shift+9 Snap Shot, snapshotEnabled:false) once", () => {
     putPrefs({
       quickLauncherShortcut: { kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false },
@@ -130,6 +136,46 @@ describe("Point & Chat / Quick Launcher shortcut-split upgrade migration", () =>
     expect(preserved.quickLauncherShortcut).toEqual({ kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false });
     expect(preserved.snapshotShortcut).toEqual({ kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false });
     expect(preserved.snapshotEnabled).toBe(false);
+  });
+
+  it("keeps the launcher off a custom Point & Chat chord from before the launcher existed", () => {
+    const custom = { ...defaults.quickLauncherShortcut, key: "K" };
+    putPrefs({ snapshotEnabled: true, snapshotShortcut: custom });
+
+    const migrated = savedPrefs();
+    expect(migrated.snapshotShortcut).toEqual(custom);
+    expect(migrated.quickLauncherShortcut).toEqual({ kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false });
+    const reloaded = savedPrefs();
+    expect(reloaded.quickLauncherShortcut).toEqual(migrated.quickLauncherShortcut);
+    expect(reloaded.snapshotShortcut).toEqual(custom);
+  });
+
+  it("repairs a marked profile missing the launcher without replaying migrations or overriding explicit choices", () => {
+    localStorage.setItem("orbyn.prefs.migrated", "1");
+    localStorage.setItem("orbyn.prefs.shortcutSplit.v1", "1");
+    const custom = { ...defaults.quickLauncherShortcut, key: "K" };
+    const original = { snapshotShortcut: custom, snapshotEnabled: false, projectFolders: false };
+    putPrefs(original);
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+
+    const repaired = savedPrefs();
+    expect(repaired.quickLauncherShortcut).toEqual(defaults.snapshotShortcut);
+    expect(JSON.parse(localStorage.getItem(PREFS_KEY)!)).toEqual({ ...original, quickLauncherShortcut: defaults.snapshotShortcut });
+    expect(writes.mock.calls.map(([key]) => key)).toEqual([PREFS_KEY]);
+    expect(savedPrefs().quickLauncherShortcut).toEqual(repaired.quickLauncherShortcut);
+    expect(writes).toHaveBeenCalledTimes(1);
+
+    putPrefs({ ...original, quickLauncherShortcut: defaults.quickLauncherShortcut });
+    expect(savedPrefs().quickLauncherShortcut).toEqual(defaults.quickLauncherShortcut);
+    expect(writes).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves fresh defaults and explicitly saved launcher shortcuts alone", () => {
+    expect(savedPrefs().quickLauncherShortcut).toEqual(defaults.quickLauncherShortcut);
+    localStorage.clear();
+    const chosen = { ...defaults.quickLauncherShortcut, key: "g" };
+    putPrefs({ snapshotShortcut: defaults.quickLauncherShortcut, quickLauncherShortcut: chosen });
+    expect(savedPrefs().quickLauncherShortcut).toEqual(chosen);
   });
 
   it("preserves custom user chords and avoids introducing a collision during migration", () => {

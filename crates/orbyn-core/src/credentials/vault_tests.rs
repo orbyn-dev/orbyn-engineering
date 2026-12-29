@@ -16,6 +16,7 @@ use super::vault::{
 };
 use crate::app::{Core, CoreConfig};
 use crate::error::CoreError;
+use crate::host::terminal::PtyOutputState;
 use crate::redaction::Surface;
 use crate::store::{NewProject, NewThread, Store};
 
@@ -108,6 +109,14 @@ fn migration_161_and_keyfile_fallback_and_blocked_fail_closed() {
             .is_err()
             && !dir.join(".no.key").exists()
     );
+    let denied = Arc::new(MemoryBackend::default());
+    denied.fail_with(Some(Failure::AccessDenied));
+    let denied_kp = kp(denied, dir.join(".no_denied.key"));
+    let denied_err = denied_kp.load_or_create_master_key().unwrap_err();
+    assert_eq!(denied_err.code(), "keychain_access_denied");
+    assert_eq!(denied_err.status(), 409);
+    assert!(!dir.join(".no_denied.key").exists());
+    assert_eq!(denied_kp.backend_kind(), Backend::Keychain);
     let oth = Arc::new(MemoryBackend::default());
     oth.fail_with(Some(Failure::Other));
     assert_eq!(
@@ -231,7 +240,23 @@ async fn vault_list_reveal_redaction_and_untrusted_workflow_grant_gate() {
     assert_eq!(detail["vault_keys"], json!(["GITHUB_TOKEN"]));
     assert!(!detail.to_string().contains(s1) && core.terminals.list(&t.id).is_empty());
     let both = vec![ProfileGrant::UntrustedSource, ProfileGrant::EnvValues];
-    core.run_workflow(&wid, &run(both)).await.unwrap();
+    let workflow = core.run_workflow(&wid, &run(both)).await.unwrap();
+    // Keep the session alive until ConPTY releases the child and drains its output.
+    let session = core.terminals.named(&t.id, &workflow.terminal_id).unwrap();
+    let mut exit = session.exited();
+    let mut output = session.output_state();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while exit.borrow().is_none() {
+            exit.changed().await.unwrap();
+        }
+        while *output.borrow() == PtyOutputState::Reading {
+            output.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("workflow must exit and drain before vault teardown");
+    assert_eq!(session.exit_code(), Some(0));
+    assert_eq!(*output.borrow(), PtyOutputState::Ended);
     let row = core
         .store
         .list_audit(None, 50)
@@ -287,4 +312,52 @@ async fn reset_app_data_clears_cached_vault_master_key_so_post_reset_items_survi
         post_sec
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn env_name_distinguishes_malformed_and_reserved_errors() {
+    let check = |err: CoreError, want: &str| {
+        assert!(
+            matches!(&err, CoreError::Invalid(m) if m == want),
+            "{err:?}"
+        );
+    };
+    let bad = "env_var_name: use an uppercase POSIX identifier.";
+    let res = "env_var_name: that variable name or prefix is reserved.";
+    check(super::vault::env_name(Some("bad key")).unwrap_err(), bad);
+    check(
+        super::vault::env_name(Some("ORBYN_TEST_KEY")).unwrap_err(),
+        res,
+    );
+    assert_eq!(
+        super::vault::env_name(Some("MY_API_KEY"))
+            .unwrap()
+            .as_deref(),
+        Some("MY_API_KEY")
+    );
+
+    let dir = crate::testing::TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "e").unwrap());
+    let vault = VaultService::new(store, Arc::new(MemoryVaultKeyProvider::new()));
+    let mk = |env: &str| Create {
+        name: "Test Key".into(),
+        category: Cat::EnvSecret,
+        secret_value: "sk-live-secret-1234".into(),
+        env_var_name: Some(env.into()),
+        username_or_hint: None,
+        url_or_scope: None,
+        project_id: None,
+    };
+    check(vault.create("person", &mk("bad key")).unwrap_err(), bad);
+    check(
+        vault.create("person", &mk("ORBYN_TEST_KEY")).unwrap_err(),
+        res,
+    );
+    vault.create("person", &mk("MY_KEY")).unwrap();
+    let r = |v| vault.resolve_env_value(v, None);
+    assert_eq!(r("plain").unwrap().as_str(), "plain");
+    assert_eq!(r("vault://MY_KEY").unwrap().as_str(), "sk-live-secret-1234");
+    assert!(matches!(r("vault://MISSING"), Err(CoreError::Invalid(_))));
+    let bad = r("vault://sk-secret-leak bad").unwrap_err();
+    assert!(matches!(&bad, CoreError::Invalid(m) if !m.contains("sk-secret-leak")));
 }

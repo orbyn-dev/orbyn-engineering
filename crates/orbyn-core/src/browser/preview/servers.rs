@@ -13,7 +13,7 @@ use tokio::process::Command;
 
 pub(super) const CLI_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(super) async fn output(program: &str, args: &[&str]) -> Option<String> {
+pub(super) async fn output(program: &str, args: &[&str]) -> Result<String> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -22,8 +22,13 @@ pub(super) async fn output(program: &str, args: &[&str]) -> Option<String> {
         .kill_on_drop(true);
     crate::host::child_env::for_tool(command.as_std_mut());
     let run = command.output();
-    let done = tokio::time::timeout(CLI_TIMEOUT, run).await.ok()?.ok()?;
-    Some(String::from_utf8_lossy(&done.stdout).into_owned())
+    let done = tokio::time::timeout(CLI_TIMEOUT, run)
+        .await
+        .map_err(|_| {
+            CoreError::Internal(format!("{program} timed out while listing local servers"))
+        })?
+        .map_err(|error| CoreError::Internal(format!("could not run {program}: {error}")))?;
+    Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }
 
 /// `lsof -F` output: `p<pid>`, `c<command>`, `n<address>` lines.
@@ -142,24 +147,26 @@ pub(super) fn in_folder(pid: u32, checkout: &Path) -> Option<bool> {
     Some(folder.starts_with(checkout))
 }
 
-pub(super) async fn listeners(checkout: &Path) -> Vec<LocalServer> {
+pub(super) async fn listeners(checkout: &Path) -> Result<Vec<LocalServer>> {
     if cfg!(windows) {
         // PowerShell also names the process; `netstat` is here for when it cannot run.
         let found = match output("powershell.exe", WINDOWS_LISTENERS).await {
-            Some(text) if !text.trim().is_empty() => parse_windows_listeners(&text),
-            _ => Vec::new(),
+            Ok(text) if !text.trim().is_empty() => parse_windows_listeners(&text),
+            Ok(_) => Vec::new(),
+            Err(error) => {
+                tracing::debug!(%error, "powershell listener probe failed; falling back to netstat");
+                Vec::new()
+            }
         };
         let found = if found.is_empty() {
-            let text = output("netstat", &["-ano", "-p", "TCP"])
-                .await
-                .unwrap_or_default();
+            let text = output("netstat", &["-ano", "-p", "TCP"]).await?;
             parse_netstat(&text)
         } else {
             found
         };
         // A service of the system won't name its folder, so it shows and can't be
         // stopped. One that does name a folder elsewhere is another project's.
-        return found
+        return Ok(found
             .into_iter()
             .filter_map(|(pid, process, port)| {
                 let in_checkout = in_folder(pid, checkout);
@@ -170,11 +177,9 @@ pub(super) async fn listeners(checkout: &Path) -> Vec<LocalServer> {
                     in_checkout: in_checkout == Some(true),
                 })
             })
-            .collect();
+            .collect());
     }
-    let text = output("lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"])
-        .await
-        .unwrap_or_default();
+    let text = output("lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]).await?;
     let mut servers = Vec::new();
     for (pid, process, port) in parse_lsof(&text) {
         if in_folder(pid, checkout) == Some(true) {
@@ -186,7 +191,7 @@ pub(super) async fn listeners(checkout: &Path) -> Vec<LocalServer> {
             });
         }
     }
-    servers
+    Ok(servers)
 }
 
 impl Core {
@@ -195,7 +200,7 @@ impl Core {
     pub async fn local_servers(&self, thread_id: &str) -> Result<Vec<LocalServer>> {
         let thread = self.store.thread(thread_id)?;
         let checkout = crate::util::canonicalize(Path::new(&thread.cwd))?;
-        Ok(listeners(&checkout).await)
+        listeners(&checkout).await
     }
 
     /// Stops a server, only one this thread's checkout is running.
@@ -238,5 +243,18 @@ impl Core {
         } else {
             Err(CoreError::Internal("The server did not stop.".into()))
         }
+    }
+}
+
+#[cfg(test)]
+mod output_error_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn output_propagates_spawn_error_instead_of_empty_string() {
+        let err = output("orbyn-missing-server-probe-binary", &[])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("could not run"), "{err:?}");
     }
 }

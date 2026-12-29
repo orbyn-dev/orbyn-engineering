@@ -373,9 +373,20 @@ async fn an_unknown_untrusted_or_flagged_off_repository_is_refused_at_every_entr
         core.thread_repos(&plain).await,
         Err(CoreError::NotFound(_))
     ));
-    // The flag gates the repo_id and the read of the repositories.
-    let off_dir = TempDir::new();
-    let flagged = self::core(&off_dir, false).await;
+    // The flag gates the repo_id and the read of the repositories on the same populated store.
+    assert_eq!(core.thread_repos(&thread).await.unwrap().len(), 2);
+    drop(core);
+    let mut off_config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    off_config.engines.lookup_latest = false;
+    off_config.multi_repo = false;
+    let flagged = Core::open(off_config).unwrap();
+    assert!(
+        flagged.read_file(&thread, "a.txt").await.is_ok(),
+        "the thread still exists in the shared store when multi_repo is off"
+    );
+    assert_not_found(
+        crate::in_repo(Some(added.id.clone()), flagged.read_file(&thread, "a.txt")).await,
+    );
     assert!(matches!(
         flagged.thread_repos(&thread).await,
         Err(CoreError::NotFound(_))

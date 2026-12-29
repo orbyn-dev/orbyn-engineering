@@ -5,19 +5,9 @@ use orbyn_contracts::{
 };
 use serde_json::json;
 
+use super::core::one_lane;
 use crate::crew::tests::review::support::{arc, built, crew, finding, reviewed};
 use crate::crew::tests::support::harness::Turn;
-
-/// The review task of the one lane a test asks for. A review answer lists its lanes in start order, not in a
-/// fixture's order, and a lane a repo rule adds must not become the lane the test waits on.
-fn one_lane(mut lanes: Vec<String>) -> String {
-    assert_eq!(
-        lanes.len(),
-        1,
-        "the test asks for one lane, and no rule adds another: {lanes:?}"
-    );
-    lanes.pop().expect("the lane's review task")
-}
 
 /// Uses the real queue consumer but deliberately stops before any merge writer:
 /// missing or held lane Evidence must be rejected even when task state passed.

@@ -172,6 +172,7 @@ function useWaitingCount(enabled: boolean): number {
         !thread.lifecycle?.archived_at &&
         !thread.lifecycle?.settled_at &&
         thread.lifecycle?.relation !== "side" &&
+        thread.lifecycle?.relation !== "side_chat" &&
         attentionRank(thread, waiting.has(thread.id)) === 0
       ) {
         count += 1;

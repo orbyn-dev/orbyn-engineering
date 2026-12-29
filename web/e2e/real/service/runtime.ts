@@ -5,8 +5,8 @@ import { setImmediate } from "node:timers/promises";
 
 /**
  * Deletes a run's temp directory once its processes have exited. Windows can still hold the service's
- * workspace for a moment longer than the exit wait, and a busy box stretches that out (EBUSY), so retry
- * there; a directory a stale child still holds after that is left to the OS rather than failing the run.
+ * workspace busy or report it nonempty during teardown. Retry both on Windows, but only leave a
+ * persistently busy directory to the OS. A persistently nonempty directory still fails the run.
  */
 async function removeRunDir(dir: string) {
   const deadline = process.platform === "win32" ? Date.now() + 10_000 : 0;
@@ -15,8 +15,12 @@ async function removeRunDir(dir: string) {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       return;
     } catch (error) {
-      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
-      if (Date.now() >= deadline) return;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || (code !== "EBUSY" && code !== "ENOTEMPTY")) throw error;
+      if (Date.now() >= deadline) {
+        if (code === "ENOTEMPTY") throw error;
+        return;
+      }
       await new Promise((done) => setTimeout(done, 250));
     }
   }

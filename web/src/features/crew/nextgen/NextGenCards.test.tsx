@@ -187,9 +187,12 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(screen.getByText("Discovered regressions")).toBeVisible();
     expect(screen.getByText("Routine chain paused · Approval needed")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Approve next step" }));
+    await user.click(screen.getByRole("button", { name: "Approve next step for Deploy staging preview" }));
     expect(onApprove).toHaveBeenCalledWith(sampleBriefing.routines[0], sampleBriefing.pausedRoutineReceipts?.[0]);
-    await user.click(screen.getByRole("button", { name: "Stop routine" }));
+    await user.click(screen.getByRole("button", { name: "Delete routine Deploy staging preview" }));
+    expect(onStop).not.toHaveBeenCalled();
+    const confirmDialog = await screen.findByRole("dialog", { name: /Delete routine “Deploy staging preview”\?/ });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Delete routine" }));
     expect(onStop).toHaveBeenCalledWith(sampleBriefing.routines[0]);
   });
 
@@ -223,14 +226,14 @@ describe("Pass 614 Next-Gen Crew cards", () => {
 
     await user.click(fallbackRadio);
     expect(onSelectMode).toHaveBeenCalledWith("authorized_fallback", sampleContinuity.policies[0], "builder");
-    await user.click(screen.getByRole("button", { name: "Resume" }));
+    await user.click(screen.getByRole("button", { name: /^Resume checkpoint / }));
     expect(onResume).toHaveBeenCalledWith(sampleContinuity.checkpoints[0]);
-    await user.click(screen.getByRole("button", { name: "Abandon" }));
+    await user.click(screen.getByRole("button", { name: /^Abandon checkpoint / }));
     expect(onAbandon).toHaveBeenCalledWith(sampleContinuity.checkpoints[0]);
-    await user.click(screen.getByRole("button", { name: "Clear hold" }));
+    await user.click(screen.getByRole("button", { name: /^Clear hold:/ }));
     expect(onClearHold).toHaveBeenCalledWith(sampleContinuity.activeHolds[0]);
 
-    await user.click(screen.getByRole("button", { name: "Inspect checkpoint" }));
+    await user.click(screen.getByRole("button", { name: /^Inspect checkpoint / }));
     expect(screen.getByText("Completed steps")).toBeVisible();
     expect(screen.getByText("unit tests")).toBeVisible();
     expect(screen.getByText("src/export.ts")).toBeVisible();
@@ -258,11 +261,11 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(screen.getByText("Browser control · Epoch 7")).toBeVisible();
     expect(screen.queryByText("SecretGuard active")).toBeNull();
 
-    await user.click(screen.getAllByRole("button", { name: "Revoke" })[2]!);
+    await user.click(screen.getAllByRole("button", { name: /^Revoke / })[2]!);
     expect(onRevoke).toHaveBeenCalledWith(sampleWorkspaces.grants[2]);
-    await user.click(screen.getAllByRole("button", { name: "Take control" })[0]!);
+    await user.click(screen.getByRole("button", { name: "Take control: ws-1" }));
     expect(onTake).toHaveBeenCalledWith("ws-1");
-    await user.click(screen.getAllByRole("button", { name: "Release control" })[1]!);
+    await user.click(screen.getByRole("button", { name: "Release control: ws-2" }));
     expect(onRelease).toHaveBeenCalledWith("ws-2");
   });
 
@@ -308,9 +311,9 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(screen.getByText("Restored")).toBeVisible();
     expect(screen.getByText("Watcher paused · Evidence preserved")).toBeVisible();
 
-    await user.click(screen.getAllByRole("button", { name: "Propose bounded repair" })[0]!);
+    await user.click(screen.getAllByRole("button", { name: /^Propose bounded repair:/ })[0]!);
     expect(onProposeRepair).toHaveBeenCalledWith(sampleMaintenance.features[1]);
-    await user.click(screen.getAllByRole("button", { name: "Pause watcher" })[0]!);
+    await user.click(screen.getAllByRole("button", { name: /^Pause watcher:/ })[0]!);
     expect(onToggleWatcher).toHaveBeenCalledWith(sampleMaintenance.features[0], false);
   });
 
@@ -415,7 +418,7 @@ it("wires workspace takeover leases, heartbeats, teardown and grants", async () 
         write={(action) => { const pending = action(); actions.push(pending); return pending.then(() => true, () => false); }}
       />,
     );
-    fireEvent.click(screen.getAllByRole("button", { name: "Take control" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Take control: ws-1" }));
     await act(async () => { await Promise.all(actions); });
     expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover", { viewerId: "person" },);
     await act(async () => { vi.advanceTimersByTime(20_000); });
@@ -435,11 +438,11 @@ it("wires workspace takeover leases, heartbeats, teardown and grants", async () 
       />,
     );
     const actionsBefore = actions.length;
-    fireEvent.click(screen.getAllByRole("button", { name: "Release control" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Release control: ws-1" }));
     await act(async () => { await Promise.all(actions.slice(actionsBefore)); });
     expect(request).toHaveBeenCalledWith("DELETE", "/api/crew/projects/p1/workspaces/ws-1/takeover", { leaseId: "lease-1" },);
     const actionsBeforeTeardown = actions.length;
-    fireEvent.click(screen.getAllByRole("button", { name: "Teardown" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Teardown / })[0]!);
     await act(async () => { await Promise.all(actions.slice(actionsBeforeTeardown)); });
     expect(request).toHaveBeenCalledWith("DELETE", "/api/crew/projects/p1/workspaces/ws-1");
   } finally {
@@ -491,7 +494,7 @@ it("keeps takeover heartbeats in the Workspace destination and releases on unmou
   });
   const view = render(<RecordDestination projectId="p1" destination="workspace" onBack={vi.fn()} />);
   await screen.findByText("Browser control · Epoch 7");
-  await user.click(screen.getAllByRole("button", { name: "Take control" })[0]!);
+  await user.click(screen.getByRole("button", { name: "Take control: ws-1" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover", { viewerId: "person" }));
   expect(heartbeatTimers.length).toBeGreaterThan(0);
   await act(async () => { heartbeatTimers[heartbeatTimers.length - 1]!(); });
@@ -507,7 +510,7 @@ it("renders Always-On observations and runner leases and dismisses observations"
   expect(screen.getByText("Unit test failed")).toBeVisible();
   expect(screen.getByText("step-watch")).toBeVisible();
   expect(screen.getByText("laptop-mac")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  await user.click(screen.getByRole("button", { name: "Dismiss CI failure: Unit test failed" }));
   expect(onDismiss).toHaveBeenCalledWith(sampleAlwaysOn.observations[0]);
 });
 
@@ -551,8 +554,8 @@ it("clears a failed write after the project record reload succeeds", async () =>
   });
   render(<RecordDestination projectId="p1" destination="feature-health" onBack={vi.fn()} />);
   await screen.findByText("Workspace theme persistence");
-  await user.click(screen.getAllByRole("button", { name: "Pause watcher" })[0]!);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh feature health.");
+  await user.click(screen.getAllByRole("button", { name: /^Pause watcher:/ })[0]!);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not update watcher.");
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await act(async () => { resolveReload(sampleMaintenance); });
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());

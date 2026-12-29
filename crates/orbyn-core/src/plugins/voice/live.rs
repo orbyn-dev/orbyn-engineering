@@ -1,12 +1,19 @@
 //! Full-duplex Live Talker controller, lifecycle, and [`VoiceService`]/[`Core`] integration.
 
+mod idle;
+pub(super) mod input;
+mod progress;
+mod start;
+#[cfg(test)]
+mod start_tests;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use orbyn_contracts::{LiveTalkerProvider as ContractLiveProvider, VoiceConfig};
 use orbyn_voice::audio::AudioSource;
 use orbyn_voice::live::{LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent};
-use orbyn_voice::playback::{AudioOutputSink, NoopAudioOutputSink};
+use orbyn_voice::playback::AudioOutputSink;
 use orbyn_voice::tts::{TtsEngine, clamp_tts_rate, normalize_locale_hint};
 use orbyn_voice::vad::{TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms};
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
@@ -21,9 +28,16 @@ use super::live_hybrid_router::{LocalHybridCancel, TtsSpeakOptions};
 use super::live_tools::{build_talker_tools, from_voice_provider};
 use super::types::{LiveAnnouncement, LiveTalkerStatus, LiveTalkerStopResponse, VoiceStreamEvent};
 
+pub(super) mod session;
+
 const LIVE_CONTROLLER_EVENTS_CAP: usize = 128;
 
 struct LiveRuntimeState {
+    starts: tokio_util::sync::CancellationToken,
+    idle: Option<idle::Deadline>,
+    progress: Option<progress::Tracked>,
+    transcripts: super::transcript_ingress::TranscriptIngress,
+    chief_chat: bool,
     active: bool,
     session_id: Option<String>,
     provider: ContractLiveProvider,
@@ -34,6 +48,7 @@ struct LiveRuntimeState {
     last_announcement: Option<String>,
     last_error: Option<String>,
     backend: Option<BackendSlot>,
+    tts: Option<Arc<dyn TtsEngine>>,
     output_sink: Option<Arc<dyn AudioOutputSink>>,
     capture: Option<CaptureHandles>,
     driver_task: Option<tokio::task::JoinHandle<()>>,
@@ -42,6 +57,11 @@ struct LiveRuntimeState {
 impl Default for LiveRuntimeState {
     fn default() -> Self {
         Self {
+            starts: Default::default(),
+            idle: None,
+            progress: None,
+            transcripts: Default::default(),
+            chief_chat: false,
             active: false,
             session_id: None,
             provider: ContractLiveProvider::LocalHybrid,
@@ -55,6 +75,7 @@ impl Default for LiveRuntimeState {
             last_announcement: None,
             last_error: None,
             backend: None,
+            tts: None,
             output_sink: None,
             capture: None,
             driver_task: None,
@@ -63,6 +84,7 @@ impl Default for LiveRuntimeState {
 }
 
 pub(super) struct ActiveSessionSnapshot {
+    pub(super) chief_chat: bool,
     pub(super) session_id: String,
     pub(super) thread_id: Option<String>,
     pub(super) backend: Option<BackendSlot>,
@@ -73,7 +95,7 @@ pub(super) struct ActiveSessionSnapshot {
 /// loop, event loop, tool dispatch, and announcements.
 pub struct LiveTalkerController {
     state: Mutex<LiveRuntimeState>,
-    lifecycle: AsyncMutex<()>,
+    lifecycle: AsyncMutex<session::CallIds>,
     pub(super) muted: Arc<AtomicBool>,
     pub(super) events_tx: broadcast::Sender<LiveTalkerEvent>,
     pub(super) hybrid_cancel: Arc<LocalHybridCancel>,
@@ -81,13 +103,20 @@ pub struct LiveTalkerController {
 
 impl Drop for LiveTalkerController {
     fn drop(&mut self) {
+        let _playback = self.hybrid_cancel.playback_guard();
         self.hybrid_cancel.cancel_active_turn();
         let (output_sink, capture, driver_task) = {
             let mut guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(tts) = guard.tts.take() {
+                let _ = tts.stop();
+            }
             guard.active = false;
+            guard.progress = None;
+            guard.idle = None;
+            guard.transcripts = Default::default();
             guard.session_id = None;
             (
                 guard.output_sink.take(),
@@ -118,7 +147,7 @@ impl LiveTalkerController {
         let (events_tx, _) = broadcast::channel(LIVE_CONTROLLER_EVENTS_CAP);
         Self {
             state: Mutex::new(LiveRuntimeState::default()),
-            lifecycle: AsyncMutex::new(()),
+            lifecycle: AsyncMutex::default(),
             muted: Arc::new(AtomicBool::new(false)),
             events_tx,
             hybrid_cancel: Arc::new(LocalHybridCancel::new()),
@@ -147,11 +176,33 @@ impl LiveTalkerController {
             return None;
         }
         Some(ActiveSessionSnapshot {
+            chief_chat: guard.chief_chat,
             session_id: guard.session_id.clone().unwrap_or_default(),
             thread_id: guard.thread_id.clone(),
             backend: guard.backend.clone(),
             output_sink: guard.output_sink.clone(),
         })
+    }
+
+    pub(super) fn claim_transcript(
+        &self,
+        snapshot: &ActiveSessionSnapshot,
+        req: &super::LiveTalkerTranscriptRequest,
+    ) -> Result<bool> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.active || state.session_id.as_deref() != Some(snapshot.session_id.as_str()) {
+            return Err(CoreError::Invalid("The voice session ended.".into()));
+        }
+        let accepted = state
+            .transcripts
+            .claim(req, &snapshot.session_id, snapshot.chief_chat)?;
+        if accepted && req.is_final && !self.muted.load(Ordering::Acquire) {
+            state.person_spoke();
+        }
+        Ok(accepted)
     }
 
     pub(super) fn set_muted_if_active(&self, muted: bool) -> bool {
@@ -174,100 +225,54 @@ impl LiveTalkerController {
         self.events_tx.subscribe()
     }
 
-    /// Returns a snapshot of live talker status (never contains API keys).
-    pub fn status(
-        &self,
-        voice_cfg: &VoiceConfig,
-        computer_use_enabled: bool,
-        key_configured: bool,
-    ) -> LiveTalkerStatus {
-        let guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let provider = if guard.active {
-            guard.provider
-        } else {
-            voice_cfg.live_provider
-        };
-        let tools = if guard.active {
-            guard.tools.clone()
-        } else {
-            build_talker_tools(computer_use_enabled)
-                .into_iter()
-                .map(|tool| tool.name)
-                .collect()
-        };
-        LiveTalkerStatus {
-            active: guard.active,
-            session_id: guard.session_id.clone(),
-            provider,
-            thread_id: guard.thread_id.clone(),
-            locale: guard.locale.clone(),
-            tools,
-            screen_frames_enabled: guard.active && guard.screen_frames_enabled,
-            key_configured,
-            muted: guard.active && self.muted.load(Ordering::Acquire),
-            last_announcement: guard.last_announcement.clone(),
-            error: guard.last_error.clone(),
-        }
-    }
-
-    /// Connects `backend`, stores active session state, and spawns the async event/tool driver
-    /// using a no-op audio sink and no live microphone capture (ideal for protocol/tool tests).
     #[allow(clippy::too_many_arguments)]
-    pub async fn start_with_backend(
+    pub(super) async fn start_permitted(
         self: &Arc<Self>,
-        backend: Box<dyn LiveTalkerBackend>,
-        config: LiveTalkerConfig,
-        thread_id: Option<String>,
-        core: Option<Weak<Core>>,
-        voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
-        tts: Arc<dyn TtsEngine>,
-        key_configured: bool,
-    ) -> Result<LiveTalkerStatus> {
-        self.start_with_io(
-            backend,
-            config,
-            thread_id,
-            core,
-            voice_events_tx,
-            tts,
-            key_configured,
-            None,
-            Arc::new(NoopAudioOutputSink),
-        )
-        .await
-    }
-
-    /// Connects `backend` with explicit live microphone capture and 24 kHz PCM playback sink.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn start_with_io(
-        self: &Arc<Self>,
+        permit: tokio_util::sync::CancellationToken,
         mut backend: Box<dyn LiveTalkerBackend>,
         mut config: LiveTalkerConfig,
+        chief_chat: bool,
+        call_id: Option<String>,
         thread_id: Option<String>,
         core: Option<Weak<Core>>,
         voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
         tts: Arc<dyn TtsEngine>,
         key_configured: bool,
-        mic_input: Option<Box<dyn AudioSource>>,
+        mut mic_input: Option<Box<dyn AudioSource>>,
         output_sink: Arc<dyn AudioOutputSink>,
     ) -> Result<LiveTalkerStatus> {
-        let _lifecycle_guard = self.lifecycle.lock().await;
-        let _ = self.stop_unlocked(&tts).await;
+        let _lifecycle = self
+            .claim_start(&permit, call_id.as_deref())
+            .await
+            .inspect_err(|_| start::stop_unpublished_io(&mut mic_input, output_sink.as_ref()))?;
+        let _ = self.stop_unlocked(&tts, None, false).await;
 
         if let Some(ref source) = mic_input {
             config.hardware_aec = source.has_hardware_aec();
         }
 
         let provider = from_voice_provider(backend.provider());
-        let rx = backend
-            .connect(config.clone())
-            .await
-            .map_err(|err| CoreError::Invalid(err.to_string()))?;
+        let rx = tokio::select! {
+            biased;
+            () = permit.cancelled() => None,
+            result = backend.connect(config.clone()) => Some(result.map_err(|err| CoreError::Invalid(err.to_string()))?),
+        };
+        // Publication and synchronous revocation share the state lock. No driver or
+        // microphone worker can be created in the gap after validation.
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(rx) = rx.filter(|_| !permit.is_cancelled()) else {
+            drop(guard);
+            start::stop_unpublished_io(&mut mic_input, output_sink.as_ref());
+            tokio::spawn(async move {
+                let _ = backend.close_after_tts_stop().await;
+            });
+            return Err(start::revoked());
+        };
 
-        let session_id = new_id();
+        let session_id = call_id.unwrap_or_else(new_id);
         let tool_names: Vec<String> = config.tools.iter().map(|t| t.name.clone()).collect();
         let screen_frames_enabled = config.enable_screen_frames;
         let locale = config.locale.clone();
@@ -285,6 +290,7 @@ impl LiveTalkerController {
                 Arc::clone(&tts),
                 Arc::clone(&self.muted),
                 turn_end_silence_ms,
+                input::CaptureOwner::new(self, session_id.clone()),
             )
         });
 
@@ -294,6 +300,7 @@ impl LiveTalkerController {
             session_id.clone(),
             provider,
             thread_id.clone(),
+            chief_chat,
             Arc::clone(&backend_slot),
             rx,
             core,
@@ -305,53 +312,24 @@ impl LiveTalkerController {
             Arc::clone(&self.hybrid_cancel),
         ));
 
-        let (
-            displaced_backend,
-            displaced_sink,
-            displaced_capture,
-            displaced_task,
-            last_announcement,
-        ) = {
-            let mut guard = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let displaced_backend = guard.backend.replace(backend_slot);
-            let displaced_sink = guard.output_sink.replace(output_sink);
-            let displaced_capture = match capture {
-                Some(cap) => guard.capture.replace(cap),
-                None => guard.capture.take(),
-            };
-            let displaced_task = guard.driver_task.replace(handle);
+        let last_announcement = {
+            guard.backend = Some(backend_slot);
+            guard.tts = Some(tts);
+            guard.output_sink = Some(output_sink);
+            guard.capture = capture;
+            guard.driver_task = Some(handle);
             guard.active = true;
+            guard.chief_chat = chief_chat;
             guard.session_id = Some(session_id.clone());
+            guard.idle = Some(idle::Deadline::start(self, session_id.clone()));
             guard.provider = provider;
             guard.thread_id = thread_id.clone();
             guard.locale = locale.clone();
             guard.tools = tool_names.clone();
             guard.screen_frames_enabled = screen_frames_enabled;
             guard.last_error = None;
-            (
-                displaced_backend,
-                displaced_sink,
-                displaced_capture,
-                displaced_task,
-                guard.last_announcement.clone(),
-            )
+            guard.last_announcement.clone()
         };
-        if let Some(cap) = displaced_capture {
-            cap.shutdown().await;
-        }
-        if let Some(sink) = displaced_sink {
-            sink.stop();
-        }
-        if let Some(prev) = displaced_backend {
-            let mut locked = prev.lock().await;
-            let _ = locked.close().await;
-        }
-        if let Some(task) = displaced_task {
-            task.abort();
-        }
 
         Ok(LiveTalkerStatus {
             active: true,
@@ -370,18 +348,44 @@ impl LiveTalkerController {
 
     /// Cleanly stops the active Live Talker session, mic capture, 24 kHz playback, and TTS.
     pub async fn stop(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
-        let _lifecycle_guard = self.lifecycle.lock().await;
-        self.stop_unlocked(tts).await
+        self.stop_matching(tts, None).await
     }
 
-    async fn stop_unlocked(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
+    pub(super) async fn stop_matching(
+        &self,
+        tts: &Arc<dyn TtsEngine>,
+        expected: Option<&str>,
+    ) -> LiveTalkerStopResponse {
+        let mut ids = self.lifecycle.lock().await;
+        if let Some(id) = expected {
+            ids.cancel(id);
+        }
+        self.stop_unlocked(tts, expected, true).await
+    }
+
+    async fn stop_unlocked(
+        &self,
+        tts: &Arc<dyn TtsEngine>,
+        expected: Option<&str>,
+        notify: bool,
+    ) -> LiveTalkerStopResponse {
         let (stopped, session_id, backend, output_sink, capture, driver_task) = {
             let mut guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if expected.is_some() && guard.session_id.as_deref() != expected {
+                return LiveTalkerStopResponse {
+                    stopped: false,
+                    session_id: None,
+                };
+            }
             let stopped = guard.active || guard.session_id.is_some();
             guard.active = false;
+            guard.progress = None;
+            guard.idle = None;
+            guard.transcripts = Default::default();
+            guard.tts = None;
             guard.screen_frames_enabled = false;
             self.muted.store(false, Ordering::Release);
             (
@@ -393,20 +397,27 @@ impl LiveTalkerController {
                 guard.driver_task.take(),
             )
         };
-        self.hybrid_cancel.cancel_active_turn();
+        // Only the owner that took this session may announce its end. Replacement is silent.
+        if let Some(task) = driver_task {
+            task.abort();
+        }
+        if stopped && notify {
+            let _ = self.events_tx.send(LiveTalkerEvent::Closed);
+        }
+        {
+            let _playback = self.hybrid_cancel.playback_guard();
+            self.hybrid_cancel.cancel_active_turn();
+            let _ = tts.stop();
+        }
         if let Some(sink) = output_sink {
             sink.stop();
         }
-        let _ = tts.stop();
         if let Some(cap) = capture {
             cap.shutdown().await;
         }
         if let Some(backend) = backend {
             let mut locked = backend.lock().await;
-            let _ = locked.close().await;
-        }
-        if let Some(task) = driver_task {
-            task.abort();
+            let _ = locked.close_after_tts_stop().await;
         }
         LiveTalkerStopResponse {
             stopped,
@@ -416,13 +427,19 @@ impl LiveTalkerController {
 
     /// Synchronously deactivates any active Live Talker session (used on non-async voice disable).
     pub fn deactivate_now(&self, tts: &Arc<dyn TtsEngine>) {
+        let playback = self.hybrid_cancel.playback_guard();
         let (backend, output_sink, capture, driver_task) = {
             let mut guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::take(&mut guard.starts).cancel();
             guard.active = false;
+            guard.progress = None;
+            guard.idle = None;
+            guard.transcripts = Default::default();
             guard.session_id = None;
+            guard.tts = None;
             guard.screen_frames_enabled = false;
             self.muted.store(false, Ordering::Release);
             (
@@ -433,6 +450,8 @@ impl LiveTalkerController {
             )
         };
         self.hybrid_cancel.cancel_active_turn();
+        let _ = tts.stop();
+        drop(playback);
         if let Some(cap) = capture {
             cap.signal_stop_now();
         }
@@ -442,19 +461,13 @@ impl LiveTalkerController {
         if let Some(task) = driver_task {
             task.abort();
         }
-        let tts = Arc::clone(tts);
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn_blocking(move || {
-                let _ = tts.stop();
+        if let Ok(handle) = tokio::runtime::Handle::try_current()
+            && let Some(backend) = backend
+        {
+            handle.spawn(async move {
+                let mut locked = backend.lock().await;
+                let _ = locked.close_after_tts_stop().await;
             });
-            if let Some(backend) = backend {
-                handle.spawn(async move {
-                    let mut locked = backend.lock().await;
-                    let _ = locked.close().await;
-                });
-            }
-        } else {
-            let _ = tts.stop();
         }
     }
 
@@ -468,6 +481,8 @@ impl LiveTalkerController {
         tts_muted: &Arc<AtomicBool>,
         tts_generation: &Arc<AtomicU64>,
     ) {
+        let expected_gen = tts_generation.load(Ordering::Acquire);
+        let initially_muted = tts_muted.load(Ordering::Acquire);
         let spoken = event.format_spoken();
         let (backend, provider) = {
             let mut guard = self
@@ -481,8 +496,9 @@ impl LiveTalkerController {
             (guard.backend.clone(), guard.provider)
         };
 
-        let speak_external_tts = provider != ContractLiveProvider::LocalHybrid
-            && !tts_muted.load(Ordering::Acquire)
+        let local = provider == ContractLiveProvider::LocalHybrid;
+        let speak_external_tts = !local
+            && !initially_muted
             && voice_cfg.is_some_and(|cfg| cfg.enabled && cfg.tts_replies);
         let locale_norm = voice_cfg
             .and_then(|cfg| cfg.locale.as_deref())
@@ -500,21 +516,27 @@ impl LiveTalkerController {
         let tts = Arc::clone(tts);
         let muted = Arc::clone(tts_muted);
         let gen_counter = Arc::clone(tts_generation);
-        let expected_gen = gen_counter.load(Ordering::Acquire);
+        let current = move || {
+            !initially_muted
+                && !muted.load(Ordering::Acquire)
+                && gen_counter.load(Ordering::Acquire) == expected_gen
+        };
 
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            if let Some(backend) = backend {
+            // LocalHybrid send_text itself speaks. Remote backends still receive text while muted.
+            if let Some(backend) = backend.filter(|_| !local || current()) {
+                let current = current.clone();
                 let text = spoken.clone();
                 handle.spawn(async move {
                     let locked = backend.lock().await;
-                    let _ = locked.send_text(&text).await;
+                    if !local || current() {
+                        let _ = locked.send_text(&text).await;
+                    }
                 });
             }
             if speak_external_tts {
                 handle.spawn_blocking(move || {
-                    if !muted.load(Ordering::Acquire)
-                        && gen_counter.load(Ordering::Acquire) == expected_gen
-                    {
+                    if current() {
                         let _ = tts.speak_with_options(
                             &spoken,
                             locale_hint.as_deref(),
@@ -524,10 +546,7 @@ impl LiveTalkerController {
                     }
                 });
             }
-        } else if speak_external_tts
-            && !muted.load(Ordering::Acquire)
-            && gen_counter.load(Ordering::Acquire) == expected_gen
-        {
+        } else if speak_external_tts && current() {
             let _ = tts.speak_with_options(
                 &spoken,
                 locale_hint.as_deref(),
@@ -544,25 +563,6 @@ impl LiveTalkerController {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.session_id.as_deref() == Some(session_id) {
             guard.last_error = Some(message);
-        }
-    }
-
-    pub(super) fn finish_session(&self, session_id: &str) -> Option<CaptureHandles> {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.session_id.as_deref() == Some(session_id) {
-            guard.active = false;
-            guard.session_id = None;
-            guard.screen_frames_enabled = false;
-            guard.backend = None;
-            guard.output_sink = None;
-            guard.driver_task = None;
-            self.muted.store(false, Ordering::Release);
-            guard.capture.take()
-        } else {
-            None
         }
     }
 }

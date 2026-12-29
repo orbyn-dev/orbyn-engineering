@@ -383,7 +383,6 @@ impl Store {
         })
     }
 
-    /// Ends the engine session and leaves `handoff` for the next run.
     /// Takes messages past a rewind out of search, as clients hide them. The log
     /// keeps them.
     pub fn forget_messages_after(&self, thread_id: &str, through: i64) -> Result<()> {
@@ -402,7 +401,7 @@ impl Store {
                 "UPDATE threads SET handoff = ?2, engine_session = NULL WHERE id = ?1",
                 params![thread_id, handoff],
             )?;
-            Ok(())
+            Self::forget_active_session_watermark(tx, thread_id)
         })
     }
 
@@ -420,12 +419,10 @@ impl Store {
     ) -> Result<()> {
         self.commit(|tx, appended| {
             insert_audit(tx, audit)?;
-            if let Some(handoff) = handoff {
-                tx.execute(
-                    "UPDATE threads SET handoff = ?2, engine_session = NULL WHERE id = ?1",
-                    params![thread_id, handoff],
-                )?;
-            } else if let Some(moved) = session_move {
+            ledger::rewind_sessions(tx, thread_id, through, handoff, session_move.as_ref())?;
+            if handoff.is_none()
+                && let Some(moved) = session_move
+            {
                 tx.execute(
                     "UPDATE threads SET engine_session = ?2 WHERE id = ?1",
                     params![thread_id, moved.new_session],
@@ -503,7 +500,6 @@ impl Store {
         })
     }
 
-    /// Hands the text to one run only.
     /// The handoff waiting for a run. It stays until a run has finished with it.
     pub fn pending_handoff(&self, thread_id: &str) -> Result<Option<String>> {
         Ok(self.reader().query_row(
@@ -533,22 +529,8 @@ impl Store {
         selection: &ModelSelection,
         handoff: &str,
     ) -> Result<()> {
-        let options = serde_json::to_string(&selection.options)?;
-        self.commit(|tx, _| {
-            tx.execute(
-                "UPDATE threads SET engine = ?2, model = ?3, effort = ?4, options = ?5,
-                    engine_session = NULL, handoff = ?6
-                 WHERE id = ?1",
-                params![
-                    id,
-                    engine,
-                    selection.model,
-                    selection.effort,
-                    options,
-                    handoff
-                ],
-            )?;
-            Ok(())
+        self.commit(|tx, appended| {
+            super::lifecycle::replace_engine_selection(tx, appended, id, engine, selection, handoff)
         })
     }
 

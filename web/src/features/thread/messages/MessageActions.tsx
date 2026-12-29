@@ -1,6 +1,6 @@
 import { isHistoricalRecord } from "../crew/AskChief";
-import { Check, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
-import { createContext, useContext, useState } from "react";
+import { Check, CornerUpLeft, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { SavedMessageActions } from "../plan-review/PlanCorrectionAction";
 import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { api } from "../api";
@@ -12,6 +12,7 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { IconButton } from "../../../ui/controls";
 import { CHIP_EXCERPT_LIMIT, chipId } from "../../../product/composer/composerContext";
 import { ConfirmDialog } from "../../../ui/Dialog";
+import { Menu } from "../../../ui/Menu";
 import { RestoreFilesDialog } from "../../panels";
 
 /** The thread these messages belong to, when it isn't the one the page is on. */
@@ -28,6 +29,11 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
   const [rewinding, setRewinding] = useState(false);
   const [restoreFiles, setRestoreFiles] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [forking, setForking] = useState(false);
+  const [quoteMenu, setQuoteMenu] = useState<{ x: number; y: number; trigger: HTMLButtonElement } | null>(null);
+  const forkingRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const pushToast = useUi((state) => state.pushToast);
   const scoped = useContext(ThreadScope);
   const threadId = scoped ?? openThread();
@@ -35,6 +41,15 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
   const engines = useWorkspace((state) => state.engines.data);
   const engineName = (thread && engineById(engines, thread.engine)?.name) || "The engine";
   const readOnly = isHistoricalRecord(thread);
+  const parentId = thread?.lifecycle?.relation === "side_chat" ? thread.lifecycle.parent_thread_id : null;
+  const parent = useWorkspace((state) => parentId ? state.threads[parentId] : undefined);
+  const addToMain = () => {
+    if (!parent) return;
+    const ui = useUi.getState();
+    const draft = ui.drafts[parent.id] ?? "";
+    ui.setDraft(parent.id, draft + (draft ? "\n\n" : "") + "From a side chat:\n" + text.trim());
+    pushToast("Added to your main draft. Review it before sending.");
+  };
   const busy = thread ? thread.active_run !== null : true;
 
   const copy = () => {
@@ -63,13 +78,18 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
     quoteToBot.onQuote(text, at);
   };
   const fork = async () => {
-    if (!threadId || !runId) return;
+    if (!threadId || !runId || forkingRef.current) return;
+    forkingRef.current = true;
+    setForking(true);
     try {
       const child = await api.forkThread(threadId, runId);
       useWorkspace.getState().putThread(child);
       navigate({ name: "thread", id: child.id });
     } catch (failure) {
       pushToast(`Couldn't fork. ${toFailure(failure).message}`);
+    } finally {
+      forkingRef.current = false;
+      if (mounted.current) setForking(false);
     }
   };
 
@@ -83,6 +103,12 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
       <IconButton label="Copy message" onClick={copy}>
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       </IconButton>
+      {parent && parent.project_id === thread?.project_id && !isHistoricalRecord(parent) && !parent.lifecycle?.archived_at &&
+        !parent.project_removed && role === "assistant" && done && text.trim() ? (
+        <IconButton label="Add to main draft" onClick={addToMain}>
+          <CornerUpLeft size={14} aria-hidden />
+        </IconButton>
+      ) : null}
       {!readOnly && role === "assistant" && threadId ? (
         <IconButton
           label="Cite in your message"
@@ -93,12 +119,39 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
         </IconButton>
       ) : null}
       {!readOnly && role === "assistant" && threadId && quoteToBot && text.trim() ? (
-        <IconButton label={"Quote to " + quoteToBot.name} onClick={quoteToChosenBot}>
-          <Quote size={14} aria-hidden />
-        </IconButton>
+        quoteToBot.targets && quoteToBot.targets.length > 1 && quoteToBot.onQuoteTo ? (
+          <IconButton
+            label="Quote to bot"
+            aria-haspopup="menu"
+            aria-expanded={quoteMenu !== null}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setQuoteMenu({ x: rect.left, y: rect.bottom + 4, trigger: event.currentTarget });
+            }}
+          >
+            <Quote size={14} aria-hidden />
+          </IconButton>
+        ) : (
+          <IconButton label={"Quote to " + quoteToBot.name} onClick={quoteToChosenBot}>
+            <Quote size={14} aria-hidden />
+          </IconButton>
+        )
       ) : null}
-      {!readOnly && role === "assistant" && runId ? (
-        <IconButton label="Fork from this response" onClick={() => void fork()}>
+      {quoteMenu && quoteToBot?.targets && quoteToBot.onQuoteTo ? (
+        <Menu
+          x={quoteMenu.x}
+          y={quoteMenu.y}
+          trigger={quoteMenu.trigger}
+          label="Quote to bot"
+          items={quoteToBot.targets.map((target) => ({
+            label: `Quote to ${target.botName}`,
+            onSelect: () => quoteToBot.onQuoteTo?.(target, text, at),
+          }))}
+          onClose={() => setQuoteMenu(null)}
+        />
+      ) : null}
+      {!readOnly && thread?.lifecycle?.relation !== "side_chat" && role === "assistant" && runId ? (
+        <IconButton label="Fork from this response" busy={forking} onClick={() => void fork()}>
           <GitBranch size={14} aria-hidden />
         </IconButton>
       ) : null}

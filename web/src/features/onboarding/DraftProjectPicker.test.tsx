@@ -36,7 +36,7 @@ function setup(projects: readonly Project[] = [alpha, beta], current = "p1") {
       onClose={onClose}
     />,
   );
-  return { view, onPick, onAdd, onClose, input: screen.getByRole("textbox", { name: "Search projects" }) };
+  return { view, onPick, onAdd, onClose, input: screen.getByRole("combobox", { name: "Search projects" }) };
 }
 
 describe("DraftProjectPicker", () => {
@@ -47,9 +47,13 @@ describe("DraftProjectPicker", () => {
 
   it("lists every project, marks the current one, and puts the popup under its anchor", () => {
     const { view } = setup();
-    const input = screen.getByRole("textbox", { name: "Search projects" });
+    const input = screen.getByRole("combobox", { name: "Search projects" });
     expect(input).toHaveFocus();
-    expect(screen.getByRole("listbox", { name: "Projects" })).toBeVisible();
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    expect(input).toHaveAttribute("aria-autocomplete", "list");
+    const listbox = screen.getByRole("listbox", { name: "Projects" });
+    expect(listbox).toBeVisible();
+    expect(input).toHaveAttribute("aria-controls", listbox.id);
     expect(screen.getAllByRole("option")).toHaveLength(3);
     expect(option("Alpha")).toHaveAttribute("aria-selected", "true");
     expect(option("Beta")).toHaveAttribute("aria-selected", "false");
@@ -84,7 +88,7 @@ describe("DraftProjectPicker", () => {
 
   it("filters case-insensitively and keeps Add project last, saying when nothing matches", () => {
     setup();
-    const input = screen.getByRole("textbox", { name: "Search projects" });
+    const input = screen.getByRole("combobox", { name: "Search projects" });
     fireEvent.change(input, { target: { value: "  BET  " } });
     expect(option("Beta")).toBeVisible();
     expect(screen.queryByRole("option", { name: "Alpha" })).toBeNull();
@@ -168,7 +172,7 @@ describe("DraftProjectPicker", () => {
     setup([], "");
     expect(screen.getAllByRole("option")).toHaveLength(1);
     expect(option("Add project")).toBeVisible();
-    fireEvent.change(screen.getByRole("textbox", { name: "Search projects" }), { target: { value: "x" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Search projects" }), { target: { value: "x" } });
     expect(screen.getByText("No matching projects.")).toBeVisible();
   });
 

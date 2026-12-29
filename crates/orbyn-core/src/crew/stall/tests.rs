@@ -543,3 +543,56 @@ fn queued_acquiring_and_unknown_write_helpers_are_scoped() {
         Some(1_000)
     ));
 }
+
+#[tokio::test]
+async fn evaluate_skips_tick_on_thread_event_tail_store_error() {
+    use crate::app::{Core, CoreConfig};
+    use crate::crew::channel_runner::ActiveChannelBotRun;
+    let dir = crate::testing::TempDir::new();
+    let cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    let core = std::sync::Arc::new(Core::open(cfg).unwrap());
+    let run = ActiveChannelBotRun {
+        parent_thread_id: "parent-1".into(),
+        project_id: "proj-1".into(),
+        bot_id: "builder".into(),
+        bot_name: "Builder".into(),
+        role: orbyn_contracts::CrewBotRole::Builder,
+        worktree_isolated: false,
+        task_id: "task-1".into(),
+        depth: 0,
+        origin: orbyn_contracts::DelegationOrigin::ChiefOfStaff,
+        batch_run_id: None,
+        caller_thread_id: None,
+        worktree: None,
+        owned_paths: Vec::new(),
+        engine: "alpha".into(),
+        reports_subagents: false,
+        native_subagents: Default::default(),
+        waiting_approval: false,
+        execution_policy: Default::default(),
+        turn_budget: 0,
+        turns_used: 0,
+        step_count: 0,
+    };
+    core.crew
+        .channel_runs
+        .lock()
+        .unwrap()
+        .active_by_child
+        .insert("worker-1".into(), run);
+    let db = core.config.data_dir.join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch("DROP TABLE thread_events")
+        .unwrap();
+    assert!(!runtime::evaluate(&core, "worker-1", 10_000).await);
+    assert!(
+        !core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .stall_episodes
+            .contains_key("task-1")
+    );
+}

@@ -87,6 +87,14 @@ impl HelperClient {
             .map_err(|_| plat(format!("timed out connecting to {}", path.display())))?
             .map_err(|e| plat(format!("connect {}: {e}", path.display())))?;
 
+        Self::handshake(stream, token, deadline).await
+    }
+
+    async fn handshake(
+        stream: UnixStream,
+        token: impl Into<String>,
+        deadline: tokio::time::Instant,
+    ) -> RpcResult<Self> {
         let (read_half, mut write_half) = stream.into_split();
         let mut reader = BufReader::new(read_half);
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -332,21 +340,16 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use tokio::net::UnixListener;
-
     use super::*;
-    use crate::testing::TempDir;
 
     #[tokio::test]
     async fn write_error_drains_pending_rpcs_with_write_failure_reason() {
-        let tmp = TempDir::new();
-        let sock = tmp.path().join("broken-write.sock");
-        let listener = UnixListener::bind(&sock).unwrap();
-        let (read_closed_tx, read_closed_rx) = oneshot::channel::<()>();
+        // No socket pathname, even when the host has a long temporary directory.
+        let (client_stream, stream) = UnixStream::pair().unwrap();
+        let (received_tx, received_rx) = oneshot::channel::<()>();
         let (keep_alive_tx, keep_alive_rx) = oneshot::channel::<()>();
 
         let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
             let (read_half, mut write_half) = stream.into_split();
             let mut reader = BufReader::new(read_half);
 
@@ -374,17 +377,16 @@ mod tests {
                 .unwrap()
                 .unwrap();
 
-            // Shut down only our read half while keeping write half open so the client's
-            // reader task does not observe EOF. The client's next write fails with BrokenPipe.
-            let stream = reader.into_inner().reunite(write_half).unwrap();
-            let std_stream = stream.into_std().unwrap();
-            std_stream.shutdown(std::net::Shutdown::Read).unwrap();
-            let _ = read_closed_tx.send(());
+            let _ = received_tx.send(());
             let _ = keep_alive_rx.await;
-            drop(std_stream);
         });
 
-        let client = Arc::new(HelperClient::connect(&sock, "tok").await.unwrap());
+        let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
+        let client = Arc::new(
+            HelperClient::handshake(client_stream, "tok", deadline)
+                .await
+                .unwrap(),
+        );
         let pending_client = Arc::clone(&client);
         let pending_call = tokio::spawn(async move {
             pending_client
@@ -392,11 +394,17 @@ mod tests {
                 .await
         });
 
-        read_closed_rx.await.unwrap();
+        timeout(Duration::from_secs(5), received_rx)
+            .await
+            .expect("server must receive the first request")
+            .unwrap();
 
         // Queue two writers behind `client.writer` while `connected == true` so both pass
         // the outer `is_connected()` checks and contend directly on `self.writer.lock().await`.
-        let hold = client.writer.lock().await;
+        let mut hold = client.writer.lock().await;
+        // Peer read shutdown need not fail the next write on every Unix host.
+        // Shut down our write half while the server keeps the response stream open.
+        hold.shutdown().await.unwrap();
         let c1 = Arc::clone(&client);
         let c2 = Arc::clone(&client);
         let w1 = tokio::spawn(async move {
@@ -407,9 +415,13 @@ mod tests {
             c2.request_with_timeout(HelperRequest::Health, Duration::from_secs(5))
                 .await
         });
-        while client.pending_len() < 3 {
-            tokio::task::yield_now().await;
-        }
+        timeout(Duration::from_secs(5), async {
+            while client.pending_len() < 3 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("both writers must queue behind the lock");
         drop(hold);
 
         let r1 = w1.await.unwrap().expect_err("first writer must fail");

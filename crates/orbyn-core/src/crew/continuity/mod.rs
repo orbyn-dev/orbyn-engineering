@@ -23,9 +23,9 @@ use orbyn_contracts::{
 use serde_json::json;
 
 use crate::app::Core;
-use crate::crew::guard::find_secret;
+use crate::crew::decisions::validate_safe_text;
 use crate::error::{CoreError, Result};
-use crate::util::{now, parse_time, unix_now};
+use crate::util::{parse_time, unix_now};
 
 mod progress;
 mod restart;
@@ -66,41 +66,6 @@ pub struct InterruptionContext {
     pub available_capabilities: Vec<TargetCapabilities>,
     /// Optional RFC 3339 timestamp override for deterministic evaluation.
     pub now: Option<String>,
-}
-
-fn validate_safe_text(
-    text: &str,
-    max_chars: usize,
-    allow_empty: bool,
-    field: &str,
-) -> Result<String> {
-    let trimmed = text.trim();
-    if !allow_empty && trimmed.is_empty() {
-        return Err(CoreError::Invalid(format!("{field} cannot be empty.")));
-    }
-    if trimmed.chars().count() > max_chars {
-        return Err(CoreError::Invalid(format!(
-            "{field} exceeds {max_chars} characters."
-        )));
-    }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
-        return Err(CoreError::Invalid(format!(
-            "{field} contains unsupported control characters."
-        )));
-    }
-    if find_secret(&json!(trimmed)).is_some()
-        || !crate::redaction::Redactor::locked()
-            .spans(trimmed)
-            .is_empty()
-    {
-        return Err(CoreError::Invalid(format!(
-            "{field} cannot contain secrets or credentials."
-        )));
-    }
-    Ok(trimmed.to_owned())
 }
 
 fn validate_text_list(items: Vec<String>, field: &str) -> Result<Vec<String>> {
@@ -226,13 +191,12 @@ pub fn classify_interruption(input: &ClassificationInput<'_>) -> ResumeDecision 
         return ResumeDecision::PauseForOwner { reason };
     }
 
-    let mode = input
-        .bot_policy
-        .map(|policy| policy.mode)
-        .unwrap_or(FallbackPolicyMode::Strict);
-
-    match mode {
-        FallbackPolicyMode::Strict => {
+    match input.bot_policy {
+        None
+        | Some(CrewFallbackPolicy {
+            mode: FallbackPolicyMode::Strict,
+            ..
+        }) => {
             if matches!(
                 input.interruption_reason,
                 Some(ProviderHoldReason::RateLimit | ProviderHoldReason::QuotaExhausted)
@@ -248,12 +212,12 @@ pub fn classify_interruption(input: &ClassificationInput<'_>) -> ResumeDecision 
                 reason: "NoSilentModelSwap (strict policy): silent model swap is disabled; owner action required.".to_owned(),
             }
         }
-        FallbackPolicyMode::AuthorizedFallback => {
-            let Some(policy) = input.bot_policy else {
-                return ResumeDecision::PauseForOwner {
-                    reason: "No fallback policy configured; owner action required.".to_owned(),
-                };
-            };
+        Some(
+            policy @ CrewFallbackPolicy {
+                mode: FallbackPolicyMode::AuthorizedFallback,
+                ..
+            },
+        ) => {
             for target in &policy.ordered_targets {
                 if is_target_held(target, input.active_holds, input.now_unix) {
                     continue;
@@ -465,7 +429,7 @@ impl Core {
             Some(ts) => parse_time(ts).ok_or_else(|| {
                 CoreError::Invalid("now must be a valid RFC 3339 timestamp.".into())
             })?,
-            None => parse_time(&now()).unwrap_or_else(unix_now),
+            None => unix_now(),
         };
         let policy = self
             .store
@@ -488,7 +452,7 @@ impl Core {
 
         if let ResumeDecision::UseAuthorizedFallback { ref target, .. } = decision {
             let route = self.recovery_route_for(&target.provider);
-            let checkpoint_id = self.latest_paused_checkpoint(&ctx.project_id, &bot_id);
+            let checkpoint_id = self.latest_paused_checkpoint(&ctx.project_id, &bot_id)?;
             let recovery = json!({
                 "recoveryRoute": {
                     "owner": route.owner.as_str(),
@@ -528,10 +492,10 @@ impl Core {
     /// Newest PausedForOwner checkpoint for a bot, preserved across an authorized fallback.
     /// `list_crew_worker_checkpoints` is newest-first (`ORDER BY updated_at DESC, id DESC`); pick
     /// the maximum explicitly as well so a future ordering change cannot mislabel the audit.
-    fn latest_paused_checkpoint(&self, project_id: &str, bot_id: &str) -> Option<String> {
-        self.store
-            .list_crew_worker_checkpoints(project_id)
-            .ok()?
+    fn latest_paused_checkpoint(&self, project_id: &str, bot_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .store
+            .list_crew_worker_checkpoints(project_id)?
             .into_iter()
             .filter(|checkpoint| {
                 checkpoint.bot_id.eq_ignore_ascii_case(bot_id)
@@ -541,6 +505,6 @@ impl Core {
                 (left.updated_at.as_str(), left.id.as_str())
                     .cmp(&(right.updated_at.as_str(), right.id.as_str()))
             })
-            .map(|checkpoint| checkpoint.id)
+            .map(|checkpoint| checkpoint.id))
     }
 }

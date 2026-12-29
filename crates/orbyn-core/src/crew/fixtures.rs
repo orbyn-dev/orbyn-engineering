@@ -141,16 +141,7 @@ pub fn hold_command(core: &crate::Core, task_id: &str, checkout: &Path, command:
 
 /// A live project at `path`, as a background crew's repository. Returns its id.
 pub fn add_project(core: &crate::Core, path: &str) -> String {
-    core.store
-        .add_project(crate::store::NewProject {
-            path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap()
-        .id
+    project(core, path, "project", false).id
 }
 
 /// Three active escape lessons under `area`, each carrying `evidence`, then one open proposal through the core's own

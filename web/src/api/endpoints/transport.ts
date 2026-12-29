@@ -69,6 +69,7 @@ async function send<T>(
   signal?: AbortSignal,
   extra?: Record<string, string>,
 ): Promise<T> {
+  const unauthorized = onUnauthorized;
   let response: Response;
   // Only a person route asks the shell for the key; every other request is unchanged.
   const person = await personKeyHeaders(method, path);
@@ -91,7 +92,7 @@ async function send<T>(
   }
   if (!response.ok) {
     const failure = await failureFrom(response);
-    if (response.status === 401) { clearChatHints(); onUnauthorized(); }
+    if (response.status === 401 && unauthorized === onUnauthorized) { clearChatHints(); onUnauthorized(); }
     // A key the service refused is stale (it restarted); the next request asks the shell again.
     if (failure.code === "person_required") forgetPersonKey();
     throw failure;
@@ -155,6 +156,7 @@ export function request<T>(
 
 /** The bytes a sent message carried. JSON requests can't carry them, so this is separate. */
 export async function attachmentBlob(id: string, signal?: AbortSignal): Promise<Blob> {
+  const unauthorized = onUnauthorized;
   let response: Response;
   try {
     response = await fetch(serviceUrl(`/api/attachments/${encodeURIComponent(id)}/content`), {
@@ -168,7 +170,7 @@ export async function attachmentBlob(id: string, signal?: AbortSignal): Promise<
   }
   if (!response.ok) {
     const failure = await failureFrom(response);
-    if (response.status === 401) onUnauthorized();
+    if (response.status === 401 && unauthorized === onUnauthorized) onUnauthorized();
     throw failure;
   }
   return response.blob();

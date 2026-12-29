@@ -1,5 +1,6 @@
 //! Minimal pure-store fixtures for `orbyn-store` unit tests.
 
+use orbyn_contracts::{AnswerKey, Brief, CrewObject};
 use serde_json::{Value, json};
 
 use crate::testing::TempDir;
@@ -7,6 +8,30 @@ use crate::{MergeEntry, MergeRecord, NewBackground, Store};
 
 pub(crate) fn store(dir: &TempDir) -> Store {
     Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap()
+}
+
+pub(crate) fn object(text: &str) -> CrewObject {
+    CrewObject::parse(&serde_json::from_str::<Value>(text).unwrap()).unwrap()
+}
+
+pub(crate) fn brief() -> Brief {
+    match object(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/crew/protocol/schemas/examples/brief.valid.basic.json"
+    ))) {
+        CrewObject::Brief(brief) => brief,
+        other => panic!("{other:?}"),
+    }
+}
+
+pub(crate) fn key() -> AnswerKey {
+    match object(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/crew/protocol/schemas/examples/answer-key.valid.basic.json"
+    ))) {
+        CrewObject::AnswerKey(key) => key,
+        other => panic!("{other:?}"),
+    }
 }
 
 pub(crate) fn refused_by_table(result: rusqlite::Result<usize>, what: &str) {

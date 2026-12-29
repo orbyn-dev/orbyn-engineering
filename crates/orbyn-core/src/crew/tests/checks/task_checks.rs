@@ -263,15 +263,15 @@ async fn enforces_per_task_cap_of_50_and_trust_and_preview_gates() {
         "{untrusted:?}"
     );
 
-    // Preview off -> NotFound.
+    // Preview off -> NotFound("route") before ID validation or task lookup.
     let off = world(false, arc(|_, root| built_noting(root))).await;
     let preview_off = off
         .core
-        .crew_add_task_check(&id, command_body("cargo test", "Tests"), "user")
+        .crew_add_task_check("not-a-task-id", command_body("cargo test", "Tests"), "user")
         .await
         .unwrap_err();
     assert!(
-        matches!(preview_off, CoreError::NotFound(_)),
+        matches!(preview_off, CoreError::NotFound(ref msg) if msg == "route"),
         "{preview_off:?}"
     );
 }

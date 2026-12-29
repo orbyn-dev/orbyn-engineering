@@ -89,7 +89,7 @@ impl Devices {
 
     /// Boots a simulator and answers its row after the call.
     pub async fn start(&self, id: &str) -> Result<Device> {
-        self.bring_up(id, Kind::Start).await
+        self.bring_up_with(id, Kind::Start, false).await
     }
 
     /// The agent tool's start: boots only a listed device that is shut down, and answers the row
@@ -100,7 +100,7 @@ impl Devices {
 
     /// Shuts a simulator down, boots it again and answers its row.
     pub async fn restart(&self, id: &str) -> Result<Device> {
-        self.bring_up(id, Kind::Restart).await
+        self.bring_up_with(id, Kind::Restart, false).await
     }
 
     /// Shuts a booted device down and answers its row after the call.
@@ -153,10 +153,6 @@ impl Devices {
             self.run_simctl_steps(&[tools::simulator_shutdown_command(tool_id)], exit)
                 .await
         }
-    }
-
-    async fn bring_up(&self, id: &str, kind: Kind) -> Result<Device> {
-        self.bring_up_with(id, kind, false).await
     }
 
     /// `only_shutdown` is the agent tool's rule, checked on the same listing the boot is chosen from, so a device that came up in

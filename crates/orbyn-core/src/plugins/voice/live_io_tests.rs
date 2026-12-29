@@ -1,8 +1,8 @@
 //! Full-duplex Live Talker audio I/O, 24 kHz PCM playback, barge-in flush, mic capture teardown,
 //! config clamping/propagation, and voice catalog preview integration tests.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orbyn_contracts::{VoiceConfig, VoicePreviewRequest};
@@ -47,7 +47,6 @@ struct ObservableMicSource {
     hardware_aec: bool,
     stopped: Arc<AtomicBool>,
     emitted: Arc<AtomicUsize>,
-    _guard: Arc<Mutex<()>>,
 }
 
 impl AudioSource for ObservableMicSource {
@@ -142,7 +141,6 @@ async fn live_talker_streams_32ms_mic_frames_triggers_local_barge_in_and_stops_c
         hardware_aec: true,
         stopped: Arc::clone(&mic_stopped),
         emitted: Arc::clone(&mic_emitted),
-        _guard: Arc::new(Mutex::new(())),
     };
 
     core.start_live_talker_with_io(
@@ -173,6 +171,13 @@ async fn live_talker_streams_32ms_mic_frames_triggers_local_barge_in_and_stops_c
     assert_eq!(chunks[0].1, 16_000);
     assert!(!sink.is_playing());
     assert!(handle.interrupt_count() >= 1);
+
+    let stale = core.stop_live_talker_session("previous").await;
+    assert!(!stale.stopped);
+    assert!(stale.session_id.is_none());
+    assert!(core.live_talker_status().unwrap().active);
+    assert!(!mic_stopped.load(Ordering::Acquire));
+    assert!(!sink.is_stopped());
 
     // Stopping live talker must cleanly stop and release the mic thread (zero leaks).
     let stop_resp = core.stop_live_talker().await;
@@ -331,7 +336,6 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
         hardware_aec: true,
         stopped: Arc::new(AtomicBool::new(false)),
         emitted: Arc::clone(&mic_emitted),
-        _guard: Arc::new(Mutex::new(())),
     };
     let mut live_rx = core.subscribe_live_talker();
     core.start_live_talker_with_io(
@@ -431,7 +435,8 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     assert_eq!(
         core.ingest_live_transcript(LiveTalkerTranscriptRequest {
             text: "ignored".into(),
-            is_final: true
+            is_final: true,
+            ..Default::default()
         })
         .await
         .unwrap(),
@@ -443,6 +448,7 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     );
     assert_eq!(
         core.ingest_live_audio(LiveTalkerAudioRequest {
+            session_id: None,
             pcm16_base64: B64.encode([1u8, 2, 3, 4]),
             sample_rate_hz: 16_000
         })
@@ -459,6 +465,7 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     assert!(!core.live_talker_status().unwrap().muted);
     assert!(
         core.ingest_live_audio(LiveTalkerAudioRequest {
+            session_id: None,
             pcm16_base64: B64.encode([5u8, 6, 7, 8]),
             sample_rate_hz: 24_000
         })
@@ -505,7 +512,8 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     assert!(
         core.ingest_live_transcript(LiveTalkerTranscriptRequest {
             text: "Check CI".into(),
-            is_final: false
+            is_final: false,
+            ..Default::default()
         })
         .await
         .unwrap()
@@ -515,7 +523,8 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     assert!(
         core.ingest_live_transcript(LiveTalkerTranscriptRequest {
             text: "stop everything".into(),
-            is_final: true
+            is_final: true,
+            ..Default::default()
         })
         .await
         .unwrap()
@@ -538,4 +547,39 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     .expect("LocalHybrid partial + StoppedByVoice");
     assert!(fake_tts.stop_count() > stop_before);
     let _ = core.stop_live_talker().await;
+}
+
+#[tokio::test]
+async fn late_cloud_pcm_cannot_cross_into_a_replacement_call() {
+    let (_dir, core, _tts) = io_test_core();
+    let start = || async {
+        let (backend, handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::GeminiLive);
+        let status = core
+            .start_live_talker_with_io(
+                LiveTalkerStartRequest::default(),
+                Box::new(backend),
+                None,
+                Arc::new(MemoryAudioOutputSink::new()),
+            )
+            .await
+            .unwrap();
+        (status.session_id.unwrap(), handle)
+    };
+    let (old, _) = start().await;
+    let (current, handle) = start().await;
+    let mut frame: LiveTalkerAudioRequest =
+        serde_json::from_str(r#"{"pcm16_base64":"AQIDBA==","sample_rate_hz":16000}"#).unwrap();
+    assert_eq!(frame.session_id, None);
+    assert!(
+        core.ingest_live_audio(frame.clone())
+            .await
+            .unwrap()
+            .accepted
+    );
+    frame.session_id = Some(old);
+    assert!(core.ingest_live_audio(frame.clone()).await.is_err());
+    assert_eq!(handle.audio_chunks().len(), 1);
+    frame.session_id = Some(current);
+    assert!(core.ingest_live_audio(frame).await.unwrap().accepted);
+    assert_eq!(handle.audio_chunks().len(), 2);
 }

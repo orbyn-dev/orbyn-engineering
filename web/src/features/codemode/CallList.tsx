@@ -1,5 +1,5 @@
 import { Check, Loader2, Minus, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import "./codemode.css";
 import { callDuration } from "../../lib/format";
 import { NativeButton } from "../../ui/native";
@@ -46,9 +46,9 @@ function Said({ call }: { call: CodeCall }) {
   );
 }
 
-function Row({ call }: { call: CodeCall }) {
+function Row({ call, rowRef }: { call: CodeCall; rowRef?: RefObject<HTMLDivElement | null> }) {
   return (
-    <div className={`cm-c ${rowClass(call.status)}`} role="group" aria-label={`Call ${call.index}, ${call.tool}`}>
+    <div ref={rowRef} tabIndex={rowRef ? -1 : undefined} className={`cm-c ${rowClass(call.status)}`} role="group" aria-label={`Call ${call.index}, ${call.tool}`}>
       <span className="ci"><Mark status={call.status} /></span>
       <span className="cn">{call.index}</span>
       <span className="ct">{call.tool}</span>
@@ -61,19 +61,44 @@ function Row({ call }: { call: CodeCall }) {
 /** The calls of a run, one line each. `title` is the heading ("Calls", "Calls so far"). */
 export function CallList({ title, calls }: { title: string; calls: readonly CodeCall[] }) {
   const [all, setAll] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const firstRevealedRef = useRef<HTMLDivElement>(null);
+  const pendingShowAllFocus = useRef(false);
   const folded = !all && calls.length > COLLAPSE_AT;
   const shown = folded ? calls.slice(0, HEAD) : calls;
   const rest = calls.length - shown.length;
+
+  useEffect(() => {
+    if (!all || !pendingShowAllFocus.current) return;
+    pendingShowAllFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      (firstRevealedRef.current ?? listRef.current)?.focus({ preventScroll: true });
+    }
+  }, [all]);
+
   return (
-    <div className="cm-sec" role="group" aria-label={title}>
+    <div ref={listRef} tabIndex={-1} className="cm-sec" role="group" aria-label={title}>
       <div className="cm-h">{title} · {calls.length}</div>
-      {shown.map((call, at) => <Row key={`${at}-${call.index}`} call={call} />)}
+      {shown.map((call, at) => (
+        <Row key={`${at}-${call.index}`} call={call} rowRef={all && at === HEAD ? firstRevealedRef : undefined} />
+      ))}
       {folded ? (
         <div className="cm-c cm-skip">
           <span className="ci" />
           <span className="cn">{HEAD + 1}</span>
           <span className="ct">…</span>
-          <NativeButton variant="ghost" size="sm" className="cm-skip-btn" onClick={() => setAll(true)}>{rest} more calls · Show all</NativeButton>
+          <NativeButton
+            variant="ghost"
+            size="sm"
+            className="cm-skip-btn"
+            onClick={() => {
+              pendingShowAllFocus.current = true;
+              setAll(true);
+            }}
+          >
+            {rest} more calls · Show all
+          </NativeButton>
           <span className="cd" />
         </div>
       ) : null}

@@ -2,55 +2,31 @@
 //! native images where the engine takes them, and honest pre-enqueue refusals.
 
 use orbyn_contracts::{
-    BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
-    DirectAttachmentKind, DirectBotAction, DirectBotAttachment, DirectBotMessageEditRequest,
-    DirectBotMessageRequest, DirectBotMessageStatus, ProjectCrewProfile, ProjectCrewProfileState,
+    CrewBotConfig, CrewBotRole, DirectAttachmentKind, DirectBotAction, DirectBotAttachment,
+    DirectBotMessageEditRequest, DirectBotMessageRequest, DirectBotMessageStatus,
+    ProjectCrewProfileState,
 };
 
+use super::direct;
 use super::replay::arc;
 use super::support::harness::{Turn, World, world, world_with};
 
 fn bot(id: &str, provider: &str, role: CrewBotRole) -> CrewBotConfig {
-    CrewBotConfig {
-        skill_profile: None,
-        face_style: Default::default(),
-        id: id.to_owned(),
-        name: id.to_owned(),
-        role,
-        face_shape: BotFaceShape::Squircle,
-        face_color: "#4F8EF7".to_owned(),
-        provider: provider.to_owned(),
-        model: "default".to_owned(),
-        effort: BotEffort::Default,
-        worktree_isolated: false,
-        enabled: true,
-    }
+    let mut cfg = direct::bot(id, id, role, true);
+    cfg.provider = provider.to_owned();
+    cfg
 }
 
 fn save_roster(w: &World, project_id: &str) {
-    let profile = ProjectCrewProfile {
-        project_id: project_id.to_owned(),
-        state: ProjectCrewProfileState::Ready,
-        stale_reasons: Vec::new(),
-        default_thread_mode: Some(CrewThreadMode::Team),
-        chief_comms_mode: None,
-        work_mode: CrewWorkMode::Isolated,
-        max_parallel_bots: 4,
-        turn_budget: 20,
-        chief_wake_ceiling: None,
-        execution_policy: None,
-        cleanup_worktrees: true,
-        max_depth: 1,
-        checks: Vec::new(),
-        detected_stack: Vec::new(),
-        roster: vec![
+    let profile = direct::profile(
+        project_id,
+        ProjectCrewProfileState::Ready,
+        vec![
             bot("builder", "alpha", CrewBotRole::Builder),
             bot("designer", "image-codex", CrewBotRole::Builder),
             bot("reviewer", "alpha", CrewBotRole::Reviewer),
         ],
-        updated_at: None,
-        bot_sunglasses: Default::default(),
-    };
+    );
     w.core
         .store
         .save_project_crew_profile(&profile, "test")
@@ -64,14 +40,9 @@ fn request(
     action: DirectBotAction,
     attachment_ids: Vec<String>,
 ) -> DirectBotMessageRequest {
-    DirectBotMessageRequest {
-        project_id: project_id.to_owned(),
-        client_message_id: client_message_id.to_owned(),
-        text: text.to_owned(),
-        action,
-        reply_to_task_id: None,
-        attachment_ids,
-    }
+    let mut req = direct::request(project_id, client_message_id, text, action);
+    req.attachment_ids = attachment_ids;
+    req
 }
 
 fn snapshot(attachment: &orbyn_contracts::Attachment) -> DirectBotAttachment {
@@ -115,7 +86,19 @@ async fn capabilities_follow_the_real_target_engine_and_refuse_images_before_enq
     )
     .await;
     let project = w.core.store.thread(&w.lead).unwrap().project_id;
-    save_roster(&w, &project);
+    // An earlier image-capable bot has the same display name as the file-only bot's ID.
+    let mut designer = bot("designer", "image-codex", CrewBotRole::Builder);
+    designer.name = "builder".into();
+    let builder = direct::bot("builder", "Build agent", CrewBotRole::Builder, true);
+    let profile = direct::profile(
+        &project,
+        ProjectCrewProfileState::Ready,
+        vec![designer, builder],
+    );
+    w.core
+        .store
+        .save_project_crew_profile(&profile, "test")
+        .unwrap();
 
     let alpha = w
         .core
@@ -180,6 +163,48 @@ async fn capabilities_follow_the_real_target_engine_and_refuse_images_before_enq
             .unwrap()
             .is_empty(),
         "a refused attachment creates no durable message"
+    );
+
+    // The selected ID disappears. The surviving image-capable bot still has that name.
+    let mut changed = profile;
+    changed.roster.retain(|bot| bot.id != "builder");
+    w.core
+        .store
+        .save_project_crew_profile(&changed, "test")
+        .unwrap();
+    w.core
+        .set_attachment_source(
+            &image.id,
+            orbyn_contracts::AttachmentSource::SnapShot {
+                captured_at: "2026-11-22T10:00:00Z".into(),
+                app_name: "Browser".into(),
+                window_title: "Example".into(),
+                app_id: None,
+                accessible_text: None,
+            },
+        )
+        .unwrap();
+    let result = w
+        .core
+        .crew_send_direct_bot_message(
+            &w.lead,
+            "builder",
+            &request(
+                &project,
+                "removed-id",
+                "Look at this.",
+                DirectBotAction::Send,
+                vec![image.id],
+            ),
+        )
+        .await;
+    assert!(matches!(result, Err(crate::error::CoreError::Stale(_))));
+    assert!(
+        w.core
+            .store
+            .direct_bot_messages(&w.lead, "designer", 100)
+            .unwrap()
+            .is_empty()
     );
 }
 
@@ -469,31 +494,32 @@ async fn launch_stages_masked_text_and_passes_images_natively_only_to_an_image_e
     );
     // The original upload still has its bytes; the worker reads a masked copy under its own dir.
     let original = w.core.store.attachment(&notes.id).unwrap().1;
-    assert!(
-        std::fs::read_to_string(&original)
-            .unwrap()
-            .contains(&secret)
-    );
+    let original_text = std::fs::read_to_string(&original).unwrap();
+    assert!(original_text.contains(&secret));
     let worker_dir = w
         .core
         .config
         .data_dir
-        .join("crew/worker-attachments")
+        .join("crew")
+        .join("worker-attachments")
         .join(sent.message.task_id.clone().unwrap_or_default());
-    let copy_name = std::fs::read_dir(&worker_dir)
+    let copy_path = std::fs::read_dir(&worker_dir)
         .unwrap()
         .filter_map(Result::ok)
         .find(|entry| entry.file_name().to_string_lossy().ends_with("notes.txt"))
         .expect("a masked text copy in the worker dir")
-        .file_name();
-    let copy = std::fs::read_to_string(worker_dir.join(copy_name)).unwrap();
+        .path();
+    let copy = std::fs::read_to_string(&copy_path).unwrap();
     assert!(!copy.contains(&secret));
     assert!(copy.contains("[hidden:"));
     // Binary and image paths are preserved originals; only the image is handed to the run natively.
     let binary_path = w.core.store.attachment(&binary.id).unwrap().1;
     let image_path = w.core.store.attachment(&image.id).unwrap().1;
-    assert!(prompt.contains(&binary_path));
-    assert!(prompt.contains(&image_path));
+    // Prompt fields are JSON strings, including escaped Windows path separators.
+    assert!(prompt.contains(&serde_json::to_string(&copy_path).unwrap()));
+    assert!(!prompt.contains(&serde_json::to_string(&original).unwrap()));
+    assert!(prompt.contains(&serde_json::to_string(&binary_path).unwrap()));
+    assert!(prompt.contains(&serde_json::to_string(&image_path).unwrap()));
     let native = w
         .attachments
         .lock()

@@ -1,7 +1,7 @@
 //! Crew Flow (Preview) over HTTP: the crews that have work, a crew's tasks with the ten cells of each, one task zoomed,
 //! one task's checks, artifacts and diff, one task's Run page, the task that made one pull request, one of its reviewer
-//! lanes in full, and one task's recorded EvalHistory samples. Reads only: eight GETs, each listed in
-//! `orbyn_core::crew::changes::READS`, so Autopilot's N1 marker does not treat them as changes. The samples read is KC5
+//! lanes in full, one task's recorded EvalHistory samples (twelve GETs listed in `orbyn_core::crew::changes::READS`),
+//! plus artifact pruning (`POST /api/crew/flow/tasks/{id}/artifacts/prune`). The samples read is KC5
 //! slice 4 read back: ids and enums
 //! only, never lesson or brief text. Nothing here approves,
 //! merges or reverts. Transport only: `orbyn_core::crew` builds every view and keeps the answer key, check text, repros,

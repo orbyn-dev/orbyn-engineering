@@ -1,3 +1,4 @@
+import { harnessModelProof } from "../../../product/engines/harnessModel";
 import { ApiFailure, NETWORK_ERROR } from "../../../api/client";
 import type {
   AuthMode,
@@ -71,13 +72,13 @@ export const HARNESS_PRESETS: readonly HarnessPreset[] = [
     id: "deepseek",
     brand: "deepseek",
     title: "DeepSeek",
-    subtitle: "DeepSeek Chat & Reasoner",
+    subtitle: "DeepSeek Flash & V4 Pro",
     defaultName: "DeepSeek",
     protocol: "open_ai_chat_completions",
     url_mode: "base_url",
-    endpoint_url: "https://api.deepseek.com/v1",
+    endpoint_url: "https://api.deepseek.com",
     auth_mode: "bearer_key",
-    defaultModelId: "deepseek-chat",
+    defaultModelId: "deepseek-flash",
     explicit_local_trust: false,
     apiKeyPlaceholder: "sk-...",
   },
@@ -226,26 +227,60 @@ export function uniqueProfileId(name: string, existingIds: readonly string[]): s
   }
 }
 
-export function formatHarnessError(error: unknown): string {
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+  return btoa(binary);
+}
+
+function secretForms(secret: string): string[] {
+  const out = new Set<string>([secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1)]);
+  const addB64 = (b64: string) => { out.add(b64); out.add(b64.replace(/=+$/, "")); };
+  try { addB64(btoa(secret)); } catch { /* non-Latin-1 */ }
+  try { addB64(encodeBase64(new TextEncoder().encode(secret))); } catch { /* unavailable */ }
+  return [...out].filter((form) => form !== "").sort((a, b) => b.length - a.length);
+}
+
+export function scrubHarnessSecret(text: string, secret?: string): string {
+  if (!secret) return text;
+  let clean = text;
+  for (const form of secretForms(secret)) clean = clean.split(form).join("[removed]");
+  return clean;
+}
+
+export function formatHarnessError(error: unknown, submittedSecret?: string): string {
   if (error instanceof DOMException && error.name === "AbortError") return "Probe cancelled.";
   if (error instanceof ApiFailure) {
     if (error.code === NETWORK_ERROR || error.status === 0) {
       return "You appear to be offline or the Orbyn service is unreachable.";
     }
+    if (error.code === "keychain_access_denied") {
+      return "macOS refused this build access to the saved keychain item. Re-enter and save the key, or allow Orbyn in Keychain Access.";
+    }
+    if (error.code === "keychain_blocked") {
+      return "The OS keychain is locked or refused access. Unlock it, then try again.";
+    }
+    const cleanMessage = scrubHarnessSecret(error.message, submittedSecret);
     if (error.status === 409 && error.code === "duplicate_name") {
-      return error.message || "A provider with that name already exists.";
+      return cleanMessage || "A provider with that name already exists.";
     }
     if (error.status === 409 && error.code === "rebind_required") {
-      return error.message || "This endpoint changed; existing sessions require an explicit rebind.";
+      return cleanMessage || "This endpoint changed; existing sessions require an explicit rebind.";
     }
     if (error.status === 403 && (error.code === "person_required" || error.code === "desktop_required")) {
       return "Desktop approval is required to modify Orbyn Harness providers.";
     }
     if (error.status === 403 && error.code === "credential_revoked") {
-      return error.message || "This provider's API key has been revoked.";
+      return cleanMessage || "This provider's API key has been revoked.";
     }
-    if (error.status === 400) return error.message || "Check the endpoint URL, API key, or model ID and try again.";
-    return error.message || `Request failed (${error.status}).`;
+    if (error.status === 400) return cleanMessage || "Check the endpoint URL, API key, or model ID and try again.";
+    return cleanMessage || `Request failed (${error.status}).`;
   }
-  return error instanceof Error && error.message ? error.message : "Something went wrong while updating Orbyn Harness.";
+  const cleanMessage = error instanceof Error && error.message ? scrubHarnessSecret(error.message, submittedSecret) : "";
+  return cleanMessage || "Something went wrong while updating Orbyn Harness.";
+}
+
+export function modelProof(profile: ManagedProviderProfile, model: string) {
+  const proof = harnessModelProof(profile, model);
+  return { ...proof, verification: VERIFICATION_STATUS[proof.verification] };
 }

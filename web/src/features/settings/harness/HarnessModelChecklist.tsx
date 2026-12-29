@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Search } from "lucide-react";
 import { NativeButton } from "../../../ui/native";
 
@@ -10,6 +10,7 @@ export interface HarnessModelChecklistProps {
   discoverError: string | null;
   discoverUrl: string | null;
   offline: boolean;
+  onManualAdd(id: string): void;
   onModelIdChange(next: string): void;
   onAllowedModelsChange(next: string[]): void;
   onFetchModels(): Promise<void>;
@@ -23,11 +24,17 @@ export function HarnessModelChecklist({
   discoverError,
   discoverUrl,
   offline,
+  onManualAdd,
   onModelIdChange,
   onAllowedModelsChange,
   onFetchModels,
 }: HarnessModelChecklistProps) {
   const idPrefix = useId();
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const checkboxRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const pendingDefaultFocusRef = useRef<string | null>(null);
+  const [manual, setManual] = useState("");
+  const candidateId = manual.trim();
   const [filter, setFilter] = useState("");
 
   const allModels = useMemo(() => {
@@ -46,19 +53,29 @@ export function HarnessModelChecklist({
     return out;
   }, [discoveredModels, allowedModels, modelId]);
 
-  const selectedSet = useMemo(() => new Set(allowedModels), [allowedModels]);
+  const selectedSet = new Set(allowedModels);
+  if (modelId.trim()) selectedSet.add(modelId.trim());
+  const canAdd = candidateId && !selectedSet.has(candidateId) && !offline;
+  const addManual = () => {
+    if (!canAdd) return;
+    onAllowedModelsChange([...selectedSet, candidateId]);
+    if (!modelId.trim()) onModelIdChange(candidateId);
+    onManualAdd(candidateId);
+    setManual("");
+    setFilter("");
+  };
   const needle = filter.trim().toLowerCase();
   const visibleModels = needle ? allModels.filter((m) => m.toLowerCase().includes(needle)) : allModels;
-  const showChecklist = discoveredModels.length > 0 || allowedModels.length > 1;
+  const showChecklist = discoveredModels.length > 0 || selectedSet.size > 1;
 
   const toggleModel = (target: string) => {
-    const next = new Set(allowedModels);
+    const next = new Set(selectedSet);
     if (next.has(target)) {
       next.delete(target);
       const list = [...next];
       onAllowedModelsChange(list);
-      if (modelId.trim() === target && list.length > 0) {
-        onModelIdChange(list[0]!);
+      if (modelId.trim() === target) {
+        onModelIdChange(list[0] ?? "");
       }
     } else {
       next.add(target);
@@ -69,11 +86,25 @@ export function HarnessModelChecklist({
   };
 
   const makeDefault = (target: string) => {
+    pendingDefaultFocusRef.current = target;
     onModelIdChange(target);
     if (!selectedSet.has(target)) {
-      onAllowedModelsChange([...allowedModels, target]);
+      onAllowedModelsChange([...selectedSet, target]);
     }
   };
+
+  useLayoutEffect(() => {
+    const target = pendingDefaultFocusRef.current;
+    if (!target) return;
+    pendingDefaultFocusRef.current = null;
+    if (modelId.trim() !== target) return;
+    const active = document.activeElement;
+    const safeToFocus =
+      !active || active === document.body || active === document.documentElement || listRef.current?.contains(active);
+    if (safeToFocus) {
+      checkboxRefs.current.get(target)?.focus();
+    }
+  }, [modelId]);
 
   return (
     <div className="oh-models-block">
@@ -81,7 +112,7 @@ export function HarnessModelChecklist({
         <div className="oh-models-head-copy">
           <span className="oh-field-label">Models</span>
           <span className="oh-field-hint">
-            Fetch available models for free (0 tokens via /models) or type any model ID manually.
+            Fetch models or add an exact ID.
           </span>
         </div>
         <NativeButton
@@ -105,7 +136,7 @@ export function HarnessModelChecklist({
       {discoveredModels.length > 0 && !discoverError ? (
         <p className="oh-discover-note" role="status">
           Found {discoveredModels.length} {discoveredModels.length === 1 ? "model" : "models"}
-          {discoverUrl ? ` from ${discoverUrl}` : ""} · {allowedModels.length} enabled
+          {discoverUrl ? ` from ${discoverUrl}` : ""} · {selectedSet.size} enabled
         </p>
       ) : null}
 
@@ -124,7 +155,7 @@ export function HarnessModelChecklist({
             </div>
           ) : null}
 
-          <div className="oh-checklist-list" role="group" aria-label="Enabled models">
+          <div ref={listRef} className="oh-checklist-list" role="group" aria-label="Enabled models">
             {visibleModels.length === 0 ? (
               <p className="oh-muted oh-checklist-empty">No models match “{filter.trim()}”.</p>
             ) : (
@@ -135,6 +166,10 @@ export function HarnessModelChecklist({
                   <div key={candidate} className="oh-checklist-row" data-checked={checked ? "true" : undefined}>
                     <label className="oh-checklist-label">
                       <input
+                        ref={(node) => {
+                          if (node) checkboxRefs.current.set(candidate, node);
+                          else checkboxRefs.current.delete(candidate);
+                        }}
                         type="checkbox"
                         checked={checked}
                         disabled={offline}
@@ -148,6 +183,7 @@ export function HarnessModelChecklist({
                       <button
                         type="button"
                         className="oh-set-default-btn"
+                        aria-label={`Set default model ${candidate}`}
                         disabled={offline}
                         onClick={() => makeDefault(candidate)}
                       >
@@ -176,6 +212,25 @@ export function HarnessModelChecklist({
           onChange={(event) => onModelIdChange(event.target.value)}
           required
         />
+      </div>
+      <div className="oh-secret-input-row">
+        <input
+          className="oh-input oh-input-mono"
+          aria-label="Additional model ID"
+          placeholder="Additional model ID"
+          value={manual}
+          disabled={offline}
+          onChange={(event) => setManual(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              addManual();
+            }
+          }}
+        />
+        <NativeButton size="sm" type="button" disabled={!canAdd} onClick={addManual}>
+          Add model
+        </NativeButton>
       </div>
     </div>
   );

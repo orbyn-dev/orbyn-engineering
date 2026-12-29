@@ -20,7 +20,7 @@ fn core_error(error: orbyn_contracts::CrewError) -> CoreError {
     CoreError::Invalid(error.message)
 }
 
-fn draft(mut object: Value, own: &[&str]) -> Value {
+fn draft(mut object: Value) -> Value {
     if let Some(fields) = object.as_object_mut() {
         for name in [
             "type",
@@ -30,11 +30,7 @@ fn draft(mut object: Value, own: &[&str]) -> Value {
             "author",
             "created_at",
             "run_id",
-        ]
-        .iter()
-        .copied()
-        .chain(own.iter().copied())
-        {
+        ] {
             fields.remove(name);
         }
     }
@@ -299,7 +295,7 @@ impl Core {
             .review_stamper(&lead, original.author.engine.as_str())
             .map_err(core_error)?;
         stamper.now = timestamp(record.merged_unix).map_err(core_error)?;
-        let mut wanted = draft(CrewObject::Brief(original.clone()).to_value(), &[]);
+        let mut wanted = draft(CrewObject::Brief(original.clone()).to_value());
         wanted["outcome"] = json!(format!(
             "Revert Crew merge {} on pinned target {} through the ordinary reviewed forge queue.",
             record.merge_commit, base

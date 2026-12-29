@@ -1,4 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AttachmentStrip, type ShownAttachment } from "./AttachmentStrip";
 
@@ -68,4 +69,19 @@ it("x-chat-attach: draws an image with its thumbnail and a file as a chip above 
   expect(within(chips[2]!).getByRole("status")).toHaveTextContent("Uploading");
   expect(within(chips[0]!).queryByRole("status")).toBeNull();
   for (const name of ["signin-2.png", "login-error.log", "trace.zip"]) expect(within(strip).getByRole("button", { name: `Remove ${name}` })).toBeInTheDocument();
+});
+
+it("moves focus to the next attachment chip and then to the composer when the last chip unmounts", () => {
+  function Harness() {
+    const [items, setItems] = useState([entry("a.txt", null), entry("b.txt", null)]);
+    return <div className="composer-box">{items.length > 0 ? <AttachmentStrip attachments={items} setAttachments={setItems} startUpload={vi.fn()} /> : null}<textarea aria-label="Prompt" /></div>;
+  }
+  render(<Harness />);
+  const removeA = screen.getByRole("button", { name: "Remove a.txt" });
+  removeA.focus();
+  fireEvent.click(removeA);
+  const removeB = screen.getByRole("button", { name: "Remove b.txt" });
+  expect(removeB).toHaveFocus();
+  fireEvent.click(removeB);
+  expect(screen.getByLabelText("Prompt")).toHaveFocus();
 });

@@ -1,4 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
@@ -6,7 +8,9 @@ import type { Project } from "../../../../generated/Project";
 import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
+import { FLOW_REFRESH_MS } from "../../flow/live/useFlow";
 import { BackgroundTab } from "./Background";
+import { WatchChanges } from "./WatchPanel";
 import { WATCH_SCREENS } from "./watchScreens";
 
 let mock: MockApi;
@@ -43,7 +47,9 @@ describe("watches in the Background list", () => {
     expect(chip("Main build")).toEqual(["Passing"]);
     expect(chip("Lockfile check")).toEqual(["Could not run"]);
     expect(chip("Docs links")).toEqual(["Paused"]);
-    expect(within(rowOf("Docs links")).getByRole("switch", { name: "Docs links on" })).toHaveAttribute("aria-checked", "false");
+    const docsSwitch = within(rowOf("Docs links")).getByRole("switch", { name: "Docs links, Off" });
+    expect(docsSwitch).toHaveAttribute("aria-checked", "false");
+    expect(docsSwitch).toHaveTextContent("Off");
     // The designer's ruling: the screens no longer say triggers are planned, and no watch row claims Planned.
     expect(screen.queryByText("Not built yet")).toBeNull();
     expect(screen.queryByText("Triggers not built yet")).toBeNull();
@@ -94,13 +100,14 @@ describe("watches in the Background list", () => {
     expect(within(row).queryByText("Passing")).toBeNull();
   });
 
-  it("offers Open the run and Open in Flow for a watch that started a template run with a task id", async () => {
+  it("offers Open the run and Open in Activity for a watch that started a template run with a task id", async () => {
     const user = await openBackground("crew-background-watch-template");
     await user.click(screen.getByRole("button", { name: "Open the Main build watch" }));
     const panel = await screen.findByRole("region", { name: "Main build watch" });
     expect(within(panel).getByText("Failing: started Fix failing CI")).toBeVisible();
     expect(within(panel).getByRole("button", { name: "Open the run" })).toBeVisible();
-    expect(within(panel).getByRole("link", { name: "Open in Flow" })).toHaveAttribute("href", "#/crew/activity?task=task-main-1");
+    expect(within(panel).getByRole("link", { name: "Open in Activity" })).toHaveAttribute("href", "#/crew/activity?task=task-main-1");
+    expect(within(panel).queryByRole("link", { name: "Open in Flow" })).toBeNull();
   });
 
   it("renders a neutral amber Flaky pill on oscillating watches in the list and on the watch page", async () => {
@@ -175,6 +182,90 @@ describe("watches in the Background list", () => {
     expect(within(panel).getByText(/nothing is raised and no run starts/)).toBeVisible();
     expect(within(panel).getByText(/was a baseline: recorded, never raised/)).toBeVisible();
   });
+
+  it("restores keyboard focus to the opener watch button when returning via Back", async () => {
+    const user = await openBackground("crew-background-watch");
+    const opener = screen.getByRole("button", { name: "Open the Main build watch" });
+    opener.focus();
+    expect(opener).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("region", { name: "Main build watch" });
+    const back = within(panel).getByRole("button", { name: "Background crews" });
+    back.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("table", { name: "Background crews" });
+    expect(screen.getByRole("button", { name: "Open the Main build watch" })).toHaveFocus();
+  });
+
+  it("falls back to the first remaining watch row when the opened watch is removed on refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = await openBackground("crew-background-watch");
+      const opener = screen.getByRole("button", { name: "Open the Redirect tests watch" });
+      opener.focus();
+      await user.keyboard("{Enter}");
+      await screen.findByRole("region", { name: "Redirect tests watch" });
+
+      // Simulate a refresh where Redirect tests was removed from the project's background crews.
+      const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = String(input);
+        const res = await baseFetch(input, init);
+        if (url.startsWith("/api/crew/background?")) {
+          const body = await res.json();
+          const remaining = body.crews.filter((crew: { name: string }) => crew.name !== "Redirect tests");
+          return new Response(JSON.stringify({ ...body, crews: remaining, total: remaining.length }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return res;
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(FLOW_REFRESH_MS); });
+
+      await screen.findByRole("table", { name: "Background crews" });
+      expect(screen.queryByRole("button", { name: "Open the Redirect tests watch" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Open the Docs links watch" })).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not steal focus from an external control when a watch disappears on refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mock.reset("crew-background-watch");
+      const user = userEvent.setup();
+      render(
+        <>
+          <button type="button">Outside control</button>
+          <BackgroundTab />
+        </>,
+      );
+      await screen.findByRole("table", { name: "Background crews" });
+      await user.click(screen.getByRole("button", { name: "Open the Redirect tests watch" }));
+      await screen.findByRole("region", { name: "Redirect tests watch" });
+
+      const outside = screen.getByRole("button", { name: "Outside control" });
+      outside.focus();
+      expect(outside).toHaveFocus();
+
+      const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = String(input);
+        const res = await baseFetch(input, init);
+        if (url.startsWith("/api/crew/background?")) {
+          const body = await res.json();
+          const remaining = body.crews.filter((crew: { name: string }) => crew.name !== "Redirect tests");
+          return new Response(JSON.stringify({ ...body, crews: remaining, total: remaining.length }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return res;
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(FLOW_REFRESH_MS); });
+
+      await screen.findByRole("table", { name: "Background crews" });
+      expect(outside).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("the watch history frame", () => {
@@ -203,5 +294,51 @@ describe("the watch history frame", () => {
     const { container } = render(<Screen />);
     expect(container).toBeEmptyDOMElement();
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  });
+
+  it("UX-278 & UX-464: preserves column headers and cell data-labels (including Exit) on narrow screens", () => {
+    render(
+      <WatchChanges
+        view={{
+          rows: [
+            { id: 1, when: "2 min ago", change: "Passing again", exit: "0", did: "Resolved Needs you" },
+            { id: 2, when: "10 min ago", change: "Started failing", exit: "1", did: "Refused: daily cap reached" },
+            { id: 3, when: "1 h ago", change: "Could not run", exit: "—", did: "Timed out after 30s" },
+          ],
+          note: null,
+          detail: null,
+        }}
+      />,
+    );
+    const table = screen.getByRole("table", { name: "Watch changes" });
+    expect(within(table).getAllByRole("columnheader").map((el) => el.textContent)).toEqual([
+      "When",
+      "Change",
+      "Exit",
+      "What it did",
+    ]);
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(within(row).getAllByRole("cell").map((el) => el.getAttribute("data-label"))).toEqual([
+        "When",
+        "Change",
+        "Exit",
+        "What it did",
+      ]);
+    }
+    expect(within(rows[0]!).getAllByRole("cell")[2]).toHaveTextContent("0");
+    expect(within(rows[1]!).getAllByRole("cell")[2]).toHaveTextContent("1");
+    expect(within(rows[1]!).getAllByRole("cell")[3]).toHaveTextContent("Refused: daily cap reached");
+    expect(within(rows[2]!).getAllByRole("cell")[2]).toHaveTextContent("—");
+
+    const autopilotCss = readFileSync(
+      join(process.cwd(), "src/features/crew/autopilot/approvals/autopilot.css"),
+      "utf8",
+    );
+    expect(autopilotCss).not.toMatch(/\.ap-bg\s*>\s*\.ap-head[^{]*\{[^}]*display:\s*none/);
+    expect(autopilotCss).toMatch(/\.ap-bg\s*>\s*\.ap-head[^{]*\{[^}]*clip-path:\s*inset\(50%\);/);
+    expect(autopilotCss).toMatch(/\.ap-bg\s*>\s*\.ap-head[^{]*\{[^}]*min-height:\s*0\s*!important;/);
+    expect(autopilotCss).toMatch(/\.ap-watch-changes\s+\.ap-bg-row\s+\[data-label\]::before\s*\{[^}]*content:\s*attr\(data-label\)\s*": "/);
   });
 });

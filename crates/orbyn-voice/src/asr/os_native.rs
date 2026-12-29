@@ -1,15 +1,10 @@
 use std::time::Duration;
 
-use serde::Deserialize;
-
 #[cfg(target_os = "macos")]
 use crate::asr::os_native_macos as macos_bridge;
 use crate::asr::{AsrStream, VoiceEngine};
 use crate::error::{VoiceError, VoiceResult};
 use crate::types::{AsrCapabilities, VoiceEngineKind};
-
-/// Environment variable pointing to a bundled `orbyn-macos-speech` helper binary.
-pub const MACOS_SPEECH_HELPER_ENV_VAR: &str = "ORBYN_MACOS_SPEECH_HELPER";
 
 /// Curated set of locales supported by Apple's `SFSpeechRecognizer` / `SpeechAnalyzer`.
 pub const MACOS_SUPPORTED_LOCALES: &[&str] = &[
@@ -25,15 +20,15 @@ pub const WINDOWS_SUPPORTED_LOCALES: &[&str] = &[
     "pt-BR",
 ];
 
-/// Structured JSON-line event emitted on stdout by the OS-native speech bridge.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+/// Event emitted by the OS-native speech recognition bridge.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OsNativeBridgeEvent {
     Partial { text: String },
     Final { text: String },
     Error { message: String },
     NoSpeech,
     Retry { message: String },
+    Eof,
 }
 
 /// Joins two transcript segments with a single space, trimming outer whitespace.
@@ -153,37 +148,9 @@ impl TranscriptAccumulator {
     }
 }
 
-/// Parses a single JSON line from the OS-native speech bridge protocol.
-pub fn parse_os_native_event_line(line: &str) -> VoiceResult<OsNativeBridgeEvent> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return Err(VoiceError::Asr(
-            "empty event line from OS speech recognition bridge".to_string(),
-        ));
-    }
-    serde_json::from_str::<OsNativeBridgeEvent>(trimmed).map_err(|err| {
-        VoiceError::Asr(format!(
-            "invalid JSON event from OS speech recognition bridge: {err}"
-        ))
-    })
-}
-
-/// Encodes normalized mono `f32` PCM (`-1.0..=1.0`) as little-endian 16-bit signed PCM bytes.
-pub fn f32_to_pcm16_le_bytes(samples: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(samples.len() * 2);
-    for &sample in samples {
-        let clamped = sample.clamp(-1.0, 1.0);
-        let scaled = (clamped * 32_767.0).round() as i16;
-        bytes.extend_from_slice(&scaled.to_le_bytes());
-    }
-    bytes
-}
-
 /// OS-native speech recognition backend (zero external model footprint).
 ///
-/// - macOS: `SFSpeechRecognizer` streaming bridge via bundled `orbyn-macos-speech`
-///   helper or staged Swift `Speech.framework` script reading 16 kHz mono PCM16 on
-///   stdin and writing JSON lines on stdout.
+/// - macOS: in-process `SFSpeechRecognizer` streaming via Objective-C FFI (`macos_speech_bridge.m`).
 /// - Windows / Linux / other platforms: reports unavailable with an actionable error.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsNativeBackend;
@@ -240,6 +207,26 @@ impl OsNativeBackend {
     /// or a specific actionable error message otherwise.
     pub fn availability_error(&self) -> Option<String> {
         self.availability_error_for_locale("en-US")
+    }
+
+    /// Returns the honest active native ASR backend identifier for `locale`
+    /// (`"macos_speech_analyzer"` vs `"macos_sf_speech_recognizer"` on macOS).
+    pub fn active_backend_name(&self, locale: &str) -> &'static str {
+        #[cfg(target_os = "macos")]
+        {
+            let target = self.resolve_locale(locale).unwrap_or(locale);
+            macos_bridge::active_backend_name(target)
+        }
+        #[cfg(windows)]
+        {
+            let _ = locale;
+            "windows_speech_recognizer"
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            let _ = locale;
+            "unsupported"
+        }
     }
 
     /// Returns `None` when OS speech recognition is ready for `locale` on this platform,
@@ -317,6 +304,12 @@ impl VoiceEngine for OsNativeBackend {
                 ))
             })?;
             let stream = macos_bridge::OsNativeStream::spawn(session_id, canonical)?;
+            tracing::debug!(
+                session_id,
+                locale = canonical,
+                backend = stream.active_backend_name(),
+                "started macOS native ASR stream"
+            );
             Ok(Box::new(stream))
         }
 
@@ -365,49 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_os_native_event_line_handles_partial_final_error_and_malformed() {
-        assert_eq!(
-            parse_os_native_event_line(r#"{"kind":"partial","text":"hello"}"#).expect("partial"),
-            OsNativeBridgeEvent::Partial {
-                text: "hello".to_string()
-            }
-        );
-        assert_eq!(
-            parse_os_native_event_line(r#"  {"kind":"final","text":"hello world"}  "#)
-                .expect("final"),
-            OsNativeBridgeEvent::Final {
-                text: "hello world".to_string()
-            }
-        );
-        assert_eq!(
-            parse_os_native_event_line(r#"{"kind":"error","message":"permission denied"}"#)
-                .expect("error"),
-            OsNativeBridgeEvent::Error {
-                message: "permission denied".to_string()
-            }
-        );
-
-        let empty_err = parse_os_native_event_line("   ").expect_err("empty line must fail");
-        assert!(matches!(empty_err, VoiceError::Asr(_)));
-
-        let malformed_err =
-            parse_os_native_event_line("{not-json").expect_err("malformed JSON must fail");
-        assert!(matches!(malformed_err, VoiceError::Asr(_)));
-    }
-
-    #[test]
-    fn f32_to_pcm16_le_bytes_clamps_and_encodes_little_endian() {
-        let bytes = f32_to_pcm16_le_bytes(&[-1.5, -1.0, 0.0, 1.0, 1.5]);
-        let decoded: Vec<i16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&chunk| i16::from_le_bytes(chunk))
-            .collect();
-        assert_eq!(decoded, vec![-32_767, -32_767, 0, 32_767, 32_767]);
-    }
-
-    #[test]
     fn macos_locale_catalog_contains_expected_languages() {
         assert!(MACOS_SUPPORTED_LOCALES.len() >= 30);
         for required in [
@@ -430,7 +380,7 @@ mod tests {
         assert!(!backend.supports_locale("xx-INVALID"));
 
         let err = backend
-            .create_stream("xx-INVALID")
+            .start_stream("test-session", "xx-INVALID")
             .err()
             .expect("invalid locale must fail");
         assert!(matches!(err, VoiceError::Asr(_)));
@@ -447,7 +397,7 @@ mod tests {
         assert!(avail_err.contains("not supported on this platform"));
 
         let err = backend
-            .create_stream("en-US")
+            .start_stream("test-session", "en-US")
             .err()
             .expect("unsupported platform must fail");
         assert!(matches!(err, VoiceError::RuntimeUnavailable { .. }));

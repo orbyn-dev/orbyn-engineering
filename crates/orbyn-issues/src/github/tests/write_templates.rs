@@ -366,3 +366,29 @@ async fn a_template_read_failure_is_named_and_never_a_template() {
         "{error:?}"
     );
 }
+
+#[tokio::test]
+async fn candidates_requests_201_labels_and_sets_truncated_when_more_than_200_exist() {
+    let seen_limit = Arc::new(std::sync::Mutex::new(None::<String>));
+    let capture = seen_limit.clone();
+    let fixture = Arc::new(
+        move |_forge: Forge, _cwd: &Path, args: &[&str], _input: Option<&str>| -> Result<String> {
+            if args.first().copied() == Some("label") {
+                if let Some(pos) = args.iter().position(|a| *a == "--limit") {
+                    *capture.lock().unwrap() = args.get(pos + 1).map(|s| (*s).to_owned());
+                }
+                let rows: Vec<Value> = (0..201)
+                    .map(|i| json!({ "name": format!("label-{i}"), "color": "ff0000" }))
+                    .collect();
+                return Ok(Value::Array(rows).to_string());
+            }
+            Ok("[]".to_owned())
+        },
+    );
+    let result = with_crew_input_fixture(fixture, async { github().candidates("acme/app").await })
+        .await
+        .unwrap();
+    assert_eq!(seen_limit.lock().unwrap().as_deref(), Some("201"));
+    assert_eq!(result.labels.len(), 200);
+    assert!(result.truncated);
+}

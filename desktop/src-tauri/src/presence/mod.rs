@@ -171,6 +171,11 @@ pub(crate) fn require_caller(window: &WebviewWindow) -> Result<(), PresenceError
     }
 }
 
+/// Only the bundled app's main window may ask, returning the IPC `"forbidden"` error code.
+pub(crate) fn require_product_caller(window: &WebviewWindow) -> Result<(), &'static str> {
+    require_caller(window).map_err(|_| "forbidden")
+}
+
 /// Asks the person to approve one held command and returns the nonce the page sends with its approval.
 #[tauri::command]
 pub async fn crew_presence(

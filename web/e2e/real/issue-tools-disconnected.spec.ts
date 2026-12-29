@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { dirname, join } from "node:path";
 import { readForgeState } from "./forge-state";
 import { startProject, type Service } from "./service";
-import { createIssueToolThread, forgeWrites, runDecidedIssueTool, runIssueTool } from "./service/issueTools";
+import { createIssueToolThread, forgeWrites, repositoryCallsSince, runDecidedIssueTool, runIssueTool } from "./service/issueTools";
 
 /**
  * N24, the disconnected half: a thread whose project has no connected issue tracker calls the issue tools through a real
@@ -76,8 +76,8 @@ function nothingReachedATracker(base: {
   writes: number;
   creates: number;
 }) {
-  // No `gh` process at all, so no POST or PATCH, no issue created, and #12 still open with its stored comments.
-  expect(service.ghCalls()).toHaveLength(base.calls);
+  // Only CLI and viewer probes can run. No tracker call, creation or change to #12.
+  expect(repositoryCallsSince(service, base.calls)).toEqual([]);
   expect(writes()).toHaveLength(base.writes);
   expect(forge().creates?.length ?? 0).toBe(base.creates);
   expect(forge().issues.find((issue) => issue.number === 12)).toMatchObject({
@@ -90,7 +90,7 @@ const baseline = () => ({
   creates: forge().creates?.length ?? 0,
 });
 
-test("the list and read tools answer the no-tracker refusal with no approval and no gh call, and the thread list stays empty", async () => {
+test("the list and read tools answer the no-tracker refusal with no approval and no repository call, and the thread list stays empty", async () => {
   const thread = await newThread("Disconnected reads");
   const base = baseline();
   for (const { tool, args } of READS) {

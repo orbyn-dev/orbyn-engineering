@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Pause, Search, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Segmented } from "../../../ui/Segmented";
 import { ToolbarPopover } from "./ToolbarPopover";
 import "../pullsToolbar.css";
@@ -14,8 +14,20 @@ export function PullsToolbar(props: ToolbarProps) {
   const [menu, setMenu] = useState<{ kind: Kind; anchor: HTMLElement; sheet: boolean } | null>(null);
   const [repoFind, setRepoFind] = useState("");
   const field = useRef<HTMLInputElement>(null);
+  const filtersTriggerRef = useRef<HTMLButtonElement>(null);
+  const pendingClearFocus = useRef<{ origin: Element | null } | null>(null);
   const chips = useMemo(() => activeChips(filters), [filters]);
+  useLayoutEffect(() => {
+    const pending = pendingClearFocus.current;
+    if (!pending || chips.length > 0) return;
+    pendingClearFocus.current = null;
+    const active = document.activeElement;
+    const focusLost = !active || active === document.body || active === document.documentElement || !active.isConnected;
+    if (!focusLost && active !== pending.origin) return;
+    filtersTriggerRef.current?.focus({ preventScroll: true });
+  }, [chips.length]);
   const count = chips.length;
+  const filtersLabel = count > 0 ? `Filters · ${count}` : "Filters";
   const project = props.projects.find((entry) => entry.id === filters.project);
   const repos = props.repositories ?? [];
   const showRepoControl = project !== undefined && repos.length > 1;
@@ -159,9 +171,9 @@ export function PullsToolbar(props: ToolbarProps) {
                 <ChevronDown size={14} aria-hidden />
               </button>
             ) : null}
-            <button type="button" className="pulls-sel" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} data-on={menu?.kind === "filters" || count > 0 || undefined} onClick={open("filters")}>
+            <button ref={filtersTriggerRef} type="button" className="pulls-sel" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} data-on={menu?.kind === "filters" || count > 0 || undefined} onClick={open("filters")}>
               <SlidersHorizontal size={14} aria-hidden />
-              {count > 0 ? `Filters · ${count}` : "Filters"}
+              {filtersLabel}
             </button>
             <button type="button" className="pulls-sel" aria-haspopup="menu" aria-expanded={menu?.kind === "sort"} data-on={menu?.kind === "sort" || undefined} onClick={open("sort")}>
               Sort: {sortName(sort)}
@@ -211,7 +223,18 @@ export function PullsToolbar(props: ToolbarProps) {
               chipEl
             );
           })}
-          <button type="button" className="pulls-ghost" onClick={() => onFilters(clearedFilters(filters))}>
+          <button
+            type="button"
+            className="pulls-ghost"
+            onClick={(event) => {
+              const button = event.currentTarget;
+              const active = document.activeElement;
+              if (active === button || (active && button.closest(".pulls-chiprow")?.contains(active))) {
+                pendingClearFocus.current = { origin: active };
+              }
+              onFilters(clearedFilters(filters));
+            }}
+          >
             Clear all
           </button>
         </div>
@@ -233,7 +256,7 @@ export function PullsToolbar(props: ToolbarProps) {
               >
                 <span className="pulls-lead">{filters.project === null ? <Check size={14} aria-hidden /> : null}</span>
                 <i className="pulls-dot pulls-dot-hollow" aria-hidden />
-                All projects
+                <span className="pulls-mi-label">All projects</span>
                 <span className="pulls-k">{props.allCount}</span>
               </button>
               {props.projects.map((entry) => (
@@ -243,6 +266,7 @@ export function PullsToolbar(props: ToolbarProps) {
                   role="menuitemradio"
                   aria-checked={filters.project === entry.id}
                   className="pulls-mi"
+                  title={entry.name}
                   onClick={() => {
                     onFilters({ ...filters, project: entry.id });
                     dismiss();
@@ -250,7 +274,7 @@ export function PullsToolbar(props: ToolbarProps) {
                 >
                   <span className="pulls-lead">{filters.project === entry.id ? <Check size={14} aria-hidden /> : null}</span>
                   <i className={`pulls-dot project-color-${entry.color}`} aria-hidden />
-                  {entry.name}
+                  <span className="pulls-mi-label">{entry.name}</span>
                   <span className="pulls-k">{entry.count}</span>
                 </button>
               ))}
@@ -289,7 +313,7 @@ export function PullsToolbar(props: ToolbarProps) {
               >
                 <span className="pulls-lead">{selectedRepo === null ? <Check size={14} aria-hidden /> : null}</span>
                 <i className="pulls-dot pulls-dot-hollow" aria-hidden />
-                All repositories
+                <span className="pulls-mi-label">All repositories</span>
                 {props.repoAllCount !== undefined ? <span className="pulls-k">{props.repoAllCount}</span> : null}
               </button>
               <div className={repos.length >= 7 ? "pulls-repo-scroll" : undefined}>
@@ -300,6 +324,7 @@ export function PullsToolbar(props: ToolbarProps) {
                     role="menuitemradio"
                     aria-checked={selectedRepo === entry.id}
                     className="pulls-mi"
+                    title={entry.name}
                     onClick={() => {
                       props.onSelectRepo?.(entry.id);
                       dismiss();
@@ -307,7 +332,7 @@ export function PullsToolbar(props: ToolbarProps) {
                   >
                     <span className="pulls-lead">{selectedRepo === entry.id ? <Check size={14} aria-hidden /> : null}</span>
                     <i className={`pulls-dot project-color-${entry.color}`} aria-hidden />
-                    {repoNeedle ? <Matched name={entry.name} find={repoFind.trim()} /> : entry.name}
+                    <span className="pulls-mi-label">{repoNeedle ? <Matched name={entry.name} find={repoFind.trim()} /> : entry.name}</span>
                     {entry.error ? (
                       <span className="pulls-k pulls-repo-err">Could not read</span>
                     ) : entry.count !== undefined ? (
@@ -372,6 +397,7 @@ export function PullsToolbar(props: ToolbarProps) {
       {menu?.kind === "filters" ? (
         <ToolbarPopover
           anchor={menu.anchor}
+          triggerLabel={filtersLabel}
           label="Filters"
           layout={menu.sheet ? "sheet" : "popover"}
           width={470}

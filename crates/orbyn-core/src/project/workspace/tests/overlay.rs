@@ -37,7 +37,7 @@ async fn update_publishes_a_validated_revision_and_a_bad_upstream_keeps_it() {
     let dir = TempDir::new();
     let (workspace, upstream) = cloned(&dir).await;
     let root = workspace.root().unwrap();
-    assert_eq!(workspace.skill_library_current_revision(), None);
+    assert_eq!(workspace.skill_library().current_revision(), None);
     assert!(root.join("skills/how/SKILL.md").is_file());
 
     append_skill_marker(&upstream, "REV-2");
@@ -46,13 +46,13 @@ async fn update_publishes_a_validated_revision_and_a_bad_upstream_keeps_it() {
     assert!(result.applied);
     assert_eq!(result.revision, good);
     assert_eq!(head(&root).await.unwrap(), good);
-    let overlay = workspace.skill_library_current_root().unwrap();
+    let overlay = workspace.skill_library().current_root().unwrap();
     assert_ne!(
         overlay, root,
         "the overlay keeps an immutable revision copy"
     );
     assert_eq!(
-        workspace.skill_library_current_revision().as_deref(),
+        workspace.skill_library().current_revision().as_deref(),
         Some(good.as_str())
     );
     let published = std::fs::read_to_string(overlay.join("skills/how/SKILL.md")).unwrap();
@@ -70,11 +70,11 @@ async fn update_publishes_a_validated_revision_and_a_bad_upstream_keeps_it() {
     );
     assert_eq!(head(&root).await.unwrap(), good);
     assert_eq!(
-        workspace.skill_library_current_revision().as_deref(),
+        workspace.skill_library().current_revision().as_deref(),
         Some(good.as_str())
     );
     assert_eq!(
-        workspace.skill_library_current_root().as_deref(),
+        workspace.skill_library().current_root().as_deref(),
         Some(overlay.as_path())
     );
     assert!(overlay.join("skills/how/SKILL.md").is_file());
@@ -95,7 +95,7 @@ async fn upgrade_snapshot_refuses_a_bad_clone_and_publishes_a_good_one() {
     let _bad = commit_upstream(&upstream, "break-the-skill").await;
     assert!(workspace.upgrade_snapshot(true).await.is_err());
     assert_eq!(head(&root).await.unwrap(), old_head);
-    assert_eq!(workspace.skill_library_current_revision(), None);
+    assert_eq!(workspace.skill_library().current_revision(), None);
     assert!(
         workspace
             .compute_status(&[])
@@ -125,10 +125,10 @@ async fn upgrade_snapshot_refuses_a_bad_clone_and_publishes_a_good_one() {
     assert!(workspace.upgrade_snapshot(true).await.unwrap());
     assert_eq!(head(&root).await.unwrap(), good);
     assert_eq!(
-        workspace.skill_library_current_revision().as_deref(),
+        workspace.skill_library().current_revision().as_deref(),
         Some(good.as_str())
     );
-    let overlay = workspace.skill_library_current_root().unwrap();
+    let overlay = workspace.skill_library().current_root().unwrap();
     let published = std::fs::read_to_string(overlay.join("skills/how/SKILL.md")).unwrap();
     assert!(published.contains("REV-UPGRADE"), "{published}");
     assert!(
@@ -156,7 +156,7 @@ async fn without_a_published_revision_the_workspace_root_is_still_the_fallback()
     upstream_commit(&upstream, "new-file");
     let incoming = workspace.update(false).await.unwrap();
     assert_eq!(incoming.incoming.len(), 1);
-    assert_eq!(workspace.skill_library_current_revision(), None);
+    assert_eq!(workspace.skill_library().current_revision(), None);
     assert_eq!(head(&root).await.unwrap(), old_head);
 }
 
@@ -172,10 +172,10 @@ async fn rollback_publication_failure_keeps_root_and_overlay_unchanged_and_retri
     assert!(result.applied);
     assert_eq!(head(&root).await.unwrap(), updated);
     assert_eq!(
-        workspace.skill_library_current_revision().as_deref(),
+        workspace.skill_library().current_revision().as_deref(),
         Some(updated.as_str())
     );
-    let overlay = workspace.skill_library_current_root().unwrap();
+    let overlay = workspace.skill_library().current_root().unwrap();
 
     // A publication failure before the reset leaves root, pointer and rollback state
     // untouched: nothing silently disagrees, and the rollback can be retried.
@@ -191,11 +191,11 @@ async fn rollback_publication_failure_keeps_root_and_overlay_unchanged_and_retri
     );
     assert_eq!(head(&root).await.unwrap(), updated);
     assert_eq!(
-        workspace.skill_library_current_revision().as_deref(),
+        workspace.skill_library().current_revision().as_deref(),
         Some(updated.as_str())
     );
     assert_eq!(
-        workspace.skill_library_current_root().as_deref(),
+        workspace.skill_library().current_root().as_deref(),
         Some(overlay.as_path())
     );
     assert_eq!(
@@ -215,7 +215,7 @@ async fn rollback_publication_failure_keeps_root_and_overlay_unchanged_and_retri
     assert_eq!(back.revision, old);
     assert_eq!(head(&root).await.unwrap(), old);
     assert_eq!(
-        workspace.skill_library_current_revision().as_deref(),
+        workspace.skill_library().current_revision().as_deref(),
         Some(old.as_str())
     );
     assert!(matches!(
@@ -233,7 +233,7 @@ async fn rollback_reset_failure_restores_the_previous_overlay_and_retries() {
     upstream_commit(&upstream, "after-update");
     let updated = head(&upstream).await.unwrap();
     workspace.update(true).await.unwrap();
-    let overlay = workspace.skill_library_current_root().unwrap();
+    let overlay = workspace.skill_library().current_root().unwrap();
 
     // The reset fails after the overlay already published the target. The prior
     // overlay pointer is restored so root and pointer stay on the same revision.
@@ -249,11 +249,11 @@ async fn rollback_reset_failure_restores_the_previous_overlay_and_retries() {
     );
     assert_eq!(head(&root).await.unwrap(), updated);
     assert_eq!(
-        workspace.skill_library_current_revision().as_deref(),
+        workspace.skill_library().current_revision().as_deref(),
         Some(updated.as_str())
     );
     assert_eq!(
-        workspace.skill_library_current_root().as_deref(),
+        workspace.skill_library().current_root().as_deref(),
         Some(overlay.as_path())
     );
     assert!(overlay.join("skills/how/SKILL.md").is_file());
@@ -272,7 +272,7 @@ async fn rollback_reset_failure_restores_the_previous_overlay_and_retries() {
     assert_eq!(back.revision, old);
     assert_eq!(head(&root).await.unwrap(), old);
     assert_eq!(
-        workspace.skill_library_current_revision().as_deref(),
+        workspace.skill_library().current_revision().as_deref(),
         Some(old.as_str())
     );
 }
@@ -300,14 +300,14 @@ async fn update_merge_failure_restores_previous_overlay_and_retries() {
         .await
         .unwrap();
     assert!(rebuilt.published);
-    let overlay = workspace.skill_library_current_root().unwrap();
+    let overlay = workspace.skill_library().current_root().unwrap();
     assert_ne!(overlay, root);
     assert!(
         std::fs::read_to_string(overlay.join("skills/how/SKILL.md"))
             .unwrap()
             .contains("REBUILT")
     );
-    let rev = || workspace.skill_library_current_revision();
+    let rev = || workspace.skill_library().current_revision();
 
     append_skill_marker(&upstream, "REV-3");
     let rev3 = commit_upstream(&upstream, "rev-3").await;
@@ -327,7 +327,7 @@ async fn update_merge_failure_restores_previous_overlay_and_retries() {
     assert_eq!(head(&root).await.unwrap(), rev2);
     assert!(
         rev().as_deref() == Some(rev2.as_str())
-            && workspace.skill_library_current_root().as_deref() == Some(overlay.as_path())
+            && workspace.skill_library().current_root().as_deref() == Some(overlay.as_path())
     );
     assert!(
         std::fs::read_to_string(overlay.join("skills/how/SKILL.md"))
@@ -357,7 +357,7 @@ async fn an_admission_during_update_publish_is_refused() {
         workspace.admit_with(|| Ok(())),
         Err(CoreError::RunsActive)
     ));
-    assert_eq!(workspace.skill_library_current_revision(), None);
+    assert_eq!(workspace.skill_library().current_revision(), None);
     workspace.update_publish_release.notify_one();
     let result = task.await.unwrap().unwrap();
     assert!(result.applied && result.revision == rev2);

@@ -521,41 +521,6 @@ impl EngineManager {
         r.resolve_instance(inst, &ctx, p, &env)
     }
 
-    pub(in crate::agents::engines) fn active_factory_drivers_with(
-        &self,
-        custom_ids: &HashSet<String>,
-        is_installed: &mut dyn FnMut(&known::KnownEngine) -> bool,
-    ) -> crate::error::Result<Vec<Arc<dyn EngineDriver>>> {
-        let mut drivers: Vec<Arc<dyn EngineDriver>> = lock(&self.drivers)
-            .iter()
-            .filter(|slot| slot.registered)
-            .map(|slot| Arc::clone(&slot.current))
-            .collect();
-        let ctx = self.factory_context();
-        for family in self.driver_registry.active_families() {
-            if drivers.iter().any(|d| d.descriptor().id == family) {
-                continue;
-            }
-            let prog = self.executable_override_for(family, family)?;
-            if !self.driver_registry.include_in_base_listing(
-                family,
-                &ctx,
-                prog.is_some(),
-                custom_ids,
-                is_installed,
-            ) {
-                continue;
-            }
-            if let Some(driver) =
-                self.driver_registry
-                    .resolve_base(family, &ctx, prog.as_deref())?
-            {
-                drivers.push(driver);
-            }
-        }
-        Ok(drivers)
-    }
-
     /// The Cursor engine-host pool, when the Cursor host is active.
     pub fn cursor_host_pool(&self) -> Option<Arc<crate::agents::driver::host::Pool>> {
         self.host

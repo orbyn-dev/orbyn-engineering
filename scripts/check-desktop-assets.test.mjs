@@ -23,7 +23,7 @@ function fixture() {
   return { directory, desktop, tauri };
 }
 
-function runHook(f, override = {}, platform = "windows") {
+function runHook(f, override = {}, platform = "windows", triple = "") {
   const hook = repositoryConfig.build.beforeBuildCommand;
   // Tauri proceeds to native compilation when no beforeBuildCommand is configured.
   if (!hook) return { status: 0, stdout: "", stderr: "" };
@@ -31,7 +31,7 @@ function runHook(f, override = {}, platform = "windows") {
     cwd: f.desktop,
     shell: true,
     encoding: "utf8",
-    env: { ...process.env, TAURI_CONFIG: JSON.stringify(override), TAURI_ENV_PLATFORM: platform },
+    env: { ...process.env, TAURI_CONFIG: JSON.stringify(override), TAURI_ENV_PLATFORM: platform, TAURI_ENV_TARGET_TRIPLE: triple },
   });
 }
 
@@ -98,19 +98,29 @@ for (const override of [
   });
 }
 
-test("native build hook requires the staged engine host file for the target", () => {
-  const f = fixture();
-  const triple = "aarch64-apple-darwin";
-  const run = () => spawnSync(repositoryConfig.build.beforeBuildCommand, {
-    cwd: f.desktop,
-    shell: true,
-    encoding: "utf8",
-    env: { ...process.env, TAURI_CONFIG: "{}", TAURI_ENV_PLATFORM: "darwin", TAURI_ENV_TARGET_TRIPLE: triple },
+for (const [platform, triple, suffix] of [
+  ["darwin", "aarch64-apple-darwin", ""],
+  ["windows", "x86_64-pc-windows-msvc", ".exe"],
+]) {
+  test(`${platform} requires every configured sidecar file before compilation`, () => {
+    const f = fixture();
+    const run = (override) => runHook(f, override, platform, triple);
+    mkdirSync(join(f.tauri, "binaries"));
+    assert.equal(run({ bundle: { externalBin: null } }).status, 0);
+    for (const name of repositoryConfig.bundle.externalBin) {
+      const file = join(f.tauri, `${name}-${triple}${suffix}`);
+      const missing = run();
+      assert.notEqual(missing.status, 0);
+      assert.ok(missing.stderr.includes(file), missing.stderr);
+      writeFileSync(file, "");
+    }
+    assert.equal(run().status, 0);
+    const replacement = { bundle: { externalBin: ["binaries/custom"] } };
+    const custom = join(f.tauri, `binaries/custom-${triple}${suffix}`);
+    mkdirSync(custom);
+    assert.notEqual(run(replacement).status, 0);
+    renameSync(custom, custom + ".saved");
+    writeFileSync(custom, "");
+    assert.equal(run(replacement).status, 0);
   });
-  const missing = run();
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /Missing engine host file/);
-  mkdirSync(join(f.tauri, "binaries"), { recursive: true });
-  writeFileSync(join(f.tauri, "binaries", `orbyn-engine-host-${triple}`), "");
-  assert.equal(run().status, 0);
-});
+}

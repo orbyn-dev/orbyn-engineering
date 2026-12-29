@@ -21,6 +21,8 @@ pub(crate) struct CrewRuntime {
     /// Select, cancel and attach are synchronous transitions of one worker's pending restore.
     /// Bounded stripes avoid retaining a lock per historical worker.
     restore_locks: [Mutex<()>; 64],
+    /// Separate stripes for automatic plan updates and lead input preparation.
+    plan_locks: [Mutex<()>; 64],
     /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
     pub(crate) run_signing_lock: Mutex<()>,
     pub(crate) takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator,
@@ -97,11 +99,19 @@ impl CrewRuntime {
         Arc::clone(map.entry(project_id.to_owned()).or_default())
     }
     pub(crate) fn lock_restore(&self, worker: &str) -> std::sync::MutexGuard<'_, ()> {
+        Self::lock_stripe(&self.restore_locks, worker)
+    }
+
+    pub(crate) fn lock_plan_sync(&self, thread: &str) -> std::sync::MutexGuard<'_, ()> {
+        Self::lock_stripe(&self.plan_locks, thread)
+    }
+
+    fn lock_stripe<'a>(locks: &'a [Mutex<()>], key: &str) -> std::sync::MutexGuard<'a, ()> {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
-        worker.hash(&mut hasher);
-        let index = hasher.finish() as usize % self.restore_locks.len();
-        self.restore_locks[index]
+        key.hash(&mut hasher);
+        let index = hasher.finish() as usize % locks.len();
+        locks[index]
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -155,6 +165,7 @@ impl CrewRuntime {
             brief_starts: Mutex::new(HashMap::new()),
             lease_grants: tokio::sync::Mutex::new(()),
             restore_locks: std::array::from_fn(|_| Mutex::new(())),
+            plan_locks: std::array::from_fn(|_| Mutex::new(())),
             run_signing_lock: Mutex::new(()),
             takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator::new(),
             workspace_leases: Arc::new(crate::crew::workspaces::WorkerWorkspaceLeaseManager::new(

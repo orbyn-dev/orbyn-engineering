@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import "../../../app/routeScreens.test-support";
 import { App } from "../../../app/App";
-import { runHandlers } from "../../../product/shell/shortcuts";
+import { runHandlers, useCommand } from "../../../product/shell/shortcuts";
 import { installMockFetch } from "../../../test-support";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
@@ -24,6 +24,9 @@ const DEFAULTS = [
   ["mod+shift+x", "composer.workspace"],
   ["mod+shift+l", "composer.previousWorktree"],
   ["mod+s", "composer.stash"],
+  ["mod+alt+enter", "composer.sendAndNewThread"],
+  ["alt+arrowup", "thread.editQueuedMessage"],
+  ["mod+shift+o", "thread.stop"],
   ["mod+shift+y", "composer.increaseEffort"],
   ["mod+shift+u", "composer.decreaseEffort"],
 ].map(([key, command]) => ({ key, command, when: "!terminalFocus", remove: false }));
@@ -193,6 +196,41 @@ describe("composer menu shortcuts (K41)", () => {
     expect(box).not.toHaveFocus();
     act(() => void runHandlers("composer.focus"));
     expect(box).toHaveFocus();
+  });
+
+  it("never dispatches Stop to the parent while the side panel has focus", async () => {
+    const user = userEvent.setup();
+    const main = await openThread("t-done");
+    const stop = vi.fn();
+    function SidePanel() {
+      useCommand("thread.stop", stop);
+      return <div data-side-chat><textarea aria-label="Side question" /></div>;
+    }
+    render(<SidePanel />);
+    await user.click(screen.getByRole("textbox", { name: "Side question" }));
+    await chord(user, "o");
+    expect(stop).not.toHaveBeenCalled();
+    await user.click(main);
+    await chord(user, "o");
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps page shortcuts out of the focused side composer", async () => {
+    const user = userEvent.setup();
+    const main = await openThread("t-done");
+    await user.type(main, "Unsent main draft");
+    render(<div data-side-chat><form className="composer"><textarea aria-label="Side question" /></form></div>);
+    const side = screen.getByRole("textbox", { name: "Side question" });
+    await user.type(side, "Separate draft");
+    await user.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
+    await chord(user, "s", false);
+    await user.keyboard("{Alt>}{ArrowUp}{/Alt}");
+    await chord(user, "m");
+    expect(main).toHaveValue("Unsent main draft");
+    expect(side).toHaveValue("Separate draft");
+    expect(useUi.getState().stashes["t-done"] ?? []).toEqual([]);
+    expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull();
+    expect(window.location.hash).toBe("#/threads/t-done");
   });
 
   it("composer.stash stashes the draft, then restores it", async () => {

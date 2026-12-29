@@ -84,6 +84,9 @@ pub struct AnthropicRequestOptions {
     /// Optional extended-thinking token budget (`>= 1024`).
     /// Omitted unless explicitly set so non-thinking models are unaffected.
     pub thinking_budget_tokens: Option<u32>,
+    /// Some(false) explicitly turns thinking off. None leaves the mode unset.
+    pub adaptive_thinking: Option<bool>,
+    pub output_effort: Option<String>,
 }
 
 impl Default for AnthropicRequestOptions {
@@ -94,6 +97,8 @@ impl Default for AnthropicRequestOptions {
             enable_cache_control: false,
             signed_continuation: Vec::new(),
             thinking_budget_tokens: None,
+            adaptive_thinking: None,
+            output_effort: None,
         }
     }
 }
@@ -122,6 +127,16 @@ pub fn build_anthropic_request(
         ));
     }
 
+    if (opts.adaptive_thinking.is_some() && opts.thinking_budget_tokens.is_some())
+        || opts
+            .output_effort
+            .as_deref()
+            .is_some_and(|level| !matches!(level, "low" | "medium" | "high" | "xhigh" | "max"))
+    {
+        return Err(ProtocolError::ProviderError(
+            "Invalid Messages thinking configuration".into(),
+        ));
+    }
     let effective_max_tokens = match opts.thinking_budget_tokens.filter(|&b| b >= 1024) {
         Some(budget) => opts.max_tokens.max(budget.saturating_add(4096)),
         None => opts.max_tokens,
@@ -137,6 +152,13 @@ pub fn build_anthropic_request(
         );
     }
 
+    if let Some(adaptive) = opts.adaptive_thinking {
+        let mode = if adaptive { "adaptive" } else { "disabled" };
+        body.insert("thinking".into(), json!({"type":mode}));
+    }
+    if let Some(level) = &opts.output_effort {
+        body.insert("output_config".into(), json!({"effort":level}));
+    }
     if !input.context.trim().is_empty() {
         let sys = if opts.enable_cache_control {
             json!({"type": "text", "text": input.context, "cache_control": {"type": "ephemeral"}})
@@ -146,7 +168,14 @@ pub fn build_anthropic_request(
         body.insert("system".into(), Value::Array(vec![sys]));
     }
 
-    let mut messages = vec![json!({"role": "user", "content": input.user_prompt})];
+    let user_content = if input.images.is_empty() {
+        Value::String(input.user_prompt.clone())
+    } else {
+        let mut parts = vec![json!({"type":"text","text":input.user_prompt})];
+        parts.extend(input.images.iter().map(|image| json!({"type":"image","source":{"type":"base64","media_type":image.media_type(),"data":image.encoded()}})));
+        Value::Array(parts)
+    };
+    let mut messages = vec![json!({"role": "user", "content": user_content})];
     if !input.tool_results.is_empty() {
         let mut assistant_content: Vec<Value> = opts
             .signed_continuation

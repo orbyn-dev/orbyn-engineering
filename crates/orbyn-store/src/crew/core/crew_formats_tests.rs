@@ -3,40 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use orbyn_contracts::{AnswerKey, Brief, CrewObject};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::crew::test_fixtures::{brief, key};
 use crate::testing::TempDir;
-
-macro_rules! example {
-    ($name:literal) => {
-        include_str!(concat!(
-            "../../../../../docs/crew/protocol/schemas/examples/",
-            $name,
-            ".json"
-        ))
-    };
-}
-
-fn object(text: &str) -> CrewObject {
-    CrewObject::parse(&serde_json::from_str::<Value>(text).unwrap()).unwrap()
-}
-
-fn brief() -> Brief {
-    match object(example!("brief.valid.basic")) {
-        CrewObject::Brief(brief) => brief,
-        _ => unreachable!(),
-    }
-}
-
-fn key() -> AnswerKey {
-    match object(example!("answer-key.valid.basic")) {
-        CrewObject::AnswerKey(key) => key,
-        _ => unreachable!(),
-    }
-}
 
 fn open() -> (TempDir, Store) {
     let dir = TempDir::new();

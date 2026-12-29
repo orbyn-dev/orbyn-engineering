@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { routeHref, useRoute } from "../../../../product/state/route";
 import type { Project } from "../../../../api/types";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
@@ -10,8 +11,8 @@ import { Ic } from "../../shared/parts";
 import { useCrewHref } from "../../shared/nav";
 import { asOf, count, dayMoment, ESCAPES_LIMIT, merges, nameOf, sourceLabel } from "./model";
 import { LogHead, PanelHead, type LogVariant } from "./LogHead";
-import { EscapeTable, GapChip, StateChip } from "./parts";
-import { useEscapeLog } from "./useEscapes";
+import { EscapeLogPager, EscapeTable, GapChip, StateChip } from "./parts";
+import { useEscapeLogPages } from "./useEscapes";
 
 /** How many escape cards the 320 px panel draws, as `escape-narrow-panel` does: the first four, and its line says so. */
 const PANEL_CARDS = 4;
@@ -148,7 +149,7 @@ function PanelCountCard({ log }: { log: EscapeLog }) {
 function EscapeCard({ row, onOpen }: { row: EscapeRow; onOpen(id: string): void }) {
   return (
     <div className="cx-t14card">
-      <button type="button" className="cx-linkname" onClick={() => onOpen(row.id)}>
+      <button type="button" className="cx-linkname" data-escape-id={row.id} onClick={() => onOpen(row.id)}>
         <b>{nameOf(row)}</b>
       </button>
       <div className="cx-t14r">
@@ -188,7 +189,7 @@ function LimitBanner() {
 }
 
 /** What a window with no escape says, at every width. */
-function LogEmpty({ log }: { log: EscapeLog }) {
+function LogEmpty({ log, project }: { log: EscapeLog; project: string }) {
   return (
     <div className="cx-cwstate" style={{ margin: "48px auto 0" }}>
       <b>No escapes in the last {log.window_days} days</b>
@@ -196,7 +197,7 @@ function LogEmpty({ log }: { log: EscapeLog }) {
         {merges(log.merges)}, and no possible, confirmed or dismissed escape. A revert appears here at once as a
         possible escape; so can a later fix or a failed check Crew notices. A merge you mark is confirmed at once.
       </p>
-      <a className="cx-ghost" style={{ height: "28px" }} href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
+      <a className="cx-ghost" style={{ height: "28px" }} href={routeHref({ name: "crew", tab: "activity", filter: "reviewer", repo: project })}>Open Reviewer activity</a>
     </div>
   );
 }
@@ -221,7 +222,10 @@ function WhatCounts({ log }: { log: EscapeLog }) {
           Not shown yet: the log counts only. A rate needs {log.min_merges} merges and counts confirmed escapes only; possible ones stay apart
         </b>
         <span>What it feeds</span>
-        <b>Nothing yet: confirmed escapes feed neither the circuit breaker nor the Router</b>
+        <b>
+          A confirmed escape can lower Autopilot from Full to On in affected areas or restart recovery. Possible and
+          dismissed escapes do not change Autopilot. The Router doesn’t use escape counts
+        </b>
       </div>
     </div>
   );
@@ -252,11 +256,15 @@ export function LiveEscapeLog({
   panel?: boolean;
 }) {
   const [measure, narrow] = useNarrow();
+  const listRootRef = useRef<HTMLDivElement>(null);
   const route = useRoute();
   const inSettings = route.name === "settings";
   const variant: LogVariant = panel ? "panel" : narrow ? "window" : "full";
-  const read = useEscapeLog(project);
+  const pages = useEscapeLogPages(project);
+  const read = pages.read;
   const log = read.status === "ready" ? read.data : null;
+  const rows = pages.rows;
+  const total = pages.total;
   const href = useCrewHref();
   const open = (id: string) => {
     window.location.hash = href({ page: "escape", id });
@@ -272,7 +280,7 @@ export function LiveEscapeLog({
             <b>Escape log</b>
           </div>
         ) : null}
-        <div className="cx-t14pg cx-escape-log">
+        <div ref={listRootRef} className="cx-t14pg cx-escape-log">
           <LogHead variant={variant} project={project} name={name} projects={projects} onPick={onPick} read={read} tab="all" coverage />
           {read.status === "loading" ? <Loading label="Reading escapes" rows={variant === "full" ? 4 : 2} /> : null}
           {read.status === "error" ? <LogError failure={read.error} onRetry={() => void read.reload()} dash={variant === "full" ? "tiles" : "card"} /> : null}
@@ -289,28 +297,46 @@ export function LiveEscapeLog({
                   </span>
                 </div>
               ) : null}
-              {log.total >= ESCAPES_LIMIT ? <LimitBanner /> : null}
-              {log.total === 0 ? (
-                <LogEmpty log={log} />
+              {total >= ESCAPES_LIMIT ? <LimitBanner /> : null}
+              {total === 0 ? (
+                <LogEmpty log={log} project={project} />
               ) : variant === "full" ? (
                 <>
                   <Tiles log={log} />
                   <h5 className="cx-t10h5">
-                    The escapes <span className="cx-t10r">{count(log.total)} in all</span>
-                    {log.total > log.rows.length ? <span className="cx-t10r"> · Showing {count(log.rows.length)} of {count(log.total)}</span> : null}
+                    The escapes <span className="cx-t10r">{count(total)} in all</span>
+                    {total > rows.length ? <span className="cx-t10r"> · Showing {count(rows.length)} of {count(total)}</span> : null}
                   </h5>
-                  <EscapeTable rows={log.rows} onOpen={open} />
+                  <EscapeTable rows={rows} onOpen={open} />
+                  <EscapeLogPager
+                    hasMore={pages.hasMore}
+                    loading={pages.loadingMore}
+                    error={pages.moreError}
+                    shown={rows.length}
+                    onLoadMore={pages.loadMore}
+                    listRootRef={listRootRef}
+                  />
                   <WhatCounts log={log} />
                 </>
               ) : (
                 <>
                   {variant === "window" ? <WindowTiles log={log} /> : <PanelCountCard log={log} />}
-                  <EscapeCards rows={variant === "panel" ? log.rows.slice(0, PANEL_CARDS) : log.rows} onOpen={open} />
+                  <EscapeCards rows={variant === "panel" ? rows.slice(0, PANEL_CARDS) : rows} onOpen={open} />
                   <small style={{ color: "var(--color-muted)", fontSize: "11.5px" }}>
                     {variant === "panel"
-                      ? `Showing ${count(Math.min(log.rows.length, PANEL_CARDS))} of ${count(log.total)}. The table, the timeline of an escape and its check are behind Open in Crew.`
-                      : `Showing ${count(log.rows.length)} of ${count(log.total)} · newest found first`}
+                      ? `Showing ${count(Math.min(rows.length, PANEL_CARDS))} of ${count(total)}. The table, the timeline of an escape and its check are behind Open in Crew.`
+                      : `Showing ${count(rows.length)} of ${count(total)} · newest found first`}
                   </small>
+                  {variant === "window" ? (
+                    <EscapeLogPager
+                      hasMore={pages.hasMore}
+                      loading={pages.loadingMore}
+                      error={pages.moreError}
+                      shown={rows.length}
+                      onLoadMore={pages.loadMore}
+                      listRootRef={listRootRef}
+                    />
+                  ) : null}
                 </>
               )}
             </>

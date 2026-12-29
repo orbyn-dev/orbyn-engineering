@@ -745,7 +745,7 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
 
                 "total": { "totalTokens": 120 }, "last": { "totalTokens": 20 },
 
-                "modelContextWindow": 1000,
+                "modelContextWindow": super::model_context_window(),
 
             },
 

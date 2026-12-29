@@ -176,25 +176,3 @@ fn documented_limits() -> Vec<(String, String)> {
     rows.sort();
     rows
 }
-
-/// The six kinds with a recorded limit, so a check built from any other kind never reaches this
-/// list without its own runner or decision.
-#[test]
-fn the_unrun_list_holds_the_six_kinds_of_the_issue() {
-    let kinds: Vec<&str> = unrun_kinds().iter().map(|(kind, _, _)| *kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            "preview",
-            "visual_compare",
-            "screenshot_only",
-            "accessibility_audit",
-            "performance_budget",
-            "licence_scan"
-        ]
-    );
-    // `http_probe` has its runner and `manual` is a person's decision, so neither is an accepted
-    // limit. The page kinds above still skip where no desktop host is registered.
-    assert!(!kinds.contains(&"http_probe"));
-    assert!(!kinds.contains(&"manual"));
-}

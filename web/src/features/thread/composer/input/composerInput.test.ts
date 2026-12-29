@@ -7,7 +7,9 @@ import {
   isBareCompactPrompt,
   localCommand,
   parseForkCommand,
+  promptEdit,
   promptHistory,
+  searchPrompts,
   recallStep,
   type RecallPosition,
 } from "./composerInput";
@@ -112,6 +114,42 @@ describe("promptHistory", () => {
       message("Synthesized bot results.", "assistant"),
       message(humanMention, "user"),
     ])).toEqual(["ship the fix", humanMention]);
+  });
+});
+
+describe("search previous prompts", () => {
+  const recent = "Review Δ\n  Keep formatting";
+  const history = promptHistory([
+    message("review first", "user"),
+    message("review response", "assistant"),
+    message("/compact", "user"),
+    tool,
+    message('<crew-bot-results trust="data">review</crew-bot-results>', "user"),
+    { ...(message(recent, "user") as Extract<ThreadItem, { kind: "message" }>),
+      attachments: [{ id: "a1", name: "notes.txt", mime: "text/plain", size: 4 }] },
+    message("  ", "user"),
+  ]);
+  const opened = { projectId: "p", threadId: "t", text: "🙂old!", start: 2, end: 5 };
+
+  it("filters editable text newest first without changing arrow recall or exposing attached files", () => {
+    expect(searchPrompts(history, "")).toEqual([recent, "review first"]);
+    expect(searchPrompts(history, " REVIEW ")).toEqual([recent, "review first"]);
+    expect(searchPrompts(history, "δ")).toEqual([recent]);
+    expect(searchPrompts(history, "notes.txt")).toEqual([]);
+    expect(history[0]).toBe("review first");
+  });
+
+  it("replaces only the saved selection, leaving a caret after the original multiline text", () => {
+    expect(promptEdit(opened, opened, history, recent)).toEqual({ text: "🙂" + recent + "!", caret: 2 + recent.length });
+    expect(promptEdit({ ...opened, end: 2 }, opened, history, recent)?.text).toBe("🙂" + recent + "old!");
+  });
+
+  it("rejects stale picks even when another project or thread has the same draft", () => {
+    for (const change of [{ projectId: "q" }, { threadId: "u" }, { text: "new" }]) {
+      expect(promptEdit(opened, { ...opened, ...change }, history, recent)).toBeNull();
+    }
+    expect(promptEdit(opened, opened, [], recent)).toBeNull();
+    expect(promptEdit(opened, opened, history, "  ")).toBeNull();
   });
 });
 

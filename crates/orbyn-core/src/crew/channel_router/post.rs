@@ -3,13 +3,14 @@ use orbyn_contracts::{
     ThreadChannelState, ThreadPostDecision, ThreadPostRequest, ThreadRouteTarget,
 };
 
+use crate::crew::channel_runner::is_writer_bot_config;
 use crate::error::{CoreError, Result};
 
 use super::ThreadChannelService;
 use super::mentions::{
     bot_matches_identifier, has_everyone_mention, is_continue_command, resolve_mentioned_bots,
 };
-use super::state::{is_builder_writer, summary_from_config};
+use super::state::summary_from_config;
 
 impl ThreadChannelService {
     /// The person always speaks to the parent. Mentions and old drawer hints
@@ -213,7 +214,7 @@ impl ThreadChannelService {
                     );
                     rec.bots.insert(cfg.id.clone(), summary);
                     rec.last_mode = Some(recorded_mode);
-                    if is_builder_writer(cfg) {
+                    if is_writer_bot_config(cfg) {
                         rec.begin_builder_work();
                         if let Some(task) =
                             rec.tasks.iter_mut().find(|t| t.task_id == reply_task_id)

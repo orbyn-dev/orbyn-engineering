@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { desktopPerson } from "./desktop-person";
 import { openPanelTab, startProject, type Service } from "./service";
 import { tabMenuAction } from "../support/workspacePanel";
 
@@ -15,7 +16,7 @@ const git = (...args: string[]) => execFileSync("git", args, { cwd: service.repo
 const write = (name: string, text: string) => writeFileSync(join(service.repo, name), text);
 
 test.beforeAll(async () => {
-  const started = await startProject({ fakeEngines: true });
+  const started = await startProject({ fakeEngines: true, parentStdin: true });
   service = started.service;
   projectId = started.projectId;
   mkdirSync(join(service.repo, "tests"));
@@ -136,6 +137,7 @@ test("the file picker works before saved keybindings arrive", async ({ page }) =
 });
 
 test("files preview by kind, keep the source, and save safely", async ({ page }) => {
+  await desktopPerson(page, service.personKey ?? "");
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${threadId}`);
   const open = async (name: string) => {
@@ -145,18 +147,6 @@ test("files preview by kind, keep the source, and save safely", async ({ page })
     await page.getByRole("dialog", { name: "Command palette" }).getByRole("option", { name: new RegExp(name) }).click();
   };
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
-
-  await open("notes.md");
-  await expect(page.locator(".file-preview strong")).toHaveText("bold");
-  await page.getByRole("radio", { name: "Source" }).click();
-  await expect(page.locator(".file-source")).toContainText("**bold**");
-
-  await page.getByRole("radio", { name: "Edit" }).click();
-  await page.getByRole("textbox", { name: "Edit notes.md" }).fill("# Edited\n");
-  write("notes.md", "# Changed elsewhere\n");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "changed on disk" })).toBeVisible();
-  expect(readFileSync(join(service.repo, "notes.md"), "utf8")).toBe("# Changed elsewhere\n");
 
   await open("data.csv");
   await expect(page.locator(".file-table td").first()).toHaveText("Moon, the");
@@ -170,6 +160,24 @@ test("files preview by kind, keep the source, and save safely", async ({ page })
   await open("page.html");
   await expect(page.frameLocator("iframe.file-frame").getByRole("heading", { name: "Page" })).toBeVisible();
   await expect(page).not.toHaveTitle("pwned");
+
+  await open("notes.md");
+  await expect(page.locator(".file-preview strong")).toHaveText("bold");
+  await page.getByRole("radio", { name: "Source" }).click();
+  await expect(page.locator(".file-source")).toContainText("**bold**");
+
+  await page.getByRole("button", { name: "Edit in Code", exact: true }).click();
+  const workspace = page.getByRole("region", { name: "Code workspace" });
+  const editor = workspace.getByRole("textbox", { name: "notes.md", exact: true });
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("# Edited\n");
+  await expect(workspace.getByRole("button", { name: "Close notes.md, unsaved changes" })).toBeVisible();
+  write("notes.md", "# Changed elsewhere\n");
+  await workspace.getByRole("button", { name: "Save file", exact: true }).click();
+  await expect(workspace.getByRole("alert").filter({ hasText: "notes.md changed on disk" })).toBeVisible();
+  await expect(editor.locator(".cm-line")).toHaveText(["# Edited", ""]);
+  expect(readFileSync(join(service.repo, "notes.md"), "utf8")).toBe("# Changed elsewhere\n");
 });
 
 test("settings rows for background work and projects save", async ({ page }) => {

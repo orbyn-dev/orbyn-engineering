@@ -25,7 +25,7 @@ pub use repos::in_repo;
 pub mod settings;
 pub mod source_control;
 pub use orbyn_store as store;
-pub use orbyn_store::RawThreadEvent;
+pub use orbyn_store::{RawThreadEvent, SendAttempt};
 pub mod tools;
 pub use orbyn_util::util;
 pub mod vcs;

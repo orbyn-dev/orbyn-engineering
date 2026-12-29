@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use orbyn_contracts::{AgUiEvent, ComputerMode, RunState, VoiceConfig, VoiceRoutingMode};
@@ -65,7 +66,9 @@ impl LocalHybridRouter {
         tokio::select! {
             biased;
             () = tok.cancelled() => false,
-            res = tx.send(sentence) => res.is_ok(),
+            // Output failure closes the drain, but captions and conversation history
+            // must still reach their final state.
+            _ = tx.send(sentence) => !tok.is_cancelled(),
         }
     }
     pub(in crate::plugins::voice) fn emit_assistant_text(&self, text: String, is_final: bool) {
@@ -89,22 +92,35 @@ impl LocalHybridRouter {
             VoiceRoutingMode::FastCompanion,
             VoiceConfig::effective_routing_mode,
         );
-        if mode != VoiceRoutingMode::FastCompanion {
-            return false;
-        }
-        let computer_use_enabled = core
-            .computer_use_config()
-            .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
-        let tools = build_talker_tools(computer_use_enabled);
+        let (tools, client) = if self.chief_chat {
+            if mode != VoiceRoutingMode::ChiefChat || !voice_cfg.is_some_and(|cfg| cfg.enabled) {
+                return false;
+            }
+            let Some((tools, client)) =
+                super::super::fast_talker::resolve_chief_chat_client(core, tid)
+            else {
+                return false;
+            };
+            (tools, Some(client))
+        } else {
+            if mode != VoiceRoutingMode::FastCompanion {
+                return false;
+            }
+            let computer_use_enabled = core
+                .computer_use_config()
+                .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
+            let tools = build_talker_tools(computer_use_enabled);
 
-        #[cfg(test)]
-        let client = self
-            .cancel
-            .fast_talker_override()
-            .or_else(|| resolve_fast_talker_client(core, tid, voice_cfg, &tools));
-        #[cfg(not(test))]
-        let client = resolve_fast_talker_client(core, tid, voice_cfg, &tools);
+            #[cfg(test)]
+            let client = self
+                .cancel
+                .fast_talker_override()
+                .or_else(|| resolve_fast_talker_client(core, tid, voice_cfg, &tools));
+            #[cfg(not(test))]
+            let client = resolve_fast_talker_client(core, tid, voice_cfg, &tools);
 
+            (tools, client)
+        };
         let Some(client) = client else {
             return false;
         };
@@ -290,6 +306,15 @@ impl LocalHybridRouter {
         None
     }
 
+    // A muted sentence may have been dequeued before microphone loss or
+    // interruption. Serialize its last state update with turn cancellation.
+    pub(super) fn muted_listening(&self, gen_id: u64, tok: &CancellationToken) {
+        let _playback = self.cancel.playback_guard();
+        if !self.is_stale(gen_id, tok) {
+            let _ = self.events_tx.send(LiveTalkerEvent::Listening);
+        }
+    }
+
     pub(super) async fn drain_tts(
         self,
         mut rx: mpsc::Receiver<String>,
@@ -297,59 +322,165 @@ impl LocalHybridRouter {
         gen_id: u64,
         tok: CancellationToken,
     ) {
+        let mut utterance = 0_u64;
         while let Some(next) = tokio::select! {
             biased;
             () = tok.cancelled() => None,
             v = rx.recv() => v,
         } {
-            let text = next.trim().to_owned();
-            if self.cancel.is_stale(gen_id, &tok) {
-                break;
+            if self.is_stale(gen_id, &tok) {
+                return;
             }
-            if text.is_empty() || !self.tts.is_available() {
+            if next.trim().is_empty() {
                 continue;
             }
-            let mut comp_rx = self.tts.subscribe_completion();
+            // Runtime mute is independent of device capability. Keep draining
+            // captions without probing or starting the audio backend.
+            if self.cancel.tts_muted.load(Ordering::Acquire) {
+                self.muted_listening(gen_id, &tok);
+                continue;
+            }
+            utterance += 1;
+            tracing::debug!(turn = gen_id, utterance, "voice playback dequeued");
+            if !self.tts.is_available() {
+                self.fail_playback(gen_id, &tok, "Speech output is unavailable.");
+                return;
+            }
+            let budget = speech_budget(&next, opts.rate);
+            let completion = self.tts.subscribe_completion();
             let (this, o, k) = (self.clone(), opts.clone(), tok.clone());
             let spoke = tokio::task::spawn_blocking(move || {
-                if this.cancel.is_stale(gen_id, &k) {
-                    return Ok(false);
+                let _playback = this.cancel.playback_guard();
+                if this.is_stale(gen_id, &k) {
+                    return Ok(());
                 }
                 this.tts.speak_with_options(
-                    &text,
+                    next.trim(),
                     o.locale.as_deref(),
                     o.rate,
                     o.voice_name.as_deref(),
                 )?;
-                if this.cancel.is_stale(gen_id, &k) {
+                // An external interrupt may race the blocking native submission.
+                // A replacement drain cannot start until this guard is released.
+                if this.is_stale(gen_id, &k) {
                     let _ = this.tts.stop();
-                    return Ok(false);
                 }
-                Ok::<bool, orbyn_voice::VoiceError>(true)
+                Ok::<(), orbyn_voice::VoiceError>(())
             })
             .await;
-            match spoke {
-                Ok(Ok(true)) => {}
-                Ok(Err(_)) => continue,
-                _ => break,
+            if self.is_stale(gen_id, &tok) {
+                return;
             }
-            if self.tts.supports_completion_callbacks()
-                && let Some(ref mut crx) = comp_rx
-            {
-                while self.tts.is_speaking() && !self.cancel.is_stale(gen_id, &tok) {
-                    tokio::select! {
-                        biased;
-                        () = tok.cancelled() => { let _ = self.tts.stop(); return; }
-                        res = crx.changed() => if res.is_err() { break; },
+            if !matches!(spoke, Ok(Ok(()))) {
+                self.fail_playback(gen_id, &tok, "Speech output could not start.");
+                return;
+            }
+            if let Err(message) = self.wait_for_speech(completion, budget, gen_id, &tok).await {
+                self.fail_playback(gen_id, &tok, message);
+                return;
+            }
+            if self.is_stale(gen_id, &tok) {
+                tracing::debug!(turn = gen_id, utterance, "voice playback cancelled");
+                return;
+            }
+            tracing::debug!(turn = gen_id, utterance, "voice playback finished");
+        }
+    }
+
+    fn fail_playback(&self, gen_id: u64, tok: &CancellationToken, message: &'static str) {
+        let _playback = self.cancel.playback_guard();
+        if self.is_stale(gen_id, tok) {
+            return;
+        }
+        // Mute may have raced a capability check or native submission.
+        if self.cancel.tts_muted.load(Ordering::Acquire) {
+            let _ = self.events_tx.send(LiveTalkerEvent::Listening);
+            return;
+        }
+        // Never retry or advance to the next sentence when delivery is uncertain.
+        let _ = self.tts.stop();
+        tracing::warn!(turn = gen_id, message, "voice playback failed");
+        let _ = self.events_tx.send(LiveTalkerEvent::Error {
+            message: message.into(),
+        });
+    }
+
+    pub(super) async fn wait_for_speech(
+        &self,
+        mut completion: Option<watch::Receiver<u64>>,
+        mut remaining: Duration,
+        gen_id: u64,
+        tok: &CancellationToken,
+    ) -> Result<(), &'static str> {
+        // Notifications are wakeups only. A delayed callback for an older
+        // utterance cannot release the queue while the current one is active.
+        let mut last = None;
+        loop {
+            let paused = {
+                let _playback = self.cancel.playback_guard();
+                if self.is_stale(gen_id, tok) {
+                    return Ok(());
+                }
+                if !self.tts.is_speaking() {
+                    if last != Some(LiveTalkerEvent::Listening) {
+                        let _ = self.events_tx.send(LiveTalkerEvent::Listening);
+                    }
+                    return Ok(());
+                }
+                let paused = self.tts.is_paused();
+                if !paused && remaining.is_zero() {
+                    return Err("Speech completion timed out.");
+                }
+                if paused && last == Some(LiveTalkerEvent::Speaking) {
+                    let _ = self.events_tx.send(LiveTalkerEvent::Listening);
+                    last = Some(LiveTalkerEvent::Listening);
+                } else if !paused
+                    && last != Some(LiveTalkerEvent::Speaking)
+                    && self.tts.playback_started()
+                {
+                    let _ = self.events_tx.send(LiveTalkerEvent::Speaking);
+                    last = Some(LiveTalkerEvent::Speaking);
+                    tracing::debug!(turn = gen_id, "voice playback started");
+                }
+                paused
+            };
+            let started = tokio::time::Instant::now();
+            // Completion has a wakeup. Sample only the startup window at low latency.
+            let tick =
+                Duration::from_millis(if last == Some(LiveTalkerEvent::Speaking) || paused {
+                    250
+                } else {
+                    20
+                });
+            tokio::select! {
+                biased;
+                () = tok.cancelled() => return Ok(()),
+                () = self.cancel.playback_changed.notified() => {},
+                result = async {
+                    match &mut completion {
+                        Some(rx) => rx.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if result.is_err() && self.tts.is_speaking() {
+                        return Err("Speech completion was disconnected.");
                     }
                 }
+                () = tokio::time::sleep(if paused { tick } else { remaining.min(tick) }) => {}
             }
-            if self.cancel.is_stale(gen_id, &tok) {
-                let _ = self.tts.stop();
-                break;
+            if !paused && !self.tts.is_paused() {
+                remaining = remaining.saturating_sub(started.elapsed());
             }
         }
     }
+}
+
+// Leave room for engine startup, spelled-out tokens and scripts without word
+// separators. Even a pathological unpunctuated reply has a finite active limit.
+pub(super) fn speech_budget(text: &str, rate: Option<f32>) -> Duration {
+    let speed = orbyn_voice::tts::clamp_tts_rate(rate.unwrap_or(1.0));
+    let seconds = 10.0 + text.chars().count() as f64 * 0.5 / f64::from(speed);
+    Duration::from_secs_f64(seconds.min(600.0))
 }
 
 #[cfg(test)]

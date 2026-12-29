@@ -9,7 +9,7 @@ let projectId: string;
 let origin: string;
 const site = createServer((request, response) => {
   const mode = new URL(request.url ?? "/", "http://fixture").pathname.slice(1);
-  const field = mode === "password" ? "<input id=target type=password value=synthetic-password>"
+  const field = mode === "masked-field" ? "<input id=target type=password value=synthetic-password>"
     : mode === "otp" ? "<input id=target autocomplete=one-time-code value=123456>"
     : mode === "iframe" ? "<iframe id=target srcdoc=\"<input autofocus onkeydown=parent.postMessage('down','*') onkeyup=parent.postMessage('up','*')>\"></iframe>"
     : ["shadow", "body", "closed-body"].includes(mode) ? "<div id=target></div>"
@@ -30,6 +30,9 @@ const site = createServer((request, response) => {
       const root=target.attachShadow({mode:'open'});root.innerHTML='<input value=synthetic-shadow>';root.firstChild.focus();document.title='ready';
     }else if(${JSON.stringify(mode)}==='iframe'){
       target.addEventListener('load',()=>{target.contentDocument.querySelector('input').focus();document.title='ready';});
+    }else if(${JSON.stringify(mode)}==='masked-field'){
+      target.focus();
+      if(target.type==='password' && document.activeElement===target)document.title='ready';
     }else{target.focus();document.title='ready';}
   </script>`);
 });
@@ -186,7 +189,10 @@ for (const mode of ["button", "password", "otp", "iframe", "shadow", "body", "cl
   test(`human key dispatch survives ${mode} focus while recording labels follow privacy eligibility`, async ({ page }, info) => {
     const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Recording privacy" });
     const base = `/api/threads/${thread.id}`;
-    const tab = await service.api<{ id: string }>("POST", `${base}/previews`, { url: `${origin}/${mode}`, width: 400, height: 200 });
+    // A /password URL suppresses the entire preview. Exercise the focused field's
+    // recording policy on a page that can display the human input surface.
+    const pagePath = mode === "password" ? "masked-field" : mode;
+    const tab = await service.api<{ id: string }>("POST", `${base}/previews`, { url: `${origin}/${pagePath}`, width: 400, height: 200 });
     const endpoint = `${base}/previews/${tab.id}`;
     let primary: unknown;
     try {

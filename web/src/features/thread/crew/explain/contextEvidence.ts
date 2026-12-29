@@ -6,6 +6,7 @@ import {
   asRecord,
   asStringList,
   asText,
+  countOf,
   digestLabel,
   EVIDENCE_LEVEL_LABEL,
   EVIDENCE_LEVEL_TONE,
@@ -129,12 +130,6 @@ function safePaths(values: readonly (string | null | undefined)[], limit = 50): 
     if (out.length >= limit) break;
   }
   return out;
-}
-
-function countOf(value: number | bigint | null | undefined): number | null {
-  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
-  if (typeof value === "bigint" && value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value);
-  return null;
 }
 
 function basename(path: string): string {

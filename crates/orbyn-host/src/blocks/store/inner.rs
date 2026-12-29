@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use orbyn_contracts::CommandBlock;
 
-use super::cursor::{redact, redacted_head};
+use super::cursor::redacted_head;
 use super::{ClearOutcome, MAX_BLOCK_BYTES, MAX_BLOCKS, MAX_CWD_CHARS, MAX_TOTAL_BYTES, Redactor};
 use crate::blocks::parser::{BlockEvent, BlockParser};
 use crate::blocks::text::{MAX_COMMAND_CHARS, TextCleaner, clean_command};
@@ -48,11 +48,11 @@ impl Block {
     pub(super) fn view(&self, redactor: &Redactor) -> CommandBlock {
         CommandBlock {
             id: self.id.clone(),
-            command: self.command.as_deref().map(|text| redact(redactor, text)),
+            command: self.command.as_deref().map(|text| redactor.dotted(text)),
             started_at: self.started_at.clone(),
             ended_at: self.ended_at.clone(),
             exit_code: self.exit_code,
-            cwd: self.cwd.as_deref().map(|text| redact(redactor, text)),
+            cwd: self.cwd.as_deref().map(|text| redactor.dotted(text)),
             output_bytes: self.text.len(),
             truncated: self.truncated,
             dropped_lines: self.dropped_lines,
@@ -255,9 +255,9 @@ fn flush_pending(block: &mut Block, redactor: &Redactor, force: bool) -> usize {
     if commit == 0 {
         return 0;
     }
-    let head = block.pending[..commit].to_owned();
-    block.hidden_text += redactor.span_ranges(&head).len();
-    let redacted = redact(redactor, &head);
+    let head = &block.pending[..commit];
+    block.hidden_text += redactor.span_ranges(head).len();
+    let redacted = redactor.dotted(head);
     block.pending.drain(..commit);
     block.text.push_str(&redacted);
     redacted.len()

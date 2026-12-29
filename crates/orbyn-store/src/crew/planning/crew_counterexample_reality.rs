@@ -154,32 +154,32 @@ fn encode<T: Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?)
 }
 
+fn digest<T: Serialize>(value: &T) -> Result<String> {
+    Ok(sha256_hex(&serde_json::to_vec(value)?))
+}
+
 /// SHA-256 over the frozen binding identity. The source recomputes this before import.
-pub fn reality_binding_digest(identity: &RealityBindingIdentity) -> String {
-    let bytes = serde_json::to_vec(&(REALITY_BINDING_SCHEMA, identity)).unwrap_or_default();
-    sha256_hex(&bytes)
+pub fn reality_binding_digest(identity: &RealityBindingIdentity) -> Result<String> {
+    digest(&(REALITY_BINDING_SCHEMA, identity))
 }
 
 /// SHA-256 over the binding digest and the ordered gate receipt digests.
 pub fn reality_binding_evidence_digest(
     binding_digest: &str,
     gate_receipt_digests: &[String],
-) -> String {
-    let bytes = serde_json::to_vec(&(
+) -> Result<String> {
+    digest(&(
         "orbyn.counterexample.reality-evidence.v1",
         binding_digest,
         gate_receipt_digests,
     ))
-    .unwrap_or_default();
-    sha256_hex(&bytes)
 }
 
 /// SHA-256 over a gate receipt with its digest field empty. Rejects tampered receipts.
-pub fn gate_receipt_digest(receipt: &GateReceipt) -> String {
+pub fn gate_receipt_digest(receipt: &GateReceipt) -> Result<String> {
     let mut copy = receipt.clone();
     copy.digest.clear();
-    let bytes = serde_json::to_vec(&(GATE_RECEIPT_SCHEMA, &copy)).unwrap_or_default();
-    sha256_hex(&bytes)
+    digest(&(GATE_RECEIPT_SCHEMA, &copy))
 }
 
 /// SHA-256 over the closed measurement batch: binding identity + evidence + comparison digest +
@@ -188,21 +188,19 @@ pub fn reality_measurement_digest(
     binding: &RealityComparisonBinding,
     comparison_digest: &str,
     gate_receipt_digests: &[String],
-) -> String {
+) -> Result<String> {
     let evidence_digest = binding
         .evidence
         .as_ref()
         .map(|evidence| evidence.evidence_digest.as_str())
         .unwrap_or("");
-    let bytes = serde_json::to_vec(&(
+    digest(&(
         "orbyn.counterexample.reality-measurement.v1",
         &binding.binding_digest,
         evidence_digest,
         comparison_digest,
         gate_receipt_digests,
     ))
-    .unwrap_or_default();
-    sha256_hex(&bytes)
 }
 
 fn binding_record(
@@ -224,7 +222,7 @@ fn binding_record(
         || binding.identity.comparison_id != comparison
         || binding.state.as_str() != state
         || binding.binding_digest != digest
-        || reality_binding_digest(&binding.identity) != binding.binding_digest
+        || reality_binding_digest(&binding.identity)? != binding.binding_digest
     {
         return Err(CoreError::Stale(
             "The Counterexamples Reality binding is inconsistent.".into(),
@@ -236,7 +234,7 @@ fn binding_record(
             let expected = reality_binding_evidence_digest(
                 &binding.binding_digest,
                 &evidence.gate_receipt_digests,
-            );
+            )?;
             if evidence.evidence_digest != expected {
                 return Err(CoreError::Stale(
                     "The Counterexamples Reality evidence binding is inconsistent.".into(),
@@ -266,7 +264,7 @@ fn receipt_record(conn: &Connection, project: &str, comparison: &str) -> Result<
         if receipt.project_id != project
             || receipt.comparison_id != comparison
             || receipt.digest != digest
-            || gate_receipt_digest(&receipt) != receipt.digest
+            || gate_receipt_digest(&receipt)? != receipt.digest
         {
             return Err(CoreError::Stale(
                 "A Counterexamples gate receipt failed its digest check.".into(),
@@ -279,7 +277,7 @@ fn receipt_record(conn: &Connection, project: &str, comparison: &str) -> Result<
 
 /// Validates and inserts one immutable gate receipt inside the caller's transaction.
 fn insert_gate_receipt(tx: &rusqlite::Transaction<'_>, receipt: &GateReceipt) -> Result<()> {
-    let digest = gate_receipt_digest(receipt);
+    let digest = gate_receipt_digest(receipt)?;
     if receipt.digest != digest {
         return Err(CoreError::Invalid(
             "The gate receipt digest does not match its content.".into(),
@@ -387,7 +385,7 @@ impl Store {
                     .into(),
             ));
         }
-        let digest = reality_binding_digest(&binding.identity);
+        let digest = reality_binding_digest(&binding.identity)?;
         if binding.binding_digest != digest {
             return Err(CoreError::Invalid(
                 "The Counterexamples Reality binding digest does not match its identity.".into(),
@@ -469,7 +467,7 @@ impl Store {
             }
             digests.push(receipt.digest.clone());
         }
-        let evidence_digest = reality_binding_evidence_digest(&binding.binding_digest, &digests);
+        let evidence_digest = reality_binding_evidence_digest(&binding.binding_digest, &digests)?;
         let at = now();
         binding.state = RealityBindingState::Ready;
         binding.evidence = Some(RealityBindingEvidence {
@@ -564,5 +562,19 @@ impl Store {
             )?;
             audit(tx, project, "reality.gate_removed", comparison)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::digest;
+    use crate::error::CoreError;
+
+    #[test]
+    fn digest_surfaces_a_serialization_failure_instead_of_hashing_empty_bytes() {
+        let unencodable = BTreeMap::from([((1u8, 2u8), 3u8)]);
+        assert!(matches!(digest(&unencodable), Err(CoreError::Json(_))));
     }
 }

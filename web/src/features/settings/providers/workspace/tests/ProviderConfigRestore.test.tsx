@@ -7,7 +7,7 @@ import { useWorkspace } from "../../../../../product/state/workspace";
 import { installMockFetch } from "../../../../../test-support";
 import { wire, wireWrites } from "../../../../../wire.test-support";
 import { ProvidersSection } from "../../Providers";
-import { snapshotClock } from "../areas/providerConfigRestore";
+import { snapshotClock, writeSuccessText } from "../areas/providerConfigRestore";
 
 /** W10 `953de2e61` + W9 round 13: Restore previous version in Config — metadata, confirmation, success, refusals. */
 let mock: MockApi;
@@ -267,5 +267,42 @@ describe("Restore previous version", () => {
     expect(screen.getByText("Not offered · provider profile is not edited")).toBeVisible();
     expect(restoreRequests()).toEqual([]);
     expect(mutations()).toEqual([]);
+  });
+
+  it("UX-168: post-write confirmation reflects the updated snapshot state instead of denying restore", async () => {
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
+    const model = await screen.findByRole("textbox", { name: "Model value" });
+    await user.clear(model);
+    await user.type(model, "gpt-6-max");
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("table", { name: "Preview changes" });
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+
+    expect(await screen.findByText(/Written · 1 change/)).toBeVisible();
+    expect(screen.queryByText(/isn't available from this service yet/i)).toBeNull();
+    expect(screen.getByText(/A previous-version snapshot was saved; use Restore previous version below/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Restore previous version" })).toBeEnabled();
+
+    // Helper covers all three snapshot/prior_generation states accurately.
+    expect(writeSuccessText({
+      config: { previous: { generation: "g1", written_at: "2026-12-16T11:31:00Z", sha256: "abc" } },
+      prior_generation: "g0",
+    } as never)).toMatch(/Prior generation: g0\. A previous-version snapshot was saved/);
+    expect(writeSuccessText({
+      config: {},
+      prior_generation: "g0",
+    } as never)).toBe("The profile was updated atomically. Prior generation: g0. No previous-version snapshot is available to restore.");
+    expect(writeSuccessText({
+      config: {},
+    } as never)).toBe("The profile was updated atomically. Comments and unknown fields were preserved.");
+    expect(writeSuccessText({
+      unchanged: true,
+      config: { previous: { generation: "g1", written_at: "2026-12-16T11:31:00Z", sha256: "abc" } },
+      prior_generation: "g0",
+    } as never)).toBe("The profile already had these values; nothing was written.");
   });
 });

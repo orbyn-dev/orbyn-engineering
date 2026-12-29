@@ -1,3 +1,5 @@
+import { ApiFailure } from "../../../api/client";
+import * as flow from "../flow/live/useFlow";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,7 +74,7 @@ describe("the Run page", () => {
     await publish(user, "Save as file");
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(clicks).toHaveLength(1);
-    expect(clicks[0]!.download).toBe("use-next-in-the-auth-redirect-run.html");
+    expect(clicks[0]!.download).toBe("engineering-report-run.html");
     expect(clicks[0]!.getAttribute("href")).toBe("blob:run-page");
     const text = await created[0]!.text();
     expect(text).toContain("<!doctype html>");
@@ -342,7 +344,7 @@ describe("Verify signed proof (frame `runpage-verify`)", () => {
         verifySignal = init.signal ?? undefined;
         return new Promise<Response>((resolve) => { resolveTaskA = resolve; });
       }
-      return Promise.resolve(answer(runPage()));
+      return Promise.resolve(answer(runPage({ task: String(url).includes("task-a") ? "task-a" : "task-b" })));
     }));
     const taskA = taskDetail({ row: { ...taskDetail().row, id: "task-a" } });
     const taskB = taskDetail({ row: { ...taskDetail().row, id: "task-b" } });
@@ -410,10 +412,17 @@ describe("opening a saved run page from another device (frame `runpage-other-dev
   });
 });
 
+// A stalled fetch still aborts on unmount, releasing its shared Crew request slot for the next test.
+const stalledRead = (_url: string, { signal }: RequestInit) => new Promise<Response>((_, reject) => {
+  const abort = () => reject(new DOMException("Aborted", "AbortError"));
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
+});
+
 describe("the Run tab while it reads (frame `runpage-loading`)", () => {
   it("draws no page for the first 400 ms, then the shape with the proof being checked", () => {
     vi.useFakeTimers();
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    vi.stubGlobal("fetch", vi.fn(stalledRead));
     const { container } = render(<RunTab task="task-redirect" pull={142} />);
     // The label is read at once; the page itself is not drawn before the wait, so a quick read does not flash.
     expect(screen.getByRole("status")).toHaveTextContent("Reading the run");
@@ -431,7 +440,7 @@ describe("the Run tab while it reads (frame `runpage-loading`)", () => {
   it("keeps its shape while a quick task read waits on a slow run read", async () => {
     vi.useFakeTimers();
     // The task read answers at once; the run read never does. The page is built from both, so the shape stands in for it.
-    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).endsWith("/run") ? new Promise<Response>(() => {}) : Promise.resolve(answer(taskDetail()))));
+    vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => String(url).endsWith("/run") ? stalledRead(url, init) : Promise.resolve(answer(taskDetail()))));
     const { container } = render(<RunTab task="task-redirect" pull={142} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     act(() => { vi.advanceTimersByTime(MOTION.wait); });
@@ -447,7 +456,7 @@ describe("the Run tab while it reads (frame `runpage-loading`)", () => {
     let answerTask: (value: Response) => void = () => {};
     const taskRead = new Promise<Response>((resolve) => { answerTask = resolve; });
     // The task read answers by hand; the run read never does, so the page asks for the shape again for its own read.
-    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).endsWith("/run") ? new Promise<Response>(() => {}) : taskRead));
+    vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => String(url).endsWith("/run") ? stalledRead(url, init) : taskRead));
     const { container } = render(<RunTab task="task-redirect" pull={142} />);
     act(() => { vi.advanceTimersByTime(MOTION.wait + 200); });
     expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);
@@ -467,4 +476,27 @@ describe("the Run tab while it reads (frame `runpage-loading`)", () => {
     act(() => { vi.advanceTimersByTime(MOTION.wait); });
     expect(container.querySelectorAll(".rp-skel")).toHaveLength(0);
   });
+});
+
+it.each([403, 404])("retires retained evidence on a failed live read (%i) but allows a saved snapshot", async (status) => {
+  const detail = taskDetail();
+  detail.findings[0]!.evidence = "Saved review observation";
+  const original = flow.useRunPage;
+  let denied = false;
+  const data = runPage();
+  vi.spyOn(flow, "useRunPage").mockImplementation((id) => {
+    const state = original(id, false);
+    return denied
+      ? { ...state, data, status: "error", error: new ApiFailure("not_found", "Unavailable", status) }
+      : { ...state, data, status: "ready", error: null };
+  });
+  const view = await renderPage(<RunPage detail={detail} />);
+  expect(screen.getByText("Saved review observation")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Show finding · f1" }));
+  expect(screen.getByText(detail.findings[0]!.claim).closest("li")).toHaveFocus();
+  denied = true;
+  view.rerender(<RunPage detail={detail} />);
+  expect(screen.queryByText("Saved review observation")).toBeNull();
+  view.rerender(<RunPage detail={detail} savedRun={data} fromSavedFile liveTaskAbsent />);
+  expect(screen.getByText("Saved review observation")).toBeVisible();
 });

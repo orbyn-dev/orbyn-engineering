@@ -60,11 +60,7 @@ pub async fn retry_now() -> ResourceTelemetryHistory {
     export_history()
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+use super::diagnostics::lock;
 
 /// The endpoints that are usable. Anything that is not an absolute http or https URL
 /// is ignored rather than guessed at. An `http` URL that carries a user name or password
@@ -115,7 +111,7 @@ struct QueuedSpan {
     span_id: String,
     name: String,
     duration_ms: f64,
-    end_time_unix_nano: String,
+    end_time_unix_nano: i128,
     outcome: Outcome,
 }
 
@@ -191,13 +187,13 @@ impl Exporter {
         end_time_unix_nano: &str,
         outcome: Outcome,
     ) {
-        if self.endpoints.traces.is_none()
-            || !duration_ms.is_finite()
-            || duration_ms < 0.0
-            || !end_time_unix_nano
-                .parse::<i128>()
-                .is_ok_and(|nanos| nanos >= 0)
-        {
+        if self.endpoints.traces.is_none() || !duration_ms.is_finite() || duration_ms < 0.0 {
+            return;
+        }
+        let Ok(end_time_unix_nano) = end_time_unix_nano.parse::<i128>() else {
+            return;
+        };
+        if end_time_unix_nano < 0 {
             return;
         }
         let (Ok(trace_id), Ok(span_id)) = (random_bytes::<16>(), random_bytes::<8>()) else {
@@ -212,7 +208,7 @@ impl Exporter {
             span_id: hex(&span_id),
             name: name.to_owned(),
             duration_ms,
-            end_time_unix_nano: end_time_unix_nano.to_owned(),
+            end_time_unix_nano,
             outcome,
         });
     }
@@ -250,10 +246,10 @@ impl Exporter {
     }
 
     /// One root trace per span, with the ids made at queue time and no attributes beyond the resource's.
-    fn spans_body(spans: &[QueuedSpan]) -> Option<Value> {
+    fn spans_body(spans: &[QueuedSpan]) -> Value {
         let mut rows = Vec::with_capacity(spans.len());
         for span in spans {
-            let end: i128 = span.end_time_unix_nano.parse().ok()?;
+            let end = span.end_time_unix_nano;
             let duration_nanos = (span.duration_ms * 1_000_000.0).round() as i128;
             let start = end.saturating_sub(duration_nanos).max(0);
             let mut row = json!({
@@ -271,10 +267,10 @@ impl Exporter {
             }
             rows.push(row);
         }
-        Some(json!({ "resourceSpans": [{
+        json!({ "resourceSpans": [{
             "resource": resource(),
             "scopeSpans": [{ "scope": { "name": "orbynd" }, "spans": rows }],
-        }] }))
+        }] })
     }
 
     async fn post(&self, url: &str, body: &Value) -> bool {
@@ -334,14 +330,9 @@ impl Exporter {
         if let Some(url) = &self.endpoints.traces {
             let batch: Vec<QueuedSpan> = lock(&self.spans).drain(..).collect();
             if !batch.is_empty() {
-                let sent = match Self::spans_body(&batch) {
-                    Some(body) => {
-                        let accepted = self.post(url, &body).await;
-                        note_attempt("traces", accepted, batch.len());
-                        accepted
-                    }
-                    None => false,
-                };
+                let body = Self::spans_body(&batch);
+                let sent = self.post(url, &body).await;
+                note_attempt("traces", sent, batch.len());
                 if !sent {
                     let mut queue = lock(&self.spans);
                     for span in batch.into_iter().rev() {

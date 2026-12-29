@@ -15,7 +15,7 @@ import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { settingsLabel } from "../settingsSearch";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { Loading } from "../../../product/ui/states";
+import { ErrorState, Loading } from "../../../product/ui/states";
 import { BaseDirectoryDialog } from "./BaseDirectoryDialog";
 import { ProjectIconSetting } from "./ProjectIconSetting";
 import { FallbackModel, ProjectModelDefaults } from "./ProjectModelDefaults";
@@ -281,7 +281,6 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
   if (scope?.catalog) lastCatalog.current = scope.catalog;
   const catalog = scope?.catalog ?? lastCatalog.current;
   if (!scope) return null;
-  // ScopeSentence owns this shared read error and its Retry action.
   if (!catalog) return scope.error ? null : <Loading label="Loading projects" />;
   const selection = catalog.selection;
   let group: ProjectScopeGroup | undefined;
@@ -301,7 +300,9 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
       (selection.reason === "checkout_missing" || selection.reason === "checkout_changed")
         ? "This checkout is no longer available in the selected project and environment."
         : "This project is no longer available."}</p> : !group ?
-      <><p className="setting-line-desc">Choose a project to manage its name, icon, checkouts and actions.</p>
+      <><p className="setting-line-desc">{catalog.groups.length > 0
+        ? "Choose Manage to change a project’s name, icon, checkouts or actions."
+        : "No projects yet. Add one from the workspace to manage it here."}</p>
         {catalog.groups.length > 0 ? (
           <SettingGroup
             id={catalog.groups.length > 1 ? "projects-actions" : undefined}
@@ -328,7 +329,7 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
         <PreferenceGroups groups={[{ title: "", rows: [{
           key: "add_project_base_directory",
           title: "Base directory",
-          description: "Default folder where new projects are created.",
+          description: "New projects start in this folder. Existing projects stay where they are.",
           render: (value, save, control) => <BaseDirectoryControl value={value} save={save} disabled={control.disabled || blocked} />,
         }] }]} />
         {catalog.groups.length <= 1 ? (
@@ -368,6 +369,9 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
 export function ProjectsSection({ hideModelDefaults = false }: { hideModelDefaults?: boolean } = {}) {
   const scope = useSettingsScope();
   return <>
+    {scope?.error ? (
+      <ErrorState compact title="Projects unavailable" failure={scope.error} onRetry={scope.reload} />
+    ) : null}
     <ProjectSelection key={JSON.stringify(scope?.query ?? {})} hideModelDefaults={hideModelDefaults} />
   </>;
 }

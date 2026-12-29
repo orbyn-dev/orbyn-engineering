@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import type { EngineModels } from "../../../api/types";
+import { sameJson } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { syncBotSunglasses } from "../bot-faces/BotFace";
 import { toCanonicalBotRole, type CustomBotRole } from "./botRole";
 import {
+  type WireProjectCrewProfile,
   deleteProjectCrewProfile,
   getCrewSettings,
   getProjectCrewProfile,
@@ -138,6 +140,8 @@ const safeStorage: PersistStorage<PersistedCrewProfiles> = {
 type ProfileRead = "allow-cache" | "require-fresh";
 
 export interface CrewProfileStoreState {
+  // Seed roles are editable before a default roster exists on the service.
+  savedGlobalRoleIds: string[];
   global: CrewGlobalDefaults;
   projects: Record<string, ProjectCrewProfile>;
   hydrateGlobal(signal?: AbortSignal, read?: ProfileRead): Promise<void>;
@@ -185,6 +189,8 @@ let globalSeq = 0;
 let globalWriteChain: Promise<void> = Promise.resolve();
 const projectSeq = new Map<string, number>();
 const projectWriteChains = new Map<string, Promise<void>>();
+// A read of the same confirmed setup must not transfer ownership away from its pending selection.
+const setupResponses = new WeakMap<ProjectCrewProfile, WireProjectCrewProfile>();
 
 const nextProjectSeq = (projectId: string): number => {
   const seq = (projectSeq.get(projectId) ?? 0) + 1;
@@ -199,7 +205,7 @@ function enqueueGlobalWrite(task: () => Promise<void>): void {
   globalWriteChain = globalWriteChain.then(task, task).catch(() => undefined);
 }
 
-function enqueueProjectWrite(projectId: string, task: () => Promise<void>): Promise<void> {
+export function enqueueProjectWrite(projectId: string, task: () => Promise<void>): Promise<void> {
   const prev = projectWriteChains.get(projectId) ?? Promise.resolve();
   const next = prev.then(task, task).catch(() => undefined);
   projectWriteChains.set(projectId, next);
@@ -213,7 +219,7 @@ function enqueueProjectWrite(projectId: string, task: () => Promise<void>): Prom
 
 function syncGlobal(
   next: CrewGlobalDefaults,
-  reconcile: (wire: CrewGlobalDefaults) => void,
+  reconcile: (state: Pick<CrewProfileStoreState, "global" | "savedGlobalRoleIds">) => void,
 ): void {
   const seq = ++globalSeq;
   const payload = toWireGlobalSettings(next);
@@ -223,7 +229,9 @@ function syncGlobal(
     try {
       const wire = await putCrewSettings(payload);
       if (seq !== globalSeq) return;
-      reconcile(fromWireGlobalSettings(wire, next));
+      const global = fromWireGlobalSettings(wire, next);
+      syncUiCrewPrefs(global);
+      reconcile({ global, savedGlobalRoleIds: wire.default_roster.map((bot) => bot.id) });
       reportWrite(null, { state: "saved" });
     } catch {
       if (seq === globalSeq) reportWrite(null, { state: "failed", retry: () => syncGlobal(next, reconcile) });
@@ -234,7 +242,7 @@ function syncGlobal(
 function syncProject(
   profile: ProjectCrewProfile,
   global: CrewGlobalDefaults,
-  reconcile: (next: ProjectCrewProfile) => void,
+  reconcile: (next: ProjectCrewProfile, wire: WireProjectCrewProfile) => void,
   allowRetry = true,
 ): Promise<void> {
   const seq = nextProjectSeq(profile.projectId);
@@ -245,7 +253,7 @@ function syncProject(
     try {
       const wire = await putProjectCrewProfile(profile.projectId, payload);
       if (isLatestProjectSeq(profile.projectId, seq)) {
-        reconcile(fromWireProjectProfile(wire, global, profile, true));
+        reconcile(fromWireProjectProfile(wire, global, profile, true), wire);
         reportWrite(profile.projectId, { state: "saved" });
       }
     } catch {
@@ -257,13 +265,14 @@ function syncProject(
 }
 
 /** Setup keeps a private draft until the service accepts it. Retry from the edited form. */
-export async function saveTeamSetup(profile: ProjectCrewProfile): Promise<boolean> {
-  let saved = false;
-  await syncProject(profile, useCrewProfiles.getState().global, (next) => {
+export async function saveTeamSetup(profile: ProjectCrewProfile): Promise<ProjectCrewProfile | undefined> {
+  let saved: ProjectCrewProfile | undefined;
+  await syncProject(profile, useCrewProfiles.getState().global, (next, wire) => {
+    setupResponses.set(next, wire);
     useCrewProfiles.setState((state) => ({
       projects: { ...state.projects, [profile.projectId]: next },
     }));
-    saved = true;
+    saved = next;
   }, false);
   return saved;
 }
@@ -305,10 +314,8 @@ function syncUiCrewPrefs(global: CrewGlobalDefaults): void {
 export const useCrewProfiles = create<CrewProfileStoreState>()(
   persist(
     (set, get) => ({
-      global: {
-        ...DEFAULT_CREW_GLOBAL,
-        roles: cloneRoles(DEFAULT_CREW_GLOBAL.roles),
-      },
+      global: { ...DEFAULT_CREW_GLOBAL, roles: cloneRoles(DEFAULT_CREW_GLOBAL.roles) },
+      savedGlobalRoleIds: [],
       projects: {},
 
       async hydrateGlobal(signal, read = "allow-cache") {
@@ -331,7 +338,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           // whole-profile edit or deletion against newly loaded settings.
           reportWrite(null, null);
           const next = fromWireGlobalSettings(wire, get().global);
-          set({ global: next });
+          set({ global: next, savedGlobalRoleIds: wire.default_roster.map((bot) => bot.id) });
           syncUiCrewPrefs(next);
         } catch (error) {
           if (read === "require-fresh") throw error;
@@ -347,14 +354,15 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         await (projectWriteChains.get(projectId) ?? Promise.resolve());
         if (signal?.aborted || beforeWait !== projectSeq.get(projectId)) return fallback();
         const seq = nextProjectSeq(projectId);
+        const existing = get().projects[projectId];
         try {
           const wire = await getProjectCrewProfile(projectId, signal, read === "require-fresh");
-          if (signal?.aborted || !isLatestProjectSeq(projectId, seq)) return fallback();
+          if (signal?.aborted || !isLatestProjectSeq(projectId, seq) || projectWriteChains.has(projectId)
+            || get().projects[projectId] !== existing) return fallback();
           reportWrite(projectId, null);
-          const next = fromWireProjectProfile(wire, get().global, get().projects[projectId], false);
-          set((state) => ({
-            projects: { ...state.projects, [projectId]: next },
-          }));
+          if (existing && sameJson(setupResponses.get(existing), wire)) return existing;
+          const next = fromWireProjectProfile(wire, get().global, existing, false);
+          set((state) => ({ projects: { ...state.projects, [projectId]: next } }));
           return next;
         } catch (error) {
           if (read === "require-fresh") throw error;
@@ -374,10 +382,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         const next: CrewGlobalDefaults = { ...prev, ...patch, roles, ...(explicit !== undefined ? { defaultFaceStyleExplicit: explicit } : {}) };
         set({ global: next });
         syncUiCrewPrefs(next);
-        syncGlobal(next, (reconciled) => {
-          syncUiCrewPrefs(reconciled);
-          set({ global: reconciled });
-        });
+        syncGlobal(next, set);
       },
 
       updateGlobalRole(id, patch) {
@@ -391,7 +396,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           };
           return { global: nextGlobal };
         });
-        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, set); }
       },
 
       addGlobalRole(role = "build", initial) {
@@ -410,7 +415,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           nextGlobal = { ...state.global, roles: [...existing, next] };
           return { global: nextGlobal };
         });
-        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, set); }
       },
 
       removeGlobalRole(id) {
@@ -422,7 +427,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           };
           return { global: nextGlobal };
         });
-        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, set); }
       },
 
       getProjectProfile(projectId) {

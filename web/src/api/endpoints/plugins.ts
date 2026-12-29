@@ -104,7 +104,8 @@ export const pluginEndpoints = {
 
   /** Validates and persists the Streaming Voice configuration. */
   updateVoiceConfig: (body: VoiceConfig) =>
-    request<VoiceConfig>("PUT", "/api/voice/config", body),
+    // Older services may ignore the enum on the legacy route and save a fallback.
+    request<VoiceConfig>("PUT", body.routing_mode === "chief_chat" ? "/api/voice/config/chief" : "/api/voice/config", body),
 
   /** Current Streaming Voice readiness and model status. */
   voiceStatus: (signal?: AbortSignal) =>

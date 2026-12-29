@@ -1,7 +1,8 @@
+import type { AutopilotForecast } from "../../../../generated/AutopilotForecast";
 import type { AutopilotMergeQueue } from "../../../../generated/AutopilotMergeQueue";
 import type { AutopilotQueueEntry } from "../../../../generated/AutopilotQueueEntry";
 import { plural } from "../../../../lib/format";
-import type { MergeQueueData, MergeQueueRow, RowState } from "./model";
+import type { ForecastState, MergeQueueConflict, MergeQueueData, MergeQueueForecast, MergeQueueRow, RowState } from "./model";
 
 /**
  * The service's merge queue (`GET /api/crew/autopilot/merge-queue`) as the "Merge queue" sub-view draws it (Crew Designs v19
@@ -50,8 +51,24 @@ function formatTaskTitle(taskId: string, titles?: ReadonlyMap<string, string>): 
   return trimmed;
 }
 
+/** Provisional dry-run forecast derived strictly from the backend's `AutopilotForecast`. */
+export function forecastOf(forecast: AutopilotForecast): MergeQueueForecast {
+  const checked = count(forecast.checked);
+  const candidates = count(forecast.queued) + count(forecast.blocked);
+  const conflicts = forecast.conflicts ?? [];
+  const conflictCount = conflicts.length;
+  const conflicting = Boolean(forecast.conflict_forecast) || conflictCount > 0;
+  const state: ForecastState = conflicting ? "conflicting" : checked > 0 ? "clear" : "unchecked";
+  return { state, checked, candidates, conflictCount, partial: checked > 0 && checked < candidates };
+}
+
 /** One entry as the queue draws it, at the position the service sent it. */
-export function rowOf(entry: AutopilotQueueEntry, n: number, titles?: ReadonlyMap<string, string>): MergeQueueRow {
+export function rowOf(
+  entry: AutopilotQueueEntry,
+  n: number,
+  titles?: ReadonlyMap<string, string>,
+  conflict?: MergeQueueConflict,
+): MergeQueueRow {
   return {
     n,
     title: formatTaskTitle(entry.task_id, titles),
@@ -59,6 +76,7 @@ export function rowOf(entry: AutopilotQueueEntry, n: number, titles?: ReadonlyMa
     state: ROW_STATE[entry.state] ?? "waiting",
     status: STATUS[entry.state] ?? entry.state,
     tier: entry.risk,
+    ...(conflict ? { conflict } : {}),
   };
 }
 
@@ -70,7 +88,20 @@ function summaryOf(total: number, merged: number): string {
 
 export function mergeQueueOf(read: AutopilotMergeQueue, titles?: ReadonlyMap<string, string>): MergeQueueData {
   const entries = read.entries;
-  const rows = entries.map((entry, index) => rowOf(entry, index + 1, titles));
+  const conflictsByTask = new Map<string, MergeQueueConflict>();
+  for (const conflict of read.forecast?.conflicts ?? []) {
+    conflictsByTask.set(conflict.task_id, {
+      paths: conflict.paths.map((path) => path.trim()).filter(Boolean),
+      mergeCommit: conflict.merge_commit,
+    });
+  }
+  const rows = entries.map((entry, index) => rowOf(entry, index + 1, titles, conflictsByTask.get(entry.task_id)));
   const merged = entries.filter((entry) => entry.state === "merged").length;
-  return { heading: "Merge queue", summary: summaryOf(read.total, merged), rows, notes: [] };
+  return {
+    heading: "Merge queue",
+    summary: summaryOf(read.total, merged),
+    rows,
+    ...(read.forecast ? { forecast: forecastOf(read.forecast) } : {}),
+    notes: [],
+  };
 }

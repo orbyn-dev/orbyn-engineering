@@ -52,31 +52,58 @@ pub(super) fn busy(why: &str) -> CoreError {
     CoreError::CrewTaskBusy(why.to_owned())
 }
 
+/// Resolves `(project_id, project_path)` for `owner_thread_id` (a user lead thread or a background crew run)
+/// when the owning project exists, is not removed, and is trusted. Fails closed with [`CoreError::FolderUntrusted`].
+pub(super) fn trusted_owner_project(
+    conn: &rusqlite::Connection,
+    owner_thread_id: &str,
+) -> Result<(String, String)> {
+    let row: Option<(String, String, bool)> = conn
+        .query_row(
+            "SELECT p.id, p.path, p.trusted FROM threads t
+             JOIN projects p ON p.id = t.project_id
+             WHERE t.id = ?1 AND p.removed_at IS NULL
+             UNION ALL
+             SELECT p.id, p.path, p.trusted FROM crew_background_runs r
+             JOIN crew_background b ON b.id = r.background_id
+             JOIN projects p ON p.id = b.project_id
+             WHERE r.id = ?1 AND p.removed_at IS NULL
+             LIMIT 1",
+            [owner_thread_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    match row {
+        Some((project_id, path, true)) => Ok((project_id, path)),
+        _ => Err(CoreError::FolderUntrusted),
+    }
+}
+
 /// Verifies that the project owning `owner_thread_id` (a user lead thread or a background crew run) still exists, is not removed,
 /// and is trusted. Fails closed with [`CoreError::FolderUntrusted`] when the project is missing, removed or untrusted.
 pub(super) fn require_trusted_task_project(
     conn: &rusqlite::Connection,
     owner_thread_id: &str,
 ) -> Result<()> {
-    let trusted: Option<bool> = conn
+    trusted_owner_project(conn, owner_thread_id).map(|_| ())
+}
+
+/// Resolves `(project_id, project_path)` for `task_id` after verifying its owning project exists,
+/// is not removed, and is trusted.
+pub(super) fn trusted_task_project(
+    conn: &rusqlite::Connection,
+    task_id: &str,
+) -> Result<(String, String)> {
+    let owner: String = conn
         .query_row(
-            "SELECT p.trusted FROM threads t
-             JOIN projects p ON p.id = t.project_id
-             WHERE t.id = ?1 AND p.removed_at IS NULL
-             UNION ALL
-             SELECT p.trusted FROM crew_background_runs r
-             JOIN crew_background b ON b.id = r.background_id
-             JOIN projects p ON p.id = b.project_id
-             WHERE r.id = ?1 AND p.removed_at IS NULL
-             LIMIT 1",
-            [owner_thread_id],
+            "SELECT COALESCE((SELECT lead_thread_id FROM crew_runs WHERE task_id = ?1), crew_id)
+             FROM crew_tasks WHERE id = ?1",
+            [task_id],
             |row| row.get(0),
         )
-        .optional()?;
-    if trusted != Some(true) {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("crew task {task_id}")))?;
+    trusted_owner_project(conn, &owner)
 }
 
 /// What one claim writes, and how often it may be taken.
@@ -144,17 +171,7 @@ pub(super) fn take_claim(
 impl Store {
     /// Verifies that the project owning `task_id` exists, is not removed and is trusted.
     pub fn require_trusted_crew_task(&self, task_id: &str) -> Result<()> {
-        let conn = self.reader();
-        let owner: String = conn
-            .query_row(
-                "SELECT COALESCE((SELECT lead_thread_id FROM crew_runs WHERE task_id = ?1), crew_id)
-                 FROM crew_tasks WHERE id = ?1",
-                [task_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| CoreError::NotFound(format!("crew task {task_id}")))?;
-        require_trusted_task_project(&conn, &owner)
+        trusted_task_project(&self.reader(), task_id).map(|_| ())
     }
 
     /// Checks the task's project trust, the task state, takes the claim and writes the intent row in one transaction. A task with

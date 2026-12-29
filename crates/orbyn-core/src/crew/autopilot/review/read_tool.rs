@@ -185,7 +185,7 @@ pub(super) fn read_only_tool_paths(ask: &ActionAsk) -> Option<ReadTool> {
         push_unique(&mut paths, target);
     } else if is_acp
         && !target.is_empty()
-        && !matches!(target, "Read" | "read")
+        && !target.eq_ignore_ascii_case("read")
         && !is_sem_read_tool(target)
         && !target.contains(char::is_whitespace)
     {

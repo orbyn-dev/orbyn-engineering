@@ -99,10 +99,25 @@ impl RunManager {
         role: &str,
         handed: impl FnOnce(&SteerMessage),
     ) -> Result<bool> {
+        self.steer_live_for(thread_id, None, prompt, role, handed)
+    }
+
+    /// Deliver to this exact run or decline. Never queue a correction for a replacement turn.
+    pub(crate) fn steer_live_for(
+        self: &Arc<Self>,
+        thread_id: &str,
+        expected_run: Option<&str>,
+        prompt: &str,
+        role: &str,
+        handed: impl FnOnce(&SteerMessage),
+    ) -> Result<bool> {
         check_prompt(prompt)?;
         let Some(run) = self.store.thread(thread_id)?.active_run else {
             return Ok(false);
         };
+        if expected_run.is_some_and(|id| id != run.id || run.state != RunState::Running) {
+            return Ok(false);
+        }
         if matches!(run.state, RunState::Admitted | RunState::Starting) {
             return Ok(false);
         }
@@ -140,11 +155,18 @@ impl RunManager {
             message_id: steer.message_id.clone(),
             prompt: self.mask_for_engine(&project_id, &steer.prompt)?,
         };
+        if role == "user" {
+            self.store.start_user_steer(run_id, &steer.message_id)?;
+        } else {
+            self.store.append_run_event(
+                run_id,
+                &AgUiEvent::TextMessageStart {
+                    message_id: steer.message_id.clone(),
+                    role: role.into(),
+                },
+            )?;
+        }
         for event in [
-            AgUiEvent::TextMessageStart {
-                message_id: steer.message_id.clone(),
-                role: role.into(),
-            },
             AgUiEvent::TextMessageContent {
                 message_id: steer.message_id.clone(),
                 delta: steer.prompt.clone(),

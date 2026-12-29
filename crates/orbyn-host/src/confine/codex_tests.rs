@@ -456,7 +456,7 @@ mod sandbox {
 
     /// The macOS probe for Codex workers (`docs/crew.md`): the real `codex app-server` starts under
     /// the worker profile with only its private home, answers `initialize`, and the real home stays
-    /// closed. Run by hand: `cargo test -p orbyn-core --lib codex_app_server_starts_under_the_profile -- --ignored`.
+    /// closed. Run by hand: `cargo test -p orbyn-host --lib codex_app_server_starts_under_the_profile -- --ignored`.
     #[test]
     #[ignore = "needs the real codex binary on this Mac"]
     fn codex_app_server_starts_under_the_profile_with_its_private_home() {
@@ -521,7 +521,7 @@ mod sandbox {
     /// Codex's own sandbox off, runs a command inside Orbyn's profile and cannot read the real
     /// home. Needs a throwaway OpenAI API key in `ORBYN_PROBE_OPENAI_API_KEY` (never printed or
     /// stored in the repo; it goes only into the private home's `auth.json`) and the network.
-    /// `cargo test -p orbyn-core --lib codex_one_turn_runs_a_command_under_the_profile -- --ignored --nocapture`
+    /// `cargo test -p orbyn-host --lib codex_one_turn_runs_a_command_under_the_profile -- --ignored --nocapture`
     #[test]
     #[ignore = "needs ORBYN_PROBE_OPENAI_API_KEY and the network"]
     fn codex_one_turn_runs_a_command_under_the_profile() {

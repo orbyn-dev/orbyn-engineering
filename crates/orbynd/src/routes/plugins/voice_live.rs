@@ -28,6 +28,8 @@ fn parse_body<T: DeserializeOwned>(body: &Bytes, label: &str) -> Result<T, CoreE
 
 fn map_live_event(event: LiveTalkerEvent) -> Option<(&'static str, Value)> {
     match event {
+        event @ LiveTalkerEvent::ChiefHandoff(_) => Some(("chief_handoff", json!(event))),
+        LiveTalkerEvent::Speaking => Some(("speaking", json!({ "type": "speaking" }))),
         LiveTalkerEvent::Listening => Some(("listening", json!({ "type": "listening" }))),
         LiveTalkerEvent::UserTranscript { text, is_final } => Some((
             "user_transcript",
@@ -60,7 +62,7 @@ fn map_live_event(event: LiveTalkerEvent) -> Option<(&'static str, Value)> {
 pub(super) fn voice_live_frames(
     core: &Core,
 ) -> Result<impl Stream<Item = (&'static str, Value)> + use<>, CoreError> {
-    let rx = core.subscribe_live_talker();
+    let (rx, handoff) = core.subscribe_live_with_handoff();
     let status = serde_json::to_value(core.live_talker_status()?)?;
     let live = stream::unfold(rx, |mut rx| async move {
         loop {
@@ -75,7 +77,9 @@ pub(super) fn voice_live_frames(
             }
         }
     });
-    Ok(stream::once(async move { ("status", status) }).chain(live))
+    Ok(stream::once(async move { ("status", status) })
+        .chain(stream::iter(handoff.and_then(map_live_event)))
+        .chain(live))
 }
 
 pub(super) async fn voice_live_stream(
@@ -105,6 +109,18 @@ pub(super) async fn voice_live_interrupt(
     State(state): State<AppState>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.interrupt_live_talker().await?))
+}
+
+pub(super) async fn voice_live_tts_pause(
+    State(state): State<AppState>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.pause_live_talker_tts()?))
+}
+
+pub(super) async fn voice_live_tts_resume(
+    State(state): State<AppState>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.resume_live_talker_tts()?))
 }
 
 pub(super) async fn voice_live_transcript(
@@ -154,6 +170,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transcript_retries_cannot_double_deliver_or_cross_sessions() {
+        let folder = crate::routes::fixture::TempDir::new("voice-final-retry");
+        let cfg =
+            orbyn_core::CoreConfig::new(folder.path().join("data"), "http://127.0.0.1:1".into());
+        let core = Arc::new(Core::open(cfg).unwrap());
+        let state = AppState::new(
+            core.clone(),
+            Arc::new(crate::Access::new("token", vec![], None)),
+            false,
+            None,
+        );
+        core.set_voice_config(VoiceConfig {
+            enabled: true,
+            live_provider: LiveTalkerProvider::OpenAiRealtime,
+            ..Default::default()
+        })
+        .unwrap();
+        let start = || {
+            let (backend, handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::OpenAiRealtime);
+            (
+                core.start_live_talker_with_backend(
+                    LiveTalkerStartRequest::default(),
+                    Box::new(backend),
+                ),
+                handle,
+            )
+        };
+        let (initial, _handle) = start();
+        let session = initial.await.unwrap().session_id.unwrap();
+        let post = |key: &str, text: &str| {
+            let body =
+                json!({"text": text, "is_final": true, "session_id": session, "request_id": key})
+                    .to_string();
+            voice_live_transcript(State(state.clone()), Bytes::from(body))
+        };
+        let mut events = core.subscribe_live_talker();
+        let (first, second) = tokio::join!(post("one", "Check login"), post("one", "Check login"));
+        let (_, a) = json_of(first.into_response()).await;
+        let (_, b) = json_of(second.into_response()).await;
+        assert_ne!(a["accepted"], b["accepted"]);
+        assert!(
+            !post("one", "Deploy")
+                .await
+                .into_response()
+                .status()
+                .is_success()
+        );
+        let (_, c) = json_of(post("two", "Check login").await.into_response()).await;
+        assert_eq!(c["accepted"], true);
+        let mut finals = 0;
+        while let Ok(event) = events.try_recv() {
+            if matches!(
+                event,
+                LiveTalkerEvent::UserTranscript { is_final: true, .. }
+            ) {
+                finals += 1;
+            }
+        }
+        assert_eq!(finals, 2);
+        core.stop_live_talker().await;
+        let (next, _next_handle) = start();
+        assert_ne!(
+            next.await.unwrap().session_id.as_deref(),
+            Some(session.as_str())
+        );
+        assert_eq!(
+            post("three", "Check login").await.into_response().status(),
+            StatusCode::BAD_REQUEST
+        );
+        core.stop_live_talker().await;
+    }
+
+    #[tokio::test]
     async fn voice_live_stream_controls_and_ingress_round_trip() {
         let folder = crate::routes::fixture::TempDir::new("voice-live-stream");
         let cfg =
@@ -189,13 +278,19 @@ mod tests {
             .status(),
             StatusCode::BAD_REQUEST
         );
-        assert_eq!(
+        for resp in [
             voice_live_interrupt(State(state.clone()))
                 .await
-                .into_response()
-                .status(),
-            StatusCode::BAD_REQUEST
-        );
+                .into_response(),
+            voice_live_tts_pause(State(state.clone()))
+                .await
+                .into_response(),
+            voice_live_tts_resume(State(state.clone()))
+                .await
+                .into_response(),
+        ] {
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
         assert_eq!(
             voice_live_transcript(
                 State(state.clone()),
@@ -288,6 +383,7 @@ mod tests {
             text: "All checks green.".into(),
             is_final: true,
         });
+        handle.emit(LiveTalkerEvent::Speaking);
         handle.emit(LiveTalkerEvent::TurnNotice {
             kind: VoiceTurnNoticeKind::Steered,
             message: "Added to the active turn.".into(),
@@ -322,6 +418,24 @@ mod tests {
                 json!({ "ok": true, "accepted": false, "muted": true })
             )
         );
+        assert_eq!(
+            json_of(
+                voice_live_tts_pause(State(state.clone()))
+                    .await
+                    .into_response()
+            )
+            .await,
+            (StatusCode::OK, json!({ "ok": true, "paused": false }))
+        );
+        assert_eq!(
+            json_of(
+                voice_live_tts_resume(State(state.clone()))
+                    .await
+                    .into_response()
+            )
+            .await,
+            (StatusCode::OK, json!({ "ok": true, "resumed": false }))
+        );
         let (st, j) = json_of(voice_live_interrupt(State(state)).await.into_response()).await;
         assert_eq!((st, j), (StatusCode::OK, json!({ "ok": true })));
         handle.emit(LiveTalkerEvent::Error {
@@ -343,6 +457,8 @@ mod tests {
 
         for expected in [
             "event: listening",
+            "event: speaking",
+            "\"type\":\"speaking\"",
             "event: user_transcript",
             "Check status",
             "event: assistant_text",

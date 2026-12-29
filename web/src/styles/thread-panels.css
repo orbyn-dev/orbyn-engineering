@@ -319,7 +319,7 @@
     opacity: 0;
   }
 }
-/* Medium and small windows: floats flush under the 44px header with a dismiss scrim. */
+/* Medium and small windows: floats flush under the rendered thread header with a dismiss scrim. */
 .context[data-mode="overlay"]:not([data-maximized]) {
   position: absolute;
   z-index: 10;
@@ -541,9 +541,6 @@
 }
 
 @media (max-width: 599px) {
-  .composer {
-    padding: 0 8px 4px;
-  }
   .hero {
     padding: 0 16px 16px;
   }

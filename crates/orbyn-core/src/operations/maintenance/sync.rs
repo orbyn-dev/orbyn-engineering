@@ -76,9 +76,29 @@ impl Core {
     /// One pass of automatic pull, for projects that asked. Only a checkout sitting
     /// on the remote's default branch moves, and a failure waits for the next pass.
     pub async fn auto_pull(&self) {
-        for project in self.store.list_projects().unwrap_or_default() {
-            let wanted = self.preference("auto_pull", Some(&project.id));
-            if !project.is_git || !project.trusted || wanted.ok() != Some(json!(true)) {
+        let projects = match self.store.list_projects() {
+            Ok(projects) => projects,
+            Err(error) => {
+                tracing::debug!(%error, "could not list projects for automatic pull");
+                return;
+            }
+        };
+        for project in projects {
+            if !project.is_git || !project.trusted {
+                continue;
+            }
+            let wanted = match self.preference("auto_pull", Some(&project.id)) {
+                Ok(wanted) => wanted,
+                Err(error) => {
+                    tracing::debug!(
+                        %error,
+                        project_id = %project.id,
+                        "could not read auto_pull preference"
+                    );
+                    continue;
+                }
+            };
+            if wanted != json!(true) {
                 continue;
             }
             let cwd = Path::new(&project.path);

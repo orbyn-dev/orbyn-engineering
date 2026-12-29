@@ -189,7 +189,11 @@ fn staging_skips_overwrite_when_hash_matches_and_updates_on_change() {
         );
     }
     let u = Some(Path::new("/u"));
-    let exp = Path::new("/u/Library/Application Support/Orbyn Engineering/Computer Use");
+    let exp = if cfg!(target_os = "macos") {
+        Path::new("/Applications")
+    } else {
+        Path::new("/u/Library/Application Support/Orbyn Engineering/Computer Use")
+    };
     assert_eq!(resolve_stage_dir_from(Some(&stage), u), Some(stage));
     assert_eq!(resolve_stage_dir_from(None, u), Some(exp.into()));
 
@@ -366,7 +370,7 @@ async fn gateway_interrupts_and_core_permissions_use_helper_as_single_owner() {
     };
     core.set_computer_use_config(enabled.clone()).unwrap();
     core.store.add_rule(&allow, "person").unwrap();
-    core.computer.sync_safety_monitor(&enabled).await;
+    core.computer.sync_safety_monitor_from_store().await;
     h.driver
         .safety_start(true, true, Some((100.0, 100.0)))
         .await
@@ -408,7 +412,7 @@ async fn gateway_interrupts_and_core_permissions_use_helper_as_single_owner() {
     );
 
     core.set_computer_use_config(enabled.clone()).unwrap();
-    core.computer.sync_safety_monitor(&enabled).await;
+    core.computer.sync_safety_monitor_from_store().await;
     let mut rx = core.computer.subscribe_interrupts();
     assert!(h.safety.inject_key_press(53, true, 2_000).is_none());
     assert!(h.safety.inject_key_press(53, true, 2_150).is_some());
@@ -548,4 +552,35 @@ async fn unavailable_permissions_eperm_liveness_and_orphan_termination() {
         .expect("child must exit after terminate_pids_gracefully")
         .expect("wait child");
     assert!(!status.success());
+}
+
+mod staging;
+
+#[tokio::test]
+async fn cold_controlled_safety_restores_once_and_skips_permission_probes() {
+    let h = spawn_helper();
+    let backend = Arc::new(LocalBackend::with_helper_driver(
+        ComputerConfig::default(),
+        h.driver.clone(),
+    ));
+    let mut cfg = CoreConfig::new(h._dir.path().join("core-data"), "http://127.0.0.1:1".into());
+    cfg.engines.lookup_latest = false;
+    let core = Core::open_with(cfg, backend).unwrap();
+    core.store
+        .save_computer_use_config(&ComputerUseConfig {
+            enabled: true,
+            mode: ComputerMode::Controlled,
+            pointer_pause: true,
+            double_esc_abort: true,
+        })
+        .unwrap();
+
+    let _ = core.computer_permissions().await;
+    assert!(!h.safety.status().active);
+    core.computer.restore_safety_for_input().await;
+    assert!(h.safety.status().active);
+    h.driver.safety_stop().await.unwrap();
+    core.computer.restore_safety_for_input().await;
+    assert!(!h.safety.status().active);
+    h.server.shutdown().await;
 }

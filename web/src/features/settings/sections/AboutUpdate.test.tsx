@@ -64,6 +64,29 @@ it("disables Restart to update while the restart is in flight and leaves Later e
   await waitFor(() => expect(screen.getByRole("button", { name: "Restart to update" })).toBeEnabled());
 });
 
+it("keeps one restart pending through Later and lets the person retry a failed install", async () => {
+  let reject!: (error: Error) => void;
+  const apply = vi.spyOn(api, "applyAppUpdate")
+    .mockReturnValueOnce(new Promise<void>((_, fail) => { reject = fail; }))
+    .mockResolvedValueOnce(undefined);
+  setApp();
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await user.click(await screen.findByRole("button", { name: "Restart to update" }));
+  await user.click(screen.getByRole("button", { name: "Later" }));
+  const fallback = screen.getByRole("button", { name: "Restart to update" });
+  expect(fallback).toBeDisabled();
+  await user.click(fallback);
+  expect(apply).toHaveBeenCalledTimes(1);
+
+  reject(new ApiFailure("apply_failed", "The update could not be installed.", 500));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The update could not be installed.");
+  await user.click(fallback);
+  expect(apply).toHaveBeenCalledTimes(2);
+  expect(apply).toHaveBeenLastCalledWith({ release_id: "release-1", operation: 1 });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("disables Restart to update while the update is installing", async () => {
   const apply = vi.spyOn(api, "applyAppUpdate").mockResolvedValue(undefined as never);
   setApp({ phase: "installing" });

@@ -87,20 +87,36 @@ impl Core {
         let Ok(reviews) = self.store.crew_reviews_of(&fix.subject_id) else {
             return;
         };
-        let task = |id: &str| self.store.crew_task(id).ok().flatten();
-        let last_round = reviews
-            .iter()
-            .filter(|r| r.role == "review")
-            .filter_map(|r| task(&r.task_id))
-            .map(|t| t.created_at)
-            .max()
-            .unwrap_or_default();
+        let mut last_round = String::new();
+        for review in reviews.iter().filter(|r| r.role == "review") {
+            match self.store.crew_task(&review.task_id) {
+                Ok(Some(task)) if task.created_at > last_round => last_round = task.created_at,
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, review_task = %review.task_id, "could not read review task while checking deferred reround");
+                    return;
+                }
+            }
+        }
         // The newest fix that passed after the last round of lanes started.
-        let owed = fixes
-            .iter()
-            .filter_map(|f| task(&f.fix_task_id).filter(|t| t.state == "passed"))
-            .filter(|t| t.updated_at > last_round)
-            .max_by(|a, b| a.updated_at.cmp(&b.updated_at));
+        let mut owed: Option<crate::store::CrewTask> = None;
+        for fix_row in &fixes {
+            match self.store.crew_task(&fix_row.fix_task_id) {
+                Ok(Some(task)) if task.state == "passed" && task.updated_at > last_round => {
+                    if owed
+                        .as_ref()
+                        .is_none_or(|current| task.updated_at > current.updated_at)
+                    {
+                        owed = Some(task);
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, fix_task = %fix_row.fix_task_id, "could not read fix task while checking deferred reround");
+                    return;
+                }
+            }
+        }
         if let Some(passed) = owed {
             self.rerun_lanes(&passed.id, &fix.subject_id).await;
         }
@@ -132,11 +148,19 @@ impl Core {
         let Ok(fixes) = self.store.crew_fixes_of(&review.subject_id) else {
             return;
         };
-        let fixed_places: Vec<(String, String)> = fixes
-            .iter()
-            .filter_map(|x| self.store.crew_finding(&x.finding_id).ok().flatten())
-            .map(|f| (f.lane, f.finding.path.as_str().to_owned()))
-            .collect();
+        let mut fixed_places: Vec<(String, String)> = Vec::new();
+        for fix in &fixes {
+            match self.store.crew_finding(&fix.finding_id) {
+                Ok(Some(found)) => {
+                    fixed_places.push((found.lane, found.finding.path.as_str().to_owned()));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, finding = %fix.finding_id, "could not read fixed finding while summarizing review lane");
+                    return;
+                }
+            }
+        }
         let again = filed
             .iter()
             .filter(|f| {
@@ -180,20 +204,26 @@ impl Core {
         };
         // Lanes read the shared checkout: while another fix of this work is still running its writes would fail their
         // read-only checks. The last fix to pass runs them.
-        if let Ok(fixes) = self.store.crew_fixes_of(subject_id) {
-            for other in fixes.iter().filter(|f| f.fix_task_id != fix_task) {
-                let running = self
-                    .store
-                    .crew_task(&other.fix_task_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|t| {
-                        !matches!(
-                            t.state.as_str(),
-                            "passed" | "stopped" | "cancelled" | "needs_person"
-                        )
-                    });
-                if running {
+        let fixes = match self.store.crew_fixes_of(subject_id) {
+            Ok(fixes) => fixes,
+            Err(error) => {
+                tracing::warn!(%error, subject = subject_id, "could not read fixes before rerunning review lanes");
+                return;
+            }
+        };
+        for other in fixes.iter().filter(|f| f.fix_task_id != fix_task) {
+            match self.store.crew_task(&other.fix_task_id) {
+                Ok(Some(t))
+                    if !matches!(
+                        t.state.as_str(),
+                        "passed" | "stopped" | "cancelled" | "needs_person"
+                    ) =>
+                {
+                    return;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, fix_task = %other.fix_task_id, "could not read sibling fix task before rerunning review lanes");
                     return;
                 }
             }
@@ -207,7 +237,13 @@ impl Core {
         let Ok(reviews) = self.store.crew_reviews_of(subject_id) else {
             return;
         };
-        let added_lanes = self.store.crew_added_lanes(subject_id).unwrap_or_default();
+        let added_lanes = match self.store.crew_added_lanes(subject_id) {
+            Ok(added) => added,
+            Err(error) => {
+                tracing::warn!(%error, subject = subject_id, "could not read added review lanes; no reround started");
+                return;
+            }
+        };
         let queued_rows: Vec<crate::store::AddedLane> = added_lanes
             .iter()
             .filter(|a| a.state == "queued" && a.when_mode == "next_round")
@@ -263,11 +299,17 @@ impl Core {
                         && answer["routed"] == true
                         && (answer["worker"].is_object() || answer["worker"].is_string())
                         && let Some(lane_task_id) = answer["task"].as_str()
-                    {
-                        let _ = self.store.mark_added_lane_launched(
+                        && let Err(error) = self.store.mark_added_lane_launched(
                             &q.id,
                             lane_task_id,
                             crate::util::unix_now(),
+                        )
+                    {
+                        tracing::warn!(
+                            %error,
+                            added_lane = %q.id,
+                            lane_task = lane_task_id,
+                            "could not mark added review lane as launched"
                         );
                     }
                 }
@@ -276,5 +318,84 @@ impl Core {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use crate::crew::tests::support::harness::{Turn, brief, key, report, world_tiered};
+
+    #[tokio::test]
+    async fn rerun_lanes_aborts_on_fixes_store_error_instead_of_bypassing_guard() {
+        let w = world_tiered(
+            true,
+            Arc::new(|turn, root| {
+                if turn == 0 {
+                    std::fs::write(root.join("src/lib.txt"), "fn parse_duration() {}\n").unwrap();
+                    Turn::Report(report("done"))
+                } else {
+                    Turn::Hang
+                }
+            }),
+            &[("alpha", false), ("beta", false)],
+            true,
+        )
+        .await;
+        let (started, is_err) = w
+            .start(
+                brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+                key(),
+            )
+            .await;
+        assert!(!is_err, "{started}");
+        let subject_id = started["task"].as_str().unwrap().to_owned();
+        w.until("the work ends", |w| {
+            matches!(
+                w.task(&subject_id).state.as_str(),
+                "passed" | "stopped" | "needs_person"
+            )
+        })
+        .await;
+        assert_eq!(w.task(&subject_id).state, "passed");
+
+        let (review, is_err) = w
+            .call(
+                &w.lead_token,
+                "crew_review",
+                json!({ "task": subject_id, "lanes": ["security"] }),
+            )
+            .await;
+        assert!(!is_err, "{review}");
+        assert!(review["lanes"][0]["task"].is_string(), "{review}");
+        let db_path = w.core.config.data_dir.join("orbyn.sqlite3");
+
+        // Control: when `crew_fixes` is readable, `rerun_lanes` launches round 2 of `security`,
+        // proving this fixture reaches `start_review_run_with` unless the active-fix guard aborts.
+        let before_control = w.core.store.crew_tasks_in_crew(&w.lead).unwrap().len();
+        w.core.rerun_lanes(&subject_id, &subject_id).await;
+        let after_control = w.core.store.crew_tasks_in_crew(&w.lead).unwrap().len();
+        assert_eq!(
+            after_control,
+            before_control + 1,
+            "control fixture must launch a reround lane when crew_fixes is readable"
+        );
+
+        // Fault: when `crew_fixes` errors, `rerun_lanes` must fail closed instead of bypassing
+        // the active-fix concurrency guard and starting round 3.
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute_batch("DROP TABLE crew_fixes")
+            .unwrap();
+
+        w.core.rerun_lanes(&subject_id, &subject_id).await;
+        let after_error = w.core.store.crew_tasks_in_crew(&w.lead).unwrap().len();
+        assert_eq!(
+            after_error, after_control,
+            "crew_fixes store error must abort rerun_lanes instead of launching another lane"
+        );
     }
 }

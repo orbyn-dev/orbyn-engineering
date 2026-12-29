@@ -5,6 +5,8 @@
 .dev-head-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dev-head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
 .dev-note { margin: 0; color: var(--color-muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
+.dev-empty { display: flex; flex-direction: column; gap: 8px; }
+.dev-empty-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .dev-list { list-style: none; margin: 0; padding: 0; }
 .dev-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 4px 6px; border: 0; border-top: 1px solid var(--color-border); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .dev-row:disabled { cursor: default; opacity: 0.7; }
@@ -102,6 +104,7 @@
 .dev-float-dock:hover { color: var(--color-text); }
 .dev-float-stage { display: flex; align-items: center; justify-content: center; min-height: 240px; padding: 16px; background: var(--color-sunken); }
 .dev-float-resize { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none; }
+.dev-float .dev-float-resize:focus-visible { outline-offset: -2px; }
 .dev-float-resize::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 7px; height: 7px; border-right: 1px solid var(--color-muted); border-bottom: 1px solid var(--color-muted); }
 
 /* The dev-only preview page (#/preview/devices). */

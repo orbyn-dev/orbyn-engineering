@@ -68,8 +68,14 @@ it("changes-staged: Staged scope reads scope=staged and shows Unstage hunk, Copy
     expect(headerEdit).toHaveAttribute("title", "Unstage to edit");
     expect(headerEdit).toHaveAccessibleDescription("Unstage to edit");
 
-    const linePens = within(patch).getAllByRole("button", { name: "Edit this line" });
+    const linePens = within(patch).getAllByRole("button", { name: /^Edit line \d+$/ });
     expect(linePens).toHaveLength(4);
+    expect(linePens.map((pen) => pen.getAttribute("aria-label"))).toEqual([
+      "Edit line 14",
+      "Edit line 15",
+      "Edit line 16",
+      "Edit line 17",
+    ]);
     for (const pen of linePens) {
       expect(pen).toBeDisabled();
       expect(pen).toHaveAttribute("title", "Unstage to edit");
@@ -165,7 +171,7 @@ it("changes-staged: with Ignore whitespace on, disables Unstage hunk with a tip 
   const unstageButton = screen.getByRole("button", { name: "Unstage hunk" });
   expect(unstageButton).toBeDisabled();
   expect(unstageButton).toHaveAttribute("title", "Turn off Ignore whitespace to unstage");
-  for (const pen of screen.getAllByRole("button", { name: "Edit this line" })) {
+  for (const pen of screen.getAllByRole("button", { name: /^Edit line \d+$/ })) {
     expect(pen).toBeDisabled();
     expect(pen).toHaveAttribute("title", "Unstage to edit");
   }
@@ -185,7 +191,7 @@ it("changes-staged: closes an open Working tree line editor when switching to St
   render(<DiffPanel threadId="t" />);
   await screen.findByRole("button", { name: "Scope: Working tree" });
   await awaitPatch();
-  await user.click(screen.getAllByRole("button", { name: "Edit this line" })[1]!);
+  await user.click(screen.getByRole("button", { name: "Edit line 32" }));
   await screen.findByRole("textbox", { name: "Edit line 32" });
 
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));

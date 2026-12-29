@@ -193,8 +193,7 @@ impl Core {
             (None, None)
         } else {
             let ws_dir = self.workspace_dir(project_id, &run_id, &workspace_id)?;
-            let profile_id = role_needs_browser_profile(req.role)
-                .then(|| format!("crew-bp-{}-{}", req.role.as_str(), workspace_id));
+            let profile_id = Some(format!("crew-bp-{}-{}", req.role.as_str(), workspace_id));
             (Some(ws_dir), profile_id)
         };
 

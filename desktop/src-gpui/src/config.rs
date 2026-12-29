@@ -28,15 +28,6 @@ pub struct GpuiHostConfig {
     pub remember_mode: bool,
 }
 
-impl GpuiHostConfig {
-    /// Environment variables passed when spawning `orbynd` under the GPUI host.
-    ///
-    /// Never includes `person_key` or bearer tokens.
-    pub const fn orbynd_launch_env(&self) -> [(&'static str, &'static str); 2] {
-        orbynd_launch_env()
-    }
-}
-
 /// Environment variables passed when launching `orbynd` with IDE mode enabled.
 ///
 /// Strictly limited to host capability flags; `person_key` is never placed in env vars.
@@ -71,18 +62,7 @@ mod tests {
 
     #[test]
     fn launch_env_sets_ide_flags_without_person_key() {
-        let cfg = GpuiHostConfig {
-            orbynd_url: "http://127.0.0.1:4242".to_string(),
-            orbynd_token: "secret-token".to_string(),
-            person_key: Some("secret-person-key".to_string()),
-            initial_mode: IdeMode::Ade,
-            initial_dock: IdeDockState::Docked,
-            theme: OrbynTheme::Dark,
-            rscode_app_root: None,
-            remember_mode: true,
-        };
-
-        let env = cfg.orbynd_launch_env();
+        let env = orbynd_launch_env();
         assert_eq!(
             env,
             [("ORBYN_IDE_MODE", "1"), ("ORBYN_IDE_HOST", "rscode-gpui"),]
@@ -90,8 +70,7 @@ mod tests {
 
         for (key, value) in env {
             assert!(!key.to_ascii_lowercase().contains("person"));
-            assert_ne!(value, "secret-person-key");
-            assert_ne!(value, "secret-token");
+            assert!(!value.to_ascii_lowercase().contains("token"));
         }
     }
 

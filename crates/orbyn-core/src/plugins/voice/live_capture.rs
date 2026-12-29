@@ -15,6 +15,7 @@ use orbyn_voice::playback::{
     open_default_output_sink,
 };
 use orbyn_voice::tts::TtsEngine;
+use orbyn_voice::turn_detector::should_interrupt_on_partial;
 use orbyn_voice::vad::{AdaptiveSpeechVad, AecMode};
 use serde_json::json;
 use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc};
@@ -109,6 +110,7 @@ pub(super) fn spawn_mic_capture_loop(
     tts: Arc<dyn TtsEngine>,
     muted: Arc<AtomicBool>,
     turn_end_silence_ms: u32,
+    mut owner: super::live::input::CaptureOwner,
 ) -> CaptureHandles {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let reader_stop = Arc::clone(&stop_flag);
@@ -127,10 +129,14 @@ pub(super) fn spawn_mic_capture_loop(
 
         while !reader_stop.load(Ordering::Acquire) {
             let frame = match source.read_chunk(LIVE_MIC_FRAME_SAMPLES) {
-                Ok(Some(frame)) => frame,
-                Ok(None) => break,
-                Err(err) => {
-                    tracing::debug!(%err, "live talker mic capture read ended");
+                Ok(Some(frame)) if !owner.stalled(&frame.samples, std::time::Instant::now()) => {
+                    frame
+                }
+                // A stopped stream is expected only during intentional teardown.
+                _ => {
+                    if !reader_stop.swap(true, Ordering::AcqRel) {
+                        tokio::spawn(owner.lost());
+                    }
                     break;
                 }
             };
@@ -193,6 +199,7 @@ pub(super) async fn drive_live_events(
     session_id: String,
     provider: ContractLiveProvider,
     default_thread_id: Option<String>,
+    chief_chat: bool,
     backend: BackendSlot,
     mut rx: broadcast::Receiver<LiveTalkerEvent>,
     core: Option<Weak<Core>>,
@@ -210,19 +217,30 @@ pub(super) async fn drive_live_events(
             events_tx.clone(),
             Arc::clone(&tts),
             tts_options,
+            chief_chat,
         )
     });
     loop {
         match rx.recv().await {
+            // Only core can issue a receipt. Ignore backend-supplied lookalikes.
+            Ok(LiveTalkerEvent::ChiefHandoff(_)) => continue,
             Ok(event) => {
-                // Never flood control/caption SSE subscribers with raw 24 kHz PCM frames;
-                // every other live event (including both UserTranscript and AssistantText) is
-                // delivered to `events_tx`.
-                if !matches!(event, LiveTalkerEvent::AssistantAudioPcm24k(_)) {
+                // Keep PCM off SSE. Only the controller retiring this session publishes Closed.
+                if !matches!(
+                    event,
+                    LiveTalkerEvent::AssistantAudioPcm24k(_) | LiveTalkerEvent::Closed
+                ) {
                     let _ = events_tx.send(event.clone());
                 }
                 match event {
                     LiveTalkerEvent::UserTranscript { text, is_final } => {
+                        if provider != ContractLiveProvider::LocalHybrid
+                            && is_final
+                            && !text.trim().is_empty()
+                            && let Some(controller) = controller_weak.upgrade()
+                        {
+                            controller.cloud_person_spoke(&session_id);
+                        }
                         let _ = voice_events_tx.send(VoiceStreamEvent {
                             session_id: session_id.clone(),
                             text: text.clone(),
@@ -246,13 +264,15 @@ pub(super) async fn drive_live_events(
                                 let locked = backend.lock().await;
                                 let _ = locked.interrupt_playback().await;
                             }
-                            if let (Some(tid), Some(core_arc)) = (
-                                default_thread_id.as_deref(),
-                                core.as_ref().and_then(Weak::upgrade),
-                            ) {
+                            if !chief_chat
+                                && let (Some(tid), Some(core_arc)) = (
+                                    default_thread_id.as_deref(),
+                                    core.as_ref().and_then(Weak::upgrade),
+                                )
+                            {
                                 cancel_active_runs(&core_arc, tid);
                             }
-                        } else if !is_final && !text.trim().is_empty() {
+                        } else if !is_final && should_interrupt_on_partial(&text, 2) {
                             if tts.is_speaking() {
                                 if let Some(ref router) = hybrid_router {
                                     router.cancel_active_turn();
@@ -295,10 +315,12 @@ pub(super) async fn drive_live_events(
                         }
                         output_sink.clear();
                         let _ = tts.stop();
-                        if let (Some(tid), Some(core_arc)) = (
-                            default_thread_id.as_deref(),
-                            core.as_ref().and_then(Weak::upgrade),
-                        ) {
+                        if !chief_chat
+                            && let (Some(tid), Some(core_arc)) = (
+                                default_thread_id.as_deref(),
+                                core.as_ref().and_then(Weak::upgrade),
+                            )
+                        {
                             cancel_active_runs(&core_arc, tid);
                         }
                     }
@@ -307,7 +329,9 @@ pub(super) async fn drive_live_events(
                         name,
                         arguments,
                     } => {
-                        let result = if let Some(core_arc) = core.as_ref().and_then(Weak::upgrade) {
+                        let result = if chief_chat {
+                            json!({"ok": false, "error": "Tools unavailable."})
+                        } else if let Some(core_arc) = core.as_ref().and_then(Weak::upgrade) {
                             execute_talker_tool(
                                 &core_arc,
                                 default_thread_id.as_deref(),
@@ -329,7 +353,9 @@ pub(super) async fn drive_live_events(
                         }
                     }
                     LiveTalkerEvent::Closed => break,
-                    LiveTalkerEvent::Listening
+                    LiveTalkerEvent::ChiefHandoff(_)
+                    | LiveTalkerEvent::Listening
+                    | LiveTalkerEvent::Speaking
                     | LiveTalkerEvent::Muted { .. }
                     | LiveTalkerEvent::TurnNotice { .. } => {}
                 }
@@ -339,10 +365,6 @@ pub(super) async fn drive_live_events(
         }
     }
 
-    if let Some(ref router) = hybrid_router {
-        router.cancel_active_turn();
-    }
-    output_sink.stop();
     if let Some(controller) = controller_weak.upgrade()
         && let Some(capture) = controller.finish_session(&session_id)
     {
@@ -365,19 +387,64 @@ impl Core {
             .status(&voice_cfg, computer_enabled, key_configured))
     }
 
+    fn check_live_route(
+        &self,
+        voice_cfg: &orbyn_contracts::VoiceConfig,
+        req: &LiveTalkerStartRequest,
+        provider: ContractLiveProvider,
+    ) -> Result<bool> {
+        let route = voice_cfg.effective_routing_mode();
+        if req
+            .expected_routing_mode
+            .is_some_and(|expected| expected != route)
+        {
+            return Err(CoreError::Invalid(
+                "Voice routing changed. Check Streaming Voice settings before calling.".into(),
+            ));
+        }
+        let chief_chat = route == orbyn_contracts::VoiceRoutingMode::ChiefChat;
+        if chief_chat
+            && (req.expected_routing_mode != Some(route)
+                || !req
+                    .call_id
+                    .as_deref()
+                    .is_some_and(super::live::session::valid))
+            || !chief_chat && req.call_id.is_some()
+        {
+            return Err(CoreError::Invalid("Invalid Chief call ID or route.".into()));
+        }
+        if chief_chat
+            && (provider != ContractLiveProvider::LocalHybrid
+                || req.provider.unwrap_or(voice_cfg.live_provider)
+                    != ContractLiveProvider::LocalHybrid
+                || req
+                    .thread_id
+                    .as_deref()
+                    .and_then(|tid| super::fast_talker::resolve_chief_chat_client(self, tid))
+                    .is_none())
+        {
+            return Err(CoreError::Invalid(
+                "Choose a supported Chief chat model and Local Hybrid audio to start Voice Agent."
+                    .into(),
+            ));
+        }
+        Ok(chief_chat)
+    }
+
     /// Starts a full-duplex Live Talker session using the configured provider (`LocalHybrid`
     /// default with zero billing, or Keychain-authenticated `GeminiLive` / `OpenAiRealtime`).
     pub async fn start_live_talker(
         self: &Arc<Self>,
         req: LiveTalkerStartRequest,
     ) -> Result<LiveTalkerStatus> {
-        let voice_cfg = self.voice_config()?;
+        let (permit, voice_cfg) = self.live_start_settings()?;
         if !voice_cfg.enabled {
             return Err(CoreError::Invalid(
                 "Streaming Voice is disabled in settings.".into(),
             ));
         }
         let provider = req.provider.unwrap_or(voice_cfg.live_provider);
+        self.check_live_route(&voice_cfg, &req, provider)?;
         let backend: Box<dyn LiveTalkerBackend> = match provider {
             ContractLiveProvider::LocalHybrid => {
                 Box::new(LocalHybridBackend::new(Arc::clone(&self.voice.inner.tts)))
@@ -412,7 +479,7 @@ impl Core {
             }
         };
         let (mic_input, output_sink) = open_live_io(req.external_audio)?;
-        self.start_live_talker_with_io(req, backend, mic_input, output_sink)
+        self.start_checked_live_talker(req, backend, mic_input, output_sink, voice_cfg, permit)
             .await
     }
 
@@ -434,7 +501,25 @@ impl Core {
         mic_input: Option<Box<dyn AudioSource>>,
         output_sink: Arc<dyn AudioOutputSink>,
     ) -> Result<LiveTalkerStatus> {
-        let voice_cfg = self.voice_config()?;
+        let (permit, voice_cfg) = self.live_start_settings()?;
+        self.start_checked_live_talker(req, backend, mic_input, output_sink, voice_cfg, permit)
+            .await
+    }
+
+    async fn start_checked_live_talker(
+        self: &Arc<Self>,
+        req: LiveTalkerStartRequest,
+        backend: Box<dyn LiveTalkerBackend>,
+        mic_input: Option<Box<dyn AudioSource>>,
+        output_sink: Arc<dyn AudioOutputSink>,
+        voice_cfg: orbyn_contracts::VoiceConfig,
+        permit: tokio_util::sync::CancellationToken,
+    ) -> Result<LiveTalkerStatus> {
+        if self.voice_config()? != voice_cfg {
+            return Err(CoreError::Invalid(
+                "Voice routing changed. Start the call again.".into(),
+            ));
+        }
         if !voice_cfg.enabled {
             return Err(CoreError::Invalid(
                 "Streaming Voice is disabled in settings.".into(),
@@ -443,15 +528,22 @@ impl Core {
         let computer_enabled = self
             .computer_use_config()
             .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
-        let config = build_live_config(&voice_cfg, &req, computer_enabled);
         let provider = from_voice_provider(backend.provider());
+        let chief_chat = self.check_live_route(&voice_cfg, &req, provider)?;
+        let mut config = build_live_config(&voice_cfg, &req, computer_enabled && !chief_chat);
+        if chief_chat {
+            config.tools.clear();
+        }
         let key_configured = self.live_provider_key_configured(provider);
         self.voice
             .inner
             .live
-            .start_with_io(
+            .start_permitted(
+                permit,
                 backend,
                 config,
+                chief_chat,
+                req.call_id,
                 req.thread_id,
                 Some(Arc::downgrade(self)),
                 self.voice.inner.events_tx.clone(),
@@ -466,6 +558,15 @@ impl Core {
     /// Stops any active full-duplex Live Talker session and halts TTS playback.
     pub async fn stop_live_talker(&self) -> LiveTalkerStopResponse {
         self.voice.inner.live.stop(&self.voice.inner.tts).await
+    }
+
+    /// Compare and stop under the same lifecycle lock used for session replacement.
+    pub async fn stop_live_talker_session(&self, expected: &str) -> LiveTalkerStopResponse {
+        self.voice
+            .inner
+            .live
+            .stop_matching(&self.voice.inner.tts, Some(expected))
+            .await
     }
 
     /// Subscribes to structured [`LiveTalkerEvent`] updates for the active Live Talker session.

@@ -10,10 +10,9 @@ use serde_json::{Value, json};
 
 use crate::agents::driver::SteerMessage;
 
-use crate::crew::tests::bus::support::{Duo, duo};
+use crate::crew::tests::bus::support::{Duo, duo, is_running, queued, steered_to};
 use crate::crew::tests::support::harness::{
-    Turn, World, brief, key, report, world, world_refusing_steers, world_refusing_steers_after,
-    world_with,
+    Turn, brief, key, report, world, world_refusing_steers, world_refusing_steers_after, world_with,
 };
 use crate::crew::tests::support::{legacy_steer, queue_worker};
 
@@ -22,36 +21,6 @@ const KINDS: [&str; 5] = ["fact", "question", "handoff", "blocker", "answer"];
 
 fn body(state: &str, kind: &str) -> String {
     format!("{state} {kind} from the lead")
-}
-
-fn queue(w: &World, thread: &str) -> Vec<String> {
-    w.core
-        .store
-        .list_queue(thread)
-        .unwrap()
-        .into_iter()
-        .map(|message| message.prompt)
-        .collect()
-}
-
-/// What a running turn's input was handed for this thread, as the fake engine received it.
-fn steered_to(w: &World, thread: &str) -> Vec<String> {
-    w.steered
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(to, _)| to == thread)
-        .map(|(_, text)| text.clone())
-        .collect()
-}
-
-fn running(w: &World, thread: &str) -> bool {
-    w.core
-        .store
-        .thread(thread)
-        .unwrap()
-        .active_run
-        .is_some_and(|run| run.state == orbyn_contracts::RunState::Running)
 }
 
 fn message(to: &str, kind: &str, body: &str, reply: Option<&str>) -> Value {
@@ -63,7 +32,7 @@ fn message(to: &str, kind: &str, body: &str, reply: Option<&str>) -> Value {
 }
 
 async fn post_from_lead(d: &Duo, args: Value) -> Value {
-    let (sent, error) = d.call(&d.w.lead_token, "crew_post", args).await;
+    let (sent, error) = d.w.call(&d.w.lead_token, "crew_post", args).await;
     assert!(!error, "{sent}");
     sent
 }
@@ -99,8 +68,8 @@ fn delivered_to<'a>(sent: &'a Value, to: &str) -> &'a Value {
 /// A question the worker posts with `crew_post`, not `crew_ask`: an ask that is waiting takes
 /// the answer back inside its own tool call instead of handing it to the running turn.
 async fn question_to_lead(d: &Duo) -> String {
-    let (asked, error) = d
-        .call(
+    let (asked, error) =
+        d.w.call(
             &d.ta,
             "crew_post",
             json!({ "to": "lead", "kind": "question", "body": "Which route, lead?" }),
@@ -158,7 +127,7 @@ async fn every_kind_a_lead_sends_a_busy_worker_steers_the_turn_and_queues_nothin
     let reply = question_to_lead(&d).await;
     let modes = sent_from_lead(&d, "live", &reply, "live").await;
     assert_eq!(modes.len(), KINDS.len());
-    assert!(queue(&d.w, &worker).is_empty(), "the bus wrote the queue");
+    assert!(queued(&d.w, &worker).is_empty(), "the bus wrote the queue");
 
     // Every kind was handed to the turn, under the crew's wrapper and role. The fake's receive
     // task records each steer after the channel accepts it, so wait for all of them first.
@@ -225,7 +194,7 @@ async fn every_kind_to_a_worker_that_is_not_running_is_held_and_never_queued() {
         let reply = question_to_lead(&d).await;
         let steered = d.steered_to(&worker).len();
         sent_from_lead(&d, state, &reply, "held").await;
-        assert!(queue(&d.w, &worker).is_empty(), "{state}: wrote the queue");
+        assert!(queued(&d.w, &worker).is_empty(), "{state}: wrote the queue");
         assert_eq!(
             d.steered_to(&worker).len(),
             steered,
@@ -248,7 +217,7 @@ async fn every_kind_to_a_worker_that_is_not_running_is_held_and_never_queued() {
                 );
             }
             assert!(
-                queue(&d.w, &worker).is_empty(),
+                queued(&d.w, &worker).is_empty(),
                 "{state}: the prompt queued"
             );
         } else {
@@ -347,7 +316,7 @@ async fn only_the_retry_brief_is_queued_toward_a_worker() {
     })
     .await;
     assert!(
-        queue(&w, &worker).is_empty(),
+        queued(&w, &worker).is_empty(),
         "a live lead message wrote the queue"
     );
 
@@ -393,7 +362,7 @@ async fn only_the_retry_brief_is_queued_toward_a_worker() {
         prompts[0]
     );
     assert!(
-        queue(&w, &worker).is_empty(),
+        queued(&w, &worker).is_empty(),
         "the retry brief did not start as exactly one prompt"
     );
     assert_eq!(
@@ -413,7 +382,7 @@ async fn a_refused_live_steer_records_next_turn_and_still_requeues() {
     let task = started["task"].as_str().unwrap().to_owned();
     let worker = w.worker(&task);
     let member = w.core.store.crew_run(&task).unwrap().unwrap().member;
-    w.until("the worker's turn runs", |w| running(w, &worker))
+    w.until("the worker's turn runs", |w| is_running(w, &worker))
         .await;
 
     // The lead's message reaches the running turn, so its delivery row says live.
@@ -462,7 +431,7 @@ async fn a_refused_live_steer_records_next_turn_and_still_requeues() {
     );
 
     // The text is still requeued as today, wrapper and all, for the next turn.
-    let queued = queue(&w, &worker);
+    let queued = queued(&w, &worker);
     assert!(
         queued.iter().any(|prompt| prompt.contains(&message_id)),
         "{queued:?}"
@@ -482,7 +451,7 @@ async fn a_person_steer_with_the_same_text_never_consumes_a_crew_hand_over() {
     let task = started["task"].as_str().unwrap().to_owned();
     let worker = w.worker(&task);
     let member = w.core.store.crew_run(&task).unwrap().unwrap().member;
-    w.until("the worker's turn runs", |w| running(w, &worker))
+    w.until("the worker's turn runs", |w| is_running(w, &worker))
         .await;
 
     let (sent, error) = w
@@ -509,7 +478,7 @@ async fn a_person_steer_with_the_same_text_never_consumes_a_crew_hand_over() {
 
     legacy_steer(&w.core, &worker, &text);
     w.until("the person's refused steer is requeued", |w| {
-        queue(w, &worker).iter().any(|prompt| prompt == &text)
+        queued(w, &worker).iter().any(|prompt| prompt == &text)
     })
     .await;
 
@@ -552,13 +521,13 @@ async fn a_refused_steer_the_bus_did_not_hand_over_writes_no_row() {
     let task = started["task"].as_str().unwrap().to_owned();
     let crew = w.task(&task).crew_id;
     let worker = w.worker(&task);
-    w.until("the worker's turn runs", |w| running(w, &worker))
+    w.until("the worker's turn runs", |w| is_running(w, &worker))
         .await;
 
     // The person's own steer, not a crew message: the engine refuses it and the core requeues it.
     legacy_steer(&w.core, &worker, "also check the docs");
     w.until("the person's refused steer is requeued", |w| {
-        queue(w, &worker)
+        queued(w, &worker)
             .iter()
             .any(|prompt| prompt == "also check the docs")
     })
@@ -635,7 +604,7 @@ async fn lane_message_from_person_steers_codex_live_and_holds_for_acp_until_next
             .iter()
             .any(|s| s.contains("from=\"person\"") && s.contains("Person note 0"))
     );
-    assert!(queue(&d.w, &wa).is_empty());
+    assert!(queued(&d.w, &wa).is_empty());
 
     // Sending to non-steerable ACP worker holds for next turn and drains cleanly on next turn.
     let acp_sent =

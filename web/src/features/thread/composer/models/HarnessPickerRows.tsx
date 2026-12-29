@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import type { ModelInfo } from "../../../../api/types";
 import { parseHarnessModel } from "../../../../product/engines/harnessModel";
 import { navigate, routeHref } from "../../../../product/state/route";
@@ -7,22 +8,40 @@ import { ProviderLogo } from "../../../../product/ui/ProviderLogo";
 export function HarnessModelOptionContent({
   model,
   reasoningEffortLabel,
+  selected = false,
 }: {
   model: ModelInfo;
   reasoningEffortLabel: string | null;
+  selected?: boolean;
 }) {
   const parsed = parseHarnessModel(model);
+  const detail = [
+    model.input_modalities?.includes("image") ? "Images" : null,
+    model.context_window ? `${model.context_window.toLocaleString()} context` : null,
+    parsed.detail,
+  ].filter(Boolean).join(" · ");
   return (
     <span className="model-row-text">
-      <span className="model-option-top">
-        {parsed.profileName ? (
-          <ProviderLogo provider={parsed.brand} size={14} decorative className="model-profile-logo" />
-        ) : null}
-        <b>{parsed.modelName}</b>
-        {parsed.profileName ? <span className="model-via-pill">{parsed.profileName}</span> : null}
-        {reasoningEffortLabel ? <span className="model-option-tag">{reasoningEffortLabel}</span> : null}
+      <span className="model-option-top model-option-primary">
+        <span className="model-option-name">
+          {parsed.profileName ? (
+            <ProviderLogo provider={parsed.brand} size={14} decorative className="model-profile-logo" />
+          ) : null}
+          <b>{parsed.modelName}</b>
+        </span>
+        {selected ? <Check size={14} className="model-check" aria-hidden /> : null}
       </span>
-      {parsed.detail ? <small>{parsed.detail}</small> : null}
+      {parsed.profileName || reasoningEffortLabel ? (
+        <span className="model-option-meta">
+          {parsed.profileName ? (
+            <span className="model-via-pill" title={parsed.profileName}>
+              <span>{parsed.profileName}</span>
+            </span>
+          ) : null}
+          {reasoningEffortLabel ? <span className="model-option-tag">{reasoningEffortLabel}</span> : null}
+        </span>
+      ) : null}
+      {detail ? <small>{detail}</small> : null}
     </span>
   );
 }

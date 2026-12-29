@@ -157,6 +157,7 @@
   transform-box: view-box;
 }
 
+.bb-eyes > .bb-eyes-open,
 .bb-eyes,
 .bb-eye {
   transform-box: fill-box;
@@ -187,13 +188,29 @@
   transform: translateY(-1.5px);
 }
 
-/* Natural ~140ms blink every 4.2–6.0s with deterministic per-bot phase stagger. */
+/* A glance moves the pair together. Each eye can still blink in place. */
+@keyframes bb-idle-gaze {
+  0%, 20%, 42%, 70%, 86%, 100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  24%, 28% {
+    transform: translate(var(--bb-gaze-x), var(--bb-gaze-y)) rotate(var(--bb-tilt-a));
+  }
+  30%, 35% {
+    transform: translate(calc(var(--bb-gaze-x) - var(--bb-refocus, 0px)), var(--bb-gaze-y)) rotate(var(--bb-tilt-a));
+  }
+  74%, 81% {
+    transform: translate(calc(-0.75 * var(--bb-gaze-x)), 0) rotate(var(--bb-tilt-b));
+  }
+}
+
+/* Close quickly, linger for a frame and reopen more softly. */
 @keyframes bb-eye-blink {
-  0%, 93.5%, 96.5%, 100% {
+  0%, 94%, 97.5%, 100% {
     transform: scaleY(1);
   }
-  95% {
-    transform: scaleY(0.1);
+  95%, 95.4% {
+    transform: scaleY(0.14);
   }
 }
 
@@ -208,23 +225,29 @@
 }
 
 @keyframes bb-think-tilt {
-  0%, 100% {
+  0%, 84%, 100% {
     transform: rotate(0deg);
   }
-  35% {
-    transform: rotate(var(--bb-tilt-a, -3deg)) translateY(-1px);
+  18%, 43% {
+    transform: rotate(var(--bb-tilt-a)) translateY(-1px);
   }
-  75% {
-    transform: rotate(var(--bb-tilt-b, 2.5deg));
+  62%, 68% {
+    transform: rotate(var(--bb-tilt-b));
   }
 }
 
 @keyframes bb-hop {
-  0%, 100% {
-    transform: translateY(0) scale(var(--bb-hop-sx, 1.02), var(--bb-hop-sy, 0.97));
+  0%, 49%, 100% {
+    transform: translateY(0) scale(1);
   }
-  45% {
-    transform: translateY(var(--bb-hop-y, -1.8px)) scale(var(--bb-hop-air-sx, 0.98), var(--bb-hop-air-sy, 1.03));
+  8% {
+    transform: translateY(0) scale(var(--bb-hop-sx), var(--bb-hop-sy));
+  }
+  21% {
+    transform: translateY(var(--bb-hop-y)) scale(var(--bb-hop-air-sx), var(--bb-hop-air-sy));
+  }
+  36% {
+    transform: translateY(0) scale(var(--bb-squish-x), var(--bb-squish-y));
   }
 }
 
@@ -240,23 +263,29 @@
 }
 
 @keyframes bb-wave {
-  0%, 100% {
+  0%, 66%, 100% {
     transform: translateY(0) rotate(0deg);
   }
-  30% {
-    transform: translateY(var(--bb-wave-y, -1.6px)) rotate(var(--bb-wave-a, -2.5deg));
+  14%, 35% {
+    transform: translateY(var(--bb-wave-y)) rotate(var(--bb-wave-a));
   }
-  65% {
-    transform: translateY(var(--bb-wave-y2, -1px)) rotate(var(--bb-wave-b, 2.5deg));
+  51% {
+    transform: translateY(var(--bb-wave-y2)) rotate(var(--bb-wave-b));
   }
 }
 
 @keyframes bb-celebrate {
-  0%, 100% {
+  0%, 86%, 100% {
     transform: translateY(0) scale(1);
   }
-  40% {
-    transform: translateY(var(--bb-wave-y, -1.8px)) scale(var(--bb-squish-x, 1.025), var(--bb-squish-y, 0.975));
+  13%, 62% {
+    transform: translateY(0) scale(var(--bb-hop-sx), var(--bb-hop-sy));
+  }
+  37% {
+    transform: translateY(var(--bb-hop-y)) scale(var(--bb-hop-air-sx), var(--bb-hop-air-sy));
+  }
+  74% {
+    transform: translateY(calc(var(--bb-hop-y) * 0.22)) scale(1);
   }
 }
 
@@ -272,7 +301,8 @@
 /* Calmer amplitude and slower rhythm for subtle mode. */
 .bf-root[data-face-style][data-animated="true"] {
   --bb-speed: 1.3;
-  --bb-ease-bounce: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --bb-gaze-x: 1.8px;
+  --bb-gaze-y: -0.9px;
   --bb-squish-x: 1.018;
   --bb-squish-y: 0.982;
   --bb-tilt-a: -3deg;
@@ -292,7 +322,8 @@
 /* Fuller bounce and hop for expressive mode. */
 .bf-root[data-face-style][data-animated="true"][data-anim-mode="expressive"] {
   --bb-speed: 1;
-  --bb-ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --bb-gaze-x: 3px;
+  --bb-gaze-y: -1.6px;
   --bb-squish-x: 1.035;
   --bb-squish-y: 0.955;
   --bb-tilt-a: -5deg;
@@ -311,6 +342,10 @@
 
 /* Crisp micro-amplitude tuning for 16px–24px compact avatars so sidebar rows and inline chips feel alive without clipping. */
 .bf-root[data-face-style][data-animated="true"][data-compact="true"] {
+  --bb-gaze-x: 1.6px;
+  --bb-gaze-y: -0.8px;
+  --bb-squish-x: 1.01;
+  --bb-squish-y: 0.99;
   --bb-tilt-a: -2.2deg;
   --bb-tilt-b: 2deg;
   --bb-hop-y: -1.2px;
@@ -325,9 +360,38 @@
   --bb-compact-s: 0.95;
 }
 
+/* The organic faces have room for a longer look, then a small correction.
+   Scope the angles to the eye pair so they never amplify the head tilt. */
+.bf-root[data-shape][data-anim-mode="expressive"] .bb-eyes > .bb-eyes-open {
+  --bb-gaze-x: 5.5px;
+  --bb-gaze-y: -3.5px;
+  --bb-tilt-a: -10deg;
+  --bb-tilt-b: 6deg;
+  --bb-refocus: 0.9px;
+}
+
+/* Leave breathing room around the inward points on both sides. */
+.bf-root:is([data-shape="star"], [data-shape="clover"])[data-anim-mode="expressive"] .bb-eyes > .bb-eyes-open {
+  --bb-gaze-x: 3.8px;
+  --bb-gaze-y: -2.4px;
+  --bb-tilt-a: -7deg;
+}
+
+.bf-root[data-shape][data-compact="true"][data-anim-mode="expressive"] .bb-eyes > .bb-eyes-open {
+  --bb-gaze-x: 3.2px;
+  --bb-gaze-y: -1.8px;
+  --bb-tilt-a: -6deg;
+  --bb-tilt-b: 4deg;
+  --bb-refocus: 0.5px;
+}
+
 /* Idle faces stay calm on head/sprout while open eyes blink naturally with per-bot phase stagger. */
 .bf-root[data-face-style][data-state="idle"] :is(.bb-head, .bb-sprout) {
   animation: none;
+}
+
+.bf-root[data-face-style][data-animated="true"][data-state="idle"]:not([data-reaction]) .bb-eyes > .bb-eyes-open {
+  animation: bb-idle-gaze calc(var(--bb-speed) * (7.6s + var(--bf-phase, 0) * 0.6s)) cubic-bezier(0.22, 1, 0.36, 1) calc(var(--bf-phase, 0) * -2.6s) infinite;
 }
 
 .bf-root[data-face-style][data-animated="true"][data-state="idle"]:not([data-reaction]) .bb-eye {
@@ -339,12 +403,12 @@
 }
 
 .bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-head {
-  animation: bb-hop calc(var(--bb-speed) * (1.1s + var(--bf-phase, 0) * 0.12s)) var(--bb-ease-bounce) 400ms infinite;
+  animation: bb-hop calc(var(--bb-speed) * (1.45s + var(--bf-phase, 0) * 0.12s)) ease-in-out 400ms infinite;
 }
 
 .bf-root[data-face-style][data-animated="true"][data-size="16"][data-state="working"]:not([data-reaction]) .bb-eyes,
 .studio-live-face .bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-eyes {
-  animation: bb-eye-glance-right calc(var(--bb-speed) * 1.6s) ease-in-out infinite;
+  animation: bb-eye-glance-right calc(var(--bb-speed) * 1.6s) ease-in-out 400ms infinite;
 }
 
 .bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-glint {
@@ -356,22 +420,22 @@
 }
 
 .bf-root[data-face-style][data-animated="true"][data-state="waiting"]:not([data-reaction]) .bb-head {
-  animation: bb-wave calc(var(--bb-speed) * (1.5s + var(--bf-phase, 0) * 0.14s)) ease-in-out 400ms infinite;
+  animation: bb-wave calc(var(--bb-speed) * (2.8s + var(--bf-phase, 0) * 0.14s)) ease-in-out 400ms infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-reaction="verified"] .bb-head {
-  animation: bb-celebrate 700ms var(--bb-ease-bounce);
+/* Illustrated smiles sit alongside the head. Lift their common parent. */
+.bf-root[data-face-style][data-animated="true"][data-reaction="verified"] .bf-shell {
+  animation: bb-celebrate 700ms ease-in-out;
 }
 
 /* Strictly halt motion on disabled states, failed state, offscreen/background, and reduced motion. */
-.bf-root[data-animated="false"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye),
-.bf-root[data-anim-mode="off"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye),
-.bf-root[data-state="failed"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye) {
+.bf-root:is([data-animated="false"], [data-anim-mode="off"], [data-state="failed"])
+  :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eyes-open, .bb-eye) {
   animation: none !important;
 }
 
-.bf-root:is([data-offscreen], [data-background]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye),
-.main-view[hidden] .bf-root :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye) {
+.bf-root:is([data-offscreen], [data-background]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eyes-open, .bb-eye),
+.main-view[hidden] .bf-root :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eyes-open, .bb-eye) {
   animation-play-state: paused !important;
 }
 

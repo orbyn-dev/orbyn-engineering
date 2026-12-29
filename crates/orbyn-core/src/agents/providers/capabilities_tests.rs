@@ -129,7 +129,7 @@ fn tested_version_is_an_adapter_baseline_not_a_connection_or_generation_claim() 
 
 #[test]
 fn reasoning_shapes_are_distinct_and_service_tier_is_separate() {
-    let codex = declaration("codex", Some(EngineTier::Native));
+    let codex = declaration("codex");
     assert_eq!(codex.reasoning.kind, ReasoningControlKind::Enumeration);
     assert_eq!(codex.reasoning.option_id.as_deref(), Some("effort"));
     let tier = codex
@@ -139,14 +139,14 @@ fn reasoning_shapes_are_distinct_and_service_tier_is_separate() {
     assert_eq!(tier.default.as_deref(), Some("default"));
     assert_eq!(codex.readback, ReadbackSupport::Confirmed);
 
-    let opencode = declaration("opencode", Some(EngineTier::Acp));
+    let opencode = declaration("opencode");
     assert_eq!(opencode.reasoning.kind, ReasoningControlKind::NamedVariant);
     assert!(
         opencode.reasoning.values.is_empty(),
         "user-defined variants are discovered, not hard-coded"
     );
 
-    let pi = declaration("pi", Some(EngineTier::Acp));
+    let pi = declaration("pi");
     let ids: Vec<&str> = pi
         .reasoning
         .values
@@ -158,7 +158,7 @@ fn reasoning_shapes_are_distinct_and_service_tier_is_separate() {
         ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
     );
 
-    let claude = declaration("claude", Some(EngineTier::Native));
+    let claude = declaration("claude");
     let effort: Vec<&str> = claude
         .reasoning
         .values
@@ -195,7 +195,7 @@ fn live_registry_instances_keep_their_own_row_and_inherit_family_controls() {
 #[test]
 fn generic_acp_grok_build_and_pi_declarations_match_adapter_truth() {
     for engine in ["gemini", "copilot", "grok", "kimi", "droid"] {
-        let row = declaration(engine, Some(EngineTier::Acp));
+        let row = declaration(engine);
         assert_eq!(
             row.readback,
             ReadbackSupport::Unconfirmed,
@@ -208,14 +208,14 @@ fn generic_acp_grok_build_and_pi_declarations_match_adapter_truth() {
         assert!(row.unverified, "{engine}");
     }
 
-    let cursor = declaration("cursor", Some(EngineTier::Acp));
-    let grok_build = declaration("grok-build", Some(EngineTier::Acp));
+    let cursor = declaration("cursor");
+    let grok_build = declaration("grok-build");
     assert_eq!(grok_build.engine, "grok-build");
     assert_eq!(grok_build.reasoning, cursor.reasoning);
     assert_eq!(grok_build.readback, cursor.readback);
     assert_eq!(grok_build.missing, cursor.missing);
 
-    let pi = declaration("pi", Some(EngineTier::Acp));
+    let pi = declaration("pi");
     let tier = pi
         .service_tier
         .expect("Pi supports service_tier via setServiceTier / orbyn-service-tier");

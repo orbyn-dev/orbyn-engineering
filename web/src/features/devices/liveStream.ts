@@ -168,12 +168,16 @@ export async function streamDeviceFrames(
 
   const poll = async (): Promise<void> => {
     let failures = 0;
-    for (;;) {
-      // The view's one writer owns the service's one-writer lock: no frame request may start beside a write.
-      while (!stopped && isPaused()) await delay(BUSY_CHECK_MS);
-      if (stopped) return;
-      await whenVisible();
-      if (stopped) return;
+    while (!stopped) {
+      // A write can start during a visibility wait, and the window can hide during a write.
+      if (document.hidden) {
+        await whenVisible();
+        continue;
+      }
+      if (isPaused()) {
+        await delay(BUSY_CHECK_MS);
+        continue;
+      }
 
       let wait = FRAME_DELAY_MS;
       try {

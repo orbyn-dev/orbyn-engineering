@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
+import { codeTopBar, editorBox } from "./ide/helpers";
 
 const centreOf = async (locator: Locator) => {
   const box = await locator.boundingBox();
@@ -120,7 +121,7 @@ test.describe("a narrow touch sidebar", () => {
     await expect(sidebar).toHaveCSS("width", "180px");
     const add = sidebar.getByRole("button", { name: "Add project", exact: true });
     await add.tap({ trial: true });
-    const scope = sidebar.getByRole("button", { name: "Filter chats by project", exact: true });
+    const scope = sidebar.getByRole("button", { name: "Projects, filter chats by project", exact: true });
     const active = sidebar.getByRole("button", { name: "Active chats only" });
     await scope.tap({ trial: true });
     await active.tap({ trial: true });
@@ -369,16 +370,23 @@ test("collapsed shortcuts keep their full column beside an unsaved editor", asyn
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true, projectFolders: true })));
   await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, route => route.fulfill({
-    json: [{ path: "src/second.ts", patch: "@@ -0,0 +1 @@\n+first\n", status: "added", additions: 1, deletions: 0 }],
+    json: [{ path: "Cargo.toml", patch: "@@ -0,0 +1 @@\n+first\n", status: "added", additions: 1, deletions: 0 }],
   }));
   await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
   const panel = page.getByRole("complementary", { name: "Thread context" });
   await panel.getByRole("button", { name: "Open a tab" }).click();
   await page.getByRole("menuitem", { name: /^Changes/ }).click();
-  await panel.getByRole("button", { name: "Actions for src/second.ts" }).click();
+  await panel.getByRole("button", { name: "Actions for Cargo.toml" }).click();
   await page.getByRole("menuitem", { name: "Open in tab" }).click();
-  const editor = panel.getByRole("textbox", { name: "Edit src/second.ts" });
-  await editor.fill("pending edit");
+  // Chat previews are read-only. Leave a real unsaved buffer in Code, then return to Chat.
+  const edit = panel.getByRole("button", { name: "Edit in Code", exact: true });
+  await edit.click();
+  const editor = editorBox(page, "Cargo.toml");
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("# pending edit");
+  await expect(editor).toHaveText("# pending edit");
+  await codeTopBar(page).getByRole("button", { name: "Back to Chat" }).click();
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
   await expect(shortcuts).toHaveCSS("width", "56px");
@@ -386,12 +394,13 @@ test("collapsed shortcuts keep their full column beside an unsaved editor", asyn
   expect(main!.x).toBe(56);
   expect(main!.width).toBe(1544);
   for (const row of await shortcuts.locator(".nav-row").all()) await row.click({ trial: true });
-  const search = shortcuts.getByRole("button", { name: "Search chats" });
+  const search = shortcuts.getByRole("button", { name: "Quick jump, search chats" });
   await search.click();
   await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(search).toBeFocused();
-  await expect(editor).toHaveValue("pending edit");
+  await edit.click();
+  await expect(editor).toHaveText("# pending edit");
 });
 
 for (const workspaceLayout of ["console", "reading"]) {

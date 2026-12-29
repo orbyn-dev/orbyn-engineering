@@ -56,25 +56,42 @@ struct StubDriver {
     models: Vec<ModelInfo>,
 }
 
+pub(super) fn stub_descriptor(id: &str, name: &str) -> EngineDescriptor {
+    EngineDescriptor {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        tier: EngineTier::Acp,
+        capabilities: EngineCapabilities {
+            streaming: true,
+            approvals: true,
+            resume: true,
+            mcp: true,
+            sandbox: true,
+            managed: true,
+            skill_delivery: Vec::new(),
+            permission_modes: PermissionMode::ALL.to_vec(),
+            ..Default::default()
+        },
+    }
+}
+
+pub(super) fn stub_probe() -> EngineProbe {
+    EngineProbe {
+        path: std::env::current_exe().ok(),
+        version: Some("1.0.0".into()),
+        auth: Some(AuthState::NotApplicable),
+        ..EngineProbe::default()
+    }
+}
+
+pub(super) fn empty_models() -> CoreResult<Option<ModelCatalog>> {
+    Ok(Some(ModelCatalog::engine(Vec::new())))
+}
+
 #[async_trait]
 impl EngineDriver for StubDriver {
     fn descriptor(&self) -> EngineDescriptor {
-        EngineDescriptor {
-            id: self.id.clone(),
-            name: self.id.clone(),
-            tier: EngineTier::Acp,
-            capabilities: EngineCapabilities {
-                streaming: true,
-                approvals: true,
-                resume: true,
-                mcp: true,
-                sandbox: true,
-                managed: true,
-                skill_delivery: Vec::new(),
-                permission_modes: PermissionMode::ALL.to_vec(),
-                ..Default::default()
-            },
-        }
+        stub_descriptor(&self.id, &self.id)
     }
 
     fn family(&self) -> String {
@@ -82,12 +99,7 @@ impl EngineDriver for StubDriver {
     }
 
     async fn probe(&self) -> EngineProbe {
-        EngineProbe {
-            path: std::env::current_exe().ok(),
-            version: Some("1.0.0".into()),
-            auth: Some(AuthState::NotApplicable),
-            ..EngineProbe::default()
-        }
+        stub_probe()
     }
 
     async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
@@ -99,7 +111,7 @@ impl EngineDriver for StubDriver {
     }
 }
 
-pub(super) fn stub_core(dir: &TempDir, models: Vec<ModelInfo>) -> Arc<Core> {
+pub(super) fn test_core_config(dir: &TempDir) -> CoreConfig {
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
     config.engines.claude_program = "orbyn-test-no-such-claude".into();
@@ -107,10 +119,127 @@ pub(super) fn stub_core(dir: &TempDir, models: Vec<ModelInfo>) -> Arc<Core> {
     config.engines.known_engine_ids = Some(Vec::new());
     config.crew_preview = true;
     config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
+    config
+}
+
+pub(super) fn core_with_driver(dir: &TempDir, driver: Arc<dyn EngineDriver>) -> Arc<Core> {
+    let core = Arc::new(Core::open(test_core_config(dir)).unwrap());
+    core.engines.register(driver);
+    core.runs.ensure_crew_bound(&core);
+    core
+}
+
+pub(super) async fn setup_workspace_project_thread(
+    core: &Core,
+    dir: &TempDir,
+    title: &str,
+    engine: &str,
+) -> (orbyn_contracts::Project, orbyn_contracts::Thread) {
+    let library = crate::testing::library(&dir.path().join("library"));
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(library.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    add_project_and_thread(core, dir, "project", "project", false, title, engine)
+}
+
+pub(super) fn stub_core(dir: &TempDir, models: Vec<ModelInfo>) -> Arc<Core> {
+    let core = Arc::new(Core::open(test_core_config(dir)).unwrap());
     register_stub_engine(&core, "alpha", models);
     core.runs.ensure_crew_bound(&core);
     core
+}
+
+pub(super) fn add_project_and_thread(
+    core: &Core,
+    dir: &TempDir,
+    subdir: &str,
+    name: &str,
+    is_git: bool,
+    title: &str,
+    engine: &str,
+) -> (orbyn_contracts::Project, orbyn_contracts::Thread) {
+    let project_dir = dir.path().join(subdir);
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let project_path = project_dir.to_string_lossy().into_owned();
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: &project_path,
+            name,
+            is_git,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: title.into(),
+            engine: engine.into(),
+            model: None,
+            cwd: project_path,
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    (project, thread)
+}
+
+pub(super) fn add_project_with_worker(
+    core: &Core,
+    dir: &TempDir,
+    subdir: &str,
+    name: &str,
+    worker_title: &str,
+    relation: &str,
+) -> (String, String, String) {
+    let (project, parent) =
+        add_project_and_thread(core, dir, subdir, name, false, "chief", "alpha");
+    let worker = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: worker_title.into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: project.path.clone(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: Some(parent.id.clone()),
+            relation: Some(relation.into()),
+            scratch: false,
+        })
+        .unwrap();
+    (project.id, parent.id, worker.id)
+}
+
+pub(super) fn cos_binding(
+    project_id: &str,
+    thread_id: &str,
+    run_id: &str,
+) -> crate::tools::mcp::McpBinding {
+    crate::tools::mcp::McpBinding {
+        scope: crate::governance::approvals::RunScope {
+            run_id: run_id.to_owned(),
+            thread_id: thread_id.to_owned(),
+            project_id: project_id.to_owned(),
+            engine: "alpha".into(),
+            family: "alpha".into(),
+            mode: PermissionMode::FullAccess,
+            write_scope: None,
+        },
+        permission_prompt: false,
+        skills: Vec::new(),
+    }
 }
 
 pub(super) fn register_stub_engine(core: &Core, id: &str, models: Vec<ModelInfo>) {

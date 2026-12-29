@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AccountApprovalRequest } from "../../generated/AccountApprovalRequest";
 import { relativeTime } from "../../lib/format";
 import { useAsync } from "../../lib/useAsync";
@@ -43,23 +43,40 @@ function refusalText(error: unknown): string {
 }
 
 /** A device that asked to sign in, at the top of the Devices page, with Review and Don't allow. */
-export function ApprovalRequests() {
+export function ApprovalRequests({ fallbackFocusRef }: { fallbackFocusRef?: RefObject<HTMLElement | null> } = {}) {
   const approvals = useApprovals();
   const [reviewing, setReviewing] = useState<AccountApprovalRequest | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const list = approvals.data ?? [];
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const denyButtonRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const pendingFocusRef = useRef<{ id: string; index: number } | null>(null);
+  const list = useMemo(() => approvals.data ?? [], [approvals.data]);
 
   // The request ended (answered, given up, expired or finished by the digits) while its dialog was open.
   const ended = reviewing !== null && approvals.data !== null && !approvals.data.some((request) => request.id === reviewing.id);
 
-  const deny = async (request: AccountApprovalRequest) => {
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || busy !== null || list.some((request) => request.id === pending.id)) return;
+    pendingFocusRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && !(listRef.current?.contains(active) ?? false)) return;
+    const next = list[Math.min(pending.index, list.length - 1)];
+    if (next) denyButtonRefs.current.get(next.id)?.focus();
+    else (headingRef.current ?? fallbackFocusRef?.current)?.focus();
+  }, [busy, fallbackFocusRef, list]);
+
+  const deny = async (request: AccountApprovalRequest, index: number) => {
     if (busy) return;
     setBusy(request.id);
     setProblem(null);
+    pendingFocusRef.current = { id: request.id, index };
     try {
       await accountApi.deny(request.id);
     } catch (error) {
+      if (problemOf(error).kind !== "gone") pendingFocusRef.current = null;
       setProblem(refusalText(error));
     }
     approvals.reload();
@@ -71,13 +88,13 @@ export function ApprovalRequests() {
   return (
     <>
       {problem ? <Failure>{problem}</Failure> : null}
-      <h3 className="ac-devices-label">Sign-in requests</h3>
+      <h3 ref={headingRef} tabIndex={-1} className="ac-devices-label">Sign-in requests</h3>
       {stale ? <div className="ac-loadfail">
         <Failure>Couldn’t check for new sign-ins.</Failure>
         <NativeButton size="sm" onClick={approvals.reload}>Refresh requests</NativeButton>
       </div> : null}
-      <ul className="ac-devs ac-waiting">
-        {list.map((request) => (
+      <ul ref={listRef} className="ac-devs ac-waiting">
+        {list.map((request, index) => (
           <li key={request.id} className="ac-row ac-dev" aria-label={`${request.device_name} asks to sign in`}>
             <div>
               <b>{request.device_name}</b>
@@ -85,8 +102,8 @@ export function ApprovalRequests() {
               <small>{request.allowed ? "Waiting for the six digits" : "Waiting for approval"}{request.near ? ` · ${request.near}` : ""} · {relativeTime(request.asked_at)}</small>
             </div>
             <span className="ac-tags"><StatusPill tone="idle" label={appLabel(request)} /></span>
-            <NativeButton size="sm" disabled={stale || busy !== null} onClick={() => void deny(request)}>Don’t allow</NativeButton>
-            <NativeButton size="sm" variant="primary" disabled={stale || busy !== null || request.allowed} onClick={() => setReviewing(request)}>Review</NativeButton>
+            <NativeButton ref={(node) => { if (node) denyButtonRefs.current.set(request.id, node); else denyButtonRefs.current.delete(request.id); }} size="sm" aria-label={`Don’t allow ${request.device_name}`} disabled={stale || busy !== null} onClick={() => void deny(request, index)}>Don’t allow</NativeButton>
+            <NativeButton size="sm" variant="primary" aria-label={`Review ${request.device_name}`} disabled={stale || busy !== null || request.allowed} onClick={() => setReviewing(request)}>Review</NativeButton>
           </li>
         ))}
       </ul>

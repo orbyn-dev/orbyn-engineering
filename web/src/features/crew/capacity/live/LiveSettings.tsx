@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import { toFailure } from "../../../../lib/useAsync";
 import type { CapacitySampling } from "../../../../generated/CapacitySampling";
@@ -37,7 +37,7 @@ function saveFailure(failure: ApiFailure): string {
  * The limit as the design's stepper: one change fewer or more, and the value reads as a spinbutton, so arrow keys work.
  * It goes down to 0: the service refuses a limit under 1 in its own words, and the page never invents a rule of its own.
  */
-function Stepper({ limit, set }: { limit: number; set(limit: number): void }) {
+function Stepper({ limit, set, spinRef }: { limit: number; set(limit: number): void; spinRef?: Ref<HTMLSpanElement> }) {
   const step = (by: number) => set(Math.max(0, limit + by));
   return (
     <span className="cx-stepper">
@@ -45,6 +45,7 @@ function Stepper({ limit, set }: { limit: number; set(limit: number): void }) {
         <Ic n="minus" sm />
       </button>
       <span
+        ref={spinRef}
         className="cx-sv"
         role="spinbutton"
         tabIndex={0}
@@ -78,50 +79,96 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<ApiFailure | null>(null);
+  const [failureSeq, setFailureSeq] = useState(0);
+  const mountedRef = useRef(true);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const spinRef = useRef<HTMLSpanElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const movedWhileSavingRef = useRef(false);
+  const focusIntentRef = useRef<"open" | "close" | "failure" | null>(null);
   const editing = draft !== null;
+  const pauseEnabled = draft ? draft.pause_enabled : state.pause_enabled;
   const sampled = (draft?.sampling ?? state.sampling) === "one_in_four";
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!saving) return;
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target !== saveRef.current && event.target !== retryRef.current) {
+        movedWhileSavingRef.current = true;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [saving]);
+
+  useEffect(() => {
+    if (saving) return;
+    const intent = focusIntentRef.current;
+    if (!intent) return;
+    focusIntentRef.current = null;
+    const active = document.activeElement;
+    const stayed =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      !active.isConnected ||
+      (intent === "failure" && (active === saveRef.current || active === retryRef.current));
+    if (!stayed) return;
+    if (intent === "open" && editing) {
+      spinRef.current?.focus();
+    } else if (intent === "close" && !editing) {
+      triggerRef.current?.focus();
+    } else if (intent === "failure" && editing && alertRef.current) {
+      retryRef.current?.focus({ preventScroll: true });
+      alertRef.current.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }, [editing, state.settings_saved, failureSeq, saving]);
+
   const open = () => {
+    focusIntentRef.current = "open";
     setFailure(null);
     setDraft({ limit: state.limit, sampling: state.sampling, pause_enabled: state.pause_enabled });
   };
   const cancel = () => {
+    focusIntentRef.current = "close";
     setFailure(null);
     setDraft(null);
   };
   const send = () => {
     if (!draft || saving) return;
     const values = draft;
+    movedWhileSavingRef.current = false;
     setSaving(true);
     setFailure(null);
     void capacityApi
       .saveSettings({ project, limit: values.limit, sampling: values.sampling, pause_enabled: values.pause_enabled })
       .then((saved) => {
+        if (!mountedRef.current) return;
+        if (!movedWhileSavingRef.current) focusIntentRef.current = "close";
         setSaving(false);
         setDraft(null);
         apply(saved);
       })
       .catch((error: unknown) => {
+        if (!mountedRef.current) return;
+        if (!movedWhileSavingRef.current) focusIntentRef.current = "failure";
         setSaving(false);
         setFailure(toFailure(error));
+        setFailureSeq((seq) => seq + 1);
       });
   };
 
   return (
     <>
-      {failure ? (
-        <div className="cx-cwbn cx-red" style={{ margin: "0", alignItems: "flex-start" }} role="alert">
-          <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
-          <span className="cx-why">
-            <b>Can’t save review capacity</b>
-            <span>{saveFailure(failure)}</span>
-          </span>
-          <span className="cx-acts">
-            <button type="button" className="cx-ghost" disabled={saving} onClick={send}>
-              Try again
-            </button>
-          </span>
-        </div>
-      ) : null}
       {state.paused ? (
         <div className="cx-cwbn" style={{ margin: "0" }} role="status">
           <Ic n="info" sm />
@@ -139,7 +186,7 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
             {` ${state.waiting} High and Medium ${state.waiting === 1 ? "change is" : "changes are"} waiting for your review now. Crew keeps starting work whatever the queue holds.`}
           </span>
           <span className="cx-acts">
-            <button type="button" className="cx-btn" onClick={open}>
+            <button ref={triggerRef} type="button" className="cx-btn" onClick={open}>
               Set a limit
             </button>
           </span>
@@ -156,11 +203,11 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
             </small>
           </div>
           {draft ? (
-            <Stepper limit={draft.limit} set={(limit) => setDraft({ ...draft, limit })} />
+            <Stepper limit={draft.limit} set={(limit) => setDraft({ ...draft, limit })} spinRef={spinRef} />
           ) : state.settings_saved ? (
             <span style={{ display: "flex", gap: "14px", alignItems: "center", flexWrap: "wrap" }}>
               <span className="cx-sv">{changes(state.limit)}</span>
-              <button type="button" className="cx-ghost cx-sm" onClick={open}>
+              <button ref={triggerRef} type="button" className="cx-ghost cx-sm" onClick={open}>
                 Change the limit
               </button>
             </span>
@@ -172,8 +219,11 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
           <div>
             <b>When the queue passes it</b>
             <small>
-              Crew doesn’t begin new Low-priority tasks it started itself. Tasks you start, High-priority work and everything already running carry on.
-              {state.settings_saved ? " Paused starts begin by themselves when the queue is back at the limit or under it." : ""}
+              {pauseEnabled
+                ? "Crew doesn’t begin new Low-priority tasks it started itself. Tasks you start, High-priority work and everything already running carry on. Paused starts begin by themselves when the queue is back at the limit or under it."
+                : !state.settings_saved && !draft
+                  ? "Off until you set a limit and turn pausing on. Crew keeps starting work whatever the queue holds. When turned on, Crew pauses new Low-priority tasks it started itself while tasks you start, High-priority work and running work carry on."
+                  : "Off: Crew keeps starting work even when the queue passes your limit. Turn this on to pause new Low-priority tasks Crew started itself while tasks you start, High-priority work and running work carry on."}
             </small>
           </div>
           {draft ? (
@@ -229,6 +279,20 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
           </span>
         </div>
       </div>
+      {failure ? (
+        <div ref={alertRef} className="cx-cwbn cx-red" style={{ margin: "0", alignItems: "flex-start" }} role="alert">
+          <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
+          <span className="cx-why">
+            <b>Can’t save review capacity</b>
+            <span>{saveFailure(failure)}</span>
+          </span>
+          <span className="cx-acts">
+            <button ref={retryRef} type="button" className="cx-ghost" disabled={saving} onClick={send}>
+              Try again
+            </button>
+          </span>
+        </div>
+      ) : null}
       {draft ? (
         <div className="cx-editfoot">
           <span className="cx-hint">Nothing is sent until you press Save.</span>
@@ -236,7 +300,7 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
             <button type="button" className="cx-ghost" disabled={saving} onClick={cancel}>
               Cancel
             </button>
-            <button type="button" className="cx-btn" disabled={saving} onClick={send}>
+            <button ref={saveRef} type="button" className="cx-btn" disabled={saving} onClick={send}>
               Save
             </button>
           </span>

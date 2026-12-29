@@ -84,6 +84,17 @@ describe("Settings › Vault & Redaction (#4638)", () => {
     await waitFor(() => expect(screen.queryByText("STRIPE_SECRET_KEY")).toBeNull());
   });
 
+  it("distinguishes an unreadable Vault from an empty one until retry succeeds", async () => {
+    mock.fail("/api/vault/items", 1, 500, "internal", "Storage unavailable.", "GET");
+    render(<VaultSection />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByText("No saved secrets yet.")).toBeNull();
+    expect(screen.queryByText(/Local Keychain/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add item" })).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText("No saved secrets yet.")).toBeVisible();
+  });
+
   it("renders a flat concise empty state without duplicate Vault heading or 0-count filter strip", async () => {
     const { container } = render(<VaultSection />);
     expect(await screen.findByText("No saved secrets yet.")).toBeVisible();
@@ -92,5 +103,31 @@ describe("Settings › Vault & Redaction (#4638)", () => {
     expect(screen.queryByRole("tablist", { name: "Vault categories" })).toBeNull();
     expect(screen.queryByRole("searchbox", { name: "Filter vault items" })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Add item" })).toHaveLength(1);
+  });
+
+  it("navigates category tabs with roving tabIndex and Arrow/Home/End keys", async () => {
+    const user = userEvent.setup();
+    mock.handle("POST", "/api/vault/items", { name: "GitHub Token", category: "api_token", env_var_name: "GITHUB_TOKEN", secret_value: secret("ghp_", "test_", "1234") });
+    render(<VaultSection />);
+    await screen.findByText("GITHUB_TOKEN");
+
+    const tabs = within(screen.getByRole("tablist", { name: "Vault categories" })).getAllByRole("tab");
+    expect(tabs[0]).toHaveAttribute("tabindex", "0");
+    expect(tabs.slice(1).every((t) => t.getAttribute("tabindex") === "-1")).toBe(true);
+
+    tabs[0]!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[1]).toHaveFocus();
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]).toHaveAttribute("tabindex", "0");
+    expect(tabs[0]).toHaveAttribute("tabindex", "-1");
+
+    await user.keyboard("{End}");
+    expect(tabs[4]).toHaveFocus();
+    expect(tabs[4]).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{Home}");
+    expect(tabs[0]).toHaveFocus();
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
   });
 });

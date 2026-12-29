@@ -19,8 +19,10 @@ import type { CrewDashboard } from "../../src/generated/CrewDashboard";
 import type { CrewTaskLedger } from "../../src/generated/CrewTaskLedger";
 import type { CrewTaskLedgerLine } from "../../src/generated/CrewTaskLedgerLine";
 import type { FlowTaskDetail } from "../../src/generated/FlowTaskDetail";
+import type { ThreadFamily } from "../../src/generated/ThreadFamily";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
 import { cancelOneWorker, cancelQuestion, expectCancelled, startWorker } from "./crew/restartWorker";
+import { serviceBinaries } from "./service/binaries";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
 
 /**
@@ -38,8 +40,7 @@ import { expectNoRawId, expectTitled } from "./needs-you-title";
  */
 
 const WEB = resolve(import.meta.dirname, "../..");
-const BIN = process.env.ORBYN_BIN ?? resolve(WEB, "../target/debug/orbynd");
-const FAKE_ENGINE = resolve(BIN, "../orbyn-fake-engine");
+const { bin: BIN, fake: FAKE_ENGINE } = serviceBinaries(WEB, process.env.ORBYN_BIN);
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
 const OUTCOME = "Write restart.txt, commit it and report it. [crew-worker:restart.txt:the file is committed]";
@@ -331,11 +332,22 @@ test("real worker resumes once, waits for manual recovery on second restart, and
   test.setTimeout(240_000);
   await page.setViewportSize(WINDOW);
 
-  // Start orbynd #1 on fresh dataDir.
   activeDaemon = await startOrbynd(false);
-  const { added, taskId } = await startWorker(activeDaemon, project, OUTCOME);
+  const { added, taskId, leadId } = await startWorker(activeDaemon, project, OUTCOME);
+  // A running task can still have a starting engine. Crash only after its worker is live.
+  const worker = async (daemon: DaemonHandle) => {
+    let threads: ThreadFamily["threads"] = [];
+    await expect.poll(async () => {
+      threads = (await daemon.api<ThreadFamily>("GET", `/api/threads/${leadId}/family`)).threads;
+      return threads;
+    }, { timeout: 30_000 }).toMatchObject([
+      { id: leadId, active_run: null },
+      { lifecycle: { parent_thread_id: leadId, relation: "subagent" }, active_run: { state: "running" } },
+    ]);
+    return threads[1]!; // ThreadFamily guarantees parents before children.
+  };
+  const first = await worker(activeDaemon);
 
-  // Crash orbynd #1 with SIGKILL so shutdown does not cancel the active worker run.
   await activeDaemon.crash();
   activeDaemon = null;
   // Ensure at least 1 whole second of wall-clock downtime so downtime_excused is recorded.
@@ -343,18 +355,11 @@ test("real worker resumes once, waits for manual recovery on second restart, and
 
   // Restart #1 (orbynd #2) on the same dataDir: task should excuse downtime and resume once.
   activeDaemon = await startOrbynd(false);
-  await expect
-    .poll(
-      async () => {
-        const ledger = await activeDaemon!.api<CrewTaskLedger>(
-          "GET",
-          `/api/crew/tasks/${encodeURIComponent(taskId)}/ledger`,
-        );
-        return ledger.lines.map((line) => line.kind);
-      },
-      { timeout: 30_000 },
-    )
-    .toContain("resumed");
+  const ledgerKinds = async () => {
+    const ledger = await activeDaemon!.api<CrewTaskLedger>("GET", `/api/crew/tasks/${encodeURIComponent(taskId)}/ledger`);
+    return ledger.lines.map((line) => line.kind);
+  };
+  await expect.poll(ledgerKinds, { timeout: 30_000 }).toContain("resumed");
 
   const detailAfterFirstRestart = await activeDaemon.api<FlowTaskDetail>(
     "GET",
@@ -374,25 +379,16 @@ test("real worker resumes once, waits for manual recovery on second restart, and
   expect(ledgerAfterFirstRestart.lines[0]!.secs).toBeGreaterThanOrEqual(1);
   expect(ledgerAfterFirstRestart.lines[1]!.round).toBe(1);
 
-  // Crash orbynd #2 with SIGKILL before the resumed worker turn ends.
+  const resumed = await worker(activeDaemon);
+  expect(resumed.id).toBe(first.id);
+  expect(resumed.active_run!.id).not.toBe(first.active_run!.id);
   await activeDaemon.crash();
   activeDaemon = null;
   await sleep(2_000);
 
   // Restart #2 (orbynd #3) on the same dataDir (with UI): a second interruption requires manual recovery.
   activeDaemon = await startOrbynd(true);
-  await expect
-    .poll(
-      async () => {
-        const ledger = await activeDaemon!.api<CrewTaskLedger>(
-          "GET",
-          `/api/crew/tasks/${encodeURIComponent(taskId)}/ledger`,
-        );
-        return ledger.lines.map((line) => line.kind);
-      },
-      { timeout: 30_000 },
-    )
-    .toContain("restart_stopped");
+  await expect.poll(ledgerKinds, { timeout: 30_000 }).toContain("restart_stopped");
 
   const detailAfterSecondRestart = await activeDaemon.api<FlowTaskDetail>(
     "GET",

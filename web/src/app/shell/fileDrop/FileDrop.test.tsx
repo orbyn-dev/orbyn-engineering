@@ -118,9 +118,11 @@ describe("on a thread screen", () => {
 
 describe("on a screen with no thread", () => {
   it.each(["", "unfinished"])("resolves the project before attaching to a draft containing '%s'", (text) => {
+    useDraftStore.setState({ reuseWorktree: "old-worktree" });
     useUi.setState({ draftProject: "A", drafts: { [DRAFT_KEY]: text } });
     render(<FileDrop route={{ name: "project", projectId: "B" }} draftShown={false} />);
     drop(held([file("B.txt")]));
+    expect(useDraftStore.getState().reuseWorktree).toBe(text ? "old-worktree" : null);
     expect(useUi.getState().draftProject).toBe(text ? "A" : "B");
     expect(useDraftStore.getState().files.map((item) => item.name)).toEqual(text ? [] : ["B.txt"]);
     expect(useUi.getState().drafts[DRAFT_KEY]).toBe(text);
@@ -202,6 +204,12 @@ describe("drags that must not attach", () => {
     expect(await screen.findByText("Folders can’t be attached.")).toBeInTheDocument();
     expect(useDraftStore.getState().files.map((one) => one.name)).toEqual(names);
     if (!names.length) expect(window.location.hash).toBe("#/skills");
+  });
+
+  it("ignores a modal retained in a hidden workspace", () => {
+    render(<><div hidden><div aria-modal="true" /></div><FileDrop route={{ name: "home" }} draftShown /></>);
+    drop(held([file("note.txt")]));
+    expect(useDraftStore.getState().files).toHaveLength(1);
   });
 
   it("is ignored while a dialog is open, without letting the browser open the file", async () => {

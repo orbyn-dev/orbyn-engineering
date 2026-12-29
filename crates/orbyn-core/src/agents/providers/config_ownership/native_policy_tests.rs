@@ -548,3 +548,17 @@ async fn unsupported_providers_have_no_native_policy() {
         );
     }
 }
+
+#[tokio::test]
+async fn provider_native_policy_propagates_unknown_project_error() {
+    let dir = TempDir::new();
+    let home = dir.path().join("provider-home");
+    let core = core(&dir, &home);
+    let err = core
+        .provider_native_policy("claude", Some("missing-project-id"))
+        .expect_err("missing project_id must fail instead of reading as None");
+    assert!(
+        matches!(err, crate::error::CoreError::NotFound(_)),
+        "expected NotFound, got {err:?}"
+    );
+}

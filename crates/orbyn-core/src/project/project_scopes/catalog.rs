@@ -232,12 +232,6 @@ pub(crate) fn fence_members(
     Ok(())
 }
 
-// ECMAScript WhiteSpace and LineTerminator, matching the reference Name field.
-// Rust trim includes NEL and omits BOM, so its Unicode predicate is different.
-pub(super) fn trim_project_title(name: &str) -> &str {
-    crate::project::project_icon_override::js_trim(name)
-}
-
 /// Every input of one catalog observation: the grouping recipe and the selection.
 /// Reads with the same key observe the same workspace, so they share one observation.
 pub(super) fn catalog_read_key(query: &ProjectScopesQuery) -> String {

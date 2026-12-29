@@ -397,7 +397,6 @@ impl AccountCenter {
         // The person did this: no "you were signed out" for it.
         self.ended_lock().own = true;
         self.end_session(SignOutReason::SessionEnded).await;
-        let _ = self.store.clear_peer_usage_snapshots();
         Ok(())
     }
 

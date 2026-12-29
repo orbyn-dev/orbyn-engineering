@@ -65,7 +65,7 @@ export function SettingsScopeProvider({ section, forceActive = false, children }
     if (active) void reloadScope();
   }, [active, reloadScope]);
   const value: SettingsScopeContextValue = {
-    inheritance: INHERITANCE_SECTIONS.has(section),
+    inheritance: forceActive || INHERITANCE_SECTIONS.has(section),
     query,
     catalog: active ? (current ? result.data!.catalog : null) : DEVICE_SCOPE_CATALOG,
     loading: active ? (!current || result.refreshing) : false,

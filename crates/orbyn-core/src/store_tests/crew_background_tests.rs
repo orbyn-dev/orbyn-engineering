@@ -70,7 +70,7 @@ fn the_table_refuses_a_change_of_budget_template_or_project() {
         "template = 'flaky_test'",
         "project_id = 'other'",
     ] {
-        let result = store.writer().execute(
+        let result = store.writer_for_test().execute(
             &format!("UPDATE crew_background SET {column} WHERE id = ?1"),
             [&crew.id],
         );
@@ -84,7 +84,7 @@ fn the_table_refuses_what_the_core_would_have_refused() {
     let dir = TempDir::new();
     let store = store(&dir);
     let insert = |extra: &str| {
-        store.writer().execute(
+        store.writer_for_test().execute(
             &format!(
                 "INSERT INTO crew_background (id, project_id, name, template, trigger_kind, trigger_settings,
                  budget_turns, budget_minutes, created_at, updated_at)
@@ -96,7 +96,7 @@ fn the_table_refuses_what_the_core_would_have_refused() {
     let ok = "'n', 'flaky_test', 'schedule', '{}', 5, 5";
     assert!(insert(ok).is_ok());
     store
-        .writer()
+        .writer_for_test()
         .execute("DELETE FROM crew_background", [])
         .unwrap();
     for bad in [
@@ -120,7 +120,7 @@ fn a_failed_audit_row_rolls_the_change_back() {
         .create_background_crew(&new_crew("Keep", &settings), "user")
         .unwrap();
     store
-        .writer()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER refuse_background_audit BEFORE INSERT ON audit_events
              WHEN NEW.action LIKE 'crew.background%' BEGIN SELECT RAISE(ABORT, 'no audit'); END;",
@@ -162,13 +162,13 @@ fn a_run_is_refused_the_second_running_row_by_the_table_too() {
         .set_background_enabled(&crew.id, true, "user")
         .unwrap();
     store.start_background_run(&crew.id).unwrap();
-    let second = store.writer().execute(
+    let second = store.writer_for_test().execute(
         "INSERT INTO crew_background_runs (id, background_id, state, budget_turns, budget_minutes, started_at, updated_at)
          VALUES ('r2', ?1, 'running', 1, 1, 'a', 'a')",
         [&crew.id],
     );
     refused_by_table(second, "one running run per crew");
-    let bad_stop = store.writer().execute(
+    let bad_stop = store.writer_for_test().execute(
         "INSERT INTO crew_background_runs (id, background_id, state, budget_turns, budget_minutes, started_at, updated_at, ended_at)
          VALUES ('r3', ?1, 'stopped', 1, 1, 'a', 'a', 'b')",
         [&crew.id],
@@ -189,7 +189,7 @@ fn a_run_keeps_the_budget_it_was_given() {
         .unwrap();
     let run = store.start_background_run(&crew.id).unwrap();
     for column in ["budget_turns = 999", "budget_minutes = 999"] {
-        let result = store.writer().execute(
+        let result = store.writer_for_test().execute(
             &format!("UPDATE crew_background_runs SET {column} WHERE id = ?1"),
             [&run.id],
         );
@@ -225,7 +225,7 @@ fn a_spend_needs_its_audit_row_and_a_budget_stop_needs_both() {
     };
     // Without its own audit row a spend changes nothing.
     store
-        .writer()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER refuse_spend_audit BEFORE INSERT ON audit_events
              WHEN NEW.action = 'crew.background.run.spend' BEGIN SELECT RAISE(ABORT, 'no audit'); END;",
@@ -234,12 +234,12 @@ fn a_spend_needs_its_audit_row_and_a_budget_stop_needs_both() {
     refused_for_audit(store.add_background_spend(&run.id, 2, 2).unwrap_err());
     unchanged(&store);
     store
-        .writer()
+        .writer_for_test()
         .execute_batch("DROP TRIGGER refuse_spend_audit")
         .unwrap();
     // Reaching the budget needs the stop row as well: without it the spend is rolled back too.
     store
-        .writer()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER refuse_stop_audit BEFORE INSERT ON audit_events
              WHEN NEW.action = 'crew.background.run.stop' BEGIN SELECT RAISE(ABORT, 'no audit'); END;",
@@ -249,7 +249,7 @@ fn a_spend_needs_its_audit_row_and_a_budget_stop_needs_both() {
     refused_for_audit(store.add_background_spend(&run.id, 10, 0).unwrap_err());
     unchanged(&store);
     store
-        .writer()
+        .writer_for_test()
         .execute_batch("DROP TRIGGER refuse_stop_audit")
         .unwrap();
     let stopped = store.add_background_spend(&run.id, 10, 0).unwrap();
@@ -265,7 +265,7 @@ fn a_spend_needs_its_audit_row_and_a_budget_stop_needs_both() {
 
 #[test]
 fn migration_59_follows_58_and_adds_the_event_claim_table() {
-    let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
+    let versions: Vec<i64> = MIGRATIONS.iter().map(|(v, _)| *v).collect();
     assert!(versions.contains(&59));
     // the escape retention owns 58, so this fixture stops at the migration before 59.
     let before = *versions
@@ -278,7 +278,7 @@ fn migration_59_follows_58_and_adds_the_event_claim_table() {
     let path = dir.path().join("old.db");
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)").unwrap();
-    for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v < 59) {
+    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 59) {
         conn.execute_batch(sql).unwrap();
         conn.execute(
             "INSERT INTO schema_migrations VALUES (?1,'fixture')",
@@ -299,7 +299,7 @@ fn migration_59_follows_58_and_adds_the_event_claim_table() {
     let upgrade = store.upgrade().expect("an upgrade");
     assert_eq!(
         (upgrade.from, upgrade.to),
-        (before, migrations::MIGRATIONS.last().unwrap().0)
+        (before, MIGRATIONS.last().unwrap().0)
     );
     assert_eq!(
         store.background_crew("crew-1").unwrap().unwrap().name,
@@ -479,7 +479,7 @@ fn core_startup_recovers_interrupted_background_starts_once() {
                 .unwrap();
             let run = store.start_background_run(&crew.id).unwrap();
             let task = format!("sha256:{n:064x}");
-            store.writer().execute(
+            store.writer_for_test().execute(
                 "INSERT INTO crew_tasks (id, crew_id, run_id, state, stop_reason, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'now', 'now')",
                 params![task, run.id, format!("task-run-{n}"), case.state, (case.state == "stopped").then_some("engine_error")],
             ).unwrap();
@@ -521,7 +521,7 @@ fn core_startup_recovers_interrupted_background_starts_once() {
             let run = store.start_background_run(&crew.id).unwrap();
             let ended = store.end_background_run(&run.id, end).unwrap();
             let task = format!("sha256:{:064x}", 100 + runs.len());
-            store.writer().execute(
+            store.writer_for_test().execute(
                 "INSERT INTO crew_tasks (id, crew_id, run_id, state, created_at, updated_at) VALUES (?1, ?2, ?3, 'needs_person', 'now', 'now')",
                 params![task, ended.id, format!("terminal-{}", runs.len())],
             ).unwrap();
@@ -539,7 +539,7 @@ fn core_startup_recovers_interrupted_background_starts_once() {
             let live = format!("sha256:{:064x}", 200);
             let waiting = format!("sha256:{:064x}", 201);
             for (task, state, n) in [(&live, "running", "a"), (&waiting, "needs_person", "b")] {
-                store.writer().execute(
+                store.writer_for_test().execute(
                     "INSERT INTO crew_tasks (id, crew_id, run_id, state, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'now', 'now')",
                     params![task, run.id, format!("mixed-{n}"), state],
                 ).unwrap();
@@ -737,7 +737,7 @@ fn core_startup_does_not_hide_a_failed_background_recovery_audit() {
             .set_background_enabled(&crew.id, true, "user")
             .unwrap();
         let run = store.start_background_run(&crew.id).unwrap();
-        store.writer().execute_batch(
+        store.writer_for_test().execute_batch(
             "CREATE TRIGGER refuse_recovery BEFORE INSERT ON audit_events WHEN NEW.action = 'crew.background.run.recover' BEGIN SELECT RAISE(ABORT, 'recovery audit unavailable'); END;",
         ).unwrap();
         run
@@ -754,7 +754,7 @@ fn core_startup_does_not_hide_a_failed_background_recovery_audit() {
         let store = store(&dir);
         assert_eq!(store.background_run(&run.id).unwrap().unwrap(), run);
         store
-            .writer()
+            .writer_for_test()
             .execute_batch("DROP TRIGGER refuse_recovery")
             .unwrap();
     }
@@ -777,11 +777,11 @@ fn a_refused_start_with_a_task_is_retained_atomically_and_retryable() {
         .set_background_enabled(&crew.id, true, "user")
         .unwrap();
     let run = store.start_background_run(&crew.id).unwrap();
-    store.writer().execute(
+    store.writer_for_test().execute(
         "INSERT INTO crew_tasks (id, crew_id, run_id, created_at, updated_at) VALUES ('sha256:refused', ?1, 'refused', 'now', 'now'), ('sha256:other', 'other-crew', 'other', 'now', 'now')",
         [&run.id],
     ).unwrap();
-    store.writer().execute_batch(
+    store.writer_for_test().execute_batch(
         "CREATE TRIGGER refuse_review_audit BEFORE INSERT ON audit_events WHEN NEW.action = 'crew.background.run.review' BEGIN SELECT RAISE(ABORT, 'no audit'); END;",
     ).unwrap();
     refused_for_audit(
@@ -795,7 +795,7 @@ fn a_refused_start_with_a_task_is_retained_atomically_and_retryable() {
         "briefed"
     );
     store
-        .writer()
+        .writer_for_test()
         .execute_batch("DROP TRIGGER refuse_review_audit")
         .unwrap();
     store
@@ -828,7 +828,7 @@ fn the_table_keeps_the_daily_budget_and_the_persons_clock_within_their_bounds() 
         .unwrap();
     assert_eq!(crew.utc_offset_minutes, 600);
     for offset in [841, -841] {
-        let result = store.writer().execute(
+        let result = store.writer_for_test().execute(
             "INSERT INTO crew_background (id, project_id, name, template, trigger_kind, trigger_settings,
              budget_turns, budget_minutes, utc_offset_minutes, created_at, updated_at)
              VALUES ('clock', 'p', 'n', 'flaky_test', 'schedule', '{}', 5, 5, ?1, 'a', 'a')",
@@ -922,7 +922,7 @@ fn a_daily_spend_needs_its_audit_row() {
         .unwrap();
     let run = store.start_background_run(&crew.id).unwrap();
     store
-        .writer()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER refuse_daily_audit BEFORE INSERT ON audit_events
              WHEN NEW.action = 'crew.background.daily.spend' BEGIN SELECT RAISE(ABORT, 'no audit'); END;",
@@ -1175,7 +1175,7 @@ fn an_acknowledgement_needs_its_audit_row() {
     let waiting = store.add_background_spend(&run.id, 10, 0).unwrap();
     assert!(waiting.review_waiting);
     store
-        .writer()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER refuse_acknowledge_audit BEFORE INSERT ON audit_events
              WHEN NEW.action = 'crew.background.run.acknowledge' BEGIN SELECT RAISE(ABORT, 'no audit'); END;",

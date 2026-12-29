@@ -45,7 +45,7 @@ fn save_profile(w: &World, project_id: &str) {
         .unwrap();
 }
 
-async fn base_world() -> World {
+pub(super) async fn base_world() -> World {
     let w = lighthouse(arc(|_, _| Turn::Silent)).await;
     let project = w.core.store.thread(&w.lead).unwrap().project_id;
     save_profile(&w, &project);
@@ -93,7 +93,7 @@ fn pending_verification(w: &World) -> String {
 }
 
 /// One real crew task and worker thread for a live attempt.
-fn attempt_task(w: &World, label: &str) -> (String, String) {
+pub(super) fn attempt_task(w: &World, label: &str) -> (String, String) {
     let s = stamper();
     let draft = brief(json!({ "outcome": format!("Work {label}.") }));
     let brief = s.brief(&draft).unwrap();
@@ -129,7 +129,7 @@ fn attempt_task(w: &World, label: &str) -> (String, String) {
     (task.id, worker)
 }
 
-fn append(w: &World, worker: &str, event: &AgUiEvent) {
+pub(super) fn append(w: &World, worker: &str, event: &AgUiEvent) {
     w.core.store.append_thread_event(worker, event).unwrap();
 }
 
@@ -151,7 +151,7 @@ fn monitoring_events(w: &World) -> Vec<Value> {
         .collect()
 }
 
-fn goal_shape(w: &World) -> String {
+pub(super) fn goal_shape(w: &World) -> String {
     let goal = w.core.store.crew_goal(&w.lead).unwrap();
     serde_json::to_string(&goal.map(|goal| (goal.state, goal.attempts))).unwrap()
 }

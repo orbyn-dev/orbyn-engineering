@@ -3,31 +3,15 @@
 
 use orbyn_core::crew::changes::{STATE_CHANGING, changes_crew_state};
 use orbyn_core::crew::fixtures;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::crew_tasks_tests::{Served, seed_task, serve_with};
 use crate::http::access::Access;
 
 const PATH: &str = "/api/crew/autopilot/merge-queue/{id}/resolve";
 
-async fn post(app: &Served, id: &str, body: Value, token: bool, key: Option<&str>) -> (u16, Value) {
-    let mut request = reqwest::Client::new()
-        .post(format!(
-            "http://127.0.0.1:{}{}",
-            app.port,
-            PATH.replace("{id}", id)
-        ))
-        .json(&body);
-    if token {
-        request = request.bearer_auth("token");
-    }
-    if let Some(key) = key {
-        request = request.header("x-orbyn-person", key);
-    }
-    let response = request.send().await.unwrap();
-    let status = response.status().as_u16();
-    let text = response.text().await.unwrap();
-    (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+fn resolve_path(id: &str) -> String {
+    PATH.replace("{id}", id)
 }
 
 fn keyed(name: &str, preview: bool, remote: bool) -> impl Future<Output = Served> {
@@ -41,7 +25,7 @@ fn keyed(name: &str, preview: bool, remote: bool) -> impl Future<Output = Served
 
 #[tokio::test]
 async fn the_resolve_route_is_a_person_route_an_agent_cannot_reach_and_needs_the_key() {
-    assert!(changes_crew_state(&PATH.replace("{id}", "task-1")));
+    assert!(changes_crew_state(&resolve_path("task-1")));
     assert!(STATE_CHANGING.contains(&("POST", PATH)));
     assert!(!changes_crew_state("/api/crew/autopilot/merge-queue"));
 
@@ -49,10 +33,13 @@ async fn the_resolve_route_is_a_person_route_an_agent_cannot_reach_and_needs_the
     let (task, _) = seed_task(&app.core, "forge");
     let revision = fixtures::forge_needs_person(&app.core, &task, "/repo", "the target base moved");
     let body = json!({ "action": "reject", "seen_revision": revision });
-    let (status, _) = post(&app, &task, body.clone(), false, Some("the-key")).await;
+    let path = resolve_path(&task);
+    let (status, _) = app
+        .call_as("POST", &path, Some(body.clone()), None, Some("the-key"))
+        .await;
     assert_eq!(status, 401, "the service token comes first");
     for key in [None, Some("wrong")] {
-        let (status, reply) = post(&app, &task, body.clone(), true, key).await;
+        let (status, reply) = app.post_json_person(&path, body.clone(), key).await;
         assert_eq!((status, &reply["code"]), (403, &json!("person_required")));
     }
     assert!(fixtures::audit_actions(&app.core, "crew.merge.forge").is_empty());
@@ -70,32 +57,31 @@ async fn a_stale_view_is_409_and_a_person_rejects_with_the_key() {
     let app = keyed("forge-resolve-act", true, false).await;
     let (task, _) = seed_task(&app.core, "forge");
     let revision = fixtures::forge_needs_person(&app.core, &task, "/repo", "the target base moved");
-    let (status, reply) = post(
-        &app,
-        &task,
-        json!({ "action": "reject", "seen_revision": revision + 1 }),
-        true,
-        Some("the-key"),
-    )
-    .await;
+    let path = resolve_path(&task);
+    let (status, reply) = app
+        .post_json_person(
+            &path,
+            json!({ "action": "reject", "seen_revision": revision + 1 }),
+            Some("the-key"),
+        )
+        .await;
     assert_eq!((status, &reply["code"]), (409, &json!("stale")), "{reply}");
     for bad in [
         json!({ "action": "merge", "seen_revision": revision }),
         json!({ "action": "reject" }),
         json!({}),
     ] {
-        let (status, _) = post(&app, &task, bad, true, Some("the-key")).await;
+        let (status, _) = app.post_json_person(&path, bad, Some("the-key")).await;
         assert_eq!(status, 400);
     }
     assert!(fixtures::audit_actions(&app.core, "crew.merge.forge").is_empty());
-    let (status, reply) = post(
-        &app,
-        &task,
-        json!({ "action": "reject", "seen_revision": revision }),
-        true,
-        Some("the-key"),
-    )
-    .await;
+    let (status, reply) = app
+        .post_json_person(
+            &path,
+            json!({ "action": "reject", "seen_revision": revision }),
+            Some("the-key"),
+        )
+        .await;
     assert_eq!(status, 200, "{reply}");
     assert_eq!(
         (reply["outcome"].clone(), reply["phase"].clone()),
@@ -111,14 +97,13 @@ async fn a_stale_view_is_409_and_a_person_rejects_with_the_key() {
         json!([]),
         "a rejected entry is out of the queue"
     );
-    let (status, reply) = post(
-        &app,
-        &task,
-        json!({ "action": "reject", "seen_revision": revision + 1 }),
-        true,
-        Some("the-key"),
-    )
-    .await;
+    let (status, reply) = app
+        .post_json_person(
+            &path,
+            json!({ "action": "reject", "seen_revision": revision + 1 }),
+            Some("the-key"),
+        )
+        .await;
     assert_eq!(
         (status, &reply["code"]),
         (409, &json!("stale")),

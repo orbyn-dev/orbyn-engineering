@@ -46,3 +46,23 @@ for (const width of [320, 1440]) {
     await expect(jump).toBeHidden();
   });
 }
+
+test("Tab keeps message controls visible while reading a narrow transcript", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  const log = page.getByRole("log", { name: "Thread messages" });
+  const copy = log.getByRole("button", { name: "Copy table" });
+  await expect(copy).toBeAttached({ timeout: 20_000 });
+  await page.evaluate(async () => { await document.fonts.ready; });
+  await log.focus();
+  // Tab from the log instead of focusing the target directly, which would scroll it into view.
+  for (let step = 0; step < 12; step++) {
+    await page.keyboard.press("Tab");
+    if (await copy.evaluate((el) => el === document.activeElement)) break;
+  }
+  await expect(copy).toBeFocused();
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Shift+Tab");
+  await expect(log.locator(".md-table-wrap :focus")).toBeInViewport();
+});

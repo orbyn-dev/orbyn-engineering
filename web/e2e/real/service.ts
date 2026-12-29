@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
+import { serviceBinaries } from "./service/binaries";
 import { ServiceRuntime, parseReady } from "./service/runtime";
 import { once } from "node:events";
 import { SCRIPTED_ENGINE, USAGE_ENGINE } from "./engine-scripts";
@@ -11,9 +12,9 @@ import { editForgeState, readForgeState } from "./forge-state";
 import type { WireThreadEvent } from "../../src/api/types";
 
 const WEB = resolve(import.meta.dirname, "../..");
-const BIN = process.env.ORBYN_BIN ?? resolve(WEB, "../target/debug/orbynd");
+const { bin: BIN, fake: FAKE_ENGINE } = serviceBinaries(WEB, process.env.ORBYN_BIN);
 /** The protocol double the fake engines run, beside the service binary. */
-export const FAKE_ENGINE = resolve(BIN, "../orbyn-fake-engine");
+export { FAKE_ENGINE };
 
 /** The shell from `npm run test:e2e:install`, so the service's previews never open an installed browser. */
 function headlessShell(): string {
@@ -355,7 +356,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
 
 async function launchService(options: ServiceOptions, bin: string, runtime: ServiceRuntime): Promise<Service> {
   const { dir } = runtime;
-  const fake = resolve(bin, "../orbyn-fake-engine");
+  const { fake } = serviceBinaries(WEB, bin);
   const engines = options.scenes
     ? { ORBYN_CLAUDE_BIN: join(dir, "no-claude"), ORBYN_CODEX_BIN: SCRIPTED_ENGINE, ORBYN_E2E_FAKE: fake }
     : options.claudeUsage

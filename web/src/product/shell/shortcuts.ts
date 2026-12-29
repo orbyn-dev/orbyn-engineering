@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import type { KeybindingRule } from "../../api/types";
+import type { KeybindingRule, KeybindingsView } from "../../api/types";
 import { inDesktopApp } from "../../api/shell";
-import { clientPlatform, isMacClient, isMacPlatform } from "../../lib/platform";
+import { clientPlatform, isAltGraphInput, isMacClient, isMacPlatform } from "../../lib/platform";
 
 export const actionCommand = (id: string) => `script.${id}.run`;
 export const actionIdFromCommand = (command: string): string | null => /^script\.([A-Za-z0-9_-]{1,128})\.run$/.exec(command)?.[1] ?? null;
@@ -59,7 +59,7 @@ export function useCommand(command: string, handler: (argument?: string) => bool
 
 const SHIFTED_CODE = /^(Digit|Bracket)/;
 
-type ShortcutEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+type ShortcutEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "getModifierState">;
 
 const eventKey = (event: ShortcutEvent): string => {
   if (event.key === " ") return "space";
@@ -74,7 +74,7 @@ const eventKey = (event: ShortcutEvent): string => {
 };
 
 export function shortcutForEvent(event: ShortcutEvent): string | null {
-  if (["Meta", "Control", "Alt", "Shift"].includes(event.key)) return null;
+  if (isAltGraphInput(event) || ["Meta", "Control", "Alt", "Shift", "AltGraph"].includes(event.key)) return null;
   const onMac = isMacClient();
   return [
     (onMac ? event.metaKey : event.ctrlKey) ? "mod" : null,
@@ -86,6 +86,7 @@ export function shortcutForEvent(event: ShortcutEvent): string | null {
 }
 
 export function matchesKey(rule: string, event: KeyboardEvent): boolean {
+  if (isAltGraphInput(event)) return false;
   const parts = rule.toLowerCase().split(/\+(?=.)/);
   const key = parts.pop();
   const has = (name: string) => parts.includes(name);
@@ -191,6 +192,9 @@ export const KEY_LABELS: Record<string, string> = {
   arrowright: "→",
 };
 
+/** Shared modifier keycaps for macOS shortcut labels and compact badges. */
+export const macModifier = { command: "⌘", control: "⌃", option: "⌥", shift: "⇧" } as const;
+
 /** A rule's key as people write it: mod+o is ⌘O on macOS and Ctrl+O elsewhere. */
 export function formatShortcut(rule: string, platform = clientPlatform()): string {
   const parts = rule.toLowerCase().split(/\+(?=.)/);
@@ -201,11 +205,11 @@ export function formatShortcut(rule: string, platform = clientPlatform()): strin
   const add = (label: string) => {
     if (!modifiers.includes(label)) modifiers.push(label);
   };
-  if (has("mod")) add(onMac ? "⌘" : "Ctrl");
-  if (has("ctrl")) add(onMac ? "⌃" : "Ctrl");
-  if (has("meta") || has("cmd")) add(onMac ? "⌘" : "Meta");
-  if (has("alt")) add(onMac ? "⌥" : "Alt");
-  if (has("shift")) add(onMac ? "⇧" : "Shift");
+  if (has("mod")) add(onMac ? macModifier.command : "Ctrl");
+  if (has("ctrl")) add(onMac ? macModifier.control : "Ctrl");
+  if (has("meta") || has("cmd")) add(onMac ? macModifier.command : "Meta");
+  if (has("alt")) add(onMac ? macModifier.option : "Alt");
+  if (has("shift")) add(onMac ? macModifier.shift : "Shift");
   const label = KEY_LABELS[key] ?? (key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1));
   return onMac ? `${modifiers.join("")}${label}` : [...modifiers, label].join("+");
 }
@@ -243,6 +247,15 @@ export function closeTabShortcut(rules: KeybindingRule[] | null | undefined, des
   const key = known ? commandShortcut(rules, "rightPanel.close") : "mod+w";
   if (!key) return undefined;
   return formatShortcut((desktop ? null : browserAlternate(key)) ?? key);
+}
+
+export const KEYMAP_RELOADED_EVENT = "orbyn:keymap-reloaded";
+
+/** Notifies mounted settings views when the shell accepts an external keymap reload. */
+export function notifyKeybindingsReloaded(view: KeybindingsView): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<KeybindingsView>(KEYMAP_RELOADED_EVENT, { detail: view }));
+  }
 }
 
 let activeRules: KeybindingRule[] | null = null;

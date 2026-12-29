@@ -118,12 +118,6 @@ impl TestedManifest {
             )
         })
     }
-
-    /// Evaluates `version` against the embedded 10-provider compatibility
-    /// range matrix (`version_ranges`).
-    pub fn evaluate(&self, engine: &str, version: Option<&str>) -> CompatibilityEvaluation {
-        evaluate_compatibility(engine, version)
-    }
 }
 
 /// The wording for each status, before any recommendation is appended.
@@ -371,19 +365,17 @@ mod tests {
 
     #[test]
     fn ten_provider_compatibility_matrix_matches_manifest() {
-        let manifest = TestedManifest::embedded();
-
         // 1. codex
         assert_eq!(recommended_range("codex"), Some(">=0.159.0"));
         assert_eq!(
-            manifest.evaluate("codex", Some("0.159.0")).status,
+            evaluate_compatibility("codex", Some("0.159.0")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest.evaluate("codex", Some("0.156.0")).status,
+            evaluate_compatibility("codex", Some("0.156.0")).status,
             RangeStatus::Supported
         );
-        let codex_unsup = manifest.evaluate("codex", Some("0.155.9"));
+        let codex_unsup = evaluate_compatibility("codex", Some("0.155.9"));
         assert_eq!(codex_unsup.status, RangeStatus::Unsupported);
         assert_eq!(
             codex_unsup.problem().map(|(s, _)| s),
@@ -396,131 +388,117 @@ mod tests {
                 .is_some_and(|m| m.contains(">=0.159.0"))
         );
         assert_eq!(
-            manifest.evaluate("codex", Some("0.148.9")).status,
+            evaluate_compatibility("codex", Some("0.148.9")).status,
             RangeStatus::Broken
         );
         // Without a versionPattern, prereleases stay unknown.
         assert_eq!(
-            manifest.evaluate("codex", Some("0.160.0-alpha.1")).status,
+            evaluate_compatibility("codex", Some("0.160.0-alpha.1")).status,
             RangeStatus::Unknown
         );
 
         // 2. claude (and claudeAgent alias)
         assert_eq!(recommended_range("claude"), Some(">=2.1.301"));
         assert_eq!(
-            manifest.evaluate("claude", Some("2.1.280")).status,
+            evaluate_compatibility("claude", Some("2.1.280")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest.evaluate("claudeAgent", Some("2.1.150")).status,
+            evaluate_compatibility("claudeAgent", Some("2.1.150")).status,
             RangeStatus::Graceful
         );
         assert_eq!(
-            manifest.evaluate("claude", Some("2.1.110")).status,
+            evaluate_compatibility("claude", Some("2.1.110")).status,
             RangeStatus::Unsupported
         );
 
         // 3. cursor (regex versionPattern)
         assert_eq!(recommended_range("cursor"), Some(">=2026.05.09"));
         assert_eq!(
-            manifest
-                .evaluate("cursor", Some("2026.05.09-abc1234"))
-                .status,
+            evaluate_compatibility("cursor", Some("2026.05.09-abc1234")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest
-                .evaluate("cursor", Some("2026.05.08-abc1234"))
-                .status,
+            evaluate_compatibility("cursor", Some("2026.05.08-abc1234")).status,
             RangeStatus::Unknown
         );
         assert_eq!(
-            manifest
-                .evaluate("cursor", Some("2026.05.09-nothex!"))
-                .status,
+            evaluate_compatibility("cursor", Some("2026.05.09-nothex!")).status,
             RangeStatus::Unknown
         );
 
         // 4. opencode (regex versionPattern + 4 bands)
         assert_eq!(recommended_range("opencode"), Some(">=2.0.18"));
         assert_eq!(
-            manifest.evaluate("opencode", Some("2.0.18")).status,
+            evaluate_compatibility("opencode", Some("2.0.18")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest
-                .evaluate("opencode", Some("2.0.18-beta.1+build.9"))
-                .status,
+            evaluate_compatibility("opencode", Some("2.0.18-beta.1+build.9")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest.evaluate("opencode", Some("2.0.10")).status,
+            evaluate_compatibility("opencode", Some("2.0.10")).status,
             RangeStatus::Unsupported
         );
         assert_eq!(
-            manifest.evaluate("opencode", Some("1.14.19")).status,
+            evaluate_compatibility("opencode", Some("1.14.19")).status,
             RangeStatus::Graceful
         );
         assert_eq!(
-            manifest.evaluate("opencode", Some("1.14.18")).status,
+            evaluate_compatibility("opencode", Some("1.14.18")).status,
             RangeStatus::Broken
         );
 
         // 5. antigravity (regex versionPattern with agy_acp_server_ prefix)
         assert_eq!(recommended_range("antigravity"), Some(">=1.5.22 <2"));
         assert_eq!(
-            manifest
-                .evaluate("antigravity", Some("agy_acp_server_1.5.22"))
-                .status,
+            evaluate_compatibility("antigravity", Some("agy_acp_server_1.5.22")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest
-                .evaluate("antigravity", Some("agy_acp_server_1.5.0"))
-                .status,
+            evaluate_compatibility("antigravity", Some("agy_acp_server_1.5.0")).status,
             RangeStatus::Broken
         );
         assert_eq!(
-            manifest
-                .evaluate("antigravity", Some("agy_acp_server_2.0.0"))
-                .status,
+            evaluate_compatibility("antigravity", Some("agy_acp_server_2.0.0")).status,
             RangeStatus::Unknown
         );
 
         // 6. kiro
         assert_eq!(recommended_range("kiro"), Some(">=2.27.0"));
         assert_eq!(
-            manifest.evaluate("kiro", Some("v2.27.0")).status,
+            evaluate_compatibility("kiro", Some("v2.27.0")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest.evaluate("kiro", Some("2.26.9")).status,
+            evaluate_compatibility("kiro", Some("2.26.9")).status,
             RangeStatus::Unknown
         );
 
         // 7. pi
         assert_eq!(recommended_range("pi"), Some(">=1.0.0"));
         assert_eq!(
-            manifest.evaluate("pi", Some("0.84.3")).status,
+            evaluate_compatibility("pi", Some("0.84.3")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest.evaluate("pi", Some("0.84.2")).status,
+            evaluate_compatibility("pi", Some("0.84.2")).status,
             RangeStatus::Broken
         );
 
         // 8. muse (regex versionPattern + -R revision ordering)
         assert_eq!(recommended_range("muse"), Some(">=1.4.2"));
         assert_eq!(
-            manifest.evaluate("muse", Some("1.4.2-R2")).status,
+            evaluate_compatibility("muse", Some("1.4.2-R2")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest.evaluate("muse", Some("1.4.2-R10")).status,
+            evaluate_compatibility("muse", Some("1.4.2-R10")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest.evaluate("muse", Some("1.4.1-R9")).status,
+            evaluate_compatibility("muse", Some("1.4.1-R9")).status,
             RangeStatus::Unknown
         );
         assert!(is_newer("1.4.2-R10", "1.4.2-R2"));
@@ -530,17 +508,17 @@ mod tests {
         // 9. fx
         assert_eq!(recommended_range("fx"), Some(">=0.0.13"));
         assert_eq!(
-            manifest.evaluate("fx", Some("0.0.13")).status,
+            evaluate_compatibility("fx", Some("0.0.13")).status,
             RangeStatus::Supported
         );
         assert_eq!(
-            manifest.evaluate("fx", Some("0.0.12")).status,
+            evaluate_compatibility("fx", Some("0.0.12")).status,
             RangeStatus::Unsupported
         );
 
         // 10. acp (no compatibility floor)
         assert_eq!(recommended_range("acp"), None);
-        let acp = manifest.evaluate("acp", Some("0.1.0"));
+        let acp = evaluate_compatibility("acp", Some("0.1.0"));
         assert_eq!(acp.status, RangeStatus::Unknown);
         assert!(acp.problem().is_none());
         assert!(acp.message.is_none());

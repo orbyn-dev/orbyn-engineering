@@ -83,6 +83,11 @@ pub(crate) fn keychain_error(error: EnvError) -> CoreError {
             "keychain_blocked",
             "The keychain refused for now (locked, or a prompt was cancelled). Try again.",
         ),
+        EnvError::KeychainAccessDenied => refused(
+            409,
+            "keychain_access_denied",
+            crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE,
+        ),
         EnvError::Failed => refused(
             502,
             "keychain_failed",
@@ -385,12 +390,6 @@ impl Core {
         self.env_set_views_with(rows, false)
     }
 
-    /// The one-set read: every key is read from the keychain and the answers are recorded, whatever the record said. That is
-    /// what makes a value removed outside Orbyn show up.
-    fn env_set_views_verify(&self, rows: Vec<EnvSetRow>) -> Result<Vec<EnvSet>> {
-        self.env_set_views_with(rows, true)
-    }
-
     fn env_set_views_with(&self, rows: Vec<EnvSetRow>, verify: bool) -> Result<Vec<EnvSet>> {
         let mut state = self.env_sets.state();
         let mut probed: Vec<(String, String, bool)> = Vec::new();
@@ -418,7 +417,7 @@ impl Core {
                                 state = EnvKeychain::Unavailable;
                                 false
                             }
-                            Err(EnvError::Blocked) => {
+                            Err(EnvError::Blocked | EnvError::KeychainAccessDenied) => {
                                 state = EnvKeychain::Blocked;
                                 false
                             }
@@ -466,7 +465,7 @@ impl Core {
     /// outside Orbyn shows up here.
     pub fn get_env_set(&self, id: &str) -> Result<EnvSet> {
         let row = self.store.library_env_set(id)?;
-        Ok(self.env_set_views_verify(vec![row])?.remove(0))
+        Ok(self.env_set_views_with(vec![row], true)?.remove(0))
     }
 
     pub fn create_env_set(&self, draft: &EnvSetDraft) -> Result<EnvSet> {

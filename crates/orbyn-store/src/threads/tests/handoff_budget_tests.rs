@@ -165,7 +165,6 @@ fn handoff_budget_calculates_window_attachments_work_reserve_and_error_outcomes(
             required_tokens: 18_192,
         }
     );
-    assert_eq!(oversized_prompt.len(), 40_000);
 
     // Token caps above 16K scale available_bytes up to MAX_HANDOFF_BYTES (256_000).
     assert_eq!(

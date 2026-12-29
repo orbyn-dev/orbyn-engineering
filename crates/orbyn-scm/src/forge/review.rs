@@ -31,7 +31,14 @@ pub async fn add_comment(
     number: u64,
     request: &AddPullComment,
 ) -> Result<()> {
-    add_comment_at(forge, cwd, number, request, None).await
+    add_comment_at(
+        forge,
+        cwd,
+        number,
+        request,
+        request.expected_head.as_deref(),
+    )
+    .await
 }
 
 async fn add_comment_at(
@@ -50,6 +57,9 @@ async fn add_comment_at(
         }
         (Forge::GitHub, None, Some(file), Some(line)) => {
             let (sha, _) = head_sha(forge, cwd, number).await?;
+            if let Some(expected) = expected {
+                super::merge::check_head(expected, Ok(sha.clone()))?;
+            }
             let path = format!("repos/{{owner}}/{{repo}}/pulls/{id}/comments");
             let commit = format!("commit_id={sha}");
             let file = format!("path={file}");

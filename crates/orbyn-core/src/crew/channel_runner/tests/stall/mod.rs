@@ -13,7 +13,7 @@ use orbyn_contracts::{
 };
 use serde_json::json;
 
-use super::{NewProject, NewThread, TempDir, stub_core};
+use super::{TempDir, add_project_with_worker, stub_core};
 use crate::app::Core;
 use crate::crew::channel_runner::ActiveChannelBotRun;
 use crate::crew::stall::quiet_episode_key;
@@ -30,65 +30,18 @@ struct Fixture {
     project: String,
 }
 
-async fn fixture(reason: Option<&str>, ci: bool) -> Fixture {
-    fixture_with(reason, ci, true, "running").await
+async fn fixture(ci: bool) -> Fixture {
+    fixture_with(ci, true, "running").await
 }
 
 /// Fixture knobs for the review rework tests: no goal (non-goal channel worker), or a queued /
 /// acquiring goal attempt. A queued/acquiring fixture keeps the active channel entry and events so
 /// the runtime exemption path, not an early missing-worker return, is exercised.
-async fn fixture_with(
-    reason: Option<&str>,
-    ci: bool,
-    with_goal: bool,
-    attempt_state: &str,
-) -> Fixture {
+async fn fixture_with(ci: bool, with_goal: bool, attempt_state: &str) -> Fixture {
     let dir = TempDir::new();
     let core = stub_core(&dir, Vec::new());
-    let repo = dir.path().join("stall-repo");
-    std::fs::create_dir(&repo).unwrap();
-    let path = repo.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &path,
-            name: "stall",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let parent = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: path.clone(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    let worker = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "builder".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: Some(parent.id.clone()),
-            relation: Some("crew-worker".into()),
-            scratch: false,
-        })
-        .unwrap();
+    let (project_id, parent_id, worker_id) =
+        add_project_with_worker(&core, &dir, "stall-repo", "stall", "builder", "crew-worker");
     let stamp = now();
     let bot_id = if ci { "chief" } else { "builder" };
     let mut attempt = json!({
@@ -101,9 +54,6 @@ async fn fixture_with(
         "queued_at": stamp,
         "started_at": stamp,
     });
-    if let Some(reason) = reason {
-        attempt["wait_reason"] = json!(reason);
-    }
     if ci {
         attempt["evidence"] = json!("Waiting for CI run1\nPending");
     }
@@ -123,16 +73,16 @@ async fn fixture_with(
     .unwrap();
     if with_goal {
         core.store
-            .insert_crew_goal_record(&parent.id, None, goal)
+            .insert_crew_goal_record(&parent_id, None, goal)
             .unwrap();
     }
     {
         let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.active_by_child.insert(
-            worker.id.clone(),
+            worker_id.clone(),
             ActiveChannelBotRun {
-                parent_thread_id: parent.id.clone(),
-                project_id: project.id.clone(),
+                parent_thread_id: parent_id.clone(),
+                project_id: project_id.clone(),
                 bot_id: bot_id.into(),
                 bot_name: if ci { "Lead" } else { "Builder" }.into(),
                 role: CrewBotRole::Builder,
@@ -158,9 +108,9 @@ async fn fixture_with(
     Fixture {
         core,
         _dir: dir,
-        parent: parent.id,
-        worker: worker.id,
-        project: project.id,
+        parent: parent_id,
+        worker: worker_id,
+        project: project_id,
     }
 }
 
@@ -267,7 +217,7 @@ fn episode_cleared(f: &Fixture) -> bool {
 
 #[tokio::test]
 async fn repeated_failure_asks_once_at_three_and_pauses_once_at_eight_without_retry() {
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     // Raw arguments include a secret marker; nothing the stall path emits may contain it.
     let secret = "ghp_stallsecretmarker0123456789abcdefghij";
     let args = format!("{{\"cmd\":\"cargo test\",\"token\":\"{secret}\"}}");
@@ -328,7 +278,7 @@ async fn repeated_failure_asks_once_at_three_and_pauses_once_at_eight_without_re
 
 #[tokio::test]
 async fn unacknowledged_quiet_stall_asks_then_pauses_and_ack_closes_without_pause() {
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     // A completed plan item is meaningful progress; the worker then goes quiet.
     append(
         &f,
@@ -362,7 +312,7 @@ async fn unacknowledged_quiet_stall_asks_then_pauses_and_ack_closes_without_paus
     assert_eq!(requests(&f).len(), 1);
 
     // A second fixture: a real report acknowledges the ask, so no pause occurs.
-    let acked = fixture(None, false).await;
+    let acked = fixture(false).await;
     append(
         &acked,
         AgUiEvent::ActivitySnapshot {
@@ -399,7 +349,7 @@ async fn unacknowledged_quiet_stall_asks_then_pauses_and_ack_closes_without_paus
 
 #[tokio::test]
 async fn unknown_write_pauses_with_write_outcome_unknown_and_no_retry() {
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     let req = SaveCheckpointRequest {
         run_id: "run-unknown".into(),
         bot_id: "builder".into(),
@@ -442,7 +392,7 @@ async fn unknown_write_pauses_with_write_outcome_unknown_and_no_retry() {
 #[tokio::test]
 async fn polling_open_calls_running_jobs_approval_and_ci_delivery_are_exempt() {
     // A successful polling wait after failures resets the failure episode and is not progress.
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     for n in 0..3 {
         failed_call(&f, &format!("p-{n}"), "Bash", "{\"cmd\":\"false\"}");
     }
@@ -455,7 +405,7 @@ async fn polling_open_calls_running_jobs_approval_and_ci_delivery_are_exempt() {
     assert!(pause_record(&f).is_none());
 
     // An open tool call is a valid long-running wait; no ask or pause while it is open.
-    let open = fixture(None, false).await;
+    let open = fixture(false).await;
     append(
         &open,
         AgUiEvent::ToolCallStart {
@@ -468,7 +418,7 @@ async fn polling_open_calls_running_jobs_approval_and_ci_delivery_are_exempt() {
     assert_eq!(goal(&open).state, "active");
 
     // Approval wait and wait_reason are exempt.
-    let approval = fixture(None, false).await;
+    let approval = fixture(false).await;
     {
         let mut reg = approval.core.crew.channel_runs.lock().unwrap();
         reg.active_by_child
@@ -495,7 +445,7 @@ async fn polling_open_calls_running_jobs_approval_and_ci_delivery_are_exempt() {
     assert_eq!(goal(&approval).state, "active");
 
     // CI delivery wait is owned by delivery_wait; E1 never asks or pauses over it.
-    let ci = fixture(None, true).await;
+    let ci = fixture(true).await;
     append(
         &ci,
         AgUiEvent::ToolCallEnd {
@@ -511,7 +461,7 @@ async fn polling_open_calls_running_jobs_approval_and_ci_delivery_are_exempt() {
 async fn third_episode_pauses_and_restart_is_fail_open_and_human_stop_wins() {
     // Two prior episodes are the per-attempt cap; a third unresolved failure pauses immediately
     // without another checkpoint request.
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     {
         let mut reg = f.core.crew.channel_runs.lock().unwrap();
         let state = reg.stall_episodes.entry(TASK.to_owned()).or_default();
@@ -540,7 +490,7 @@ async fn third_episode_pauses_and_restart_is_fail_open_and_human_stop_wins() {
 
     // Restart fail-open: with no in-memory episode, eight old failures and no request row ask
     // once with a fresh grace window instead of pausing from pre-restart evidence.
-    let restarted = fixture(None, false).await;
+    let restarted = fixture(false).await;
     for n in 0..8 {
         failed_call(
             &restarted,
@@ -559,7 +509,7 @@ async fn third_episode_pauses_and_restart_is_fail_open_and_human_stop_wins() {
     assert!(pause_record(&restarted).is_none());
 
     // Human stop wins: pausing/stopping the goal clears and prevents any stale stall pause.
-    let human = fixture(None, false).await;
+    let human = fixture(false).await;
     for n in 0..3 {
         failed_call(&human, &format!("h-{n}"), "Bash", "{\"cmd\":\"false\"}");
     }

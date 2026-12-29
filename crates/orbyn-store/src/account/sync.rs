@@ -32,16 +32,12 @@ pub struct MergeReport {
     pub waiting: usize,
 }
 
-fn text(value: &Value) -> String {
-    value.to_string()
-}
-
 fn field_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, Field)> {
     let value: String = row.get(1)?;
     Ok((
         row.get(0)?,
         Field {
-            value: serde_json::from_str(&value).unwrap_or(Value::Null),
+            value: crate::db::parse_json(1, &value)?,
             stamp: Stamp {
                 wall_ms: row.get::<_, i64>(2)?,
                 counter: u32::try_from(row.get::<_, i64>(3)?).unwrap_or(0),
@@ -104,7 +100,7 @@ fn queue_field(
          ON CONFLICT (zone, field) DO UPDATE SET value = excluded.value, wall = excluded.wall,
             counter = excluded.counter, device = excluded.device, edited_at = excluded.edited_at",
         params![
-            zone, name, text(&field.value), wall, i64::from(field.stamp.counter), field.stamp.device, at_ms,
+            zone, name, field.value.to_string(), wall, i64::from(field.stamp.counter), field.stamp.device, at_ms,
             base.map(|base| base.wall_ms),
             base.map(|base| i64::from(base.counter)),
             base.map(|base| base.device.clone()),
@@ -124,7 +120,7 @@ fn put_field(tx: &Connection, zone: &str, name: &str, field: &Field, applied: bo
         params![
             zone,
             name,
-            text(&field.value),
+            field.value.to_string(),
             field.stamp.wall_ms,
             i64::from(field.stamp.counter),
             field.stamp.device,
@@ -526,7 +522,7 @@ impl Store {
                     };
                     tx.execute(
                         "INSERT INTO account_conflicts (zone, field, kept, lost, at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![zone, name, text(kept), text(lost), now_ms],
+                        params![zone, name, kept.to_string(), lost.to_string(), now_ms],
                     )?;
                     conflicts += 1;
                 }
@@ -577,7 +573,7 @@ impl Store {
             .prepare("SELECT field, kept, lost, at_ms FROM account_conflicts WHERE zone = ?1 ORDER BY id")?
             .query_map([zone], |row| {
                 let value = |index: usize| -> rusqlite::Result<Value> {
-                    Ok(serde_json::from_str(&row.get::<_, String>(index)?).unwrap_or(Value::Null))
+                    crate::db::parse_json(index, &row.get::<_, String>(index)?)
                 };
                 Ok(SyncConflict { field: row.get(0)?, kept: value(1)?, lost: value(2)?, at_ms: row.get(3)? })
             })?
@@ -610,7 +606,7 @@ fn pending_edits(
                 _ => None,
             };
             let value: String = row.get(1)?;
-            Ok((row.get::<_, String>(0)?, (serde_json::from_str(&value).unwrap_or(Value::Null), base)))
+            Ok((row.get::<_, String>(0)?, (crate::db::parse_json(1, &value)?, base)))
         })?
         .collect::<std::result::Result<_, _>>()?;
     Ok(rows)

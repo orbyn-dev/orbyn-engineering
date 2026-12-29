@@ -75,6 +75,7 @@ export interface PlanUsageView {
   plan: string | null;
   usedPercent: number | null;
   resetsLabel: string | null;
+  unavailable?: boolean;
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -84,43 +85,87 @@ const LOCAL_ENGINES_USAGE: PlanUsageView = {
   usedPercent: null,
   resetsLabel: null,
 };
+export const PLAN_USAGE_UNAVAILABLE: PlanUsageView = {
+  text: "Plan usage unavailable",
+  plan: null,
+  usedPercent: null,
+  resetsLabel: null,
+  unavailable: true,
+};
 
-function formatResetsLabel(resetsAt: string | null | undefined): string | null {
+function formatWindowLimitLabel(
+  win: LimitsOverview["engines"][number]["windows"][number],
+): string {
+  const minutes = win.window_minutes === null || win.window_minutes === undefined ? null : Number(win.window_minutes);
+  if (minutes !== null && Number.isFinite(minutes) && minutes > 0) {
+    if (minutes === 10080) return "weekly limit";
+    if (minutes === 43200 || minutes === 44640) return "monthly limit";
+    if (minutes === 1440) return "daily limit";
+    if (minutes >= 1440 && minutes % 1440 === 0) return `${minutes / 1440}-day limit`;
+    if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60}-hour limit`;
+    if (minutes < 60) return `${minutes}-minute limit`;
+    return `${Math.floor(minutes / 60)}h ${minutes % 60}m limit`;
+  }
+  if (win.kind === "weekly") return "weekly limit";
+  if (win.kind === "monthly") return "monthly limit";
+  if (win.kind === "session") return "session limit";
+  const trimmed = win.label.trim();
+  if (!trimmed) return "plan limit";
+  const hours = /^(\d+)\s+hours?$/i.exec(trimmed);
+  if (hours) return `${hours[1]}-hour limit`;
+  const days = /^(\d+)\s+days?$/i.exec(trimmed);
+  if (days) return days[1] === "7" ? "weekly limit" : `${days[1]}-day limit`;
+  if (/\bweek(?:ly)?\b/i.test(trimmed)) return "weekly limit";
+  if (/\b(?:limit|window|quota|allowance|credits?)\s*$/i.test(trimmed)) return trimmed.toLowerCase();
+  if (/\bmonth(?:ly)?\b/i.test(trimmed)) return "monthly limit";
+  return `${trimmed.toLowerCase()} limit`;
+}
+
+function formatResetsLabel(
+  resetsAt: string | null | undefined,
+  windowMinutes?: number | bigint | null,
+  now?: number,
+): string | null {
   if (!resetsAt || !resetsAt.trim()) return null;
   const date = new Date(resetsAt);
   if (Number.isNaN(date.getTime())) return null;
-  const weekday = WEEKDAYS[date.getDay()];
   const hours = String(date.getHours()).padStart(2, "0");
   const minutes = String(date.getMinutes()).padStart(2, "0");
+  const mins = windowMinutes === null || windowMinutes === undefined ? null : Number(windowMinutes);
+  if (mins !== null && mins > 0 && mins < 1440 && now !== undefined && isSameLocalDay(resetsAt, now)) {
+    return `Resets ${hours}:${minutes}`;
+  }
+  const weekday = WEEKDAYS[date.getDay()];
   return `Resets ${weekday} ${hours}:${minutes}`;
 }
 
 /** Extracts structured plan usage for the popover usage card and progress bar. */
-export function extractPlanUsage(overview: LimitsOverview | null | undefined): PlanUsageView {
-  if (!overview || overview.engines.length === 0) return LOCAL_ENGINES_USAGE;
+export function extractPlanUsage(overview: LimitsOverview | null | undefined, now?: number): PlanUsageView {
+  if (!overview) return PLAN_USAGE_UNAVAILABLE;
   for (const engine of overview.engines) {
     if (engine.windows.length === 0) continue;
-    const weekly =
+    const selected =
       engine.windows.find((w) => w.window_minutes !== null && Number(w.window_minutes) === 10080)
-      ?? engine.windows.find((w) => w.label.toLowerCase().includes("week"))
+      ?? engine.windows.find((w) => w.kind === "weekly" || w.label.toLowerCase().includes("week"))
       ?? engine.windows.find((w) => w.id === "secondary")
       ?? engine.windows[0];
-    if (!weekly) continue;
-    const usedPercent = Math.min(100, Math.max(0, Math.round(weekly.used_percent)));
+    if (!selected) continue;
+    const usedPercent = Math.min(100, Math.max(0, Math.round(selected.used_percent)));
     const plan = engine.plan ? engine.plan : null;
+    const limitLabel = formatWindowLimitLabel(selected);
     return {
-      text: plan ? `${plan} · ${usedPercent}% of weekly limit` : `${usedPercent}% of weekly limit`,
+      text: plan ? `${plan} · ${usedPercent}% of ${limitLabel}` : `${usedPercent}% of ${limitLabel}`,
       plan,
       usedPercent,
-      resetsLabel: formatResetsLabel(weekly.resets_at),
+      resetsLabel: formatResetsLabel(selected.resets_at, selected.window_minutes, now),
     };
   }
-  return LOCAL_ENGINES_USAGE;
+  return overview.unavailable.length > 0 ? PLAN_USAGE_UNAVAILABLE : LOCAL_ENGINES_USAGE;
 }
 
-/** Parses override usage strings (`"<plan> · <pct>% of weekly limit"` or `"<pct>% of weekly limit"`) into a PlanUsageView. */
+/** Parses override usage strings (`"<plan> · <pct>% of <window>"` or `"<pct>% of <window>"`) into a PlanUsageView. */
 export function parsePlanUsageText(text: string): PlanUsageView {
-  const match = /^(?:(.+?)\s+·\s+)?(\d+)%\s+of\s+weekly\s+limit$/.exec(text.trim());
+  const match = /^(?:(.+?)\s+·\s+)?(\d+)%\s+of\s+.+$/.exec(text.trim());
   if (!match) {
     return {
       text,
@@ -198,7 +243,7 @@ export function buildPopoverGroups(input: {
   const finishedAll: PopoverThreadItem[] = [];
 
   const sorted = [...input.threads]
-    .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side")
+    .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side" && thread.lifecycle?.relation !== "side_chat")
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
   for (const thread of sorted) {
@@ -314,7 +359,7 @@ export function buildQuickLauncherModel(input: {
 
   const words = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
   const matching = [...input.threads]
-    .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side")
+    .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side" && thread.lifecycle?.relation !== "side_chat")
     .map((thread) => {
       const info = classifyOne(thread, projectsById, approvalThreadIds, terminalWaitingIds, now);
       return { thread, info };

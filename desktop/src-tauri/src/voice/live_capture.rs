@@ -2,6 +2,7 @@
 //! Runs mic capture inside signed `Orbyn Engineering.app` (never `orbynd`) so macOS hardened-runtime
 //! `com.apple.security.device.audio-input` stays strictly on the main app bundle.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -11,9 +12,10 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use orbyn_contracts::LiveTalkerProvider;
 use orbyn_voice::asr::os_native::{TaskRestartPolicy, is_recoverable_no_speech_error};
 use orbyn_voice::{
-    AdaptiveSpeechVad, AecMode, AsrStream, AudioSource, TURN_END_SILENCE_DEFAULT_MS, VadDetector,
-    VadState, VoiceEngine, VoiceEngineKind, VoiceResult, clamp_turn_end_silence_ms,
-    f32_to_pcm16_le, open_default_live_input, resample_mono, resolve_voice_engine,
+    AdaptiveBargeInGate, AdaptiveSpeechVad, AecMode, AsrStream, AudioSource, BargeInAction,
+    LiveTurnEagerness, TURN_END_SILENCE_DEFAULT_MS, VadDetector, VoiceEngine, VoiceEngineKind,
+    VoiceResult, clamp_turn_end_silence_ms, f32_to_pcm16_le, open_default_live_input,
+    resample_mono, resolve_voice_engine,
 };
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -21,14 +23,19 @@ use tauri::{AppHandle, Manager};
 pub(super) use super::live_transport::{
     DaemonEndpoint, HttpDaemonTransport, LiveDaemonTransport, PostOutcome,
 };
+use super::turn_engine::{LiveTurnEngine, TurnBuf};
+pub(super) use super::types::{ActiveLiveCapture, LiveCaptureRuntime};
 use super::types::{DesktopLiveCaptureOptions, DesktopLiveCaptureStartResult};
 use super::worker::build_engine;
 use super::{DesktopVoiceState, build_resolver};
-use crate::desktop_coord::{AudioArbiter, AudioLease, AudioOwner};
+use crate::desktop_coord::{AudioArbiter, AudioOwner};
 
 /// Live microphone capture frame size: 512 samples at 16 kHz = 32 ms.
 pub(super) const LIVE_MIC_FRAME_SAMPLES: usize = 512;
-/// Post-VAD commit grace window: keeps `AsrStream` open if the user resumes speaking mid-thought.
+/// Default live post-EOT grace window: `0` because `HeuristicTurnDetector` owns dynamic `[400..2500 ms]` hold-open.
+pub(super) const DEFAULT_LIVE_GRACE_MS: u64 = 0;
+/// Explicit grace window preserved for callers/tests opting into extra post-VAD resume grace.
+#[cfg(test)]
 pub(super) const TURN_RESUME_GRACE_MS: u64 = 350;
 /// OpenAI Realtime WebSocket PCM16 ingress rate.
 pub(super) const OPENAI_REALTIME_SAMPLE_RATE_HZ: u32 = 24_000;
@@ -51,15 +58,22 @@ impl StopSignal {
         self.0.load(Ordering::Acquire)
     }
 
-    fn signal(&self) {
-        self.0.store(true, Ordering::Release);
+    pub(super) fn signal(&self) {
+        self.signal_once();
+    }
+
+    pub(super) fn signal_once(&self) -> bool {
+        if self.0.swap(true, Ordering::AcqRel) {
+            return false;
+        }
         if let Ok(mut g) = self.1.lock() {
             *g = true;
             self.2.notify_all();
         }
+        true
     }
 
-    fn wait_backoff(&self, cd: Duration, fast: bool) -> bool {
+    pub(super) fn wait_backoff(&self, cd: Duration, fast: bool) -> bool {
         if self.stopped() || fast || cd.is_zero() {
             return self.stopped();
         }
@@ -77,76 +91,6 @@ impl StopSignal {
             }
         }
         self.stopped()
-    }
-}
-
-pub(super) struct ActiveLiveCapture {
-    pub(super) stop: Arc<StopSignal>,
-    pub(super) muted: Arc<AtomicBool>,
-    pub(super) assistant_speaking: Arc<AtomicBool>,
-    pub(super) worker: Option<std::thread::JoinHandle<()>>,
-}
-
-fn finish_capture(mut a: ActiveLiveCapture, join: bool) {
-    a.assistant_speaking.store(false, Ordering::Release);
-    a.stop.signal();
-    if join && let Some(h) = a.worker.take() {
-        let _ = h.join();
-    }
-}
-
-#[derive(Default)]
-pub(super) struct LiveCaptureRuntime(Mutex<Option<ActiveLiveCapture>>);
-
-impl LiveCaptureRuntime {
-    pub(super) fn set_muted(&self, muted: bool) -> bool {
-        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        g.as_ref().is_some_and(|a| {
-            a.muted.store(muted, Ordering::Release);
-            if muted {
-                a.assistant_speaking.store(false, Ordering::Release);
-            }
-            muted
-        })
-    }
-
-    pub(super) fn set_speaking(&self, speaking: bool) -> bool {
-        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        g.as_ref().is_some_and(|a| {
-            let effective = speaking && !a.muted.load(Ordering::Acquire);
-            a.assistant_speaking.store(effective, Ordering::Release);
-            effective
-        })
-    }
-
-    pub(super) fn stop(&self, join: bool) -> bool {
-        let Some(a) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-            return false;
-        };
-        finish_capture(a, join);
-        true
-    }
-
-    /// Installs a new live capture only while `lease` is still current on `arbiter`, preventing
-    /// concurrent dual-mic open races with Dictation `voice_start`.
-    pub(super) fn install_checked(
-        &self,
-        arbiter: Option<&AudioArbiter>,
-        lease: Option<&AudioLease>,
-        spawn: impl FnOnce() -> Result<ActiveLiveCapture, String>,
-    ) -> Result<(), String> {
-        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let (Some(arb), Some(expected)) = (arbiter, lease)
-            && !arb.is_current(expected)
-        {
-            return Err("Live voice capture was preempted by another audio session.".into());
-        }
-        let next = spawn()?;
-        if let Some(old) = guard.replace(next) {
-            drop(guard);
-            finish_capture(old, true);
-        }
-        Ok(())
     }
 }
 
@@ -171,6 +115,7 @@ pub(super) struct LiveCaptureLoopParams {
     pub provider: LiveTalkerProvider,
     pub locale: String,
     pub turn_end_silence_ms: u32,
+    pub turn_eagerness: LiveTurnEagerness,
     pub grace_ms: u64,
     pub source: Box<dyn AudioSource>,
     pub asr: Option<(Box<dyn VoiceEngine>, Box<dyn AsrStream>)>,
@@ -178,6 +123,7 @@ pub(super) struct LiveCaptureLoopParams {
     pub stop: Arc<StopSignal>,
     pub muted: Arc<AtomicBool>,
     pub assistant_speaking: Arc<AtomicBool>,
+    pub app_resources_dir: Option<PathBuf>,
     pub fast_for_test: bool,
 }
 
@@ -196,7 +142,7 @@ fn commit_turn_and_reopen(
     policy: &mut TaskRestartPolicy,
     fatal: &mut bool,
 ) -> bool {
-    let cd = match finish_turn(stream, p.transport.as_ref()) {
+    let cd = match finish_turn(stream, p.transport.as_ref(), &p.session_id) {
         Ok(Some(PostOutcome::Ok)) => {
             policy.on_progress();
             Duration::ZERO
@@ -213,46 +159,60 @@ fn commit_turn_and_reopen(
             w
         }
     };
-    *stream = reopen_asr(eng, p, policy, cd);
-    *fatal = stream.is_none() && !p.stop.stopped();
-    stream.is_some()
+    reopen_stream(stream, eng, p, policy, cd, fatal)
 }
 
 fn finish_turn(
     stream: &mut Option<Box<dyn AsrStream>>,
     transport: &dyn LiveDaemonTransport,
+    session_id: &str,
 ) -> VoiceResult<Option<PostOutcome>> {
     let Some(mut active) = stream.take() else {
         return Ok(None);
     };
     let ftx = active.finish()?;
     let text = ftx.text.trim();
-    Ok((!text.is_empty()).then(|| {
-        let body = json!({ "text": text, "is_final": true }).to_string();
-        transport.post_json("/api/voice/live/transcript", &body)
-    }))
+    if text.is_empty() {
+        return Ok(None);
+    }
+    transport.send_final(session_id, text).map(Some)
+}
+
+fn apply_barge_action(
+    act: BargeInAction,
+    speaking: &AtomicBool,
+    tx: &dyn LiveDaemonTransport,
+) -> bool {
+    let path = match act {
+        BargeInAction::None => return false,
+        BargeInAction::PauseTtsTentative => "/api/voice/live/tts-pause",
+        BargeInAction::ResumeTtsFalseInterrupt => "/api/voice/live/tts-resume",
+        BargeInAction::ConfirmInterrupt | BargeInAction::StopNow => {
+            speaking.store(false, Ordering::Release);
+            "/api/voice/live/interrupt"
+        }
+    };
+    tx.post_json(path, "{}") == PostOutcome::SessionEnded
 }
 
 pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
-    let hw_aec = p.source.has_hardware_aec();
-    let aec = if hw_aec {
+    let aec = if p.source.has_hardware_aec() {
         AecMode::HardwareVoiceProcessing
     } else {
         AecMode::SoftwareAdaptive
     };
-    let barge_req: u32 = if hw_aec { 1 } else { 2 };
     let throttle = if p.fast_for_test {
         Duration::ZERO
     } else {
         Duration::from_millis(120)
     };
-    let mut vad = AdaptiveSpeechVad::with_turn_end_silence(
-        0.025,
-        clamp_turn_end_silence_ms(p.turn_end_silence_ms),
-    );
-    let (mut speech_seen, mut barge_sent, mut was_muted) = (false, false, false);
-    let (mut speech_frames, mut last_partial, mut last_at) = (0u32, String::new(), None::<Instant>);
-    let mut pending_commit_since: Option<u64> = None;
+    let base_ms = clamp_turn_end_silence_ms(p.turn_end_silence_ms);
+    let mut turn_engine =
+        LiveTurnEngine::for_live_loop(p.fast_for_test, p.app_resources_dir.clone());
+    let mut gate = AdaptiveBargeInGate::default();
+    let mut vad = AdaptiveSpeechVad::with_turn_end_silence(0.025, base_ms);
+    let (mut was_muted, mut fatal) = (false, false);
+    let mut tb = TurnBuf::default();
     let mut policy = TaskRestartPolicy::default();
     let (asr_eng, mut stream) = p
         .asr
@@ -260,37 +220,53 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         .map_or((None, None), |(e, s)| (Some(e), Some(s)));
     let ended =
         |path, v: Value| p.transport.post_json(path, &v.to_string()) == PostOutcome::SessionEnded;
-    let mut fatal = false;
 
+    let mut input = super::types::LiveInputWatchdog::default();
     while !p.stop.stopped() {
         let Ok(Some(frame)) = p.source.read_chunk(LIVE_MIC_FRAME_SAMPLES) else {
+            fatal = true;
             break;
         };
         if p.stop.stopped() {
             break;
         }
+        if input.stalled(frame.samples.is_empty(), Instant::now()) {
+            fatal = true;
+            break;
+        }
         if p.muted.load(Ordering::Acquire) {
             if !was_muted {
-                vad.reset();
+                was_muted = true;
+                let resume_on_mute = gate.is_tentatively_paused();
+                gate.reset();
                 p.assistant_speaking.store(false, Ordering::Release);
-                (speech_seen, speech_frames, barge_sent, was_muted) = (false, 0, false, true);
-                pending_commit_since = None;
-                last_partial.clear();
-                last_at = None;
+                tb.clear(&mut vad, &mut turn_engine, false);
                 if let Some(mut s) = stream.take() {
                     s.cancel();
+                }
+                if resume_on_mute
+                    && p.transport.post_json("/api/voice/live/tts-resume", "{}")
+                        == PostOutcome::SessionEnded
+                {
+                    break;
                 }
             }
             continue;
         }
         if was_muted {
             was_muted = false;
-            if p.provider == LiveTalkerProvider::LocalHybrid && stream.is_none() {
-                stream = reopen_asr(asr_eng.as_deref(), &p, &mut policy, Duration::ZERO);
-                if stream.is_none() {
-                    fatal = !p.stop.stopped();
-                    break;
-                }
+            if p.provider == LiveTalkerProvider::LocalHybrid
+                && stream.is_none()
+                && !reopen_stream(
+                    &mut stream,
+                    asr_eng.as_deref(),
+                    &p,
+                    &mut policy,
+                    Duration::ZERO,
+                    &mut fatal,
+                )
+            {
+                break;
             }
         }
         if frame.samples.is_empty() {
@@ -300,28 +276,35 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         let dec = vad.process_frame(&frame.samples, frame.timestamp_ms);
         let speaking = p.assistant_speaking.load(Ordering::Acquire);
         let (aec_speech, _, _) = vad.classify_speech_with_aec(&frame.samples, speaking, aec);
-        let human_speech = if speaking {
-            aec_speech
-        } else {
-            dec.state == VadState::Speech
-        };
-        speech_seen |= human_speech;
-        if speaking {
-            if aec_speech {
-                speech_frames = speech_frames.saturating_add(1);
-                if !barge_sent && speech_frames >= barge_req {
-                    barge_sent = true;
-                    p.assistant_speaking.store(false, Ordering::Release);
-                    if ended("/api/voice/live/interrupt", json!({})) {
+        let frame_ms =
+            ((frame.samples.len() as u64) * 1_000) / u64::from(frame.sample_rate_hz.max(1));
+        tb.0 |= aec_speech;
+        // A tentative pause reports Listening, but the gate still owes a resume or interrupt.
+        if speaking || gate.is_tentatively_paused() {
+            let act = gate.on_audio_frame(aec_speech, frame.timestamp_ms, frame_ms, &tb.2);
+            if apply_barge_action(act, &p.assistant_speaking, p.transport.as_ref()) {
+                break;
+            }
+            if act == BargeInAction::ResumeTtsFalseInterrupt {
+                tb.clear(&mut vad, &mut turn_engine, false);
+                if p.provider == LiveTalkerProvider::LocalHybrid {
+                    if let Some(mut s) = stream.take() {
+                        s.cancel();
+                    }
+                    if !reopen_stream(
+                        &mut stream,
+                        asr_eng.as_deref(),
+                        &p,
+                        &mut policy,
+                        Duration::ZERO,
+                        &mut fatal,
+                    ) {
                         break;
                     }
                 }
-            } else {
-                speech_frames = 0;
             }
         } else {
-            speech_frames = 0;
-            barge_sent = false;
+            gate.reset();
         }
 
         if p.provider != LiveTalkerProvider::LocalHybrid {
@@ -337,50 +320,63 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
             if pcm16.is_empty() {
                 continue;
             }
-            let b64 = BASE64_STANDARD.encode(pcm16);
-            let body = json!({ "pcm16_base64": b64, "sample_rate_hz": out_rate_hz });
+            let body = json!({ "session_id": p.session_id, "pcm16_base64": BASE64_STANDARD.encode(pcm16), "sample_rate_hz": out_rate_hz });
             if ended("/api/voice/live/audio", body) {
                 break;
             }
             if dec.speech_ended {
-                (speech_seen, speech_frames, barge_sent) = (false, 0, false);
+                tb.0 = false;
                 vad.reset();
             }
             continue;
         }
 
-        if let Some(since) = pending_commit_since {
+        if let Some(since) = tb.1 {
             if frame.timestamp_ms.saturating_sub(since) >= p.grace_ms {
-                pending_commit_since = None;
-                (speech_seen, speech_frames, barge_sent) = (human_speech, 0, false);
-                if !human_speech {
-                    vad.reset();
-                }
-                last_partial.clear();
-                last_at = None;
-                let eng = asr_eng.as_deref();
-                if !commit_turn_and_reopen(&mut stream, eng, &p, &mut policy, &mut fatal) {
+                tb.clear(&mut vad, &mut turn_engine, aec_speech);
+                if !commit_turn_and_reopen(
+                    &mut stream,
+                    asr_eng.as_deref(),
+                    &p,
+                    &mut policy,
+                    &mut fatal,
+                ) {
                     break;
                 }
-            } else if human_speech {
-                pending_commit_since = None;
-                tracing::debug!(target: "voice::live_capture", "TurnResumed within grace window");
+            } else if aec_speech {
+                tb.1 = None;
             }
         }
 
+        if aec_speech {
+            turn_engine.on_speech();
+        }
+        turn_engine.push_audio(&frame.samples);
         if let Some(active) = stream.as_mut() {
             match active.push_audio(&frame.samples, frame.timestamp_ms) {
                 Ok(Some(partial)) => {
                     policy.on_progress();
                     let text = partial.text.trim();
-                    let due = !last_at.is_some_and(|t| t.elapsed() < throttle);
-                    if !text.is_empty() && text != last_partial && due {
-                        let body = json!({ "text": text, "is_final": false });
-                        if ended("/api/voice/live/transcript", body) {
+                    if !text.is_empty() {
+                        tb.2 = text.into();
+                        if (p.assistant_speaking.load(Ordering::Acquire)
+                            || gate.is_tentatively_paused())
+                            && apply_barge_action(
+                                gate.on_partial_transcript(text),
+                                &p.assistant_speaking,
+                                p.transport.as_ref(),
+                            )
+                        {
                             break;
                         }
-                        last_partial = text.into();
-                        last_at = Some(Instant::now());
+                        if text != tb.3 && !tb.4.is_some_and(|t| t.elapsed() < throttle) {
+                            let body = json!({ "text": text, "is_final": false, "session_id": p.session_id });
+                            if ended("/api/voice/live/transcript", body) {
+                                break;
+                            }
+                            tb.3 = text.into();
+                            tb.4 = Some(Instant::now());
+                        }
                     }
                 }
                 Ok(None) => {}
@@ -388,86 +384,93 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
                     if let Some(mut failed) = stream.take() {
                         failed.cancel();
                     }
-                    pending_commit_since = None;
-                    speech_seen = false;
-                    vad.reset();
-                    last_partial.clear();
-                    last_at = None;
+                    tb.clear(&mut vad, &mut turn_engine, false);
                     let Some(cd) = error_cooldown(&mut policy, &err.to_string()) else {
                         fatal = true;
                         break;
                     };
-                    stream = reopen_asr(asr_eng.as_deref(), &p, &mut policy, cd);
-                    if stream.is_none() {
-                        fatal = !p.stop.stopped();
+                    let ok = reopen_stream(
+                        &mut stream,
+                        asr_eng.as_deref(),
+                        &p,
+                        &mut policy,
+                        cd,
+                        &mut fatal,
+                    );
+                    if !ok {
                         break;
                     }
-                    continue;
                 }
             }
         }
 
-        if dec.speech_ended && speech_seen && pending_commit_since.is_none() {
+        if !aec_speech
+            && tb.0
+            && tb.1.is_none()
+            && !gate.is_tentatively_paused()
+            && turn_engine.is_finished(
+                &tb.2,
+                dec.silence_ms,
+                p.turn_eagerness,
+                base_ms,
+                dec.energy_slope,
+            )
+        {
             if p.grace_ms == 0 {
-                (speech_seen, speech_frames, barge_sent) = (false, 0, false);
-                vad.reset();
-                last_partial.clear();
-                last_at = None;
-                let eng = asr_eng.as_deref();
-                if !commit_turn_and_reopen(&mut stream, eng, &p, &mut policy, &mut fatal) {
+                tb.clear(&mut vad, &mut turn_engine, false);
+                if !commit_turn_and_reopen(
+                    &mut stream,
+                    asr_eng.as_deref(),
+                    &p,
+                    &mut policy,
+                    &mut fatal,
+                ) {
                     break;
                 }
             } else {
-                pending_commit_since = Some(frame.timestamp_ms);
+                tb.1 = Some(frame.timestamp_ms);
             }
         }
     }
 
-    if fatal {
-        if let Some(mut active) = stream.take() {
-            active.cancel();
-        }
-        let _ = p.transport.post_json("/api/voice/live/stop", "{}");
-    } else if p.provider == LiveTalkerProvider::LocalHybrid
-        && !p.stop.stopped()
-        && !p.muted.load(Ordering::Acquire)
-        && speech_seen
-    {
-        if let Err(err) = finish_turn(&mut stream, p.transport.as_ref()) {
-            tracing::warn!(
-                target: "voice::live_capture",
-                error = %err,
-                "ASR stream finish failed on capture exit"
-            );
-        }
-    } else if let Some(mut active) = stream.take() {
+    // A failed input may leave an incomplete phrase. Cancel before IPC.
+    p.source.stop();
+    if let Some(mut active) = stream.take() {
         active.cancel();
     }
-    p.source.stop();
+    if fatal && p.stop.signal_once() {
+        p.transport.stop_session(&p.session_id);
+    }
 }
 
-fn reopen_asr(
+fn reopen_stream(
+    stream: &mut Option<Box<dyn AsrStream>>,
     engine: Option<&dyn VoiceEngine>,
     p: &LiveCaptureLoopParams,
     policy: &mut TaskRestartPolicy,
-    initial_wait: Duration,
-) -> Option<Box<dyn AsrStream>> {
-    let eng = engine?;
-    if p.stop.wait_backoff(initial_wait, p.fast_for_test) {
-        return None;
-    }
-    while !p.stop.stopped() {
-        match eng.start_stream(&p.session_id, &p.locale) {
-            Ok(s) => return Some(s),
-            Err(err) => {
-                let cd = policy.on_transient_failure(&err.to_string()).ok()?;
-                if p.stop.wait_backoff(cd, p.fast_for_test) {
-                    return None;
+    wait: Duration,
+    fatal: &mut bool,
+) -> bool {
+    *stream = (|| {
+        let eng = engine?;
+        if p.stop.wait_backoff(wait, p.fast_for_test) {
+            return None;
+        }
+        while !p.stop.stopped() {
+            match eng.start_stream(&p.session_id, &p.locale) {
+                Ok(s) => return Some(s),
+                Err(err) => {
+                    let cd = policy.on_transient_failure(&err.to_string()).ok()?;
+                    if p.stop.wait_backoff(cd, p.fast_for_test) {
+                        return None;
+                    }
                 }
             }
         }
-    }
-    None
+        None
+    })();
+    *fatal = stream.is_none() && !p.stop.stopped();
+    stream.is_some()
 }
 
 pub(super) fn start_live_capture_blocking(
@@ -506,8 +509,9 @@ pub(super) fn start_live_capture_blocking(
     let turn_end_silence_ms = options
         .turn_end_silence_ms
         .map_or(TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms);
+    let turn_eagerness = options.turn_eagerness.unwrap_or_default();
+    let res_dir = app.path().resource_dir().ok();
     let asr = if options.provider == LiveTalkerProvider::LocalHybrid {
-        let res_dir = app.path().resource_dir().ok();
         let resolver = build_resolver(None, res_dir.as_deref());
         let kind = options.engine.unwrap_or(VoiceEngineKind::OsNative);
         let res = resolve_voice_engine(kind, &locale, &resolver, res_dir.as_deref());
@@ -519,7 +523,7 @@ pub(super) fn start_live_capture_blocking(
         if res.engine == VoiceEngineKind::Fake {
             return Err("The test recognizer cannot capture live speech.".into());
         }
-        let eng = build_engine(res.engine, resolver, res_dir)?;
+        let eng = build_engine(res.engine, resolver, res_dir.clone())?;
         let st = eng
             .start_stream(&session_id, &locale)
             .map_err(|e| format!("Speech recognition unavailable: {e}"))?;
@@ -541,33 +545,36 @@ pub(super) fn start_live_capture_blocking(
     let muted = Arc::new(AtomicBool::new(false));
     let assistant_speaking = Arc::new(AtomicBool::new(false));
     let mut source_slot = Some(source);
-    let mut lease_slot = lease_guard;
-    let params_sid = session_id.clone();
-
     let installed =
         voice_state
             .live_capture
             .install_checked(arbiter.as_deref(), lease_check.as_ref(), || {
-                let source = source_slot.take().ok_or("Live microphone missing.")?;
-                let guard = lease_slot.take();
+                let monitor = super::types::SessionMonitor::start(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    stop.clone(),
+                )?;
                 let params = LiveCaptureLoopParams {
-                    session_id: params_sid,
+                    session_id: session_id.clone(),
                     provider: options.provider,
                     locale,
                     turn_end_silence_ms,
-                    grace_ms: TURN_RESUME_GRACE_MS,
-                    source,
+                    turn_eagerness,
+                    grace_ms: DEFAULT_LIVE_GRACE_MS,
+                    source: source_slot.take().ok_or("Live microphone missing.")?,
                     asr,
                     transport: Arc::new(HttpDaemonTransport::new(endpoint)),
                     stop: Arc::clone(&stop),
                     muted: Arc::clone(&muted),
                     assistant_speaking: Arc::clone(&assistant_speaking),
+                    app_resources_dir: res_dir,
                     fast_for_test: false,
                 };
                 let worker = std::thread::Builder::new()
                     .name("orbyn-live-voice-capture".into())
                     .spawn(move || {
-                        let _lease = guard;
+                        let _lease = lease_guard;
+                        let _monitor = monitor;
                         run_live_capture_loop(params);
                     })
                     .map_err(|e| format!("Failed to start live voice capture thread: {e}"))?;
@@ -584,7 +591,6 @@ pub(super) fn start_live_capture_blocking(
         }
         return Err(err);
     }
-
     Ok(DesktopLiveCaptureStartResult {
         active: true,
         session_id,

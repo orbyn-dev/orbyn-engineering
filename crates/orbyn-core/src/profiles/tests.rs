@@ -90,16 +90,12 @@ fn machine() -> Machine {
             status("claude", true, &all),
             status("codex", true, &all),
             status("gone", false, &all),
-            status("pi", true, &permission_modes_pi()),
+            status("pi", true, &crate::agents::permission_modes::offered("pi")),
         ],
         models,
         BTreeSet::new(),
         RouterConfig::default(),
     )
-}
-
-fn permission_modes_pi() -> Vec<PermissionMode> {
-    crate::agents::permission_modes::offered("pi")
 }
 
 struct Fixture {

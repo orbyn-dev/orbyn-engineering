@@ -117,6 +117,9 @@ button.chief-worker-chip:hover { background: var(--color-selected); }
   border: 1px solid var(--color-border); border-radius: var(--radius-10);
   background: var(--color-sidebar); min-width: 0; overflow: hidden;
 }
+.chief-wl-run :is(button, a, summary, [tabindex]):focus-visible {
+  outline-offset: -2px;
+}
 .chief-wl-run-head {
   display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
   width: 100%; padding: 8px 10px; border: 0; background: transparent;

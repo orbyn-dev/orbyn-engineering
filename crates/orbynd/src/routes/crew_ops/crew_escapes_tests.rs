@@ -13,17 +13,17 @@ use crate::http::access::Access;
 
 /// A project with one merge and one possible `revert` escape for it. Returns the project id and the escape id.
 fn with_escape(app: &Served, reason: &str) -> (String, String) {
-    let project = fixtures::add_project(
-        &app.core,
-        app.core.config.data_dir.join("p").to_str().unwrap(),
-    );
+    let dir = app.core.config.data_dir.join("p");
+    let project = fixtures::add_project(&app.core, dir.to_str().unwrap());
     let (task, _) = seed_task(&app.core, "escape");
-    app.core
-        .store
+    let store = &app.core.store;
+    store
         .add_crew_merge(&fixtures::merge_record(&task, "/repo", "main", "x"))
         .unwrap();
-    app.core
-        .store
+    store
+        .link_merge_to_project_for_test(&project, &task)
+        .unwrap();
+    store
         .insert_escape_for_test("esc_one", &project, &task, "revert", "possible", reason)
         .unwrap();
     (project, "esc_one".to_owned())

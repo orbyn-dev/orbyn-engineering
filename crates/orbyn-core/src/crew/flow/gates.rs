@@ -132,21 +132,20 @@ impl Core {
             {
                 return Ok(Some(commit.to_owned()));
             }
-            if let Ok(review_evidence) = self.store.crew_evidence(gate.subject.as_str()) {
-                for id in gate.evidence.iter().rev() {
-                    if let Some(row) = review_evidence.iter().find(|e| e.id == *id) {
-                        let commit = row.commit.as_str().trim();
-                        if !commit.is_empty() {
-                            return Ok(Some(commit.to_owned()));
-                        }
+            let review_evidence = self.store.crew_evidence(gate.subject.as_str())?;
+            for id in gate.evidence.iter().rev() {
+                if let Some(row) = review_evidence.iter().find(|e| e.id == *id) {
+                    let commit = row.commit.as_str().trim();
+                    if !commit.is_empty() {
+                        return Ok(Some(commit.to_owned()));
                     }
                 }
-                if let Some(commit) = review_evidence.iter().rev().find_map(|e| {
-                    let c = e.commit.as_str().trim();
-                    (!c.is_empty()).then(|| c.to_owned())
-                }) {
-                    return Ok(Some(commit));
-                }
+            }
+            if let Some(commit) = review_evidence.iter().rev().find_map(|e| {
+                let c = e.commit.as_str().trim();
+                (!c.is_empty()).then(|| c.to_owned())
+            }) {
+                return Ok(Some(commit));
             }
             if let Some(lane_name) = gate.lane.as_ref().map(|l| l.as_str())
                 && let Some(commit) = latest_lane_commit(review, lane_name)

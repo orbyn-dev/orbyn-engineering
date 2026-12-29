@@ -191,38 +191,17 @@ fn safe_note(note: Option<&str>, field: &str) -> Result<Option<String>> {
     let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) else {
         return Ok(None);
     };
-    if note.chars().count() > 300 {
-        return Err(CoreError::Invalid(format!(
-            "Use at most 300 characters for {field}."
-        )));
-    }
-    if note.chars().any(char::is_control) {
-        return Err(CoreError::Invalid(format!(
-            "{field} cannot contain control characters."
-        )));
-    }
-    if crate::crew::guard::find_secret(&serde_json::json!(note)).is_some()
-        || !crate::redaction::Redactor::locked().spans(note).is_empty()
-    {
-        return Err(CoreError::Invalid(format!(
-            "Use no secrets or credentials in {field}."
-        )));
-    }
-    Ok(Some(note.to_owned()))
+    super::scenario::safe_text(note, 300, field).map(Some)
 }
 
 impl Core {
-    fn finding_access(&self, project: &str, id: &str) -> Result<CounterexampleFinding> {
-        self.counterexample_access(project)?;
-        self.store.counterexample_finding(project, id)
-    }
-
     pub fn crew_counterexample_finding(
         &self,
         project: &str,
         id: &str,
     ) -> Result<CounterexampleFinding> {
-        self.finding_access(project, id)
+        self.counterexample_access(project)?;
+        self.store.counterexample_finding(project, id)
     }
 
     /// A person removes one terminal finding; active findings are dismissed or verified first.
@@ -393,9 +372,7 @@ impl Core {
                         recorded_at: now(),
                     });
                     if finding.attempts >= MAX_FAILED_REPAIRS {
-                        if finding.state != FindingState::Escalated {
-                            just_escalated = true;
-                        }
+                        just_escalated = true;
                         finding.state = FindingState::Escalated;
                     } else {
                         finding.state = FindingState::Assigned;

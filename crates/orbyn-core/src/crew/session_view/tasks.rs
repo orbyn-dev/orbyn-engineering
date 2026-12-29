@@ -10,6 +10,7 @@ use orbyn_contracts::{
 use super::fields::task_facts;
 use super::workers::non_empty;
 use crate::app::Core;
+use crate::error::Result;
 
 pub(super) fn step_passed(attempts: &[CrewGoalAttempt], step_id: &str) -> bool {
     attempts
@@ -119,7 +120,7 @@ pub(super) fn session_shared_tasks(
     profile: Option<&ProjectCrewProfile>,
     task_workers: &BTreeMap<String, String>,
     checkpoints: &BTreeMap<String, SessionCheckpoint>,
-) -> Vec<SessionTask> {
+) -> Result<Vec<SessionTask>> {
     // 2. Shared tasks: the goal's durable steps. Chief plan and bot-local to-dos are separate.
     let profile_checks: Vec<String> = profile
         .as_ref()
@@ -131,7 +132,7 @@ pub(super) fn session_shared_tasks(
             .plan
             .steps
             .iter()
-            .map(|step| {
+            .map(|step| -> Result<SessionTask> {
                 let passed = step_passed(&goal.attempts, &step.id);
                 let live = goal.attempts.iter().any(|a| {
                     a.step_id == step.id
@@ -192,8 +193,8 @@ pub(super) fn session_shared_tasks(
                     .rev()
                     .find(|a| a.step_id == step.id && a.superseded_at.is_none());
                 // Brief, scope and revision facts come from the latest attempt's own task.
-                let facts = task_facts(core, goal, step, &profile_checks);
-                SessionTask {
+                let facts = task_facts(core, goal, step, &profile_checks)?;
+                Ok(SessionTask {
                     id: step.id.clone(),
                     title: step.title.clone(),
                     kind: step.kind.clone(),
@@ -213,9 +214,9 @@ pub(super) fn session_shared_tasks(
                     acceptance_checks: facts.acceptance_checks,
                     attempts,
                     progress: None,
-                }
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>>>()?,
     };
-    shared_tasks
+    Ok(shared_tasks)
 }

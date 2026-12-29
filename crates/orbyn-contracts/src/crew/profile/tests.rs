@@ -94,7 +94,6 @@ fn execution_policy_is_continuous_only_and_decodes_legacy_finite_cleanly() {
         unconfigured.effective_execution_policy().mode,
         CrewExecutionMode::Continuous
     );
-    assert!(!unconfigured.policy_read().fallback);
     assert_eq!(
         unconfigured.policy_read().saved_policy,
         Some(CrewExecutionPolicy::continuous())
@@ -336,51 +335,45 @@ fn bot_face_shape_wire_names_cover_all_14_silhouettes_and_legacy_shapes() {
 }
 
 #[test]
-fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
+fn policy_read_projects_saved_effective_and_ceiling() {
     let default_profile = ProjectCrewProfile::unconfigured("proj-1");
     let read = default_profile.policy_read();
     assert_eq!(read.saved_policy, Some(CrewExecutionPolicy::continuous()));
     assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
-    assert!(!read.fallback);
-    assert_eq!(read.turn_budget, DEFAULT_TURN_BUDGET);
     assert_eq!(read.chief_wake_ceiling, DEFAULT_CHIEF_WAKE_CEILING);
     let wire = serde_json::to_value(&read).unwrap();
     assert_eq!(wire["effective_policy"]["mode"], "continuous");
-    assert_eq!(wire["fallback"], false);
-    assert_eq!(wire["turn_budget"], 20);
     assert_eq!(wire["chief_wake_ceiling"], 20);
     assert!(wire.get("saved_policy").is_some());
+    assert!(wire.get("fallback").is_none());
+    assert!(wire.get("turn_budget").is_none());
 
-    // Legacy profile with no execution_policy: saved is absent, no fallback.
+    // Legacy profile with no execution_policy: saved is absent.
     let legacy: ProjectCrewProfile =
         serde_json::from_str(r#"{"project_id":"proj-1","turn_budget":40}"#).unwrap();
     let read = legacy.policy_read();
     assert!(read.saved_policy.is_none());
-    assert!(!read.fallback);
     assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
-    assert_eq!(read.turn_budget, 40);
     assert_eq!(read.chief_wake_ceiling, 40);
     let wire = serde_json::to_value(&read).unwrap();
     assert!(
         wire.get("saved_policy").is_none(),
         "absent saved policy stays absent"
     );
-    assert_eq!(wire["fallback"], false);
 
-    // Supported continuous policy: effective continuous, never a fallback.
+    // Supported continuous policy: effective continuous.
     let continuous: ProjectCrewProfile = serde_json::from_str(
         r#"{"project_id":"proj-1","execution_policy":{"version":1,"mode":"continuous"}}"#,
     )
     .unwrap();
     let read = continuous.policy_read();
     assert_eq!(read.effective_policy.mode, CrewExecutionMode::Continuous);
-    assert!(!read.fallback);
     assert_eq!(
         read.saved_policy.as_ref().unwrap().mode,
         CrewExecutionMode::Continuous
     );
 
-    // Unsupported saved policy: preserved verbatim; effective policy is continuous with fallback false.
+    // Unsupported saved policy: preserved verbatim; effective policy is continuous.
     let unknown: ProjectCrewProfile = serde_json::from_str(
         r#"{"project_id":"proj-1","turn_budget":40,"chief_wake_ceiling":30,"execution_policy":{"version":2,"mode":"adaptive"}}"#,
     )
@@ -393,14 +386,11 @@ fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
     assert_eq!(saved.version, 2);
     assert_eq!(saved.mode.label(), "adaptive");
     assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
-    assert!(!read.fallback);
-    assert_eq!(read.turn_budget, 40);
     assert_eq!(read.chief_wake_ceiling, 30);
     let wire = serde_json::to_value(&read).unwrap();
     assert_eq!(wire["saved_policy"]["version"], 2);
     assert_eq!(wire["saved_policy"]["mode"], "adaptive");
     assert_eq!(wire["effective_policy"]["mode"], "continuous");
-    assert_eq!(wire["fallback"], false);
 }
 
 #[test]
@@ -413,7 +403,6 @@ fn stop_and_goal_status_codes_round_trip_as_closed_snake_case() {
         (CrewStopCode::Stalled, "stalled"),
         (CrewStopCode::StoppedByYou, "stopped_by_you"),
         (CrewStopCode::RestartInterrupted, "restart_interrupted"),
-        (CrewStopCode::PausedForOwner, "paused_for_owner"),
         (CrewStopCode::Failed, "failed"),
         (CrewStopCode::Stopped, "stopped"),
         (CrewStopCode::WakeCeilingReached, "wake_ceiling_reached"),
@@ -433,6 +422,7 @@ fn stop_and_goal_status_codes_round_trip_as_closed_snake_case() {
         assert_eq!(wire, format!("\"{text}\""));
         assert_eq!(serde_json::from_str::<CrewStopCode>(&wire).unwrap(), code);
     }
+    assert!(serde_json::from_str::<CrewStopCode>(r#""paused_for_owner""#).is_err());
     let status = CrewGoalStatusRead {
         state: "paused".into(),
         pause_code: Some(CrewStopCode::StaleWait),

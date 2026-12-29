@@ -338,14 +338,12 @@ async fn a_steer_reaches_the_engine_masked_and_the_timeline_keeps_it_as_typed() 
                 .await;
         })
     });
-    let f = fixture_steering(
+    let f = fixture_opts(
         script,
-        "echo updated",
-        Duration::from_secs(30),
-        None,
-        capabilities(),
-        false,
-        Some(log.clone()),
+        FixtureOpts {
+            steer_log: Some(log.clone()),
+            ..Default::default()
+        },
     )
     .await;
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();

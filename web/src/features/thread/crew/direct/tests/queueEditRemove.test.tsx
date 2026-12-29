@@ -246,7 +246,7 @@ describe("queued message edit and remove", () => {
     expect(screen.queryByRole("button", { name: /park/i })).toBeNull();
     expect(screen.queryByText(/park/i)).toBeNull();
     // Single calm Send button (with screen-reader Steer intent) sits alongside the queue controls.
-    expect(screen.getByRole("button", { name: "Steer U2" })).toHaveTextContent("Send");
+    expect(screen.getByRole("button", { name: "Send — Steer U2" })).toHaveTextContent("Send");
     expect(screen.queryByRole("button", { name: "Queue for U2" })).toBeNull();
   });
 

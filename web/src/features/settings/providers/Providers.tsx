@@ -282,11 +282,11 @@ export function ProvidersSection({ onSubViewChange }: { onSubViewChange?(inSubVi
     />
   ) : null;
 
-  if (updatingAll) return <div ref={viewRoot} className="providers-view"><UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} /></div>;
+  if (updatingAll) return <div ref={viewRoot} className="providers-view" data-keep-route-focus><UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} /></div>;
   if (view.page === "add-provider" || view.page === "registry") {
     const keepAddMounted = view.page === "add-provider" || view.returnTo === "add-provider";
     return (
-      <div ref={viewRoot} className="providers-view">
+      <div ref={viewRoot} className="providers-view" data-keep-route-focus>
         {keepAddMounted ? (
           <div hidden={view.page === "registry"}>
             <AddProviderView
@@ -320,7 +320,7 @@ export function ProvidersSection({ onSubViewChange }: { onSubViewChange?(inSubVi
   }
 
   return (
-    <div ref={viewRoot} className="providers-view">
+    <div ref={viewRoot} className="providers-view" data-keep-route-focus>
       <div className="section-bar">
         {updatable.length > 1 && !updating ? (
           <NativeButton size="sm" disabled={offline} onClick={() => setConfirmingAll(true)}>
@@ -381,10 +381,10 @@ export function ProvidersSection({ onSubViewChange }: { onSubViewChange?(inSubVi
             });
           }}
           footer={(
-            <AdvancedGroup id="providers-advanced" label="Advanced" summary="Update checks and saved logins">
+            <AdvancedGroup id="providers-advanced" label="Advanced" summary="Provider updates and saved sign-ins">
               <PreferenceGroups groups={[{ title: "", rows: [
                 { key: "enable_provider_update_checks", title: settingsLabel("providers-check-providers-for-updates"), description: "Look for newer versions of installed AI providers." },
-                { key: "prefer_saved_login", title: settingsLabel("providers-prefer-saved-login"), description: "Ignore API keys and endpoint overrides inherited from this computer’s environment so engines use their saved sign-in." },
+                { key: "prefer_saved_login", title: settingsLabel("providers-prefer-saved-login"), description: "Use each provider’s saved sign-in. Ignore API keys and custom endpoints set through environment variables." },
               ] }]} />
             </AdvancedGroup>
           )}

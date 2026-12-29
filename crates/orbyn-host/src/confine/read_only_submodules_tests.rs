@@ -262,7 +262,7 @@ fn a_nested_submodules_git_pointer_is_closed_too() {
     ] {
         orbyn_util::testing::run_git(&inner, args);
     }
-    let outer = with_submodule(&c, "libsrc", "sub");
+    let _ = with_submodule(&c, "libsrc", "sub");
     // `sub` gets its own submodule `inner`, committed in `sub` and recorded in the superproject.
     let sub = c.path.join("sub");
     orbyn_util::testing::run_git(&sub, &["config", "user.email", "t@example.com"]);
@@ -282,7 +282,6 @@ fn a_nested_submodules_git_pointer_is_closed_too() {
     orbyn_util::testing::run_git(&sub, &["commit", "-q", "-m", "inner"]);
     orbyn_util::testing::run_git(&c.path, &["add", "sub"]);
     orbyn_util::testing::run_git(&c.path, &["commit", "-q", "-m", "bump"]);
-    drop(outer);
     let rules = rules(&c, &[("crates/a/src", true), ("sub", true)]);
     let pointer = std::fs::canonicalize(c.path.join("sub/inner"))
         .unwrap()

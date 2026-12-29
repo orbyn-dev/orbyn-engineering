@@ -149,7 +149,7 @@ pub(super) async fn resolve_window_target(
     window_id: u64,
 ) -> Result<ResolvedTarget> {
     let win = driver.resolve_window(window_id).await.map_err(map_error)?;
-    let apps = driver.list_apps().await.ok().unwrap_or_default();
+    let apps = driver.list_apps().await.map_err(map_error)?;
     let app = find_app_for_window(&apps, &win);
     let app_id = app
         .map(|a| a.id.clone())
@@ -247,11 +247,7 @@ pub(super) async fn resolve_window_id(
     target: &str,
     args: &Value,
 ) -> Result<u64> {
-    if let Some(id) = opt_u64(args, "window_id")? {
-        return Ok(id);
-    }
-    let trimmed = target.trim();
-    if let Ok(id) = trimmed.parse::<u64>() {
+    if let Some(id) = explicit_window_id(target, args)? {
         return Ok(id);
     }
     if let Some(app_id) = resolve_app_id(target, args) {
