@@ -115,7 +115,6 @@ describe("NativeSelect scaled viewport bounds (UX-608)", () => {
         naturalWidth: 280,
         naturalHeight: 112,
       });
-
       const wideView = render(
         <NativeSelect options={SHORTCUT_OPTIONS} value="enter" onChange={vi.fn()} ariaLabel="Send shortcut" />,
       );
@@ -127,7 +126,6 @@ describe("NativeSelect scaled viewport bounds (UX-608)", () => {
       expect(wideRect.top).toBeGreaterThanOrEqual(margin - 0.01);
       expect(wideRect.bottom).toBeLessThanOrEqual(760 - margin + 0.01);
       wideView.unmount();
-
       // Narrow phone viewport with a wide trigger and long option labels (320x844)
       setViewport(320, 844, scale === 1 ? "" : String(scale));
       mockSelectGeometry({
@@ -135,7 +133,6 @@ describe("NativeSelect scaled viewport bounds (UX-608)", () => {
         naturalWidth: 340,
         naturalHeight: 132,
       });
-
       render(
         <NativeSelect options={SHORTCUT_OPTIONS} value="enter" onChange={vi.fn()} ariaLabel="Narrow shortcut" />,
       );
