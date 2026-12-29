@@ -337,7 +337,7 @@ describe("PermissionsSafetySection", () => {
 
     // Keyboard Retry with repeated failure keeps focus on Retry System Settings.
     await user.keyboard("{Enter}");
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("open_computer_use_grant_companion", {}));
+    await waitFor(() => expect(attempt).toBe(2));
     expect(screen.getByRole("alert")).toHaveTextContent("Could not open Screen Recording in System Settings.");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
 

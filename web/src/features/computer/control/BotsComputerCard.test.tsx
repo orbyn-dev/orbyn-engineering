@@ -381,10 +381,17 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Could not open Screen Recording in System Settings.");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
 
-    // Second keyboard Retry reopens guide; another step-2 failure again returns focus to Retry.
+    // Second keyboard Retry reopens guide; step-1 Accessibility failure also returns focus to Retry.
     await user.keyboard("{Enter}");
     const reopenedDismiss = await screen.findByRole("button", { name: "Dismiss guide" });
     expect(document.activeElement).toBe(reopenedDismiss);
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(false, "Could not open Accessibility in System Settings.")));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open Accessibility in System Settings.");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
+
+    // Reopen and verify another step-2 failure again returns focus to Retry.
+    await user.keyboard("{Enter}");
+    await screen.findByRole("button", { name: "Dismiss guide" });
     act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
 
@@ -404,5 +411,71 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     expect(document.activeElement).toBe(document.body);
     act(() => useComputerControlStore.getState().applyTccStatus(tccErr(false, "Could not open Accessibility in System Settings.")));
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("UX-576: does not move focus into a hidden or inert host container when guide closes on error", async () => {
+    const invoke = vi.fn(async (cmd: string) => cmd === "open_computer_use_grant_companion"
+      ? { supported: true, open: true, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 } : null);
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <>
+        <button type="button">Overlay action</button>
+        <div data-testid="card-host">
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>
+      </>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    const dismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+    expect(document.activeElement).toBe(dismissBtn);
+
+    // Host becomes inert behind an overlay; closing the guide on error must not focus inside inert.
+    rerender(
+      <>
+        <button type="button">Overlay action</button>
+        <div data-testid="card-host" inert>
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>
+      </>,
+    );
+    act(() => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: false, accessibility: true, screen_recording: false, all_granted: false,
+      step: "screen_recording", step_index: 2, total_steps: 2,
+      pane_open_error: "Could not open Screen Recording in System Settings.",
+    }));
+    const inertRetry = screen.getByRole("button", { name: "Retry System Settings" });
+    expect(document.activeElement).not.toBe(inertRetry);
+
+    // Host is hidden (e.g. Shell keeps ComputerUsePage mounted while Settings is active); must not focus inside hidden.
+    act(() => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: true, accessibility: false, screen_recording: false, all_granted: false,
+      step: "accessibility", step_index: 1, total_steps: 2,
+    }));
+    rerender(
+      <>
+        <button type="button">Overlay action</button>
+        <div data-testid="card-host">
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>
+      </>,
+    );
+    screen.getByRole("button", { name: "Dismiss guide" }).focus();
+    rerender(
+      <>
+        <button type="button">Overlay action</button>
+        <div data-testid="card-host" hidden>
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>
+      </>,
+    );
+    act(() => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: false, accessibility: true, screen_recording: false, all_granted: false,
+      step: "screen_recording", step_index: 2, total_steps: 2,
+      pane_open_error: "Could not open Screen Recording in System Settings.",
+    }));
+    const hiddenRetry = screen.getByRole("button", { name: "Retry System Settings", hidden: true });
+    expect(document.activeElement).not.toBe(hiddenRetry);
   });
 });

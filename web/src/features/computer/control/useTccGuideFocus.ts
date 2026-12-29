@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 
 export interface UseTccGuideFocusOptions {
   opening: boolean;
@@ -22,11 +22,16 @@ function isFocusDropped(active: Element | null): boolean {
   );
 }
 
+function canFocusButton(btn: HTMLButtonElement | null): btn is HTMLButtonElement {
+  return Boolean(btn && btn.isConnected && !btn.disabled && !btn.closest("[inert], [hidden]"));
+}
+
 /**
  * Keeps keyboard focus anchored on the Computer Use grant guide controls across
  * async open/dismiss transitions and unexpected companion closures (such as
  * first- or second-step TCC errors unmounting "Dismiss guide"), without stealing
- * focus when the user deliberately moves elsewhere.
+ * focus when the user deliberately moves elsewhere or when hosted inside a
+ * hidden or inert ancestor.
  */
 export function useTccGuideFocus({
   opening,
@@ -36,21 +41,14 @@ export function useTccGuideFocus({
   const dismissButtonRef = useRef<HTMLButtonElement>(null);
   const pendingGuideActionRef = useRef<"open" | "dismiss" | null>(null);
   const prevCompanionOpenRef = useRef(companionOpen);
-  const closingGuideOwnedFocusRef = useRef(false);
-
-  if (prevCompanionOpenRef.current && !companionOpen) {
-    const active = typeof document !== "undefined" ? document.activeElement : null;
-    closingGuideOwnedFocusRef.current = Boolean(
-      active && (active === grantButtonRef.current || active === dismissButtonRef.current),
-    );
-  } else if (companionOpen) {
-    closingGuideOwnedFocusRef.current = false;
-  }
+  const guideOwnedFocusRef = useRef(false);
 
   useLayoutEffect(() => {
+    const wasCompanionOpen = prevCompanionOpenRef.current;
     prevCompanionOpenRef.current = companionOpen;
-    const closingOwnedFocus = closingGuideOwnedFocusRef.current;
-    closingGuideOwnedFocusRef.current = false;
+    const guideClosed = wasCompanionOpen && !companionOpen;
+    const ownedFocusBeforeClose = guideOwnedFocusRef.current;
+    if (!companionOpen) guideOwnedFocusRef.current = false;
 
     const action = pendingGuideActionRef.current;
     if (action && opening) return;
@@ -63,13 +61,9 @@ export function useTccGuideFocus({
     if (action === "open") {
       pendingGuideActionRef.current = null;
       if (!focusDropped) return;
-      if (companionOpen && dismissButtonRef.current?.isConnected && !dismissButtonRef.current.disabled) {
+      if (companionOpen && canFocusButton(dismissButtonRef.current)) {
         dismissButtonRef.current.focus({ preventScroll: true });
-      } else if (
-        !companionOpen &&
-        grantButtonRef.current?.isConnected &&
-        !grantButtonRef.current.disabled
-      ) {
+      } else if (!companionOpen && canFocusButton(grantButtonRef.current)) {
         grantButtonRef.current.focus({ preventScroll: true });
       }
       return;
@@ -78,30 +72,66 @@ export function useTccGuideFocus({
     if (action === "dismiss" && !companionOpen) {
       pendingGuideActionRef.current = null;
       if (!focusDropped) return;
-      if (grantButtonRef.current?.isConnected && !grantButtonRef.current.disabled) {
+      if (canFocusButton(grantButtonRef.current)) {
         grantButtonRef.current.focus({ preventScroll: true });
       }
       return;
     }
 
-    if (closingOwnedFocus && !companionOpen && isFocusDropped(active)) {
-      if (grantButtonRef.current?.isConnected && !grantButtonRef.current.disabled) {
+    if (guideClosed && ownedFocusBeforeClose && isFocusDropped(active)) {
+      if (canFocusButton(grantButtonRef.current)) {
         grantButtonRef.current.focus({ preventScroll: true });
       }
     }
   }, [opening, companionOpen]);
 
+  useLayoutEffect(() => {
+    if (!companionOpen) return;
+    const buttons = [grantButtonRef.current, dismissButtonRef.current].filter(
+      (btn): btn is HTMLButtonElement => Boolean(btn),
+    );
+    const syncFromActive = () => {
+      const active = document.activeElement;
+      guideOwnedFocusRef.current = buttons.some((btn) => btn === active);
+    };
+    syncFromActive();
+    const onFocus = () => {
+      guideOwnedFocusRef.current = true;
+    };
+    const onBlur = (event: FocusEvent) => {
+      const target = event.currentTarget as HTMLButtonElement;
+      if (!target.isConnected) return;
+      const next = event.relatedTarget;
+      if (next instanceof Node && buttons.some((btn) => btn === next)) return;
+      guideOwnedFocusRef.current = false;
+    };
+    for (const btn of buttons) {
+      btn.addEventListener("focus", onFocus);
+      btn.addEventListener("blur", onBlur);
+    }
+    return () => {
+      for (const btn of buttons) {
+        btn.removeEventListener("focus", onFocus);
+        btn.removeEventListener("blur", onBlur);
+      }
+    };
+  }, [companionOpen]);
+
+  const markOpenPending = useCallback(() => {
+    pendingGuideActionRef.current = "open";
+  }, []);
+  const markDismissPending = useCallback(() => {
+    pendingGuideActionRef.current = "dismiss";
+  }, []);
+  const clearPendingAction = useCallback(() => {
+    pendingGuideActionRef.current = null;
+  }, []);
+
   return {
     grantButtonRef,
     dismissButtonRef,
-    markOpenPending: () => {
-      pendingGuideActionRef.current = "open";
-    },
-    markDismissPending: () => {
-      pendingGuideActionRef.current = "dismiss";
-    },
-    clearPendingAction: () => {
-      pendingGuideActionRef.current = null;
-    },
+    markOpenPending,
+    markDismissPending,
+    clearPendingAction,
   };
 }
