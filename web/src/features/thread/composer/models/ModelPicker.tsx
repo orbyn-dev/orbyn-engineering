@@ -305,6 +305,25 @@ export function ModelPopover({
     list.current?.scrollTo?.({ top: 0 });
   };
 
+  // The fades say there is more: below at the top, above at the end, both between.
+  const measure = useCallback(() => {
+    const element = list.current;
+    if (element) {
+      const above = element.scrollTop > 1;
+      const below = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
+      setMore((current) => (current.above === above && current.below === below ? current : { above, below }));
+    }
+  }, []);
+  const selectedModelId = useMemo(
+    () => isOrbynHarnessEngine(selected.engine) && selected.model !== null
+      ? selected.model : matchSelectedModelId(selected.model, byEngine[selected.engine]?.models ?? []),
+    [byEngine, selected.engine, selected.model],
+  );
+  const isSelected = (entry: SectionRow) =>
+    entry.row.engine === selected.engine && entry.row.model.id === selectedModelId;
+  const selectedIndex = selectedModelId ? ordered.findIndex(isSelected) : -1;
+  const { markNavigated, markScrolled, markSearched } = useSelectedModelReveal(list, listId, selectedIndex, searching, closing, measure);
+
   // ⌘ or Ctrl and a digit is the listed thread.jump shortcut, which the page behind a popover does not get.
   // Both the typed key and the physical key count: on some layouts (AZERTY) the digit row types symbols.
   const keepJumps = (event: React.KeyboardEvent) => {
@@ -326,15 +345,6 @@ export function ModelPopover({
     }
   };
 
-  // The fades say there is more: below at the top, above at the end, both between.
-  const measure = useCallback(() => {
-    const element = list.current;
-    if (element) {
-      const above = element.scrollTop > 1;
-      const below = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
-      setMore((current) => (current.above === above && current.below === below ? current : { above, below }));
-    }
-  }, []);
   useLayoutEffect(measure, [measure, rows.length, engines.length, byEngine]);
   useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
@@ -342,20 +352,11 @@ export function ModelPopover({
     if (list.current) observer.observe(list.current);
     return () => observer.disconnect();
   }, [measure]);
-  const selectedModelId = useMemo(
-    () => isOrbynHarnessEngine(selected.engine) && selected.model !== null
-      ? selected.model : matchSelectedModelId(selected.model, byEngine[selected.engine]?.models ?? []),
-    [byEngine, selected.engine, selected.model],
-  );
-  const isSelected = (entry: SectionRow) =>
-    entry.row.engine === selected.engine && entry.row.model.id === selectedModelId;
-  const selectedIndex = selectedModelId ? ordered.findIndex(isSelected) : -1;
-  // The row the keyboard is on stays in view; the chosen model reveals once when its row mounts.
+  // The row the keyboard is on stays in view; the chosen model reveals when its row mounts or shifts.
   useLayoutEffect(() => {
     const target = active >= 0 ? list.current?.querySelector(`[id="${listId}-${active}"]`) : null;
     target?.scrollIntoView?.({ block: "nearest" });
   }, [active, listId]);
-  const { markNavigated, markScrolled, markSearched } = useSelectedModelReveal(list, listId, selectedIndex, searching, closing, measure);
 
   const errorFor = (id: string) => byEngine[id]?.error ?? errorByEngine[id] ?? null;
   const failure = !searching && pathSection

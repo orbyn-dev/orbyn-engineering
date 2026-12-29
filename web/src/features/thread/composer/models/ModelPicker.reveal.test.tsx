@@ -134,7 +134,7 @@ describe("ModelPicker async selected model reveal (UX-579)", () => {
   it("handles out-of-order provider arrival and duplicate model names across providers/profiles and long profiles", async () => {
     useModelStore.setState({ byEngine: { codex: codexWithAtlas }, loading: { "orbyn-harness": true, claude: true }, errors: {} });
     const user = userEvent.setup();
-    render(<ModelPickerTrigger engines={engines} selected={{ engine: "orbyn-harness", model: "west:atlas" }} onPick={() => undefined} />);
+    const view = render(<ModelPickerTrigger engines={engines} selected={{ engine: "orbyn-harness", model: "west:atlas" }} onPick={() => undefined} />);
 
     await user.click(screen.getByRole("button", { name: /west:atlas/i }));
     const picker = await screen.findByRole("dialog", { name: "Choose a model" });
@@ -171,7 +171,7 @@ describe("ModelPicker async selected model reveal (UX-579)", () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
 
     // Long profile selection also resolves and reveals its exact row on open.
-    await user.keyboard("{Escape}");
+    view.unmount();
     scrollIntoView.mockClear();
     render(<ModelPickerTrigger engines={engines} selected={{ engine: "orbyn-harness", model: longProfileId }} onPick={() => undefined} />);
     await user.click(screen.getByRole("button", { name: /very-long-model-identifier/i }));
@@ -234,5 +234,75 @@ describe("ModelPicker async selected model reveal (UX-579)", () => {
       useModelStore.setState((state) => ({ byEngine: { ...state.byEngine, "orbyn-harness": harnessCatalog }, loading: { "orbyn-harness": false } }));
     });
     expect(scrollIntoView.mock.instances).not.toContain(within(picker).getByRole("option", { name: /atlas.*West/i }));
+  });
+
+  it("re-reveals a preloaded selected.engine when an earlier provider arrives above it, without poisoning userScrolled from scrollIntoView", async () => {
+    scrollIntoView.mockImplementation(function (this: HTMLElement) {
+      const listbox = this.closest('[role="listbox"]');
+      if (listbox) {
+        listbox.scrollTop += 120;
+        fireEvent.scroll(listbox);
+      }
+    });
+    useModelStore.setState({ byEngine: { "orbyn-harness": harnessCatalog }, loading: { codex: true, claude: true }, errors: {} });
+    const user = userEvent.setup();
+    render(<ModelPickerTrigger engines={engines} selected={{ engine: "orbyn-harness", model: "west:atlas" }} onPick={() => undefined} />);
+
+    await user.click(screen.getByRole("button", { name: /atlas/i }));
+    const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+    const westOpt = within(picker).getByRole("option", { name: /atlas.*West/i });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.instances[0]).toBe(westOpt);
+
+    // Earlier provider arrives above orbyn-harness (shifting selectedIndex 1 -> 3): re-reveals because scrollIntoView did not poison userScrolled.
+    scrollIntoView.mockClear();
+    act(() => {
+      useModelStore.setState((state) => ({
+        byEngine: { ...state.byEngine, codex: codexWithAtlas },
+        loading: { codex: false, claude: true },
+      }));
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.instances[0]).toBe(within(picker).getByRole("option", { name: /atlas.*West/i }));
+
+    // Provider arriving below orbyn-harness leaves selectedIndex unchanged -> no extra scroll.
+    scrollIntoView.mockClear();
+    act(() => {
+      useModelStore.setState((state) => ({
+        byEngine: { ...state.byEngine, claude: claudeWithAtlas },
+        loading: { codex: false, claude: false },
+      }));
+    });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    // Real manual scroll suppresses any further index-shift re-reveal.
+    fireEvent.scroll(within(picker).getByRole("listbox", { name: "Models" }));
+    act(() => {
+      useModelStore.setState((state) => ({
+        byEngine: {
+          ...state.byEngine,
+          codex: emptyCatalog("codex", [
+            ...codexWithAtlas.models,
+            { id: "gpt-5.5", label: "GPT-5.5", description: null, is_default: false, custom: false, options: [] },
+          ]),
+        },
+      }));
+    });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("suppresses reveal while closing during exit fadeout", async () => {
+    useModelStore.setState({ byEngine: {}, loading: { "orbyn-harness": true }, errors: {} });
+    const user = userEvent.setup();
+    render(<ModelPickerTrigger engines={[engines[1]!]} selected={{ engine: "orbyn-harness", model: "west:atlas" }} onPick={() => undefined} />);
+
+    await user.click(screen.getByRole("button", { name: /west:atlas/i }));
+    await screen.findByRole("dialog", { name: "Choose a model" });
+    await user.keyboard("{Escape}");
+
+    act(() => {
+      useModelStore.setState({ byEngine: { "orbyn-harness": harnessCatalog }, loading: { "orbyn-harness": false }, errors: {} });
+    });
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });
