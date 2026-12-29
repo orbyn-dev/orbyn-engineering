@@ -1,5 +1,27 @@
 use super::*;
 
+#[test]
+fn planner_merge_time_comes_only_from_the_forge() {
+    let at = "2026-12-29T15:20:00Z";
+    for row in [
+        json!({"number":251,"state":"MERGED","mergedAt":at}),
+        json!({"iid":251,"state":"merged","merged_at":at}),
+        json!({"index":251,"state":"closed","merged":true,"merged_at":at}),
+        json!({"pullRequestId":251,"status":"completed","closedDate":at}),
+    ] {
+        let parsed = serde_json::to_value(parse_pull(&row).unwrap()).unwrap();
+        assert_eq!(parsed["merged_at"], at);
+        assert_eq!(parsed["state"], "merged");
+    }
+    for row in [
+        json!({"number":251,"state":"MERGED","updatedAt":at}),
+        json!({"pullRequestId":251,"status":"abandoned","closedDate":at}),
+    ] {
+        let parsed = serde_json::to_value(parse_pull(&row).unwrap()).unwrap();
+        assert!(parsed["merged_at"].is_null());
+    }
+}
+
 #[tokio::test]
 async fn codeql_14_pull_creation_validates_branch_operands_before_spawning() {
     let dir = orbyn_util::testing::TempDir::new();

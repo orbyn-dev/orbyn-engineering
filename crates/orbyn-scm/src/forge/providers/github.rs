@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub(in super::super) const GH_LIST_FIELDS: &str = "number,title,url,state,headRefName,baseRefName,author,isDraft,\
-updatedAt,labels,reviewDecision,statusCheckRollup";
+updatedAt,mergedAt,labels,reviewDecision,statusCheckRollup";
 
 pub(in super::super) const GH_VIEW_FIELDS: &str = "number,title,url,state,headRefName,baseRefName,author,isDraft,\
-updatedAt,labels,reviewDecision,statusCheckRollup,body,comments,reviews,mergeable,reviewRequests,\
+updatedAt,mergedAt,labels,reviewDecision,statusCheckRollup,body,comments,reviews,mergeable,reviewRequests,\
 headRefOid,baseRefOid,additions,deletions,changedFiles,maintainerCanModify,autoMergeRequest";
 
 pub(in super::super) const THREADS_QUERY: &str = "query($owner:String!,$repo:String!,$number:Int!){\

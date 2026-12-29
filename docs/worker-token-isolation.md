@@ -5,11 +5,15 @@ the service stops an engine process that runs as the person from calling routes 
 
 ## The problem
 
-One credential opens all of `/api`, `/agui` and `/ws`: the per-launch service token (`crates/orbynd/src/http/access/mod.rs`,
+The ordinary service credential covers `/api`, `/agui` and `/ws`: the per-launch service token (`crates/orbynd/src/http/access/mod.rs`,
 `require_auth`). `orbynd` writes it to `<data>/service.json` (`main.rs`, `SERVICE_FILE`) so the `orbyn` CLI can find it
 (`bin/orbyn.rs`, `Service::find`), and sends it to the desktop shell on the ready line. The file is mode 0600 on Unix
 (`util::write_private_atomic`); on Windows no ACL is set, so it keeps the data folder's. Any process of the same OS user
 can read it.
+
+The Planner progress GET accepts only a separate loopback bearer. Creating or revoking it
+requires a Person call. The protected data folder holds a digest and creation time in
+`planner-token.json` and the URL alone in `planner-link.json`. Neither supplies the bearer.
 
 An engine child is such a process. With the token it can call every protected route as the person, including
 `POST /api/approvals/{id}/decide` (approve its own request), `/api/threads/{id}/console`, `/api/updates/app/apply` and
@@ -171,7 +175,7 @@ workspace and account routes, is closed by step 3.
 
 ## Step 3: what is built
 
-- **Every `Person` route needs the key.** `ENFORCED` in `routes/classes.rs` now lists all of the `Person` table (243 routes, plus 3 `FIELD_LEVEL` routes below):
+- **Every `Person` route needs the key.** `ENFORCED` in `routes/classes.rs` now lists all of the `Person` table (including Planner issue and revoke, plus 3 `FIELD_LEVEL` routes below):
   Account, Crew's person writes, engines, updates, workspace, shell actions, scheduled tasks, preferences, policy rules,
   redaction settings, questions, project trust and publish, workflow approve, pull merges, reviews and viewed marks, the explorer, the
   console, terminals, scripts, file writes, computer use and the routes that move a checkout (`POST /api/projects/{id}/git/init`,

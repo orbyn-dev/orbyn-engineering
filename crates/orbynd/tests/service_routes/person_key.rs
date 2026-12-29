@@ -629,7 +629,7 @@ async fn route_level_and_handler_level_refusals_share_the_minute() {
 }
 
 /// Every file under `root`, read whole, for the bytes of `needle`.
-fn files_holding(root: &Path, needle: &[u8], found: &mut Vec<String>) {
+pub(super) fn files_holding(root: &Path, needle: &[u8], found: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };

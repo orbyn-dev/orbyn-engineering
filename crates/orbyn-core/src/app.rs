@@ -5,6 +5,7 @@ mod crew_runtime;
 mod facade;
 pub(crate) mod kernel;
 mod owner_lock;
+mod planner;
 mod threads;
 
 #[cfg(test)]
@@ -39,6 +40,7 @@ use crew_runtime::CrewRuntime;
 use owner_lock::{OwnerLock, clean_stale_run_dirs, restrict_data_dir, take_owner_lock};
 
 pub struct Core {
+    planner: planner::Planner,
     pub config: CoreConfig,
     pub timings: Arc<crate::operations::local_trace::LocalTrace>,
     pub store: Arc<Store>,
@@ -355,6 +357,7 @@ impl Core {
             credentials.backend().clone(),
         ));
         let core = Self {
+            planner: planner::Planner::default(),
             config,
             timings,
             store,

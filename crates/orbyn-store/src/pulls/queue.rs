@@ -1,5 +1,4 @@
-//! Queued messages and attachment records. A queued message becomes a run in one
-//! transaction, so it can neither start twice nor vanish between the two steps.
+//! Queued messages become runs atomically, so they cannot start twice or vanish.
 
 mod attempt;
 mod enqueue;
@@ -131,6 +130,7 @@ fn pull_row(row: &Row<'_>) -> rusqlite::Result<PullRequest> {
         author: row.get("author")?,
         draft: false,
         updated_at: None,
+        merged_at: None,
         labels: Vec::new(),
         review_state: None,
         checks_state: None,

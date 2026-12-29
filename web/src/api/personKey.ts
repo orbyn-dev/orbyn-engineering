@@ -467,6 +467,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PATCH", "/api/projects/{id}/security-reviews/{report_id}/findings/{finding_id}"],
   // Plugins, Computer Use, and Streaming Voice configuration and grants.
   ["PUT", "/api/plugins/{id}"],
+  ["POST", "/api/connected/planner"],
+  ["DELETE", "/api/connected/planner"],
   ["PUT", "/api/computer/config"],
   ["PUT", "/api/computer/grants"],
   ["DELETE", "/api/computer/grants/{app_id}"],

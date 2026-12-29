@@ -3,6 +3,7 @@ import { ScopeSentence } from "./rows/ScopeSentence";
 import { SettingRowIds } from "./rows/SettingRow";
 import { rowKeyForSettingId, settingsLink } from "./settingsLink";
 import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
+import { usePlannerAccess } from "./sections/PlannerConnection";
 import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
@@ -211,14 +212,15 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   // A shell-changed event reads past any read in flight: that answer may hold the older facts.
   const reloadShell = shell.reloadNow;
   useEffect(() => onShellChange(reloadShell), [reloadShell]);
+  const plannerAccess = usePlannerAccess();
   const results = useMemo(() => {
     const available = new Set<"cli" | "accessibility">();
     if (shell.data?.facts?.cli) available.add("cli");
     for (const permission of shell.data?.facts?.permissions ?? []) {
       if (permission.id === "accessibility") available.add(permission.id);
     }
-    return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos");
-  }, [query, shell.data, info.data]);
+    return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos", plannerAccess);
+  }, [query, shell.data, info.data, plannerAccess]);
 
   // An address that names a row on the open page: reveal it, and ring it until the next click or key.
   useEffect(() => {

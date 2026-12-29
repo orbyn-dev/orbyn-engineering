@@ -36,10 +36,27 @@ export type { MockOptions, MockResponse, Scenario };
 
 export function createMockApi(options: MockOptions = {}) {
   const ctx = createMockContext(options);
-  const reset = (next: Scenario = "default") => resetMockContext(ctx, next);
+  let plannerConnected = false;
+  const reset = (next: Scenario = "default") => {
+    plannerConnected = false;
+    resetMockContext(ctx, next);
+  };
   reset();
 
   function route(method: string, path: string, query: URLSearchParams, body: unknown): MockResponse {
+    if (path === "/api/connected/planner") {
+      if (method === "GET") return { status: 200, body: {
+        connected: plannerConnected, created_at: plannerConnected ? "2026-12-29T05:40:00Z" : null,
+      } };
+      if (method === "POST") {
+        plannerConnected = true;
+        return { status: 200, body: { token: "orbyn_planner_EXAMPLE" } };
+      }
+      if (method === "DELETE") {
+        plannerConnected = false;
+        return { status: 204 };
+      }
+    }
     const seg = path.split("/").filter(Boolean).map(decodeURIComponent);
     const key = `${method} /${seg.slice(0, 2).join("/")}`;
     const data = (body ?? {}) as Record<string, unknown>;

@@ -7,7 +7,10 @@ mod branch;
 pub(crate) mod forge_enforcement;
 mod forge_identities;
 mod forges;
+mod list_key;
+mod planner;
 mod pulls;
+pub use planner::Progress;
 pub mod read_cache;
 mod review;
 mod stack;
@@ -307,6 +310,7 @@ impl Core {
                         author: None,
                         draft: false,
                         updated_at: None,
+                        merged_at: None,
                         labels: Vec::new(),
                         review_state: None,
                         checks_state: None,

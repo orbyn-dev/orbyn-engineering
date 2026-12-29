@@ -122,9 +122,11 @@ An engine reads environment variables, so none may carry account material, in `o
 ### 3. The account files are unreadable and hard-denied in Orbyn's own layers (built)
 
 - **Where the files are.** The protected files are `account-*.store` and `account-*.sealed` directly in the data
-  folder, plus `service.json`; there is no `account/` subfolder. The `account-keys-<profile>.store` file records which
+  folder, plus `service.json`, `planner-token.json` and `planner-link.json`; there is no `account/` subfolder. The `account-keys-<profile>.store` file records which
   key store a profile uses (and can be the development key store), `account-snapshot-<profile>.sealed` is the sealed
-  sync snapshot, and `service.json` holds the local API's service token.
+  sync snapshot, and `service.json` holds the local API's service token. Planner's files hold only a
+  token digest with creation time and a loopback URL respectively. The separate bearer opens only
+  the [Planner progress GET](planner-progress.md). Issuing or revoking it requires the person key.
 - **File mode.** The data folder is mode `0700` on Unix (`Core::open` sets it, including when an older folder was left
   `0755`); on Windows it keeps the per-user app-data ACL. Account files are written with `util::write_private` or
   `write_private_atomic` (mode `0600` on Unix, the per-user ACL on Windows: `crates/orbyn-util/src/util.rs`, and
@@ -183,7 +185,7 @@ Controls:
 
 ### 5. The local API is not a way around the keychain (to build)
 
-An engine that finds `service.json` holds the service token and can call any `/api` route (`docs/architecture.md:2450-2460`,
+An engine that finds `service.json` holds the service token and can call ordinary Local `/api` routes (`docs/architecture.md:2450-2460`,
 `:2516`). Two things follow.
 
 - **It cannot read a secret.** No account route may hand back secret material (control 4).

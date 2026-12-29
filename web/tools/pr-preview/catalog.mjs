@@ -2,6 +2,7 @@
 import { workspaceFrames } from "./workspace.mjs";
 import { crewSelectionFrames } from "./crewSelectionFrames.mjs";
 import { click } from "./crewSessionFrames.mjs";
+import { settingsFrames } from "./settingsFrames.mjs";
 // An id is the name of a screen (the design's frame id where the screen has one). Each entry says where to go and what to do there:
 //   route     the hash route to open ("#/pulls")
 //   scenario  the mock API's scenario (web/mock/api.ts); "default" when omitted
@@ -689,12 +690,7 @@ export const FRAMES = { ...crewSelectionFrames,
   "usage-providers-error": { route: "#/usage", scenario: "limits-error", steps: [click("tab", "Limits")] },
 
 
-  // Settings: one page for each section.
-  "s-general": { route: "#/settings/general" },
-  "s-appearance": { route: "#/settings/appearance" },
-  "s-chat": { route: "#/settings/chat" },
-  "s-diffs": { route: "#/settings/diffs" },
-  "s-keybindings": { route: "#/settings/keybindings" },
+  ...settingsFrames,
   // Keybindings Reset to default (Engineer designs v282): the scenarios move Command palette to mod+shift+p, and
   // keybindings-reset-clash also puts Toggle sidebar on mod+k, so resetting Command palette creates the clash.
   "s-x-keys-reset-menu": { route: "#/settings/keybindings", scenario: "keybindings-reset-moved", steps: [click("button", "More for Command palette")] },

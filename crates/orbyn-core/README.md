@@ -44,7 +44,7 @@ group; a new group adds its own `README.md` and a row here.
 | `profiles` | Workspace and thread profiles |
 | `repos` | Multi-repository membership and views (behind `CoreConfig::multi_repo`) |
 
-Shared by every group, at the crate root: `app` (assembly, including
+Shared by every group, at the crate root: `app` (assembly, the local Planner grant and discovery file in `app::planner`, and
 `Core::crew: CrewRuntime` for Crew subsystems) and `memory` (persistent cross-session
 memory entries), plus re-exports and thin `Core` facades over sibling workspace crates:
 `error`, `util` (including `util::swr`, the stale-while-revalidate cache that slow reads

@@ -6,6 +6,7 @@ export interface SettingSearchItem {
   section: SettingsSection;
   keywords?: string;
   desktopOnly?: boolean;
+  personOnly?: boolean;
   /** The row is drawn only on macOS, where its behaviour exists. */
   macosOnly?: boolean;
   availability?: "cli" | "accessibility";
@@ -20,6 +21,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-scheduled-run-alerts", "title": "Scheduled run alerts", "section": "general", "keywords": "scheduled tasks runs notifications alerts"},
   {"id": "general-terminal-agents-waiting", "title": "Terminal agents waiting for you", "section": "general", "keywords": "bell chime alert idle"},
   {"id": "general-activity-profile", "title": "Activity profile", "section": "general", "keywords": "battery cpu refresh"},
+  {"id": "general-connect-planner", "title": "Connect Orbyn Planner", "section": "general", "personOnly": true, "keywords": "planner connect token code connected apps link"},
   {"id": "providers-prefer-saved-login", "title": "Prefer saved logins", "section": "providers", "keywords": "api key credentials environment cli sign in login"},
   {"id": "crew-turn-budget", "title": "Crew turn budget", "section": "crew", "keywords": "limit max turns"},
   {"id": "crew-chief-communication", "title": "Chief communication", "section": "crew", "keywords": "chief of staff comms only standard activity updates"},
@@ -149,13 +151,13 @@ function matchRank(item: SettingSearchItem, title: string, query: string, words:
 }
 
 /** `macos` is the platform the service reports, from `api.info()`: a macOS-only row is left out everywhere else. */
-export function searchSettings(query: string, desktop: boolean, available?: ReadonlySet<SettingSearchItem["availability"]>, macos = false): readonly SettingSearchItem[] {
+export function searchSettings(query: string, desktop: boolean, available?: ReadonlySet<SettingSearchItem["availability"]>, macos = false, person = desktop): readonly SettingSearchItem[] {
   const words = query.normalize("NFKC").toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const normalized = words.join(" ");
   // A short initialism must not also match every occurrence of “project” and “provider”.
   const matched = SETTINGS.flatMap((item, index) => {
-    if ((item.desktopOnly && !desktop) || (item.macosOnly && !macos)) return [];
+    if ((item.desktopOnly && !desktop) || (item.macosOnly && !macos) || (item.personOnly && !person)) return [];
     if (item.availability && available && !available.has(item.availability)) return [];
     const title = item.title.normalize("NFKC").toLocaleLowerCase();
     const keywords = (item.keywords ?? "").normalize("NFKC").toLocaleLowerCase();

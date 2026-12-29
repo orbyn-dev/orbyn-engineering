@@ -365,6 +365,12 @@ fn live_check_needles(store: &Store, crew_id: &str, task_id: &str) -> Result<Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn planner_token_is_redacted_even_without_a_bearer_header() {
+        let token = format!("orbyn_planner_{}", "a".repeat(64));
+        assert!(!super::redact(&format!("?token={token}")).contains(&token));
+        assert!(!super::redact(&token).contains(&token));
+    }
     use orbyn_contracts::PatternScope;
     use serde_json::json;
 

@@ -30,6 +30,7 @@ pub const BUILTINS: &[Builtin] = &[
         class: "api key",
         // OpenAI-style, Stripe secret and restricted keys, GitLab, npm and Google API keys.
         patterns: &[
+            r"orbyn_planner_[0-9a-f]{64}",
             r"\bsk-[A-Za-z0-9_-]{20,}",
             r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}",
             r"\bglpat-[A-Za-z0-9_-]{20,}",

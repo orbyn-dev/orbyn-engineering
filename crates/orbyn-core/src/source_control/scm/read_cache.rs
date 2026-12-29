@@ -40,6 +40,7 @@ const KEYS: usize = 128;
 /// What each pull request read keeps. Keys lead with the project id and the pull request
 /// number, so a write drops everything of one pull request by that prefix.
 pub struct ScmReads {
+    pub(super) planner: super::planner::Retained,
     pub(super) list: Swr<PullList>,
     pub(super) project_list: Swr<Vec<PullRequest>>,
     pub(super) detail: Swr<PullRequestDetail>,
@@ -63,6 +64,7 @@ impl Default for ScmReads {
             Swr::new(CANDIDATES_FRESH, CANDIDATES_MAX_AGE, KEYS)
         }
         Self {
+            planner: Default::default(),
             list: Swr::new(LIST_FRESH, PULL_MAX_AGE, KEYS),
             project_list: Swr::new(LIST_FRESH, PULL_MAX_AGE, KEYS),
             detail: pull(),

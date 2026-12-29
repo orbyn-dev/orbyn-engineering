@@ -5,6 +5,8 @@ Source control on a thread's checkout, always through the person's own installed
 | Module | Owns |
 | --- | --- |
 | `scm` | Source control actions on a thread's checkout: git actions and branches (`mod.rs`), threadless branch changes and PR actions (`branch`), pull request reads and linking (`pulls`), comments, reviews and merges (`review`), stacks and checkouts (`stack`), pull request watching (`watch`), forge status and publishing (`forges`), the kept answers pull request and forge reads come from (`read_cache`) |
+| `scm::list_key` | Cache keys shared by pull readers and Planner |
+| `scm::planner` | The Planner progress view of live threads and cached pull request lists, including background reads and retained rows (`refresh`) |
 | `scm::writing` | Diff-derived text for a confirmed Git action: the writing request (`mod.rs`), the bounded checkout reads (`candidate`) and the writing style (`style`) |
 | `hunk_staging` | Determines which hunks of a working diff are already staged in the index |
 | `branch_names` | The branch name a new worktree starts on: static and semantic naming are deterministic and bounded to a valid ref unique against the project's branches; custom naming reads the name an engine writes from the stored instructions, else the purpose |

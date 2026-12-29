@@ -185,7 +185,15 @@ pub fn parse_pull(value: &Value) -> Option<PullRequest> {
         number,
         title: field(value, "title").to_owned(),
         url,
+        merged_at: optional(value, "mergedAt")
+            .or_else(|| optional(value, "merged_at"))
+            .or_else(|| {
+                (state == "completed")
+                    .then(|| optional(value, "closedDate"))
+                    .flatten()
+            }),
         state: match state.as_str() {
+            _ if value["merged"] == true => "merged".to_owned(),
             "opened" | "active" => "open".to_owned(),
             "completed" => "merged".to_owned(),
             "abandoned" => "closed".to_owned(),
@@ -195,7 +203,9 @@ pub fn parse_pull(value: &Value) -> Option<PullRequest> {
         base: strip(&base),
         author,
         draft,
-        updated_at: optional(value, "updatedAt").or_else(|| optional(value, "updated_at")),
+        updated_at: optional(value, "updatedAt")
+            .or_else(|| optional(value, "updated_at"))
+            .or_else(|| optional(value, "updated")),
         labels,
         review_state: value
             .get("reviewDecision")

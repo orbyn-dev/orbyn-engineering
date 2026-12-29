@@ -41,6 +41,13 @@ pub async fn guard_origin(
         ));
     };
     let origin = request.headers().get(header::ORIGIN).cloned();
+    // Reject browser preflights too, before the desktop CORS shortcut.
+    if request.uri().path() == crate::routes::planner::PROGRESS && origin.is_some() {
+        return Err(ApiFailure::forbidden(
+            "origin_not_allowed",
+            "This origin is not allowed.",
+        ));
+    }
     let native = access.desktop
         && matches!(host_name(host), "127.0.0.1" | "localhost" | "[::1]")
         && origin
