@@ -36,15 +36,13 @@ function summarizeProbe(result: ProfileConnectionTestResult, kind: ProbeKind): P
   if (result.status === "cancelled") {
     return {
       tone: "info",
-      summary: result.error ?? "Probe cancelled.",
-      detail: result.final_request_url,
+      summary: "Probe cancelled.",
     };
   }
   if (result.status === "failed" || result.status === "unsupported") {
     return {
       tone: "err",
-      summary: result.error ?? `Probe ended with status "${result.status}".`,
-      detail: result.final_request_url,
+      summary: result.status === "unsupported" ? "This model doesn’t support this test." : "Test failed. Check the selected model and destination.",
     };
   }
   const parts = [
@@ -55,7 +53,7 @@ function summarizeProbe(result: ProfileConnectionTestResult, kind: ProbeKind): P
     const count = result.discovered_models.length;
     parts.push(`${count} ${count === 1 ? "model" : "models"} listed`);
   }
-  return { tone: "ok", summary: parts.join(" · "), detail: result.final_request_url };
+  return { tone: "ok", summary: parts.join(" · ") };
 }
 
 function resolveScopeProject(scope: ReturnType<typeof useSettingsScope>): { projectId: string | null; label: string } {
@@ -97,7 +95,6 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [probingId, setProbingId] = useState<string | null>(null);
   const [probeFeedback, setProbeFeedback] = useState<Record<string, ProbeFeedback & { profile: ManagedProviderProfile; model: string }>>({});
-  const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [pendingDelete, setPendingDelete] = useState<ManagedProviderProfile | null>(null);
 
   const mountedRef = useRef(true);
@@ -278,30 +275,15 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     }
   };
 
-  const clearCardError = (profileId: string) => {
-    setCardErrors((prev) => {
-      if (!(profileId in prev)) return prev;
-      const next = { ...prev };
-      delete next[profileId];
-      return next;
-    });
-  };
-
-  const revokeProfileKey = async (profile: ManagedProviderProfile, rethrow: boolean) => {
+  const revokeProfileKey = async (profile: ManagedProviderProfile) => {
     setBusyId(profile.profile_id);
     setActionError(null);
-    clearCardError(profile.profile_id);
     try {
       const updated = await revokeHarnessProfile(profile.profile_id, localStore ? profile.revision : undefined).catch(recoverPartialWrite);
       syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) => prev.map((p) => (p.profile_id === updated.profile_id ? updated : p)));
       await refreshEffective();
-    } catch (failure) {
-      if (rethrow) throw failure;
-      if (mountedRef.current) {
-        setCardErrors((prev) => ({ ...prev, [profile.profile_id]: formatHarnessError(failure) }));
-      }
     } finally {
       if (mountedRef.current) setBusyId(null);
     }
@@ -312,7 +294,6 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     if (!target) return;
     setBusyId(target.profile_id);
     setActionError(null);
-    clearCardError(target.profile_id);
     try {
       await deleteHarnessProfile(target.profile_id, localStore ? target.revision : undefined).catch(recoverPartialWrite);
       syncHarnessStores();
@@ -490,9 +471,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
                 saving={saving}
                 offline={offline}
                 feedback={probeFeedback[profile.profile_id]}
-                cardError={cardErrors[profile.profile_id]}
                 onStartEdit={() => {
-                  clearCardError(profile.profile_id);
                   setEditingId(profile.profile_id);
                   setAddingOpen(false);
                   setSelectedPreset(null);
@@ -502,8 +481,8 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
                 onReplaceSecret={handleReplaceSecret}
                 onProbe={runProbe}
                 onStopProbe={() => probeControllerRef.current?.abort()}
-                onRevokeKey={(target) => revokeProfileKey(target, false)}
-                onInlineRevokeKey={(target) => revokeProfileKey(target, true)}
+                onRetry={() => void loadAll()}
+                onInlineRevokeKey={revokeProfileKey}
                 onRequestDelete={(target) => setPendingDelete(target)}
               />
             ))}

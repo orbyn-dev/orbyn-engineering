@@ -5,6 +5,7 @@ import * as api from "../../../api/endpoints/harness";
 import { ApiFailure } from "../../../api/client";
 import { applyModelEdits } from "./HarnessModelDetails";
 import { HarnessSetupForm } from "./HarnessSetupForm";
+import { HarnessProfileCard } from "./HarnessProfileCard";
 import { useHarnessDiscovery } from "./useHarnessDiscovery";
 import { HARNESS_PRESETS } from "./harnessPresets";
 
@@ -423,4 +424,40 @@ it("scrubs the typed API key and distinguishes keychain errors on Fetch models",
   await user.click(fetchBtn);
   expect(await screen.findByRole("alert")).toHaveTextContent("Probe failed for [removed]");
   expect(screen.getByRole("alert").textContent).not.toContain(encodeURIComponent(secret));
+});
+
+it.each([
+  ["legacy", "Enter key", null], ["revoked", "Replace key", "Key revoked"], ["revoked", "Replace key", "Key rejected"], ["missing", "Add API key", null],
+  ["unavailable", "Retry", null], ["damaged", "Retry", null], ["binding_mismatch", "Review destination", null],
+] as const)("offers one recovery action for %s without probes", async (status, action, label) => {
+  const retry = vi.fn();
+  const start = vi.fn();
+  const profile: api.ManagedProviderProfile = { ...deepseekProfile, credential_status: status, has_credential: false,
+    credential_revoked: label === "Key revoked", verification: label ? "restricted" : "configured", legacy_key_possible: true };
+  render(<HarnessProfileCard localStore profile={profile} existingProfileIds={[]} isEditing={false} isProbing={false}
+    anyProbing={false} isBusy={false} saving={false} offline={false} onStartEdit={start} onRetry={retry}
+    onCancelEdit={vi.fn()} onSaveEdit={vi.fn()} onReplaceSecret={vi.fn()} onProbe={vi.fn()} onStopProbe={vi.fn()}
+    onInlineRevokeKey={vi.fn()} onRequestDelete={vi.fn()} />);
+  await userEvent.click(screen.getByText("Details"));
+  expect(screen.queryByText(/Test connection|Test text|Test coding tools|Not tested|Remove Keychain copy/)).toBeNull();
+  if (label) expect(screen.getByText(label)).toBeVisible();
+  if (status === "damaged") expect(screen.getByText(/Damaged auth.json/)).toBeVisible();
+  if (status === "unavailable") expect(screen.getByText(/Can’t read auth.json/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: action + " for DeepSeek" }));
+  expect(action === "Retry" ? retry : start).toHaveBeenCalledOnce();
+});
+
+it("requires separate confirmation to remove only a legacy copy", async () => {
+  const update = vi.fn();
+  const profile = { ...deepseekProfile, credential_status: "available" as const, legacy_key_possible: true,
+    credential_ref: "harness:deepseek/API_KEY" };
+  render(<HarnessProfileCard localStore profile={profile} existingProfileIds={[]} isEditing={false} isProbing={false}
+    anyProbing={false} isBusy={false} saving={false} offline={false} onStartEdit={vi.fn()} onRetry={vi.fn()}
+    onCancelEdit={vi.fn()} onSaveEdit={vi.fn()} onReplaceSecret={update} onProbe={vi.fn()} onStopProbe={vi.fn()}
+    onInlineRevokeKey={vi.fn()} onRequestDelete={vi.fn()} />);
+  await userEvent.click(screen.getByText("Details"));
+  await userEvent.click(screen.getByRole("button", { name: "Remove Keychain copy for DeepSeek" }));
+  expect(update).not.toHaveBeenCalled();
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove Keychain copy" }));
+  expect(update).toHaveBeenCalledWith("deepseek", { action: "remove_legacy", expected_revision: 1 });
 });
