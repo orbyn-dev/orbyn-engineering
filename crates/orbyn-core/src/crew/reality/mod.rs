@@ -28,6 +28,7 @@ pub use crate::store::crew_reality::evaluate;
 pub mod complexity;
 #[cfg(test)]
 mod complexity_tests;
+mod complexity_wire;
 pub mod measured;
 #[cfg(test)]
 mod tests;

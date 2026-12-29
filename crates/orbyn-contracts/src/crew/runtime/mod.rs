@@ -3,6 +3,7 @@
 mod crew_always_on;
 mod crew_cancel;
 mod crew_capacity;
+mod crew_complexity;
 mod crew_continuity;
 mod crew_dashboard;
 mod crew_futures;
@@ -18,6 +19,7 @@ mod ops;
 pub use crew_always_on::*;
 pub use crew_cancel::*;
 pub use crew_capacity::*;
+pub use crew_complexity::*;
 pub use crew_continuity::*;
 pub use crew_dashboard::*;
 pub use crew_futures::*;

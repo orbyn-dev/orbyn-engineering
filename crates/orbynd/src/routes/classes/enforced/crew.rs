@@ -187,6 +187,10 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ),
     ("POST", "/api/crew/projects/{id}/reality"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/bind"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/complexity",
+    ),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/import"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"),
     ("POST", "/api/crew/projects/{id}/workspaces/grants"),

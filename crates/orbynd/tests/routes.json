@@ -578,6 +578,7 @@
     ["POST","/api/crew/projects/{id}/reality","person"],
     ["POST","/api/crew/projects/{id}/reality/{run_id}/bind","person"],
     ["POST","/api/crew/projects/{id}/reality/{run_id}/cancel","person"],
+    ["POST","/api/crew/projects/{id}/reality/{run_id}/complexity","person"],
     ["POST","/api/crew/projects/{id}/reality/{run_id}/import","person"],
     ["POST","/api/crew/projects/{id}/routines","person"],
     ["POST","/api/crew/projects/{id}/routines/{routine_id}/approve","person"],
