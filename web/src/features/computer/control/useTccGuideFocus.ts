@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
+import { viewportBounds } from "../../../ui/usePopover";
 
 export interface UseTccGuideFocusOptions {
   opening: boolean;
@@ -11,6 +12,178 @@ export interface UseTccGuideFocusResult {
   markOpenPending: () => void;
   markDismissPending: () => void;
   clearPendingAction: () => void;
+}
+
+/** Local pre-zoom CSS px clearance beyond the button box (covers 2px outline + 2px offset plus margin). */
+const OUTLINE_CLEARANCE_PX = 10;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function isScrollableAxis(overflow: string, scrollSize: number, clientSize: number): boolean {
+  return (overflow === "auto" || overflow === "scroll" || overflow === "overlay") && scrollSize > clientSize;
+}
+
+/**
+ * Minimal signed scroll delta (in local pre-zoom CSS px) to bring `[elStart, elEnd]`
+ * plus `clearance` inside `[viewStart, viewEnd]`, returning `0` when already visible.
+ */
+function revealDelta(
+  elStart: number,
+  elEnd: number,
+  viewStart: number,
+  viewEnd: number,
+  clearance: number,
+): number {
+  const viewSize = viewEnd - viewStart;
+  const elSize = elEnd - elStart;
+  if (viewSize <= 0 || elSize <= 0) return 0;
+  const pad = Math.min(clearance, Math.max(0, (viewSize - elSize) / 2));
+  const needStart = elStart - pad;
+  const needEnd = elEnd + pad;
+  if (needStart < viewStart) {
+    return Math.floor(needStart - viewStart);
+  }
+  if (needEnd > viewEnd) {
+    const raw = Math.min(needEnd - viewEnd, needStart - viewStart);
+    return raw > 0 ? Math.ceil(raw) : 0;
+  }
+  return 0;
+}
+
+/**
+ * Reveals `el` (plus its focus outline clearance) within its scrolling containers and the
+ * scaled viewport when clipped, converting `getBoundingClientRect()` viewport px into local
+ * pre-zoom CSS px via `viewportBounds()` so `scrollTop`/`scrollLeft` match CSS `zoom`.
+ */
+function revealFocusedControl(el: HTMLElement): void {
+  const initialRect = el.getBoundingClientRect();
+  if (initialRect.width <= 0 || initialRect.height <= 0) return;
+  if (getComputedStyle(el).position === "fixed") return;
+
+  const { scale, width: viewportWidth, height: viewportHeight } = viewportBounds();
+  let offsetX = 0;
+  let offsetY = 0;
+  let isFixed = false;
+
+  for (let node = el.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    const canScrollY = isScrollableAxis(style.overflowY, node.scrollHeight, node.clientHeight);
+    const canScrollX = isScrollableAxis(style.overflowX, node.scrollWidth, node.clientWidth);
+
+    if (canScrollY || canScrollX) {
+      const elRect = el.getBoundingClientRect();
+      const nodeRect = node.getBoundingClientRect();
+      const elLeft = elRect.left / scale - offsetX;
+      const elRight = elRect.right / scale - offsetX;
+      const elTop = elRect.top / scale - offsetY;
+      const elBottom = elRect.bottom / scale - offsetY;
+
+      const innerLeft = nodeRect.left / scale + node.clientLeft;
+      const innerWidth =
+        node.clientWidth > 0 ? node.clientWidth : Math.max(0, nodeRect.width / scale - node.clientLeft);
+      const innerRight = innerLeft + innerWidth;
+
+      const innerTop = nodeRect.top / scale + node.clientTop;
+      const innerHeight =
+        node.clientHeight > 0 ? node.clientHeight : Math.max(0, nodeRect.height / scale - node.clientTop);
+      const innerBottom = innerTop + innerHeight;
+
+      const clippedX = Math.min(viewportWidth, innerRight) > Math.max(0, innerLeft);
+      const viewLeft = clippedX ? Math.max(0, innerLeft) : innerLeft;
+      const viewRight = clippedX ? Math.min(viewportWidth, innerRight) : innerRight;
+
+      const clippedY = Math.min(viewportHeight, innerBottom) > Math.max(0, innerTop);
+      const viewTop = clippedY ? Math.max(0, innerTop) : innerTop;
+      const viewBottom = clippedY ? Math.min(viewportHeight, innerBottom) : innerBottom;
+
+      let appliedX = 0;
+      let appliedY = 0;
+
+      if (canScrollX) {
+        const deltaX = revealDelta(elLeft, elRight, viewLeft, viewRight, OUTLINE_CLEARANCE_PX);
+        if (deltaX !== 0) {
+          const prevLeft = node.scrollLeft;
+          const maxLeft = Math.max(0, node.scrollWidth - innerWidth);
+          const nextLeft = clamp(prevLeft + deltaX, 0, maxLeft);
+          if (nextLeft !== prevLeft) {
+            node.scrollLeft = nextLeft;
+            appliedX = node.scrollLeft - prevLeft;
+          }
+        }
+      }
+
+      if (canScrollY) {
+        const deltaY = revealDelta(elTop, elBottom, viewTop, viewBottom, OUTLINE_CLEARANCE_PX);
+        if (deltaY !== 0) {
+          const prevTop = node.scrollTop;
+          const maxTop = Math.max(0, node.scrollHeight - innerHeight);
+          const nextTop = clamp(prevTop + deltaY, 0, maxTop);
+          if (nextTop !== prevTop) {
+            node.scrollTop = nextTop;
+            appliedY = node.scrollTop - prevTop;
+          }
+        }
+      }
+
+      if (appliedX !== 0 || appliedY !== 0) {
+        const afterRect = el.getBoundingClientRect();
+        if (appliedX !== 0 && Math.abs(afterRect.left - elRect.left) < 0.01) offsetX += appliedX;
+        if (appliedY !== 0 && Math.abs(afterRect.top - elRect.top) < 0.01) offsetY += appliedY;
+      }
+    }
+
+    if (style.position === "fixed") {
+      isFixed = true;
+      break;
+    }
+  }
+
+  if (isFixed) return;
+
+  const root = (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+  if (!root) return;
+  const rootCanScrollY = root.scrollHeight > root.clientHeight;
+  const rootCanScrollX = root.scrollWidth > root.clientWidth;
+  if (!rootCanScrollY && !rootCanScrollX) return;
+
+  const elRect = el.getBoundingClientRect();
+  if (rootCanScrollX) {
+    const deltaX = revealDelta(
+      elRect.left / scale - offsetX,
+      elRect.right / scale - offsetX,
+      0,
+      viewportWidth,
+      OUTLINE_CLEARANCE_PX,
+    );
+    if (deltaX !== 0) {
+      const prevLeft = root.scrollLeft;
+      const maxLeft = Math.max(0, root.scrollWidth - root.clientWidth);
+      const nextLeft = clamp(prevLeft + deltaX, 0, maxLeft);
+      if (nextLeft !== prevLeft) root.scrollLeft = nextLeft;
+    }
+  }
+  if (rootCanScrollY) {
+    const deltaY = revealDelta(
+      elRect.top / scale - offsetY,
+      elRect.bottom / scale - offsetY,
+      0,
+      viewportHeight,
+      OUTLINE_CLEARANCE_PX,
+    );
+    if (deltaY !== 0) {
+      const prevTop = root.scrollTop;
+      const maxTop = Math.max(0, root.scrollHeight - root.clientHeight);
+      const nextTop = clamp(prevTop + deltaY, 0, maxTop);
+      if (nextTop !== prevTop) root.scrollTop = nextTop;
+    }
+  }
+}
+
+function focusAndRevealControl(button: HTMLButtonElement): void {
+  button.focus({ preventScroll: true });
+  revealFocusedControl(button);
 }
 
 function isFocusDropped(active: Element | null): boolean {
@@ -62,9 +235,9 @@ export function useTccGuideFocus({
       pendingGuideActionRef.current = null;
       if (!focusDropped) return;
       if (companionOpen && canFocusButton(dismissButtonRef.current)) {
-        dismissButtonRef.current.focus({ preventScroll: true });
+        focusAndRevealControl(dismissButtonRef.current);
       } else if (!companionOpen && canFocusButton(grantButtonRef.current)) {
-        grantButtonRef.current.focus({ preventScroll: true });
+        focusAndRevealControl(grantButtonRef.current);
       }
       return;
     }
@@ -73,14 +246,14 @@ export function useTccGuideFocus({
       pendingGuideActionRef.current = null;
       if (!focusDropped) return;
       if (canFocusButton(grantButtonRef.current)) {
-        grantButtonRef.current.focus({ preventScroll: true });
+        focusAndRevealControl(grantButtonRef.current);
       }
       return;
     }
 
     if (guideClosed && ownedFocusBeforeClose && isFocusDropped(active)) {
       if (canFocusButton(grantButtonRef.current)) {
-        grantButtonRef.current.focus({ preventScroll: true });
+        focusAndRevealControl(grantButtonRef.current);
       }
     }
   }, [opening, companionOpen]);

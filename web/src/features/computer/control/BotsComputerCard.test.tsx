@@ -480,4 +480,89 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     const hiddenRetry = screen.getByRole("button", { name: "Retry System Settings", hidden: true });
     expect(document.activeElement).not.toBe(hiddenRetry);
   });
+
+  it("UX-623: keeps Plugins card scroll untouched when Dismiss guide fits and reveals clipped guide button under zoom", async () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    const origZoom = document.documentElement.style.getPropertyValue("zoom");
+    const setViewport = (width: number, height: number, zoom: string) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+      document.documentElement.style.setProperty("zoom", zoom);
+    };
+
+    const tcc = (open: boolean) => ({
+      supported: true, open, accessibility: false, screen_recording: false, all_granted: false,
+      step: "accessibility", step_index: 1, total_steps: 2,
+    });
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === "open_computer_use_grant_companion") return tcc(true);
+      if (cmd === "close_computer_use_grant_companion") return tcc(false);
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+
+    try {
+      setViewport(1400, 760, "");
+      const user = userEvent.setup();
+      const { container } = render(
+        <div className="main" style={{ overflowY: "auto" }}>
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>,
+      );
+      const scroller = container.querySelector<HTMLElement>(".main")!;
+      let scrollTop = 50;
+      Object.defineProperty(scroller, "clientHeight", {
+        configurable: true,
+        get: () => (document.documentElement.style.getPropertyValue("zoom") === "1.25" ? 788 / 1.25 : 704),
+      });
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 1200 });
+      Object.defineProperty(scroller, "scrollTop", {
+        configurable: true,
+        get: () => scrollTop,
+        set: (v: number) => { scrollTop = Math.max(0, v); },
+      });
+
+      const grantContentTop = 584.84 + 50;
+      const dismissContentTop = 636.84 + 50;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const scale = document.documentElement.style.getPropertyValue("zoom") === "1.25" ? 1.25 : 1;
+        if (this === scroller) {
+          return new DOMRect(0, 56, window.innerWidth, scale === 1.25 ? 788 : 704);
+        }
+        const label = this.textContent?.trim();
+        if (this.tagName === "BUTTON" && (label === "Grant Computer Access" || label === "Companion open")) {
+          return new DOMRect(16 * scale, (grantContentTop - scrollTop) * scale, 180 * scale, 44 * scale);
+        }
+        if (this.tagName === "BUTTON" && label === "Dismiss guide") {
+          return new DOMRect(16 * scale, (dismissContentTop - scrollTop) * scale, 140 * scale, 44 * scale);
+        }
+        return new DOMRect(0, 0, 0, 0);
+      });
+
+      // Control: at zoom 1.0 (584.84..628.84 and 636.84..680.84 inside 56..760), opening and dismissing do not scroll.
+      screen.getByRole("button", { name: "Grant Computer Access" }).focus();
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(await screen.findByRole("button", { name: "Dismiss guide" }));
+      expect(scrollTop).toBe(50);
+
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(await screen.findByRole("button", { name: "Grant Computer Access" }));
+      expect(scrollTop).toBe(50);
+
+      // Zoom 1.25 at 390x844: Dismiss guide clips past bottom (796.05..851.05) -> scrolls in local CSS px to reveal outline.
+      setViewport(390, 844, "1.25");
+      screen.getByRole("button", { name: "Grant Computer Access" }).focus();
+      await user.keyboard("{Enter}");
+      const dismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+      expect(document.activeElement).toBe(dismissBtn);
+      expect(scrollTop).toBeGreaterThan(50);
+      expect(dismissBtn.getBoundingClientRect().bottom + 4 * 1.25).toBeLessThanOrEqual(844);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: origWidth });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: origHeight });
+      if (origZoom) document.documentElement.style.setProperty("zoom", origZoom);
+      else document.documentElement.style.removeProperty("zoom");
+    }
+  });
 });
