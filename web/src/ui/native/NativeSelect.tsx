@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { usePopover } from "../usePopover";
+import { usePopover, viewportBounds } from "../usePopover";
 
 export interface NativeSelectOption {
   value: string;
@@ -37,6 +37,76 @@ export interface NativeSelectProps {
 
 const EDGE_MARGIN = 8;
 const POPOVER_GAP = 6;
+const DEFAULT_MAX_HEIGHT = 280;
+const MIN_POPOVER_WIDTH = 180;
+const MIN_POPOVER_HEIGHT = 80;
+
+interface PopoverCoords {
+  top: number;
+  left: number;
+  minWidth: number;
+  maxWidth: number;
+  maxHeight: number;
+}
+
+/**
+ * Measures and clamps the fixed listbox in the pre-zoom CSS pixel space of `viewportBounds()`,
+ * flipping above the trigger when more room exists there and bounding `maxWidth`/`maxHeight`
+ * so long or wide lists stay inside the 8px viewport margin at every UI zoom level.
+ */
+function measureSelectPopover(trigger: HTMLElement, popover: HTMLElement): PopoverCoords {
+  const bounds = viewportBounds();
+  const triggerRect = trigger.getBoundingClientRect();
+  const triggerLeft = triggerRect.left / bounds.scale;
+  const triggerTop = triggerRect.top / bounds.scale;
+  const triggerBottom = triggerRect.bottom / bounds.scale;
+  const triggerWidth = triggerRect.width / bounds.scale;
+
+  const maxWidth = Math.max(0, Math.floor(bounds.width - EDGE_MARGIN * 2));
+  const availableHeight = Math.max(0, Math.floor(bounds.height - EDGE_MARGIN * 2));
+  const minWidth = Math.min(maxWidth, Math.max(MIN_POPOVER_WIDTH, Math.round(triggerWidth)));
+
+  // Constrain width in local CSS pixels before measuring so CSS `100vw` under root zoom cannot widen the list.
+  popover.style.minWidth = `${minWidth}px`;
+  popover.style.maxWidth = `${maxWidth}px`;
+  popover.style.maxHeight = "";
+
+  const popW = Math.min(maxWidth, Math.max(popover.offsetWidth, minWidth));
+  const maxLeft = Math.max(EDGE_MARGIN, bounds.width - popW - EDGE_MARGIN);
+  const left = Math.min(Math.max(EDGE_MARGIN, triggerLeft), maxLeft);
+
+  const spaceBelow = Math.min(
+    availableHeight,
+    Math.max(0, bounds.height - (triggerBottom + POPOVER_GAP) - EDGE_MARGIN),
+  );
+  const spaceAbove = Math.min(
+    availableHeight,
+    Math.max(0, triggerTop - POPOVER_GAP - EDGE_MARGIN),
+  );
+  const naturalHeight = Math.min(
+    DEFAULT_MAX_HEIGHT,
+    Math.max(popover.offsetHeight, popover.scrollHeight),
+  );
+  const placeAbove = naturalHeight > spaceBelow && spaceAbove > spaceBelow;
+  const sideSpace = Math.floor(placeAbove ? spaceAbove : spaceBelow);
+  const maxHeight = Math.min(
+    DEFAULT_MAX_HEIGHT,
+    availableHeight,
+    Math.max(sideSpace, MIN_POPOVER_HEIGHT),
+  );
+  const renderedHeight = Math.min(naturalHeight, maxHeight);
+  const maxTop = Math.max(EDGE_MARGIN, bounds.height - EDGE_MARGIN - renderedHeight);
+  const rawTop = placeAbove
+    ? triggerTop - POPOVER_GAP - renderedHeight
+    : triggerBottom + POPOVER_GAP;
+  const top = Math.min(Math.max(EDGE_MARGIN, rawTop), maxTop);
+
+  popover.style.left = `${left}px`;
+  popover.style.top = `${top}px`;
+  popover.style.maxHeight = `${maxHeight}px`;
+
+  return { top, left, minWidth, maxWidth, maxHeight };
+}
 
 function findNextEnabled(
   options: readonly NativeSelectOption[],
@@ -70,11 +140,7 @@ export function NativeSelect({
   const [open, setOpen] = useState(false);
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const [coords, setCoords] = useState<{ top: number; left: number; minWidth: number }>({
-    top: 0,
-    left: 0,
-    minWidth: 180,
-  });
+  const [coords, setCoords] = useState<PopoverCoords | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -118,34 +184,15 @@ export function NativeSelect({
   };
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setCoords(null);
+      return;
+    }
     const trigger = triggerRef.current;
     const popover = popoverRef.current;
     if (!trigger || !popover) return;
-
-    const triggerRect = trigger.getBoundingClientRect();
-    const minWidth = Math.max(180, Math.round(triggerRect.width));
-    popover.style.minWidth = `${minWidth}px`;
-
-    const popW = Math.max(popover.offsetWidth, minWidth);
-    const popH = popover.offsetHeight;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-
-    const maxLeft = Math.max(EDGE_MARGIN, vw - popW - EDGE_MARGIN);
-    const left = Math.min(Math.max(EDGE_MARGIN, triggerRect.left), maxLeft);
-
-    const belowTop = triggerRect.bottom + POPOVER_GAP;
-    const fitsBelow = belowTop + popH <= vh - EDGE_MARGIN;
-    const aboveTop = triggerRect.top - POPOVER_GAP - popH;
-    const top = fitsBelow
-      ? belowTop
-      : aboveTop >= EDGE_MARGIN
-        ? aboveTop
-        : Math.max(EDGE_MARGIN, vh - popH - EDGE_MARGIN);
-
-    setCoords({ top, left, minWidth });
-  }, [open, options.length]);
+    setCoords(measureSelectPopover(trigger, popover));
+  }, [open, options]);
 
   useLayoutEffect(() => {
     if (!open || activeIndex < 0) return;
@@ -244,7 +291,17 @@ export function NativeSelect({
               role="listbox"
               aria-label={ariaLabel ?? ariaLabelProp ?? placeholder}
               className="native-popover-surface native-select-popover"
-              style={{ top: coords.top, left: coords.left, minWidth: coords.minWidth }}
+              style={
+                coords
+                  ? {
+                      top: coords.top,
+                      left: coords.left,
+                      minWidth: coords.minWidth,
+                      maxWidth: coords.maxWidth,
+                      maxHeight: coords.maxHeight,
+                    }
+                  : { top: 0, left: 0, minWidth: MIN_POPOVER_WIDTH }
+              }
               onKeyDown={handleListKeyDown}
             >
               {options.map((option, index) => {

@@ -423,11 +423,12 @@
 .native-select-chevron { flex: 0 0 auto; color: var(--color-muted); transition: transform var(--m-fast) var(--spring-snappy, var(--m-out)); }
 .native-select-chevron[data-open="true"] { transform: rotate(180deg); }
 .native-select-popover {
-  position: fixed; z-index: 1200; padding: 4px; border-radius: var(--radius-14);
-  display: flex; flex-direction: column; gap: 2px; max-width: calc(100vw - 16px); max-height: 280px; overflow-y: auto;
+  position: fixed; z-index: 1200; box-sizing: border-box; padding: 4px; border-radius: var(--radius-14);
+  display: flex; flex-direction: column; gap: 2px; max-width: calc(100vw - 16px); max-height: 280px;
+  overflow-y: auto; overscroll-behavior: contain; scroll-padding: 4px;
 }
 .native-select-option {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 6px 8px;
+  display: flex; flex: 0 0 auto; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 6px 8px;
   border: none; border-radius: var(--radius-md); background: transparent; color: var(--color-text);
   font-family: inherit; font-size: 13px; text-align: left; cursor: pointer;
 }
