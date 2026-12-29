@@ -28,7 +28,7 @@ import { previewKind } from "../../product/filePreview";
 import { idePreviewActions, renderIdeNonCodeDocument, useIdePreviewPaths } from "./workbench/BinaryPreview";
 import { BreadcrumbBar } from "./workbench/BreadcrumbBar";
 import { CodeStatusBar } from "./workbench/CodeStatusBar";
-import { NarrowToolSwitch, useCompactDesktopCollapse } from "./workbench/NarrowToolSwitch";
+import { NarrowToolSwitch, useCompactDesktopCollapse, useWorkbenchPaneBudget } from "./workbench/NarrowToolSwitch";
 import { TabStrip } from "./workbench/TabStrip";
 import { WorkbenchBanners, WorkbenchDialogs } from "./workbench/WorkbenchDialogs";
 import {
@@ -80,15 +80,15 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const layout = useLayoutWidth();
   const narrow = layout === "phone" || layout === "small";
   const topBarHosted = useIdeMode((s) => s.topBarHosted);
-  useCompactDesktopCollapse(narrow, () => {
-    if (session.store.getState().tool) set({ tool: null });
-  });
+  const uiSize = useUi((ui) => ui.typography?.uiSize ?? 16);
   const wordWrap = useUi((ui) => ui.wordWrap);
+  useCompactDesktopCollapse(narrow, () => { if (session.store.getState().tool) set({ tool: null }); }, uiSize);
   const [height, resize] = useState(() => readStoredTerminalHeight());
   const [splitRatio, setSplitRatio] = useState(() => readStoredSplitRatio());
   const [searchFocusTick, setSearchFocusTick] = useState(0);
   const { previewPaths, togglePreview } = useIdePreviewPaths();
   const [areaHeight, setAreaHeight] = useState(0);
+  const gridRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLElement>(null);
@@ -212,10 +212,14 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   };
   const terminalVisible = !browserReadOnly && terminal;
   const toolVisible = !!tool && (!narrow || !terminalVisible);
-  const blocked = narrow && (toolVisible || terminalVisible);
+  const { toolOverlay } = useWorkbenchPaneBudget({
+    gridRef, narrow, toolVisible, diffActive: Boolean(diff), sidebarWidth: width, uiSize,
+    onCollapseTool: () => { if (session.store.getState().tool) set({ tool: null }); },
+  });
+  const blocked = (narrow || toolOverlay) && (toolVisible || terminalVisible);
   const closeDoc = docs.find((doc) => doc.file.path === closing);
   const split = docs.find((doc) => doc !== primary);
-  const reveal = () => { if (narrow) set({ tool: null, terminal: false }); };
+  const reveal = () => { if (narrow || toolOverlay) set({ tool: null, terminal: false }); };
   const diffSync = useWorkbenchDiffSync(session, diff, reveal, narrow);
   const scmThreadId = resolveCheckoutThreadId(row, files.target);
 
@@ -375,7 +379,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   }
 
   return (
-    <div className="code-grid" data-narrow={narrow || undefined}>
+    <div ref={gridRef} className="code-grid" data-narrow={narrow || undefined} data-tool-overlay={toolOverlay || undefined}>
       {!narrow && (
         <nav className="code-rail" aria-label="Code tools">
           {tools.map(([name, Glyph]) => (
@@ -403,7 +407,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
               onOpenDiff={diffSync.openDiff} onDiffListsLoaded={diffSync.syncFromLists}
             />
           </aside>
-          {!narrow && (
+          {!narrow && !toolOverlay && (
             <div className="code-splitter-host" onDoubleClick={() => { set({ width: SIDEBAR_DEFAULT_WIDTH }); writeStoredSidebarWidth(SIDEBAR_DEFAULT_WIDTH); }}>
               <PaneSplitter
                 orientation="vertical"
@@ -415,7 +419,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
           )}
         </>
       )}
-      <div className="code-area" ref={areaRef} inert={narrow && toolVisible}>
+      <div className="code-area" ref={areaRef} inert={(narrow || toolOverlay) && toolVisible}>
         <TabStrip
           session={session}
           docs={docs}
@@ -518,7 +522,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
         )}
         {terminalVisible && (
           <>
-            {!narrow && (
+            {!narrow && !toolOverlay && (
               <TerminalResizer
                 height={terminalHeight}
                 min={TERMINAL_MIN_HEIGHT}
