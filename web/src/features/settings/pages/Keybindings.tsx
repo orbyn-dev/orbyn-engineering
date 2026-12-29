@@ -50,6 +50,80 @@ const isCustom = (rule: KeybindingViewRule) =>
 /** Stable focus identifier for a command row across shortcut key changes. */
 const rowFocusId = (rule: { command: string; when: string | null }) => `${rule.command}\0${rule.when ?? ""}`;
 
+const FOCUS_RING_CLEARANCE_PX = 12;
+const DEFAULT_TOAST_CLEARANCE_PX = 112;
+
+function findVerticalScrollContainer(element: HTMLElement): HTMLElement | null {
+  let current = element.parentElement;
+  while (current) {
+    if (current.classList.contains("settings-scroll")) return current;
+    const overflowY = getComputedStyle(current).overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") && current.scrollHeight > current.clientHeight) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null;
+}
+
+function visibleOverlappingToasts(btnRect: DOMRect): DOMRect[] {
+  const rects: DOMRect[] = [];
+  for (const toast of document.querySelectorAll<HTMLElement>(".toasts .toast")) {
+    const rect = toast.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (rect.right + FOCUS_RING_CLEARANCE_PX > btnRect.left && rect.left - FOCUS_RING_CLEARANCE_PX < btnRect.right) {
+      rects.push(rect);
+    }
+  }
+  return rects;
+}
+
+/**
+ * Reveals the restored action button inside `.settings-scroll` and ensures it sits clearly
+ * above any floating `.toasts` stack (including room for its focus ring).
+ */
+function scrollActionClearOfToasts(btn: HTMLElement, table: HTMLElement | null, conflictsEl: HTMLElement | null) {
+  const scroller = findVerticalScrollContainer(btn);
+  const initialBtnRect = btn.getBoundingClientRect();
+  const scrollerRect = scroller?.getBoundingClientRect();
+  const initialToasts = visibleOverlappingToasts(initialBtnRect);
+  if (table) {
+    if (initialToasts.length > 0 && scrollerRect && scrollerRect.height > 0) {
+      const minToastTop = Math.min(...initialToasts.map((rect) => rect.top));
+      const clearance = Math.max(
+        DEFAULT_TOAST_CLEARANCE_PX,
+        Math.ceil(scrollerRect.bottom - minToastTop + FOCUS_RING_CLEARANCE_PX),
+      );
+      table.style.setProperty("--kb-toast-clearance", `${clearance}px`);
+    } else {
+      table.style.removeProperty("--kb-toast-clearance");
+    }
+  }
+
+  btn.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+
+  if (!scroller || !scrollerRect || scrollerRect.height <= 0) return;
+  const btnRect = btn.getBoundingClientRect();
+  if (btnRect.width <= 0 || btnRect.height <= 0) return;
+
+  const overlappingToasts = visibleOverlappingToasts(btnRect);
+  if (overlappingToasts.length === 0) return;
+
+  const minToastTop = Math.min(...overlappingToasts.map((rect) => rect.top));
+  const overlap = btnRect.bottom - (minToastTop - FOCUS_RING_CLEARANCE_PX);
+  if (overlap <= 0) return;
+
+  const conflictsRect = conflictsEl?.getBoundingClientRect();
+  const stickyTopInset = conflictsRect && conflictsRect.height > 0 ? conflictsRect.height : 0;
+  const safeTop = scrollerRect.top + stickyTopInset + FOCUS_RING_CLEARANCE_PX;
+  const maxShiftUp = Math.max(0, btnRect.top - safeTop);
+  const maxScrollAdvance = Math.max(0, scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop);
+  const delta = Math.min(overlap, maxShiftUp, maxScrollAdvance);
+  if (delta > 0) {
+    scroller.scrollTop += delta;
+  }
+}
+
 /** The same row: one command in one context. */
 const sameRow = (a: { command: string; when: string | null }, b: { command: string; when: string | null }) =>
   a.command === b.command && (a.when ?? "") === (b.when ?? "");
@@ -161,7 +235,7 @@ export function KeybindingsSection() {
     if (!btn) return;
     if (req.force || lost) btn.focus({ preventScroll: true });
     if (req.force || lost || active === btn) {
-      btn.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      scrollActionClearOfToasts(btn, tableRef.current, conflictsRef.current);
     }
   }, [focusTick, editing, view.data, unbound]);
 
@@ -199,15 +273,15 @@ export function KeybindingsSection() {
     const rowId = rowFocusId(rule);
     resetKeybinding({ command: rule.command, when: rule.when }).then(
       (next) => {
-        view.setData(next);
-        requestFocus(rule, "more");
-        runHandlers("keybindings.reload", "silent");
         const entry: RowUndoEntry = { rowId, command: rule.command, when: rule.when, previousKey: previous, kind: "reset" };
         entry.toastId = pushToast(`Reset ${label} to default`, undefined, {
           label: "Undo",
           run: () => undoRowAction(entry),
         });
         putRowUndo(entry);
+        view.setData(next);
+        requestFocus(rule, "more");
+        runHandlers("keybindings.reload", "silent");
       },
       (failure: unknown) => setError(toFailure(failure).message),
     );
@@ -226,8 +300,6 @@ export function KeybindingsSection() {
         next = await saveKeybinding({ key, command: rule.command, when: rule.when, remove: true });
       }
       if (next) view.setData(next);
-      requestFocus(rule, "more");
-      runHandlers("keybindings.reload", "silent");
       setUnbound((now) => [...now.filter((one) => !sameRow(one.rule, rule)), { rule, at: Math.max(at, 0) }]);
       const entry: RowUndoEntry = { rowId, command: rule.command, when: rule.when, previousKey: rule.key, kind: "remove" };
       entry.toastId = pushToast(`Removed the shortcut for ${label}`, undefined, {
@@ -235,6 +307,8 @@ export function KeybindingsSection() {
         run: () => undoRowAction(entry),
       });
       putRowUndo(entry);
+      requestFocus(rule, "more");
+      runHandlers("keybindings.reload", "silent");
     } catch (failure: unknown) {
       setError(toFailure(failure).message);
     }
