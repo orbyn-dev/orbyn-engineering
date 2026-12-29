@@ -144,6 +144,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/decisions"],
   ["POST", "/api/crew/projects/{id}/decisions/{decision_id}/supersede"],
   ["POST", "/api/crew/projects/{id}/decisions/{decision_id}/evidence"],
+  ["POST", "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug"],
   ["DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"],
   ["POST", "/api/crew/projects/{id}/counterexamples/scenarios"],
   ["POST", "/api/crew/projects/{id}/counterexamples/retention"],
