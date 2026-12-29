@@ -431,9 +431,9 @@ export function Shell() {
           <Sidebar route={underneath} inert={docked && !showNav} />
         )
       ) : null}
-      {/* Desktop owns native path drops. Code handles its own workspace and dock targets. */}
-      {!isDesktopTauri && !integratedIde ? (
-        <FileDrop route={route} draftShown={route.name === "new" || (route.name === "home" && !phone)} />
+      {/* Code owns its own workspace and dock targets. */}
+      {!integratedIde && (!isDesktopTauri || ["thread", "new", "home"].includes(route.name)) ? (
+        <FileDrop key={isDesktopTauri ? routeKey : "browser"} desktop={isDesktopTauri} route={route} draftShown={route.name === "new" || (route.name === "home" && !phone)} />
       ) : null}
       <BackgroundAnnouncer />
       {crewPreview && crewNotifications ? (

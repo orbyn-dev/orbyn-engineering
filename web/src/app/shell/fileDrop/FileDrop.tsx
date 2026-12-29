@@ -8,6 +8,7 @@ import { DRAFT_KEY, hasNewDraft, useDraftStore } from "../../../product/state/dr
 import { navigate, type Route } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { listenChatDrop } from "./native";
 import "./file-drop.css";
 
 const fileItems = (data: DataTransfer) => Array.from(data.items ?? []).filter((item) => item.kind === "file");
@@ -31,7 +32,7 @@ function flightStyle({ clientX: left, clientY: top }: DragEvent) {
   return { left, top, "--fly-x": `${x - left}px`, "--fly-y": `${y - top}px` } as CSSProperties;
 }
 
-export function FileDrop({ route, draftShown }: { route: Route; draftShown: boolean }) {
+export function FileDrop({ route, draftShown, desktop }: { route: Route; draftShown: boolean; desktop?: boolean }) {
   const thread = useWorkspace((state) => route.name === "thread" ? state.threads[route.id] : undefined);
   const [held, setHeld] = useState(false);
   const [flight, setFlight] = useState<{ name: string; style: CSSProperties } | null>(null);
@@ -40,10 +41,9 @@ export function FileDrop({ route, draftShown }: { route: Route; draftShown: bool
   const blocked = useEffectEvent(() =>
     route.name === "thread" && (!thread || isHistoricalRecord(thread) || Boolean(thread.lifecycle?.archived_at)),
   );
-  const attach = useEffectEvent((event: DragEvent, data: DataTransfer) => {
+  const attach = useEffectEvent((files: File[], event?: DragEvent) => {
     const { pushToast, welcomeStep, draftProject, drafts: text, setPrefs } = useUi.getState();
     if (blocked()) return pushToast("This thread can’t take files.", "failed");
-    const files = readDrop(data);
     if (!files[0]) return;
     if (route.name === "project" && route.projectId !== draftProject) {
       if (hasNewDraft(text[DRAFT_KEY])) return pushToast("Finish your existing draft before attaching files to another project.", "failed");
@@ -51,7 +51,7 @@ export function FileDrop({ route, draftShown }: { route: Route; draftShown: bool
       setPrefs({ draftProject: route.projectId });
     }
     const name = files.length === 1 ? files[0].name : fileCount(files.length);
-    setFlight({ name, style: flightStyle(event) });
+    if (event) setFlight({ name, style: flightStyle(event) });
     const drafts = useDraftStore.getState();
     if (route.name === "thread") return drafts.drop(route.id, files);
     drafts.setFiles([...drafts.files, ...files]);
@@ -59,6 +59,11 @@ export function FileDrop({ route, draftShown }: { route: Route; draftShown: bool
   });
 
   useEffect(() => {
+    if (desktop) return listenChatDrop(
+      () => blocked() || visible('dialog[open], [aria-modal="true"], [data-side-chat]') ? undefined : visible("[data-chat-drop]"),
+      (n) => { setHeld(n > 0); setCount(n); },
+      (files) => attach(files),
+    );
     let internal = false;
     const listening = new AbortController();
     const { signal } = listening;
@@ -79,7 +84,7 @@ export function FileDrop({ route, draftShown }: { route: Route; draftShown: bool
       const ignore = internal || visible('dialog[open], [aria-modal="true"]');
       if (event.type === "drop") {
         hide();
-        if (!ignore) attach(event, data);
+        if (!ignore) attach(readDrop(data), event);
         return;
       }
       data.dropEffect = ignore ? "none" : "copy";
@@ -103,7 +108,7 @@ export function FileDrop({ route, draftShown }: { route: Route; draftShown: bool
       listening.abort();
       clearTimeout(timer);
     };
-  }, []);
+  }, [desktop]);
 
   useEffect(() => {
     if (!flight) return;
