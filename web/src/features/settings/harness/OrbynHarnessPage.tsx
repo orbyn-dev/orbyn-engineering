@@ -11,6 +11,7 @@ import {
   testHarnessProfile,
   upsertHarnessProfile,
   type EffectiveModelSelection,
+  type HarnessSecretUpdate,
   type ManagedProviderProfile,
   type ProfileConnectionTestResult,
   type UpsertProfileSpec,
@@ -81,6 +82,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   const { projectId, label: scopeLabel } = resolveScopeProject(scope);
   const offline = useConnection((state) => state.offline || state.serviceDown);
 
+  const [localStore, setLocalStore] = useState(false);
   const [profiles, setProfiles] = useState<ManagedProviderProfile[]>([]);
   const [effective, setEffective] = useState<EffectiveModelSelection | null>(null);
   const [loading, setLoading] = useState(true);
@@ -143,6 +145,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
       ]);
       if (signal?.aborted || !mountedRef.current) return;
       setProfiles(listRes.profiles);
+      setLocalStore(listRes.local_credential_store === true);
       if (version === effectiveVersion.current) setEffective(effRes.effective);
     } catch (failure) {
       if (signal?.aborted || !mountedRef.current) return;
@@ -174,11 +177,20 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     }
   }, [projectId]);
 
+  const recoverPartialWrite = async (failure: unknown): Promise<never> => {
+    if (failure instanceof ApiFailure && failure.code === "local_credential_cleanup") {
+      syncHarnessStores();
+      setActionError(formatHarnessError(failure));
+      await loadAll();
+    }
+    throw failure;
+  };
+
   const handleSaveNew = async (spec: UpsertProfileSpec) => {
     setSaving(true);
     setActionError(null);
     try {
-      const saved = await upsertHarnessProfile(spec);
+      const saved = await upsertHarnessProfile(spec).catch(recoverPartialWrite);
       syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) =>
@@ -198,7 +210,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     setSaving(true);
     setActionError(null);
     try {
-      const saved = await upsertHarnessProfile(spec);
+      const saved = await upsertHarnessProfile(spec).catch(recoverPartialWrite);
       syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) => prev.map((p) => (p.profile_id === saved.profile_id ? saved : p)));
@@ -209,8 +221,8 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     }
   };
 
-  const handleReplaceSecret = async (profileId: string, apiKey: string) => {
-    const updated = await setHarnessProfileSecret(profileId, apiKey);
+  const handleReplaceSecret = async (profileId: string, apiKey: HarnessSecretUpdate) => {
+    const updated = await setHarnessProfileSecret(profileId, apiKey).catch(recoverPartialWrite);
     syncHarnessStores();
     if (!mountedRef.current) return;
     setProfiles((prev) => prev.map((p) => (p.profile_id === updated.profile_id ? updated : p)));
@@ -280,7 +292,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     setActionError(null);
     clearCardError(profile.profile_id);
     try {
-      const updated = await revokeHarnessProfile(profile.profile_id);
+      const updated = await revokeHarnessProfile(profile.profile_id, localStore ? profile.revision : undefined).catch(recoverPartialWrite);
       syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) => prev.map((p) => (p.profile_id === updated.profile_id ? updated : p)));
@@ -302,7 +314,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     setActionError(null);
     clearCardError(target.profile_id);
     try {
-      await deleteHarnessProfile(target.profile_id);
+      await deleteHarnessProfile(target.profile_id, localStore ? target.revision : undefined).catch(recoverPartialWrite);
       syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) => prev.filter((p) => p.profile_id !== target.profile_id));
@@ -363,7 +375,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   };
 
   const existingIds = profiles.map((p) => p.profile_id);
-  const showAddDrawer = profiles.length === 0 || addingOpen;
+  const showAddDrawer = !loading && !loadError && (profiles.length === 0 || addingOpen);
 
   return (
     <div className="oh-page" data-harness-embedded={embedded ? "true" : undefined}>
@@ -446,6 +458,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
             {selectedPreset ? (
               <HarnessSetupForm
                 key={selectedPreset.id}
+                localStore={localStore}
                 preset={selectedPreset}
                 existingProfileIds={existingIds}
                 saving={saving}
@@ -468,6 +481,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
               <HarnessProfileCard
                 key={profile.profile_id}
                 profile={profile}
+                localStore={localStore && !loadError}
                 existingProfileIds={existingIds}
                 isEditing={editingId === profile.profile_id}
                 isProbing={probingId === profile.profile_id}
@@ -508,6 +522,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
         >
           <p className="oh-dialog-copy">
             Removing this provider deletes its saved API key binding and clears any default model selection that uses it.
+            {pendingDelete.legacy_key_possible && " A copy may remain in Keychain."}
           </p>
           <div className="set-dlg-card">
             <div className="set-dlg-kv">

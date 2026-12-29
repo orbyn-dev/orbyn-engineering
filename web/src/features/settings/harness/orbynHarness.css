@@ -161,7 +161,7 @@
 .oh-key-chip[data-kind="err"] { background: var(--color-dangerSoft); color: var(--color-danger); border-color: var(--color-dangerBorder); }
 
 .oh-profile-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--text-meta); color: var(--color-muted); }
-.oh-route-code { background: var(--color-sunken); padding: 1px 6px; border-radius: var(--radius-xs); }
+.oh-route-code { white-space: normal; overflow-wrap: anywhere; background: var(--color-sunken); padding: 1px 6px; border-radius: var(--radius-xs); }
 .oh-meta-sep { color: var(--color-muted); }
 .oh-models-summary { color: var(--color-textSoft); overflow-wrap: anywhere; }
 
