@@ -47,6 +47,7 @@ pub mod skills;
 pub(crate) mod stall;
 mod start;
 mod task_lifecycle;
+pub mod time_machine;
 mod tool_groups;
 mod verification;
 pub(crate) mod workflows;
