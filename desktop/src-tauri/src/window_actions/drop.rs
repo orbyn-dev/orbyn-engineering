@@ -173,12 +173,13 @@ fn open_local(path: &Path) -> Result<File, &'static str> {
 #[cfg(windows)]
 fn open_local(path: &Path) -> Result<File, &'static str> {
     use std::os::windows::{
+        ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, GetDriveTypeW,
-        GetFinalPathNameByHandleW,
+        GetFinalPathNameByHandleW, GetLongPathNameW,
     };
     let Some(std::path::Component::Prefix(prefix)) = path.components().next() else {
         return Err(UNAVAILABLE);
@@ -200,6 +201,18 @@ fn open_local(path: &Path) -> Result<File, &'static str> {
             return Err("folder");
         }
     }
+    // Explorer and the runner's TEMP may use an 8.3 alias. Expand it without
+    // resolving links so the opened handle must still match the original route.
+    let input: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut expanded = vec![0u16; 32768];
+    // SAFETY: input is NUL-terminated. The output size is in UTF-16 units.
+    let written =
+        unsafe { GetLongPathNameW(input.as_ptr(), expanded.as_mut_ptr(), expanded.len() as u32) }
+            as usize;
+    if written == 0 || written >= expanded.len() {
+        return Err(UNAVAILABLE);
+    }
+    let expected = String::from_utf16(&expanded[..written]).map_err(|_| UNAVAILABLE)?;
     let file = File::options()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -210,11 +223,15 @@ fn open_local(path: &Path) -> Result<File, &'static str> {
     let len = unsafe {
         GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
     } as usize;
-    if len >= buf.len()
+    if len == 0
+        || len >= buf.len()
         || file.metadata().map_err(|_| UNAVAILABLE)?.file_attributes()
             & FILE_ATTRIBUTE_REPARSE_POINT
             != 0
-        || String::from_utf16_lossy(&buf[..len]).strip_prefix(r"\\?\") != path.to_str()
+        || String::from_utf16(&buf[..len])
+            .map_err(|_| UNAVAILABLE)?
+            .strip_prefix(r"\\?\")
+            .is_none_or(|actual| !actual.eq_ignore_ascii_case(&expected))
     {
         return Err(UNAVAILABLE);
     }
