@@ -103,3 +103,47 @@ Continue the existing work in place. Engine work can proceed independently. Each
 2. **For an approved pilot**, branch separately from main. Use synthetic local inputs, disposable storage and bounded execution. Exclude credentials, live services and user worktrees. On cancellation, stop workers, retain sanitized evidence and discard only experiment-owned state. Record missing runners as blocked.
 3. **Before integration**, enable the project once and inject each event above through its real producer. Confirm six automatic outcomes and no per-run prompts. In Observe, require check reports with zero edits. In Continuous, verify one scheduled recheck after an idle interval. Replay a transferred late-write scenario across a simulated upgrade. Verify the same failure boundary and confirm that changing the revision invalidates the earlier result. Record macOS and Windows evidence separately. Document Linux service coverage where relevant.
 4. **At review**, link the exact revisions, reproduction steps, controls, failures and remaining uncertainty from each issue. Record proceed, revise or stop with a reason. Review briefing clarity and alert volume after the working demonstration. Route approved visible changes through Product UI/UX Design, then schedule a separate usability and accessibility pass. Keep this planning branch out of production.
+
+## Delivery & Pilot Evidence
+
+### Delivery map (19 Draft PRs, human-reviewed before merge)
+
+All 19 implementation PRs remain in Draft awaiting human review and sequential merge to `main` (zero merges or deploys without human authorization).
+
+| Initiative | Engine | Store / Runtime / Contracts & Routes | Head SHA / Notes |
+| --- | --- | --- | --- |
+| `#6038` Maintenance (P0) | `#6039` → PR #6046 (`12a4b69ba9`) | `#6040` → PR #6047 (`2e79f2104d`, Migration 171 + store/contracts) → PR #6063 (`2871237663`) | Runtime, Person routes, 10-step unattended pilot + 9 adversarial controls |
+| `#6019` Bug Immunity (P0) | `#6027` → PR #6043 (`a628e634e4`) | `#6028` → PR #6050 (`029e09ed37`) → PR #6059 (`9a04b5a49c`) | Real voice `09b225ae81` → billing `d378272dd3` & permissions `abcfa5eac3` benchmark (Node v26.13.1); contracts, lifecycle routes, fix trigger |
+| `#6020` Future State Simulator (P0) | `#6029` → PR #6041 (`66b70de57f`) | `#6030` → PR #6051 (`4877c98bfd`) → PR #6058 (`a15668dc0c`) | Disposable SQLite `Store::open` rehearsal; contracts, rehearsal route, migration trigger |
+| `#6021` Intent Debugger (P1) | `#6031` → PR #6044 (`dde8bfa349`) | `#6032` → PR #6048 (`6308bd6e66`) → PR #6061 (`68f1198d92`) | Live `CrewDecision` + `CrewFeatureHealth` analysis; contracts, read-only route, trigger |
+| `#6022` Complexity Reduction (P1) | `#6033` → PR #6045 (`e289693669`) | `#6034` → PR #6049 (`2bdfe7e18c`) → PR #6056 (`1462819cab`) | Read-only Git `CrewRealityRun` evaluation; contracts, route, trigger |
+| `#6023` Engineering Time Machine (Research) | `#6035` → PR #6042 (`80c71eec5f`) | `#6036` → PR #6053 (`3d8be852b6`) → PR #6057 (`6dacc500e0`) | Disposable Git checkout replay; contracts, route, regression trigger |
+| `#6037` Cross-Feature Integration | — | PR #6070 (`ae5467d959` on 6-stack base `0f9455b7bf`) | Unified 6-workflow bridge, `Observe`/`Autonomous`/`Continuous`, Bug Immunity → Future State upgrade replay + revision invalidation, Intent Debugger → Time Machine read-only trace, Complexity → Reality, adversarial controls, non-visual Web API client (`web/src/features/crew/nextgen/api/engineeringFuturesApi.ts`) + Vitest |
+| Design Handoff | — | [`design-briefs.md`](./design-briefs.md) (`541315de75`) | 6 embedded Crew surfaces, zero standalone dashboards, zero frame-ID collisions |
+
+### Measured pilot outcomes & verification status
+
+Status on combined `#6037` tree (`ae5467d959`): **macOS locally verified & experimentally validated**; **Windows, Linux CI, desktop recovery binaries, and visual UI frames remain unverified / pending**.
+
+| Suite / Gate | Observed Result | Scope covered |
+| --- | --- | --- |
+| `orbyn-crew` | 300/300 pass | Core workflow engines and guards |
+| `orbyn-store crew_maintenance` | 5/5 pass | Migration 171 + maintenance store persistence |
+| `crew::maintenance` | 19/19 pass | 10-step pilot + 9 adversarial controls + 6-workflow unattended run |
+| `crew::counterexamples::immunity` | 7/7 pass | Voice → billing/permissions transfer reproduced twice on broken parents, clean on fixes, valid current-owner replies pass |
+| `crew::futures` | 21/21 pass | Disposable upgrade/downgrade rehearsal and revision invalidation |
+| `crew::decisions::intent_debugger` | 4/4 pass | Premise classification, missing-citation `Unknown`, consumer obligations |
+| `crew::reality::complexity` | 5/5 pass | Decision-point delta (incl. extracted helpers) + cancellation-shortcut rejection |
+| `crew::time_machine` | 4/4 pass | Bounded disposable checkout replay + read-only conflict trace |
+| `crew::briefing` | 32/32 pass | Return briefing ledger and routine chains |
+| `orbynd routes::tests` / `service_routes` | 6/6 / 97/97 pass | Local read / Person write route enforcement |
+| `web` (`npm run check` + Vitest) | Pass + 32/32 pass | Generated contracts + `engineeringFuturesApi.ts` |
+| Architecture & structure checks | Exit 0 | `check_rust_arch.py`, `structure_audit.py`, `node web/scripts/arch-check.mjs` |
+
+### Architecture decisions, known limitations & remaining risks
+
+- **Owner reuse:** Built directly on existing Crew, Counterexamples, Futures, Decisions, Reality, and Return Briefing owners without introducing a competing orchestration framework.
+- **Storage isolation:** Uses a single SQLite migration (`171_crew_autonomous_maintenance.sql`); Bug Immunity stores state in project preferences JSON with atomic delta accumulation to avoid migration collisions.
+- **Platform & binary coverage:** Windows and Linux CI have not run on the Draft PRs; desktop binary upgrade/downgrade recovery is unverified (store-fixture rehearsal only, per the `#6020` stop condition).
+- **Runtime evaluator & UI gate:** Bug Immunity production evaluator binary plug-in is pending (`crew_immunity_evaluate` fails closed when unconfigured); visible UI panels are gated on `orbyn-designs` frame authoring ([`design-briefs.md`](./design-briefs.md)).
+- **Merge readiness:** All 19 Draft PRs await human review and sequential landing onto `main`.
