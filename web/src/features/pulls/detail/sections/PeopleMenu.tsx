@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AsyncState } from "../../../../lib/useAsync";
 import { closingProps } from "../../../../ui/Presence";
@@ -48,8 +48,9 @@ export function PeopleMenu({
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
   const hadFocusRef = useRef(false);
+  const statusId = useId();
   const [host] = useState(peopleMenuHost);
-  const { dismiss } = usePopover({ kind: "menu", root: menuRef, trigger: () => trigger, active: !closing, closing, resize: "keep", onClose });
+  const { dismiss } = usePopover({ kind: "menu", root: menuRef, trigger: () => trigger, closing, onClose });
 
   const noun = title.toLowerCase();
   const loading = state.status === "loading" || (state.status === "error" && state.refreshing);
@@ -82,19 +83,7 @@ export function PeopleMenu({
     const first = element.querySelector<HTMLElement>(":scope > button:not(:disabled)");
     if (first && (active === element || lostToBody)) first.focus({ preventScroll: true });
     else if (!first && (inside || lostToBody)) element.focus({ preventScroll: true });
-  }, [kind, list.length, closing, x, y]);
-
-  useEffect(() => {
-    if (closing) return;
-    const onResize = () => dismiss("escape");
-    const viewport = window.visualViewport;
-    window.addEventListener("resize", onResize);
-    viewport?.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      viewport?.removeEventListener("resize", onResize);
-    };
-  }, [closing, dismiss]);
+  }, [kind, state.data, closing, x, y]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
@@ -111,6 +100,7 @@ export function PeopleMenu({
   const { scale } = viewportBounds();
   const detail = state.error?.message?.trim();
   const errorMessage = detail ? `Couldn\u2019t load ${noun}. ${detail}` : `Couldn\u2019t load ${noun}.`;
+  const statusText = loading ? `Loading ${noun}\u2026` : failed ? errorMessage : empty ? `No ${noun} available` : "";
 
   return createPortal(
     <div
@@ -119,7 +109,7 @@ export function PeopleMenu({
       role="menu"
       tabIndex={-1}
       aria-label={title}
-      aria-busy={loading || undefined}
+      aria-describedby={kind === "ready" ? undefined : statusId}
       data-menu-root
       data-origin="top left"
       style={{ left: x / scale, top: y / scale, transformOrigin: "top left" }}
@@ -130,22 +120,23 @@ export function PeopleMenu({
       }}
       {...closingProps(closing)}
     >
-      {loading || empty ? (
-        <div className="menu-heading" role="status" aria-live="polite">
-          {loading ? `Loading ${noun}\u2026` : `No ${noun} available`}
-        </div>
-      ) : failed ? (
-        <>
-          <div className="menu-heading" role="alert">{errorMessage}</div>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => { menuRef.current?.focus({ preventScroll: true }); onRetry(); }}
-          >
-            <RefreshCw size={14} aria-hidden />
-            <span>Retry</span>
-          </button>
-        </>
+      <div
+        id={statusId}
+        className={kind === "ready" ? "sr-only" : "menu-heading"}
+        role={failed ? "alert" : "status"}
+        aria-live={failed ? "assertive" : "polite"}
+      >
+        {statusText}
+      </div>
+      {failed ? (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => { menuRef.current?.focus({ preventScroll: true }); onRetry(); }}
+        >
+          <RefreshCw size={14} aria-hidden />
+          <span>Retry</span>
+        </button>
       ) : (
         list.map((candidate) => {
           const on = chosen.includes(candidate.name);
