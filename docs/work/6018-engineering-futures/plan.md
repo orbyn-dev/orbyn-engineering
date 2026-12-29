@@ -85,6 +85,18 @@ A revert can remove behavior introduced after the decision under investigation. 
 
 **Advance if** the report identifies which later capabilities survive, links each to a check and stops at the first deliberately conflicting commit. Require search to survive independently and flag the cache-dependent export change. Preserve the conflicting inputs for inspection. If replay requires guessing how to resolve a conflict, offer a read-only dependency trace. Never rewrite the source branch.
 
+## Delivery map
+
+Continue the existing work in place. Engine work can proceed independently. Each runtime needs its engine and the [#6038](https://github.com/orbyn-dev/orbyn-engineering/issues/6038) policy for unattended acceptance. The combined test in [#6037](https://github.com/orbyn-dev/orbyn-engineering/issues/6037) requires all five runtimes and the Counterexamples pilot.
+
+| Workflow | Engine | Runtime |
+| --- | --- | --- |
+| Bug Immunity | [#6027](https://github.com/orbyn-dev/orbyn-engineering/issues/6027) | [#6028](https://github.com/orbyn-dev/orbyn-engineering/issues/6028) |
+| Future State Simulator | [#6029](https://github.com/orbyn-dev/orbyn-engineering/issues/6029) | [#6030](https://github.com/orbyn-dev/orbyn-engineering/issues/6030) |
+| Architectural Intent Debugger | [#6031](https://github.com/orbyn-dev/orbyn-engineering/issues/6031) | [#6032](https://github.com/orbyn-dev/orbyn-engineering/issues/6032) |
+| Autonomous Complexity Reduction | [#6033](https://github.com/orbyn-dev/orbyn-engineering/issues/6033) | [#6034](https://github.com/orbyn-dev/orbyn-engineering/issues/6034) |
+| Engineering Time Machine | [#6035](https://github.com/orbyn-dev/orbyn-engineering/issues/6035) | [#6036](https://github.com/orbyn-dev/orbyn-engineering/issues/6036) |
+
 ## Review and delivery
 
 1. **Before building**, obtain maintainer agreement for each addition beyond [parity](../../parity.md). Record the owner, revision, baseline, run budget and stop condition in its issue. Use existing fixtures and reports first. Land the policy and Counterexamples pilot first, then enable each workflow only after its controls pass.
