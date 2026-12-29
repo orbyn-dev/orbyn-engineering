@@ -68,10 +68,11 @@ export function ProposalsSection({
   const retryFocus = useReadRetryFocus({
     isError: pageLessons !== undefined && proposals.status === "error",
     refreshing: proposals.refreshing,
+    error: proposals.failure,
     onRetry: () => void proposals.reload(),
     onRecover: () => {
       const target = headingRef.current ?? addedRef.current;
-      if (target) target.focus({ preventScroll: true });
+      if (target && !target.closest("[hidden], [inert]")) target.focus({ preventScroll: true });
       else onEmptyRecovery?.();
     },
   });
@@ -136,10 +137,11 @@ function OwnLessons({
   const retryFocus = useReadRetryFocus({
     isError,
     refreshing,
+    error: proposals.status === "error" ? proposals.failure : lessons.failure,
     onRetry: retry,
     onRecover: () => {
       const target = headingRef.current ?? addedRef.current;
-      if (target) target.focus({ preventScroll: true });
+      if (target && !target.closest("[hidden], [inert]")) target.focus({ preventScroll: true });
       else onEmptyRecovery?.();
     },
   });

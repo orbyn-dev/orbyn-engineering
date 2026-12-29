@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
@@ -48,20 +48,27 @@ export function LessonsList({
   const read = useLessons(project, filter);
   const headingRef = useRef<HTMLElement>(null);
   const missingHeadingRef = useRef<HTMLHeadingElement>(null);
-  const readyRef = useRef<HTMLDivElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
   const retryFocus = useReadRetryFocus({
     isError: read.status === "error",
     refreshing: read.refreshing,
+    error: read.failure,
     onRetry: () => void read.reload(),
     onRecover: () => {
       if (read.status === "missing") {
-        missingHeadingRef.current?.focus({ preventScroll: true });
+        const missingHeading = missingHeadingRef.current;
+        if (missingHeading && !missingHeading.closest("[hidden], [inert]")) {
+          missingHeading.focus({ preventScroll: true });
+        }
         return;
       }
-      const control = readyRef.current?.querySelector<HTMLElement>(
-        'button[role="switch"], button:not(:disabled), a[href]',
-      );
-      (control ?? headingRef.current)?.focus({ preventScroll: true });
+      const control = Array.from(
+        pageRef.current?.querySelectorAll<HTMLElement>(
+          'button[role="switch"]:not(:disabled), button:not(:disabled), a[href]',
+        ) ?? [],
+      ).find((el) => !el.closest(".cx-t10hd, [hidden], [inert]"));
+      const fallback = headingRef.current && !headingRef.current.closest("[hidden], [inert]") ? headingRef.current : null;
+      (control ?? fallback)?.focus({ preventScroll: true });
     },
   });
   // A service without the lessons routes answers 404 not_found: keep the page header and explain
@@ -97,7 +104,7 @@ export function LessonsList({
     <>
       <Frame live>
         <div className="cx-cwpg">
-          <div className="cx-t14pg">
+          <div ref={pageRef} className="cx-t14pg">
             <div className="cx-t10hd">
               <b ref={headingRef} tabIndex={-1}>Lessons</b>
               <span className="cx-rtag cx-lo">This device only</span>
@@ -119,9 +126,7 @@ export function LessonsList({
               <ReadError failure={read.failure} onRetry={retryFocus.handleRetry} bannerRef={retryFocus.bannerRef} retryRef={retryFocus.retryRef} retrying={read.refreshing} />
             ) : null}
             {read.status === "ready" ? (
-              <div ref={readyRef} style={{ display: "contents" }}>
-                <Ready read={read} project={project} name={name} filter={filter} onFilter={setFilter} />
-              </div>
+              <Ready read={read} project={project} name={name} filter={filter} onFilter={setFilter} headingRef={headingRef} />
             ) : null}
           </div>
         </div>
@@ -259,17 +264,27 @@ function Ready({
   name,
   filter,
   onFilter,
+  headingRef,
 }: {
   read: LessonsReady;
   project: string;
   name: string;
   filter: LessonFilter;
   onFilter(filter: LessonFilter): void;
+  headingRef: RefObject<HTMLElement | null>;
 }) {
   const list = read.list;
   const repoLessons = list.lessons.filter((lesson) => lesson.scope === "repo");
   const globalLessons = list.lessons.filter((lesson) => lesson.scope === "global");
   const addRef = useRef<HTMLButtonElement>(null);
+  const emptyRecovery = () => {
+    const addBtn = addRef.current;
+    if (addBtn && !addBtn.disabled && !addBtn.closest("[hidden], [inert]")) {
+      addBtn.focus({ preventScroll: true });
+    } else if (headingRef.current && !headingRef.current.closest("[hidden], [inert]")) {
+      headingRef.current.focus({ preventScroll: true });
+    }
+  };
   const add = () => navigate({ name: "settings", section: "crew", crewPage: "lesson-add", repo: project });
   return (
     <>
@@ -302,9 +317,9 @@ function Ready({
         name={name}
         lessons={filter === "all" ? list.lessons : undefined}
         onLessonsChanged={() => void read.reload()}
-        onEmptyRecovery={() => addRef.current?.focus({ preventScroll: true })}
+        onEmptyRecovery={emptyRecovery}
       />
-      <RuleProposalsInbox key={project} project={project} name={name} hideWhenEmpty onEmptyRecovery={() => addRef.current?.focus({ preventScroll: true })} />
+      <RuleProposalsInbox key={project} project={project} name={name} hideWhenEmpty onEmptyRecovery={emptyRecovery} />
       {list.lessons.length === 0 ? (
         filter === "hidden" ? (
           <div className="cx-cwstate" style={{ margin: "32px auto 0" }}>

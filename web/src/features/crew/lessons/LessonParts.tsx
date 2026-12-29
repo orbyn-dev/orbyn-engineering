@@ -326,11 +326,13 @@ export function EvidenceIds({ evidence }: { evidence: readonly LessonEvidence[] 
 export function useReadRetryFocus({
   isError,
   refreshing,
+  error,
   onRetry,
   onRecover,
 }: {
   isError: boolean;
   refreshing: boolean;
+  error?: unknown;
   onRetry: () => void;
   onRecover: () => void;
 }) {
@@ -340,6 +342,7 @@ export function useReadRetryFocus({
   const movedAwayRef = useRef(false);
   const wasErrorRef = useRef(isError);
   const wasRefreshingRef = useRef(refreshing);
+  const prevErrorRef = useRef(error);
   const onRecoverRef = useRef(onRecover);
   useLayoutEffect(() => {
     onRecoverRef.current = onRecover;
@@ -350,21 +353,28 @@ export function useReadRetryFocus({
     const onFocusIn = (event: FocusEvent) => {
       if (!pendingRef.current) return;
       const target = event.target as Node | null;
-      if (!target) return;
-      if (target === retryRef.current) movedAwayRef.current = false;
-      // Moving within the banner (e.g. "Copy the error") stays on the disappearing alert;
-      // moving outside it is a deliberate navigation that must be preserved.
-      else if (!bannerRef.current?.contains(target)) movedAwayRef.current = true;
+      if (target) movedAwayRef.current = !bannerRef.current?.contains(target);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!pendingRef.current) return;
+      const target = event.target as Node | null;
+      if (!target || !bannerRef.current?.contains(target)) movedAwayRef.current = true;
     };
     document.addEventListener("focusin", onFocusIn);
-    return () => document.removeEventListener("focusin", onFocusIn);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
   }, [isError]);
 
   useLayoutEffect(() => {
     const wasError = wasErrorRef.current;
     const wasRefreshing = wasRefreshingRef.current;
+    const prevError = prevErrorRef.current;
     wasErrorRef.current = isError;
     wasRefreshingRef.current = refreshing;
+    prevErrorRef.current = error;
     if (!pendingRef.current || (isError && refreshing)) return;
 
     const active = document.activeElement;
@@ -374,13 +384,16 @@ export function useReadRetryFocus({
       const moved = movedAwayRef.current;
       movedAwayRef.current = false;
       if (!moved && lost) onRecoverRef.current();
-    } else if (isError && wasRefreshing && !refreshing) {
+    } else if (isError && ((wasRefreshing && !refreshing) || (error !== undefined && error !== prevError))) {
       pendingRef.current = false;
       const moved = movedAwayRef.current;
       movedAwayRef.current = false;
-      if (!moved && lost) retryRef.current?.focus({ preventScroll: true });
+      const retry = retryRef.current;
+      if (!moved && lost && retry && !retry.disabled && !retry.closest("[hidden], [inert]")) {
+        retry.focus({ preventScroll: true });
+      }
     }
-  }, [isError, refreshing]);
+  }, [isError, refreshing, error]);
 
   const handleRetry = () => {
     pendingRef.current = retryRef.current !== null && document.activeElement === retryRef.current;

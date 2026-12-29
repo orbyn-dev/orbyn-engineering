@@ -1,8 +1,11 @@
+import { useState } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../api/client";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useConnection } from "../../../product/state/connection";
+import { ReadError, useReadRetryFocus } from "./LessonParts";
 import { LiveLessons } from "./LiveLessons";
 import { bodyOf, lesson, list, project, stubFetch, writes, type Answer, type Call } from "./support";
 
@@ -292,4 +295,57 @@ describe("the lessons list on the real route", () => {
       expect(projectBtn).toHaveFocus();
     },
   );
+
+  it("UX-573: does not yank focus back after pointerdown on whitespace outside the banner", async () => {
+    answers.list = { status: 503, body: { code: "temporarily_unavailable", message: "Initial failure." } };
+    const user = userEvent.setup();
+    render(<LiveLessons view="list" initial="p-app" />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+
+    const realFetch = vi.mocked(fetch).getMockImplementation()!;
+    let resolveDelayed!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (String(input).includes("/api/crew/lessons?")) {
+        return new Promise<Response>((resolve) => { resolveDelayed = resolve; });
+      }
+      return realFetch(input, init);
+    });
+
+    retry.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(resolveDelayed).toBeTypeOf("function"));
+    await user.click(screen.getByText("Lessons are data, not rules."));
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      resolveDelayed(new Response(JSON.stringify(list({ counts: { active: 0, disabled: 0, hidden: 0 }, lessons: [] })), { status: 200 }));
+    });
+    expect(await screen.findByText("Nothing learned yet")).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("UX-573: restores focus to Try again on batched repeated failure without refreshing commit", async () => {
+    function Harness() {
+      const [failure, setFailure] = useState(() => new ApiFailure("unavailable", "First", 503));
+      const rf = useReadRetryFocus({
+        isError: true,
+        refreshing: false,
+        error: failure,
+        onRetry: () => {
+          retryRefBlur();
+          setFailure(new ApiFailure("unavailable", "Second", 503));
+        },
+        onRecover: () => undefined,
+      });
+      const retryRefBlur = () => rf.retryRef.current?.blur();
+      return <ReadError failure={failure} onRetry={rf.handleRetry} bannerRef={rf.bannerRef} retryRef={rf.retryRef} />;
+    }
+    const user = userEvent.setup();
+    render(<Harness />);
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByText(/Second/)).toBeInTheDocument();
+    expect(retry).toHaveFocus();
+  });
 });

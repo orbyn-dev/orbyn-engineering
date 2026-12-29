@@ -67,9 +67,11 @@ export function RuleProposalsInbox({
   const retryFocus = useReadRetryFocus({
     isError: read.status === "error" && read.error.status !== 404,
     refreshing: read.refreshing,
+    error: read.status === "error" ? read.error : null,
     onRetry: () => void read.reload(),
     onRecover: () => {
-      if (sectionHeadingRef.current) sectionHeadingRef.current.focus({ preventScroll: true });
+      const heading = sectionHeadingRef.current;
+      if (heading && !heading.closest("[hidden], [inert]")) heading.focus({ preventScroll: true });
       else onEmptyRecovery?.();
     },
   });
