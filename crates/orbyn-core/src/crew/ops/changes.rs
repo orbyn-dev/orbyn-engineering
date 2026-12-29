@@ -111,6 +111,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/futures/{experiment}/cancel",
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("POST", "/api/crew/projects/{id}/time-machine/replay"),
     (
         "POST",
         "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",

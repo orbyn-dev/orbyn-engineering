@@ -1,10 +1,15 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use orbyn_crew::time_machine::{ReplayStepOutcome, TimeMachineStatus};
+use orbyn_contracts::{TimeMachineReplayRequest, TimeMachineReplayStatus};
+use orbyn_crew::time_machine::{MAX_REPLAY_COMMITS, ReplayStepOutcome, TimeMachineStatus};
 use tokio::sync::watch;
 
-use super::{DisposableReplayReport, DisposableReplayRequest, TempCheckoutDir};
+use super::{
+    AUTONOMOUS_REPLAY_MAX_COMMITS, AUTONOMOUS_REPLAY_TIMEOUT_MS, DisposableReplayReport,
+    DisposableReplayRequest, MAX_REPLAY_TIMEOUT_MS, TempCheckoutDir,
+    plan_regression_replay_trigger,
+};
 use crate::app::{Core, CoreConfig};
 use crate::crew::fixtures;
 use crate::error::{CoreError, Result};
@@ -164,4 +169,115 @@ async fn cancellation_temp_drop_merge_and_gates_behave_safely() {
     assert!(m.summary.surviving_capabilities.is_empty());
     let mt = go(&core, &pid, "HEAD", 16, false).await.unwrap();
     assert_eq!(mt.summary.status, TimeMachineStatus::StoppedAmbiguous);
+}
+
+#[tokio::test]
+async fn wire_adapter_maps_replay_supports_tip_ref_and_enforces_limits() {
+    let (_rd, _d, core, pid, [_, c_cache, c_search, c_export]) = setup();
+    let (_tx, rx) = watch::channel(false);
+
+    // Replaying only up to c_search omits c_cache cleanly while preserving search.rs.
+    let clean = core
+        .crew_time_machine_replay(
+            &pid,
+            TimeMachineReplayRequest {
+                target_commit: c_cache.clone(),
+                tip_ref: Some(c_search.clone()),
+                max_commits: None,
+                timeout_ms: None,
+            },
+            rx.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(clean.status, TimeMachineReplayStatus::CompletedClean);
+    assert_eq!(clean.target_commit, c_cache);
+    assert!(clean.source_repo_untouched);
+    assert!(clean.first_incompatible_commit.is_none());
+    assert!(clean.conflict_files.is_empty());
+    assert!(clean.surviving_tree_paths.contains(&"search.rs".into()));
+    assert!(!clean.surviving_tree_paths.contains(&"cache.rs".into()));
+    assert_eq!(clean.surviving_capabilities.len(), 1);
+    assert!(clean.surviving_capabilities[0].contains(&c_search[..12]));
+    assert!(clean.direct_revert_comparison.clean);
+
+    // Full tip (HEAD) stops at c_export with structured conflict details.
+    let incompat = core
+        .crew_time_machine_replay(
+            &pid,
+            TimeMachineReplayRequest {
+                target_commit: c_cache.clone(),
+                tip_ref: None,
+                max_commits: Some(16),
+                timeout_ms: Some(30_000),
+            },
+            rx.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        incompat.status,
+        TimeMachineReplayStatus::StoppedIncompatible
+    );
+    assert!(incompat.source_repo_untouched);
+    let first = incompat.first_incompatible_commit.as_ref().unwrap();
+    assert_eq!(first.commit_id, c_export);
+    assert!(!incompat.conflict_files.is_empty());
+    assert!(!incompat.dependency_trace.is_empty());
+    assert!(!incompat.direct_revert_comparison.clean);
+    assert!(!incompat.direct_revert_comparison.conflict_files.is_empty());
+
+    // Reject invalid bounds and unsafe tip_ref.
+    for bad in [
+        TimeMachineReplayRequest {
+            target_commit: c_cache.clone(),
+            tip_ref: None,
+            max_commits: Some(0),
+            timeout_ms: None,
+        },
+        TimeMachineReplayRequest {
+            target_commit: c_cache.clone(),
+            tip_ref: None,
+            max_commits: Some(MAX_REPLAY_COMMITS as u32 + 1),
+            timeout_ms: None,
+        },
+        TimeMachineReplayRequest {
+            target_commit: c_cache.clone(),
+            tip_ref: None,
+            max_commits: None,
+            timeout_ms: Some(0),
+        },
+        TimeMachineReplayRequest {
+            target_commit: c_cache,
+            tip_ref: Some("-bad".into()),
+            max_commits: None,
+            timeout_ms: None,
+        },
+    ] {
+        assert!(matches!(
+            core.crew_time_machine_replay(&pid, bad, rx.clone()).await,
+            Err(CoreError::Invalid(_))
+        ));
+    }
+}
+
+#[test]
+fn autonomous_trigger_planner_gates_on_reproducible_or_explicit_and_caps_budget() {
+    assert!(plan_regression_replay_trigger("abc1234", None, false, false).is_none());
+    assert!(plan_regression_replay_trigger("-bad", None, true, true).is_none());
+    assert!(plan_regression_replay_trigger("abc1234", Some("../bad"), true, false).is_none());
+
+    let repro = plan_regression_replay_trigger("abc1234", None, true, false).unwrap();
+    assert_eq!(repro.target_commit, "abc1234");
+    assert_eq!(repro.tip_ref, None);
+    assert_eq!(repro.max_commits, Some(AUTONOMOUS_REPLAY_MAX_COMMITS));
+    assert_eq!(repro.timeout_ms, Some(AUTONOMOUS_REPLAY_TIMEOUT_MS));
+    assert!(repro.max_commits.unwrap() <= MAX_REPLAY_COMMITS as u32);
+    assert!(repro.timeout_ms.unwrap() <= MAX_REPLAY_TIMEOUT_MS);
+
+    let explicit = plan_regression_replay_trigger("def5678", Some("main"), false, true).unwrap();
+    assert_eq!(explicit.target_commit, "def5678");
+    assert_eq!(explicit.tip_ref.as_deref(), Some("main"));
+    assert!(explicit.max_commits.unwrap() <= MAX_REPLAY_COMMITS as u32);
+    assert!(explicit.timeout_ms.unwrap() <= MAX_REPLAY_TIMEOUT_MS);
 }

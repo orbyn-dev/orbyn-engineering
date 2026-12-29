@@ -14,10 +14,16 @@ use crate::project::workspace::remove_path_no_follow;
 use crate::redaction::{Redactor, find_secret};
 use crate::util::new_id;
 
+mod adapter;
 mod git;
 mod replay;
 #[cfg(test)]
 mod tests;
+
+pub use adapter::{
+    AUTONOMOUS_REPLAY_MAX_COMMITS, AUTONOMOUS_REPLAY_TIMEOUT_MS, DEFAULT_REPLAY_MAX_COMMITS,
+    DEFAULT_REPLAY_TIMEOUT_MS, MAX_REPLAY_TIMEOUT_MS, plan_regression_replay_trigger,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -64,7 +70,7 @@ impl Drop for TempCheckoutDir {
     }
 }
 
-fn valid_target(raw: &str) -> Result<&str> {
+pub(super) fn valid_target(raw: &str) -> Result<&str> {
     let t = raw.trim();
     let ok = t
         .bytes()
@@ -111,6 +117,15 @@ impl Core {
         }
         let temp = TempCheckoutDir::create()?;
         let dst = temp.clone_path();
-        replay::run(Path::new(&p.path), &dst, t, &req, &mut cancel).await
+        replay::run(
+            Path::new(&p.path),
+            &dst,
+            t,
+            "HEAD",
+            req.max_commits,
+            Duration::from_secs(req.timeout_secs.min(600)),
+            &mut cancel,
+        )
+        .await
     }
 }

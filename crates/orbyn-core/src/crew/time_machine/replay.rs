@@ -5,24 +5,26 @@ use orbyn_crew::time_machine::{HistoryCommit, ReplayStepOutcome, TimeMachineStat
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use super::DisposableReplayReport;
 use super::git::{
     Acc, abort_reset, aborted, ambig, bounded, finalize, glines, gok, gs, hunks, inv, parse_log,
     probe_revert, step,
 };
-use super::{DisposableReplayReport, DisposableReplayRequest};
 use crate::error::Result;
 
 pub(super) async fn run(
     src: &Path,
     dir: &Path,
     target: &str,
-    req: &DisposableReplayRequest,
+    tip: &str,
+    max_commits: u32,
+    timeout: Duration,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<DisposableReplayReport> {
     if *cancel.borrow() {
         return aborted(target, dir, "cancelled");
     }
-    let dl = Instant::now() + Duration::from_secs(req.timeout_secs.min(600));
+    let dl = Instant::now() + timeout.min(Duration::from_secs(600));
     let (s, d) = (src.to_string_lossy(), dir.to_string_lossy());
     let clone = [
         "clone",
@@ -47,10 +49,15 @@ pub(super) async fn run(
     }
 
     let tr = format!("{target}^{{commit}}");
+    let hr = format!("{tip}^{{commit}}");
     let tsha = gs(dir, &["rev-parse", "--verify", "--end-of-options", &tr]).await?;
-    let hsha = gs(dir, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    let hsha = gs(dir, &["rev-parse", "--verify", "--end-of-options", &hr]).await?;
     if !gok(dir, &["merge-base", "--is-ancestor", &tsha, &hsha]).await? {
-        return Err(inv("Target not in HEAD history."));
+        return Err(inv(if tip == "HEAD" {
+            "Target not in HEAD history."
+        } else {
+            "Target not in tip history."
+        }));
     }
     let pline = gs(dir, &["rev-list", "--parents", "-n", "1", &tsha]).await?;
     let parents: Vec<&str> = pline.split_whitespace().skip(1).collect();
@@ -67,7 +74,7 @@ pub(super) async fn run(
     let merges = gs(dir, &["rev-list", "--merges", "-n", "1", &rng]).await?;
     let (has_merge, too_many) = (
         parents.len() > 1 || !merges.trim().is_empty(),
-        total > req.max_commits as usize,
+        total > max_commits as usize,
     );
     let pre = (has_merge || too_many)
         .then(|| ["exceeds max_commits", "merge commit"][has_merge as usize]);
@@ -85,12 +92,9 @@ pub(super) async fn run(
     }
 
     if pre.is_none() {
-        if *cancel.borrow() || Instant::now() >= dl {
-            return aborted(
-                &tsha,
-                dir,
-                ["timed out", "cancelled"][*cancel.borrow() as usize],
-            );
+        let cancelled = *cancel.borrow();
+        if cancelled || Instant::now() >= dl {
+            return aborted(&tsha, dir, ["timed out", "cancelled"][cancelled as usize]);
         }
         let co = ["checkout", "--detach", "-q", base];
         if let Err(why) = bounded(gs(dir, &co), dl, cancel).await? {
