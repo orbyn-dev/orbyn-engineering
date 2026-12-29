@@ -282,6 +282,15 @@ fn map_error(error: HarnessConnectionError) -> ApiFailure {
         | HarnessConnectionError::InvalidCredential(_) => {
             (StatusCode::BAD_REQUEST, "invalid_input")
         }
+        HarnessConnectionError::LocalCredentialCleanup => {
+            (StatusCode::SERVICE_UNAVAILABLE, "local_credential_cleanup")
+        }
+        HarnessConnectionError::LocalCredentialSync => {
+            (StatusCode::SERVICE_UNAVAILABLE, "local_credential_sync")
+        }
+        HarnessConnectionError::LocalCredentialStore => {
+            (StatusCode::SERVICE_UNAVAILABLE, "local_credential_store")
+        }
         HarnessConnectionError::CredentialUnavailable => {
             (StatusCode::SERVICE_UNAVAILABLE, "keychain_unavailable")
         }

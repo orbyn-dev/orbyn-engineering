@@ -8,6 +8,8 @@
 //!   profile_revision)` matches and the credential is not revoked.
 
 mod dispatch;
+#[cfg(test)]
+mod file;
 mod memory;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,6 +126,10 @@ pub enum CredentialError {
     Blocked(String),
     #[error("credential store access denied: {0}")]
     AccessDenied(String),
+    #[error("the local Harness credential file is damaged or unsupported")]
+    Damaged,
+    #[error("the local Harness credential file was replaced but could not be synced")]
+    PublicationUncertain,
     #[error("credential store unavailable: {0}")]
     StoreUnavailable(String),
 }
