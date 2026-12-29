@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../../api/client";
@@ -252,5 +252,143 @@ describe("PullPeople / People picker states (UX-586)", () => {
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "Change labels" }));
     expect(await within(screen.getByRole("menu", { name: "Labels" })).findByRole("menuitem", { name: "bug" })).toBeInTheDocument();
+  });
+
+  it.each(["reviewers-first", "labels-first"] as const)(
+    "keeps the first open menu anchored across layout shifts while both candidate reads are pending (%s, UX-588)",
+    async (order) => {
+      const callbacks = new Set<() => void>();
+      vi.stubGlobal("ResizeObserver", class {
+        private cb: () => void;
+        constructor(cb: () => void) { this.cb = cb; callbacks.add(cb); }
+        observe() {}
+        disconnect() { callbacks.delete(this.cb); }
+      });
+      const notifyResize = () => act(() => { for (const cb of [...callbacks]) cb(); });
+
+      const pendingReviewers = server.defer("GET", "/api/projects/p/pulls/reviewers", { once: true });
+      const pendingLabels = server.defer("GET", "/api/projects/p/pulls/labels", { once: true });
+
+      let reviewerRect = new DOMRect(90, 200, 35, 35);
+      let labelRect = new DOMRect(90, 260, 35, 35);
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const label = this.getAttribute("aria-label");
+        if (label === "Change reviewers") return reviewerRect;
+        if (label === "Change labels") return labelRect;
+        return new DOMRect(0, 0, 0, 0);
+      });
+
+      const user = userEvent.setup();
+      render(
+        <main tabIndex={-1}>
+          <PullHost.Provider value={hostDetail(["reviewers", "labels"])}>
+            <PullPeople projectId="p" current={hostDetail(["reviewers", "labels"])} reload={vi.fn()} />
+          </PullHost.Provider>
+        </main>,
+      );
+
+      const firstTitle = order === "reviewers-first" ? "Reviewers" : "Labels";
+      const secondTitle = order === "reviewers-first" ? "Labels" : "Reviewers";
+      const firstOpener = screen.getByRole("button", { name: `Change ${firstTitle.toLowerCase()}` });
+      const secondOpener = screen.getByRole("button", { name: `Change ${secondTitle.toLowerCase()}` });
+      const firstRead = order === "reviewers-first" ? pendingReviewers : pendingLabels;
+      const secondRead = order === "reviewers-first" ? pendingLabels : pendingReviewers;
+      const firstPayload = order === "reviewers-first"
+        ? [{ name: "example-reviewer" }, { name: "reviewer-b" }]
+        : [{ name: "triage", description: null }, { name: "bug", description: null }];
+      const secondPayload = order === "reviewers-first"
+        ? [{ name: "triage", description: null }, { name: "bug", description: null }]
+        : [{ name: "example-reviewer" }, { name: "reviewer-b" }];
+
+      firstOpener.focus();
+      await user.keyboard("{Enter}");
+      const firstMenu = screen.getByRole("menu", { name: firstTitle });
+      expect(firstMenu).toHaveFocus();
+      expect(firstMenu).toHaveStyle({ top: order === "reviewers-first" ? "239px" : "299px" });
+
+      // Simulate sibling/page cards shifting the opener while both reads are pending and as options arrive.
+      if (order === "reviewers-first") reviewerRect = new DOMRect(90, 330, 35, 35);
+      else labelRect = new DOMRect(90, 390, 35, 35);
+      notifyResize();
+      expect(screen.getByRole("menu", { name: firstTitle })).toBe(firstMenu);
+      expect(firstMenu).toHaveStyle({ top: order === "reviewers-first" ? "369px" : "429px" });
+
+      await act(async () => { firstRead.resolveJson(firstPayload); });
+      notifyResize();
+
+      expect(screen.getByRole("menu", { name: firstTitle })).toBe(firstMenu);
+      expect(firstMenu).not.toHaveAttribute("inert");
+      expect(firstMenu).not.toHaveAttribute("data-closing");
+      expect(firstOpener).toHaveAttribute("aria-expanded", "true");
+      expect(within(firstMenu).getByRole("menuitem", { name: firstPayload[0]!.name })).toHaveFocus();
+      expect(server.calls("POST", "/api/projects/p/pulls/205/reviewers")).toHaveLength(0);
+      expect(server.calls("POST", "/api/projects/p/pulls/205/labels")).toHaveLength(0);
+
+      // Resolving the sibling read while the first menu is still open keeps it open and oriented.
+      await user.keyboard("{ArrowDown}");
+      expect(within(firstMenu).getByRole("menuitem", { name: firstPayload[1]!.name })).toHaveFocus();
+      await act(async () => { secondRead.resolveJson(secondPayload); });
+      notifyResize();
+      expect(screen.getByRole("menu", { name: firstTitle })).toBe(firstMenu);
+      expect(within(firstMenu).getByRole("menuitem", { name: firstPayload[1]!.name })).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("menu", { name: firstTitle })).toBeNull();
+      expect(firstOpener).toHaveFocus();
+
+      // Opening the second menu also works and stays anchored across shifts.
+      secondOpener.focus();
+      await user.keyboard("{Enter}");
+      const secondMenu = screen.getByRole("menu", { name: secondTitle });
+      expect(within(secondMenu).getByRole("menuitem", { name: secondPayload[0]!.name })).toHaveFocus();
+      if (order === "reviewers-first") labelRect = new DOMRect(110, 310, 35, 35);
+      else reviewerRect = new DOMRect(110, 250, 35, 35);
+      notifyResize();
+      expect(secondMenu).toHaveStyle({ left: "110px", top: order === "reviewers-first" ? "349px" : "289px" });
+      await user.keyboard("{Escape}");
+      expect(secondOpener).toHaveFocus();
+    },
+  );
+
+  it("tracks scroll and viewport resize while dismissing on outside click or genuine target removal", async () => {
+    let rect = new DOMRect(120, 240, 30, 30);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("aria-label") === "Change reviewers" ? rect : new DOMRect(0, 0, 0, 0);
+    });
+    const user = userEvent.setup();
+    render(
+      <main tabIndex={-1}>
+        <PullHost.Provider value={hostDetail(["reviewers"])}>
+          <PullPeople projectId="p" current={hostDetail(["reviewers"])} reload={vi.fn()} />
+        </PullHost.Provider>
+      </main>,
+    );
+
+    const opener = screen.getByRole("button", { name: "Change reviewers" });
+    await user.click(opener);
+    const menu = await screen.findByRole("menu", { name: "Reviewers" });
+    expect(menu).toHaveStyle({ left: "120px", top: "274px" });
+
+    rect = new DOMRect(140, 180, 30, 30);
+    fireEvent.scroll(document);
+    expect(menu).toHaveStyle({ left: "140px", top: "214px" });
+
+    rect = new DOMRect(160, 220, 30, 30);
+    fireEvent(window, new Event("resize"));
+    expect(menu).toHaveStyle({ left: "160px", top: "254px" });
+    expect(menu).not.toHaveAttribute("inert");
+
+    // Outside click still dismisses.
+    fireEvent.pointerDown(document.body);
+    expect(menu).toHaveAttribute("inert");
+    await waitFor(() => expect(menu).not.toBeInTheDocument());
+    expect(screen.queryByRole("menu", { name: "Reviewers" })).toBeNull();
+
+    // Genuine target disappearance from DOM dismisses cleanly without stranding focus on body.
+    await user.click(opener);
+    const menu2 = await screen.findByRole("menu", { name: "Reviewers" });
+    await act(async () => { opener.remove(); });
+    expect(menu2).toHaveAttribute("inert");
+    expect(document.activeElement).not.toBe(document.body);
   });
 });
