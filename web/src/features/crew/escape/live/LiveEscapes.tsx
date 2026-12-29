@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { useCrewFlag } from "../../../../product/state/connection";
@@ -7,6 +7,7 @@ import { LiveEscapeDashboard } from "./LiveEscapeDashboard";
 import { LiveEscapeDetail } from "./LiveEscapeDetail";
 import { LiveEscapeLog } from "./LiveEscapeLog";
 import { LiveEscapePossible } from "./LiveEscapePossible";
+import { clearEscapeReturn, readEscapeReturn } from "./useEscapes";
 
 /** The page card these screens draw in, so a state before a project is known is not flush to the corner. */
 function Card({ children }: { children: ReactNode }) {
@@ -28,7 +29,23 @@ export function LiveEscapes({ view, id, panel = false, initial }: { view: "log" 
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
-  const [chosen, setChosen] = useState<string | null>(initial ?? null);
+  const [chosen, setChosen] = useState<string | null>(() => {
+    if ((view === "log" || view === "possible") && !panel) {
+      const back = readEscapeReturn(view);
+      if (back) return back.project;
+    }
+    return initial ?? null;
+  });
+  const prevListRef = useRef<{ view: "log" | "possible" | "dashboard"; initial?: string } | null>(null);
+  useEffect(() => {
+    if (view === "detail") return;
+    const prev = prevListRef.current;
+    prevListRef.current = { view, initial };
+    if (!prev) return;
+    const back = (view === "log" || view === "possible") && !panel ? readEscapeReturn(view) : null;
+    if (back) setChosen(back.project);
+    else if (prev.initial !== initial || (view === "log" && initial === undefined)) setChosen(initial ?? null);
+  }, [view, initial, panel]);
   useEffect(() => {
     if (on) void refresh();
   }, [on, refresh]);
@@ -37,8 +54,12 @@ export function LiveEscapes({ view, id, panel = false, initial }: { view: "log" 
     return <Card>{failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} /> : <Loading label="Reading projects" rows={2} />}</Card>;
   const project = projects.find((entry) => entry.id === chosen) ?? projects[0];
   if (!project) return <Card><Empty title="No project to show" /></Card>;
-  if (view === "log") return <LiveEscapeLog key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} panel={panel} />;
-  if (view === "possible") return <LiveEscapePossible key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} panel={panel} />;
-  if (view === "dashboard") return <LiveEscapeDashboard key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} />;
+  const pickProject = (next: string) => {
+    clearEscapeReturn();
+    setChosen(next);
+  };
+  if (view === "log") return <LiveEscapeLog key={project.id} project={project.id} name={project.name} projects={projects} onPick={pickProject} panel={panel} />;
+  if (view === "possible") return <LiveEscapePossible key={project.id} project={project.id} name={project.name} projects={projects} onPick={pickProject} panel={panel} />;
+  if (view === "dashboard") return <LiveEscapeDashboard key={project.id} project={project.id} name={project.name} projects={projects} onPick={pickProject} />;
   return <LiveEscapeDetail id={id ?? ""} />;
 }

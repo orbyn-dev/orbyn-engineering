@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useRoute } from "../../../../product/state/route";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { useConnection } from "../../../../product/state/connection";
 import { PreviewNav } from "../../shared/preview-nav";
@@ -397,6 +398,142 @@ describe("escape log paging for older entries (UX-521)", () => {
       expect(emptyTitleRule).toMatch(/overflow-wrap:\s*anywhere;/);
     } finally {
       window.location.hash = "";
+    }
+  });
+});
+
+describe("UX-571: escape log history Back pagination and focus restoration", () => {
+  const makeTiedRows = (total: number) =>
+    Array.from({ length: total }, (_, idx) =>
+      row({ id: `tie-${999 - idx}`, state: "confirmed", reason: `Synthetic revert ${idx}`, found_unix: 1_762_500_000, decided_unix: 1_762_501_000, decided_by: "person" }),
+    );
+
+  function EscapeRouteApp() {
+    const route = useRoute();
+    const crewPage = route.name === "settings" ? route.crewPage : undefined;
+    const view = crewPage === "possible" ? "possible" : crewPage === "escape" ? "detail" : "log";
+    return <LiveEscapes view={view} id={route.name === "settings" ? route.id : undefined} initial={route.name === "settings" ? route.repo : undefined} />;
+  }
+
+  function stubPagedRoutes(getList: (repo: string | null, state: string | null, offset: number) => Response, projectList = [project]) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        calls.push({ url });
+        if (url.includes("/api/crew/escapes/possible")) {
+          return new Response(JSON.stringify({ project: "p-app", as_of: 1, total: 1, rows: [row({ id: "p-1" })] }), { status: 200 });
+        }
+        if (url.includes("/api/crew/escapes?")) {
+          const p = new URL(url, "http://localhost").searchParams;
+          return getList(p.get("project"), p.get("state"), Number(p.get("offset") ?? "0"));
+        }
+        if (/\/api\/crew\/escapes\/[A-Za-z0-9-]+$/.test(url)) {
+          return new Response(JSON.stringify({ escape: row({ id: "tie-899", state: "confirmed" }), events: [], truncated: false, check: null }), { status: 200 });
+        }
+        return new Response(JSON.stringify(projectList), { status: 200 });
+      }),
+    );
+  }
+
+  const loadPage3AndOpen = async (user: ReturnType<typeof userEvent.setup>, targetName: string, withRetry = false) => {
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    if (withRetry) {
+      (await screen.findByRole("button", { name: "Try again" })).focus();
+      await user.keyboard("{Enter}");
+    }
+    await screen.findByRole("button", { name: "Synthetic revert 50" });
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    const target = await screen.findByRole("button", { name: targetName });
+    expect(screen.getByRole("button", { name: "Synthetic revert 102" })).toBeInTheDocument();
+    await user.click(target);
+    expect(await screen.findByText("Incident")).toBeInTheDocument();
+  };
+
+  it("restores page 3 (normal & retried), equal-timestamp row focus, and scroll clearance on Back, while keeping breadcrumb separate", async () => {
+    const user = userEvent.setup();
+    const tied = makeTiedRows(103);
+    const generalRows = [row({ id: "gen-1", state: "possible", reason: "General undecided escape" })];
+    let failPage2Once = true;
+    const scrollIntoView = vi.fn();
+    const origScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    stubPagedRoutes((_repo, state, offset) => {
+      if (state !== "confirmed") return new Response(JSON.stringify(log({ total: 1, rows: generalRows })), { status: 200 });
+      if (offset === 50 && failPage2Once) {
+        failPage2Once = false;
+        return new Response(JSON.stringify({ code: "unreadable", message: "Busy." }), { status: 503 });
+      }
+      return new Response(JSON.stringify(log({ total: tied.length, rows: tied.slice(offset, offset + 50) })), { status: 200 });
+    });
+
+    window.history.replaceState(null, "", "#/settings/crew/escapes/possible?repo=p-app");
+    try {
+      render(<EscapeRouteApp />);
+      await loadPage3AndOpen(user, "Synthetic revert 100", true);
+      // General Escape log breadcrumb opens the general log at offset 0 without restoring page 3 or row 101 focus.
+      await user.click(screen.getByRole("button", { name: "Escape log" }));
+      expect(await screen.findByRole("button", { name: "General undecided escape" })).toBeInTheDocument();
+      expect(window.location.hash).toBe("#/settings/crew/escapes");
+      expect(screen.queryByRole("button", { name: "Synthetic revert 100" })).toBeNull();
+
+      // Browser Back twice (general log -> detail -> possible) restores all 103 rows and focuses row 101.
+      scrollIntoView.mockClear();
+      act(() => window.history.back());
+      await screen.findByText("Incident");
+      act(() => window.history.back());
+      await waitFor(() => expect(window.location.hash).toBe("#/settings/crew/escapes/possible?repo=p-app"));
+      const restored101 = await screen.findByRole("button", { name: "Synthetic revert 100" });
+      expect(screen.getByRole("button", { name: "Synthetic revert 102" })).toBeInTheDocument();
+      await waitFor(() => expect(restored101).toHaveFocus());
+      expect(restored101).toHaveAttribute("data-focus-kept", "true");
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+      expect(readFileSync(join(__dirname, "escape-live.css"), "utf8")).toMatch(/\.cx-t14pg\s+\.cx-linkname\[data-escape-id\]\s*\{[^}]*scroll-margin-block:\s*12px;/);
+    } finally {
+      Element.prototype.scrollIntoView = origScroll;
+      window.history.replaceState(null, "", "#/");
+    }
+  });
+
+  it("falls back to a nearby row or list heading when the opened row disappeared, and drops stale rows on project change", async () => {
+    const user = userEvent.setup();
+    const second = { ...project, id: "p-two", name: "second-repo" };
+    useWorkspace.setState({ projects: { data: [project, second], loading: false, error: null } });
+    let appRows = makeTiedRows(103);
+    const twoRows = [row({ id: "two-1", project: "p-two", state: "confirmed", reason: "Second repo escape" })];
+    stubPagedRoutes((repo, _state, offset) => {
+      const list = repo === "p-two" ? twoRows : appRows;
+      return new Response(JSON.stringify(log({ project: repo ?? "p-app", total: list.length, rows: list.slice(offset, offset + 50) })), { status: 200 });
+    }, [project, second]);
+
+    window.history.replaceState(null, "", "#/settings/crew/escapes?repo=p-app");
+    try {
+      render(<EscapeRouteApp />);
+      await loadPage3AndOpen(user, "Synthetic revert 100");
+
+      // Row 101 disappeared on return -> focus moves to nearby row (tie-898 / Synthetic revert 101).
+      appRows = appRows.filter((one) => one.id !== "tie-899");
+      act(() => window.history.back());
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Synthetic revert 100" })).toBeNull());
+      await waitFor(() => expect(screen.getByRole("button", { name: "Synthetic revert 101" })).toHaveFocus());
+
+      // Switching project via ProjectChip does not restore p-app rows or focus.
+      await user.click(screen.getByRole("button", { name: project.name }));
+      await user.click(await screen.findByRole("menuitem", { name: second.name }));
+      const twoBtn = await screen.findByRole("button", { name: "Second repo escape" });
+      expect(screen.queryByRole("button", { name: "Synthetic revert 101" })).toBeNull();
+      expect(twoBtn).not.toHaveFocus();
+
+      // Re-open from p-app then all rows disappear on return -> focus moves cleanly to the list heading.
+      await user.click(screen.getByRole("button", { name: second.name }));
+      await user.click(await screen.findByRole("menuitem", { name: project.name }));
+      await user.click(await screen.findByRole("button", { name: "Synthetic revert 0" }));
+      await screen.findByText("Incident");
+      appRows = [];
+      act(() => window.history.back());
+      await waitFor(() => expect(screen.getByText(/No escapes in the last 60 days/)).toHaveFocus());
+    } finally {
+      window.history.replaceState(null, "", "#/");
     }
   });
 });
