@@ -31,10 +31,12 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
   const threads = useWorkspace((state) => state.threads);
   const [linking, setLinking] = useState(false);
   const known = threadIds.flatMap((id) => (threads[id] ? [threads[id]] : []));
+  const cardRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const firstLinkRef = useRef<HTMLAnchorElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const wasFailedRef = useRef(failed);
+  const prevKnownCountRef = useRef(known.length);
   const pendingRetryFocusRef = useRef(false);
   const firstKnownId = known[0]?.id ?? null;
   const issueId = `${issue.tracker}\0${issue.scope}\0${issue.key}`;
@@ -45,25 +47,42 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
       prevIssueRef.current = issueId;
       pendingRetryFocusRef.current = false;
       wasFailedRef.current = failed;
+      prevKnownCountRef.current = known.length;
       return;
     }
+    const prevKnownCount = prevKnownCountRef.current;
+    prevKnownCountRef.current = known.length;
+    const revealCardFocus = () => {
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && cardRef.current?.contains(focused) && !focused.closest("dialog")) {
+        focused.scrollIntoView?.({ block: "nearest" });
+      }
+    };
     const active = document.activeElement;
     const lost = !active || active === document.body || active === document.documentElement;
     if (failed) {
       wasFailedRef.current = true;
       if (pendingRetryFocusRef.current && lost) {
         retryRef.current?.focus({ preventScroll: true });
+      } else if (known.length > prevKnownCount) {
+        revealCardFocus();
       }
       return;
     }
-    if (!wasFailedRef.current || !loaded) return;
-    wasFailedRef.current = false;
-    const shouldRestore = pendingRetryFocusRef.current;
-    pendingRetryFocusRef.current = false;
-    if (!shouldRestore || !lost) return;
-    const target = firstKnownId ? firstLinkRef.current : headingRef.current;
-    target?.focus({ preventScroll: true });
-  }, [issueId, failed, loaded, firstKnownId]);
+    const wasFailed = wasFailedRef.current;
+    if (wasFailed && loaded) {
+      wasFailedRef.current = false;
+      const shouldRestore = pendingRetryFocusRef.current;
+      pendingRetryFocusRef.current = false;
+      if (shouldRestore && lost) {
+        const target = firstKnownId ? firstLinkRef.current : headingRef.current;
+        target?.focus({ preventScroll: true });
+      }
+    }
+    if (!loaded || (known.length <= prevKnownCount && !wasFailed)) return;
+    // Keep a focused card control (such as Link to a thread… after tabbing away from Retry) in view when returning links expand the card.
+    revealCardFocus();
+  }, [issueId, failed, loaded, firstKnownId, known.length]);
 
   const retryButtonProps = {
     ref: retryRef,
@@ -80,7 +99,7 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
   };
 
   return (
-    <section className="iss-card" role="group" aria-label="Linked threads">
+    <section ref={cardRef} className="iss-card" role="group" aria-label="Linked threads">
       <h2 ref={headingRef} tabIndex={-1}>Linked threads</h2>
       {known.length === 0 && failed ? (
         // The thread links are their own read: only this card says it failed, and the facts and the pull requests stay.
