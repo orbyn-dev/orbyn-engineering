@@ -171,7 +171,7 @@ function CrewHomeContent({
   const handleDashboardChoice = (next: string, period: 30 | 60 | 90) => {
     const hashFilter = new URLSearchParams(window.location.hash.split("?")[1]).get("filter");
     const activeFilter = hashFilter === "reviewer" || initialFilter === "reviewer" ? "reviewer" : undefined;
-    const repo = next === "*" ? undefined : next;
+    const repo = next || undefined;
     setPickedProjectId(next === "*" ? "*" : next);
     redirect({
       name: "crew",
@@ -267,7 +267,7 @@ function CrewHomeContent({
     setPickedProjectId(repo || null);
     const filter = new URLSearchParams(window.location.hash.split("?")[1]).get("filter");
     setRequestId?.(undefined);
-    const routeRepo = repo && repo !== "*" ? repo : undefined;
+    const routeRepo = repo && (repo !== "*" || isDashboardView) ? repo : undefined;
     redirect({
       name: "crew", tab, ...(routeRepo ? { repo: routeRepo } : {}),
       ...(tab === "activity" && (filter === "reviewer" || filter === "watches") ? { filter } : {}),
@@ -284,7 +284,7 @@ function CrewHomeContent({
           <div className="ch-project-wrap">
             <NativeSelect
               options={projectPickerOptions}
-              value={dashboardAllProjects ? "*" : selectedProjectId ?? ""}
+              value={missingProject ? MISSING_PROJECT_SENTINEL : dashboardAllProjects ? "*" : selectedProjectId ?? ""}
               onChange={handleSelectProject}
               placeholder={missingProject ? "Select a project" : tab === "inbox" || isDashboardView ? "All projects" : "No projects"}
               ariaLabel="Project"

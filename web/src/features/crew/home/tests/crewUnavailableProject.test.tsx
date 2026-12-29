@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../../api/types";
 import { useConnection } from "../../../../product/state/connection";
 import { useModelStore } from "../../../../product/state/modelStore";
+import { parseRoute } from "../../../../product/state/route";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../../../test-support";
 import { useBotSessionFocus } from "../../bot-faces";
@@ -22,6 +23,7 @@ const makeProject = (id: string, name: string, is_git = true): Project => ({
 });
 
 afterEach(() => {
+  setViewportWidth(1200);
   vi.restoreAllMocks();
 });
 
@@ -107,7 +109,7 @@ describe("UX-613: Crew phone unavailable project recovery picker", () => {
     },
   );
 
-  it("supports keyboard selection in the 420 px recovery picker", async () => {
+  it("supports keyboard selection in the 320 px recovery picker", async () => {
     setViewportWidth(320);
     const user = userEvent.setup();
     render(<CrewHome initialTab="team" initialProjectId="mock-missing" />);
@@ -143,16 +145,35 @@ describe("UX-613: Crew phone unavailable project recovery picker", () => {
     );
     unmount();
 
-    render(<CrewHome initialTab="activity" initialView="dashboard" initialProjectId="mock-missing" />);
+    const dashboardView = render(<CrewHome initialTab="activity" initialView="dashboard" initialProjectId="mock-missing" />);
     panel = screen.getByRole("tabpanel");
     picker = within(panel).getByRole("button", { name: "Project" });
     expect(picker).toHaveTextContent("Select a project");
     await user.click(picker);
     await user.click(within(screen.getByRole("listbox", { name: "Project" })).getByRole("option", { name: "All projects" }));
-    expect(window.location.hash).toBe("#/crew/activity?view=dashboard");
+    expect(window.location.hash).toBe("#/crew/activity?view=dashboard&project=*");
     await waitFor(() =>
       expect(screen.queryByText(/This project is unavailable/)).toBeNull(),
     );
+    dashboardView.unmount();
+
+    const parsed = parseRoute(window.location.hash);
+    expect(parsed).toMatchObject({ name: "crew", tab: "activity", view: "dashboard", repo: "*" });
+    if (parsed.name !== "crew") throw new Error("Expected crew route");
+    setViewportWidth(421);
+    render(
+      <CrewHome
+        key="remounted"
+        initialTab="activity"
+        initialView={parsed.view}
+        initialProjectId={parsed.repo}
+      />,
+    );
+    expect(screen.queryByText(/This project is unavailable/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Project" })).toHaveTextContent("All projects");
+    const dashboard = screen.getByRole("region", { name: "Crew dashboard" });
+    expect(dashboard).toBeVisible();
+    expect(await within(dashboard).findByRole("button", { name: "Open marketing-site" })).toBeVisible();
   });
 
   it("keeps a single visible project control at 421 px without duplicating the picker in the unavailable state", () => {
@@ -165,6 +186,24 @@ describe("UX-613: Crew phone unavailable project recovery picker", () => {
     );
     expect(within(panel).queryByRole("button", { name: "Project" })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Project" })).toHaveLength(1);
+  });
+
+  it("shows Select a project instead of All projects on Inbox at 421 px when project is unavailable", async () => {
+    setViewportWidth(421);
+    const user = userEvent.setup();
+    render(<CrewHome initialTab="inbox" initialProjectId="mock-missing" />);
+
+    const headerPicker = screen.getByRole("button", { name: "Project" });
+    expect(headerPicker).toHaveTextContent("Select a project");
+    await user.click(headerPicker);
+    const listbox = screen.getByRole("listbox", { name: "Project" });
+    expect(within(listbox).getByRole("option", { name: "All projects" })).toHaveAttribute("aria-selected", "false");
+
+    await user.click(within(listbox).getByRole("option", { name: "All projects" }));
+    expect(window.location.hash).toBe("#/crew/inbox");
+    await waitFor(() =>
+      expect(screen.queryByText(/This project is unavailable/)).toBeNull(),
+    );
   });
 
   it("renders an empty state with no recovery picker when zero alternative projects exist", () => {
