@@ -10,7 +10,7 @@ use orbyn_harness::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::agents::driver::harness::credentials::RedactedSecret;
+use crate::agents::driver::harness::credentials::{CredentialStatus, RedactedSecret};
 
 /// Errors returned by [`super::HarnessConnectionsManager`]. Never carries secrets.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -77,7 +77,7 @@ pub struct UpsertProfileSpec {
     pub auth_mode: AuthMode,
     #[serde(default)]
     pub credential_ref: Option<String>,
-    /// Optional write-only API key saved atomically into the OS keychain under
+    /// Optional write-only API key saved in the private service profile under
     /// `harness:{profile_id}/API_KEY`. Skipped in serialization, redacted in `Debug`,
     /// and zeroized on drop.
     #[serde(default, skip_serializing)]
@@ -158,6 +158,10 @@ pub struct ManagedProviderProfile {
     /// `!credential_revoked`, and a bound credential exists in the secret store.
     #[serde(default)]
     pub has_credential: bool,
+    #[serde(default = "pre_local_store")]
+    pub credential_status: CredentialStatus,
+    #[serde(default)]
+    pub legacy_key_possible: bool,
     pub model_id: String,
     pub allowed_models: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -172,6 +176,11 @@ pub struct ManagedProviderProfile {
     pub endpoint_capabilities: CustomEndpointCapabilities,
     pub tools_permitted: bool,
     pub revision: u64,
+}
+
+// Only canonical, non-revoked records qualify. load_state checks ownership.
+fn pre_local_store() -> CredentialStatus {
+    CredentialStatus::Legacy
 }
 
 impl ManagedProviderProfile {
