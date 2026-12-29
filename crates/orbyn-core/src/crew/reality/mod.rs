@@ -29,6 +29,9 @@ pub mod complexity;
 #[cfg(test)]
 mod complexity_tests;
 mod complexity_wire;
+pub use complexity_wire::{
+    ComplexityTriggerReason, ComplexityTriggerSpec, should_trigger_complexity_reduction,
+};
 pub mod measured;
 #[cfg(test)]
 mod tests;

@@ -29,9 +29,15 @@ mod autonomous_helpers;
 mod autonomous_pilot_support;
 #[cfg(test)]
 mod autonomous_pilot_tests;
+#[cfg(test)]
+mod six_workflows_support;
+#[cfg(test)]
+mod six_workflows_tests;
 mod verification;
+mod workflows_bridge;
 
 pub use autonomous::MaintenanceContextOverrides;
+pub use workflows_bridge::is_revision_evidence_current;
 
 #[cfg(test)]
 mod tests;

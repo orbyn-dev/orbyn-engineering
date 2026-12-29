@@ -4,21 +4,39 @@ use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orbyn_contracts::{
-    AutonomousJobStatus, AutonomousMaintenanceJob, AutonomousMaintenancePolicy,
-    AutonomousTriggerOutcome, AutonomousTriggerRequest,
+    AutonomousJobStatus, AutonomousMaintenanceJob, AutonomousMaintenanceMode,
+    AutonomousMaintenancePolicy, AutonomousTriggerOutcome, AutonomousTriggerRequest,
+    AutonomousWorkflow, FutureStateRehearsalRequest, FutureStateScenarioKind, IntentDebugRequest,
 };
 use orbyn_crew::maintenance::{
     BlockReason, DispatchDecision, JobIdentityInput, MaintenanceMode, MaintenancePolicy,
     MaintenanceWorkflow, RequestedAction, RuntimeContext, TriggerOrigin, compute_job_key,
 };
+use tokio::sync::watch;
 
 use super::MaintenanceContextOverrides;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::util::now;
+use crate::util::{now, sha256_hex};
 
-pub(super) fn serde_conv<A: serde::Serialize, B: serde::de::DeserializeOwned>(v: &A) -> Result<B> {
-    Ok(serde_json::from_value(serde_json::to_value(v)?)?)
+pub(super) fn workflow_to_engine(w: AutonomousWorkflow) -> MaintenanceWorkflow {
+    match w {
+        AutonomousWorkflow::Counterexamples => MaintenanceWorkflow::Counterexamples,
+        AutonomousWorkflow::BugImmunity => MaintenanceWorkflow::BugImmunity,
+        AutonomousWorkflow::FutureStateSimulator => MaintenanceWorkflow::FutureStateSimulator,
+        AutonomousWorkflow::IntentDebugger => MaintenanceWorkflow::IntentDebugger,
+        AutonomousWorkflow::ComplexityReduction => MaintenanceWorkflow::ComplexityReduction,
+        AutonomousWorkflow::TimeMachine => MaintenanceWorkflow::TimeMachine,
+    }
+}
+
+pub(super) fn mode_to_engine(m: AutonomousMaintenanceMode) -> MaintenanceMode {
+    match m {
+        AutonomousMaintenanceMode::Off => MaintenanceMode::Off,
+        AutonomousMaintenanceMode::Observe => MaintenanceMode::Observe,
+        AutonomousMaintenanceMode::Autonomous => MaintenanceMode::Autonomous,
+        AutonomousMaintenanceMode::Continuous => MaintenanceMode::Continuous,
+    }
 }
 
 pub(super) fn policy_to_engine(
@@ -32,11 +50,11 @@ pub(super) fn policy_to_engine(
     };
     let mut enabled_workflows = BTreeSet::new();
     for w in &p.enabled_workflows {
-        enabled_workflows.insert(serde_conv::<_, MaintenanceWorkflow>(w)?);
+        enabled_workflows.insert(workflow_to_engine(*w));
     }
     Ok(MaintenancePolicy {
         project_trusted: trusted,
-        mode: serde_conv(&p.mode)?,
+        mode: mode_to_engine(p.mode),
         enabled_workflows,
         allowed_paths: p.allowed_paths.iter().cloned().collect(),
         allowed_tools: p.allowed_tools.iter().cloned().collect(),
@@ -88,6 +106,7 @@ pub(super) fn default_action(
         "permanent_policy_change" | "PermanentPolicyChange" => {
             RequestedAction::PermanentPolicyChange
         }
+        _ if req.workflow != AutonomousWorkflow::Counterexamples => RequestedAction::ObserveCheck,
         _ if mode == MaintenanceMode::Observe && req.feature_key.is_none() => {
             RequestedAction::ObserveCheck
         }
@@ -161,6 +180,14 @@ pub(super) fn build_ctx(
         .store
         .list_active_crew_provider_holds(project_id, None)?
         .is_empty();
+    let runner_available = ov.runner_available.unwrap_or(match req.workflow {
+        AutonomousWorkflow::Counterexamples => core.crew.counterexamples.runner().is_some(),
+        AutonomousWorkflow::BugImmunity => core.crew.counterexamples.immunity_evaluator().is_some(),
+        AutonomousWorkflow::FutureStateSimulator
+        | AutonomousWorkflow::IntentDebugger
+        | AutonomousWorkflow::ComplexityReduction
+        | AutonomousWorkflow::TimeMachine => true,
+    });
     Ok(RuntimeContext {
         current_revision,
         active_jobs,
@@ -168,7 +195,7 @@ pub(super) fn build_ctx(
         spent_cost_cents: sum(|j| j.spent_cost_cents),
         current_hour_utc: ((secs / 3600) % 24) as u8,
         quota_held,
-        runner_available: core.crew.counterexamples.runner().is_some(),
+        runner_available,
         existing_job_keys,
         repair_attempts_for_feature_rev: repairs,
     })
@@ -243,10 +270,13 @@ pub(super) fn persist_outcome(
             job_key,
             provisional_only,
         } => {
+            let is_provisional = provisional_only
+                || (req.trigger_origin == "scheduled_revalidation"
+                    && req.workflow != AutonomousWorkflow::FutureStateSimulator);
             let job = mk_job(
                 job_key,
                 AutonomousJobStatus::Queued,
-                provisional_only,
+                is_provisional,
                 format!("Admitted {}", req.trigger_origin),
                 None,
             );
@@ -293,6 +323,212 @@ pub(super) fn persist_outcome(
                 stored.status,
                 stored.provisional_only,
             ))
+        }
+    }
+}
+
+pub(super) fn bridge_digest(parts: &[&str]) -> String {
+    sha256_hex(parts.join("\0").as_bytes())[..32].to_owned()
+}
+
+pub(super) fn bridge_req(
+    workflow: AutonomousWorkflow,
+    source_revision: &str,
+    trigger_origin: &str,
+    trigger_evidence_digest: String,
+    feature_key: Option<String>,
+) -> AutonomousTriggerRequest {
+    AutonomousTriggerRequest {
+        workflow,
+        source_revision: source_revision.to_owned(),
+        trigger_origin: trigger_origin.to_owned(),
+        trigger_evidence_digest,
+        feature_key,
+        parent_job_key: None,
+        schedule_bucket: None,
+    }
+}
+
+pub(super) fn set_bridge_job_state(
+    core: &Core,
+    project_id: &str,
+    job_key: Option<&str>,
+    status: AutonomousJobStatus,
+    confirmed: bool,
+    summary: &str,
+    escalation: Option<&str>,
+) {
+    if let Some(key) = job_key {
+        let _ = core.store.update_maintenance_job_state(
+            project_id,
+            key,
+            status,
+            false,
+            confirmed,
+            1,
+            1,
+            summary,
+            escalation,
+            &now(),
+        );
+    }
+}
+
+pub(super) fn admit_bridge_job(
+    core: &Core,
+    project_id: &str,
+    req: AutonomousTriggerRequest,
+    running_summary: &str,
+    overrides: Option<MaintenanceContextOverrides>,
+) -> Result<(AutonomousTriggerOutcome, bool)> {
+    let outcome = core.trigger_autonomous_maintenance(project_id, req, overrides)?;
+    let admitted = outcome.decision == "admit" && outcome.status == AutonomousJobStatus::Queued;
+    if admitted {
+        set_bridge_job_state(
+            core,
+            project_id,
+            outcome.job_key.as_deref(),
+            AutonomousJobStatus::Running,
+            false,
+            running_summary,
+            None,
+        );
+    }
+    Ok((outcome, admitted))
+}
+
+pub(super) enum BridgeOutcome {
+    Completed(String),
+    Cancelled(String),
+    #[allow(dead_code)]
+    Escalated(String),
+}
+
+pub(super) fn finish_bridge_job<T>(
+    core: &Core,
+    project_id: &str,
+    job_key: Option<&str>,
+    res: Result<T>,
+    fail_label: &str,
+    on_ok: impl FnOnce(&T) -> Result<BridgeOutcome>,
+) -> Result<T> {
+    let settle_err = |err: CoreError| -> CoreError {
+        let msg = err.to_string();
+        set_bridge_job_state(
+            core,
+            project_id,
+            job_key,
+            AutonomousJobStatus::Escalated,
+            false,
+            fail_label,
+            Some(&msg),
+        );
+        err
+    };
+    let val = res.map_err(settle_err)?;
+    let outcome = on_ok(&val).map_err(settle_err)?;
+    let (status, confirmed, summary, esc) = match &outcome {
+        BridgeOutcome::Completed(s) => (AutonomousJobStatus::Completed, true, s.as_str(), None),
+        BridgeOutcome::Cancelled(s) => (AutonomousJobStatus::Cancelled, false, s.as_str(), None),
+        BridgeOutcome::Escalated(s) => (
+            AutonomousJobStatus::Escalated,
+            false,
+            s.as_str(),
+            Some(s.as_str()),
+        ),
+    };
+    set_bridge_job_state(core, project_id, job_key, status, confirmed, summary, esc);
+    Ok(val)
+}
+
+pub(super) fn continuous_bucket(interval: u32, now_unix_secs: Option<u64>) -> String {
+    let secs = now_unix_secs.unwrap_or_else(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    });
+    format!("interval:{interval}:{}", secs / u64::from(interval))
+}
+
+pub(super) fn settle_scheduled_bookkeeping(
+    core: &Core,
+    project_id: &str,
+    outcome: &mut AutonomousTriggerOutcome,
+    rev: &str,
+) {
+    set_bridge_job_state(
+        core,
+        project_id,
+        outcome.job_key.as_deref(),
+        AutonomousJobStatus::Completed,
+        false,
+        &format!("Scheduled revalidation bookkeeping at {rev} (provisional)"),
+        None,
+    );
+    outcome.status = AutonomousJobStatus::Completed;
+}
+
+pub(super) async fn run_scheduled_future_state_tick(
+    core: &Core,
+    project_id: &str,
+    outcome: &mut AutonomousTriggerOutcome,
+    is_git: bool,
+    rev: &str,
+) -> Result<()> {
+    let (_tx, cancel) = watch::channel(false);
+    let rehearsal = FutureStateRehearsalRequest {
+        seed: 6040,
+        scenario_kind: FutureStateScenarioKind::ProfileMigration,
+        operations: Vec::new(),
+        fault_mode: None,
+        source_revision: is_git.then(|| rev.to_owned()),
+        target_revision: is_git.then(|| rev.to_owned()),
+        max_steps: Some(12),
+        budget_ms: Some(10_000),
+    };
+    let res = core
+        .crew_futures_run_rehearsal(project_id, rehearsal, cancel)
+        .await;
+    let resp = finish_bridge_job(
+        core,
+        project_id,
+        outcome.job_key.as_deref(),
+        res,
+        "Scheduled Future-State revalidation failed",
+        |r| {
+            let msg = format!("Scheduled Future-State rehearsal at {}", r.revision);
+            Ok(if r.cancelled {
+                BridgeOutcome::Cancelled(format!("{msg} (cancelled)"))
+            } else {
+                BridgeOutcome::Completed(msg)
+            })
+        },
+    )?;
+    outcome.status = if resp.cancelled {
+        AutonomousJobStatus::Cancelled
+    } else {
+        AutonomousJobStatus::Completed
+    };
+    Ok(())
+}
+
+pub(super) fn merge_intent_extra(
+    req: &mut IntentDebugRequest,
+    extra: Option<&IntentDebugRequest>,
+    decision_id: &str,
+) {
+    if let Some(extra) = extra
+        && extra
+            .decision_id
+            .as_deref()
+            .is_none_or(|id| id == decision_id)
+    {
+        req.premises = extra.premises.clone();
+        req.consumer_obligations = extra.consumer_obligations.clone();
+        req.observations = extra.observations.clone();
+        if extra.target_revision.is_some() {
+            req.target_revision = extra.target_revision.clone();
         }
     }
 }

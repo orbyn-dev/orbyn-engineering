@@ -15,7 +15,8 @@ use orbyn_crew::maintenance::{
 };
 
 use super::autonomous_helpers::{
-    build_ctx, cx_job, default_action, parse_origin, persist_outcome, policy_to_engine, serde_conv,
+    build_ctx, cx_job, default_action, parse_origin, persist_outcome, policy_to_engine,
+    workflow_to_engine,
 };
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -24,6 +25,7 @@ use crate::util::now;
 #[derive(Debug, Clone, Default)]
 pub struct MaintenanceContextOverrides {
     pub current_revision: Option<String>,
+    pub runner_available: Option<bool>,
 }
 
 impl Core {
@@ -165,7 +167,7 @@ impl Core {
         let jobs = self.store.list_maintenance_jobs(project_id)?;
         let id = JobIdentityInput {
             project_id: project_id.to_owned(),
-            workflow: serde_conv(&req.workflow)?,
+            workflow: workflow_to_engine(req.workflow),
             source_revision: req.source_revision.clone(),
             trigger_evidence_digest: req.trigger_evidence_digest.clone(),
             policy_version: policy.policy_version(),
@@ -202,6 +204,7 @@ impl Core {
         };
         let ov = MaintenanceContextOverrides {
             current_revision: Some("provisional".into()),
+            runner_available: None,
         };
         let (engine, _, id, ctx) =
             self.prepare_dispatch(project_id, &req, &ov, owner.trusted, false)?;
@@ -326,9 +329,7 @@ impl Core {
             .flatten()
             .map(|p| p.policy_version)
             .unwrap_or_default();
-        let Ok(wf) = serde_conv(&AutonomousWorkflow::Counterexamples) else {
-            return;
-        };
+        let wf = workflow_to_engine(AutonomousWorkflow::Counterexamples);
         let key = compute_job_key(&JobIdentityInput {
             project_id: project_id.to_owned(),
             workflow: wf,

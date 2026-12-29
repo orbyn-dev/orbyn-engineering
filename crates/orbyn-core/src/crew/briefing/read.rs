@@ -324,7 +324,10 @@ pub(crate) fn aggregate(snapshot: BriefingSnapshot) -> CrewReturnBriefing {
         );
         let ref_id = Some(job.source_revision.clone());
         match job.status {
-            AutonomousJobStatus::Completed if !job.provisional_only => {
+            // Keep provisional_only and `prov-exec:*` spend-ledger rows out of verified outcomes.
+            AutonomousJobStatus::Completed
+                if !job.provisional_only && !job.job_key.starts_with("prov-exec:") =>
+            {
                 push_unique(
                     &mut verified_outcomes,
                     &mut seen_verified,
