@@ -321,9 +321,31 @@ export function PullCode({
   const repoUntrusted = scopedRepo
     ? reposRead.data?.find((entry) => entry.id === scopedRepo)?.trusted === false || project?.trusted === false
     : project?.trusted === false;
-  if (files.status === "loading") return <Loading label="Loading files" rows={4} />;
-  if (files.status === "error") {
-    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.error.code === "pull_head_changed" && onStale ? onStale : files.reloadNow} />;
+  const revisionSelect = revisions.data && revisions.data.length > 1 ? (
+    <NativeSelect
+      ariaLabel="Revision"
+      value={revision}
+      options={[
+        { value: "", label: "All changes" },
+        ...revisions.data.map((commit, at) => ({
+          value: commit.sha,
+          label: `${at + 1}. ${commit.message} (${commit.sha.slice(0, 7)})`,
+        })),
+      ]}
+      onChange={setRevision}
+    />
+  ) : null;
+  if (files.status !== "ready") {
+    return (
+      <div className="pull-files" ref={root}>
+        {revisionSelect}
+        {files.status === "loading" ? (
+          <Loading label="Loading files" rows={4} />
+        ) : (
+          <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.error.code === "pull_head_changed" && onStale ? onStale : files.reloadNow} />
+        )}
+      </div>
+    );
   }
   const scoped = scopedHost(detail);
   const canMark = !scoped || (!!currentHead && files.data.every((file) => !!file.viewed_scope));
@@ -427,20 +449,7 @@ export function PullCode({
   };
   return (
     <div className="pull-files" ref={root}>
-      {revisions.data && revisions.data.length > 1 ? (
-        <NativeSelect
-          ariaLabel="Revision"
-          value={revision}
-          options={[
-            { value: "", label: "All changes" },
-            ...revisions.data.map((commit, at) => ({
-              value: commit.sha,
-              label: `${at + 1}. ${commit.message} (${commit.sha.slice(0, 7)})`,
-            })),
-          ]}
-          onChange={setRevision}
-        />
-      ) : null}
+      {revisionSelect}
       <div className="pull-filter">
         <label className="pull-filter-field">
           <Search size={14} aria-hidden />
