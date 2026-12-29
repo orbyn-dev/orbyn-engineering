@@ -102,6 +102,7 @@ async fn crud_probe_inheritance_and_restart_persistence() {
 
     let (st, list) = call(&svc, Method::GET, "/api/harness/profiles", None, None).await;
     assert_eq!((st, list["profiles"].clone()), (200, json!([])));
+    assert_eq!(list["local_credential_store"], true);
 
     let p_glob = local_payload("global-local", "Global Local", &url);
     let (st, c) = post_profile(&svc, p_glob, None).await;
@@ -440,7 +441,7 @@ async fn secret_save_discover_models_multi_model_catalog_and_engine_invalidation
         vec!["gemini-gw:gemini-2.5-pro", "gemini-gw:gemini-2.5-flash"]
     );
 
-    // 4. Real tool-call verification probe succeeds with stored keychain secret!
+    // 4. Verify tools using the saved local key.
     let (st, probe) = test_probe(
         &svc,
         "gemini-gw",
@@ -503,3 +504,5 @@ async fn secret_save_discover_models_multi_model_catalog_and_engine_invalidation
     stop.cancel();
     task.abort();
 }
+
+mod local;

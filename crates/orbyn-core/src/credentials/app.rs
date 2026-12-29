@@ -83,7 +83,10 @@ impl Core {
         let harness_credentials: Arc<
             dyn crate::agents::driver::harness::HarnessCredentialResolver,
         > = Arc::new(
-            crate::agents::driver::harness::InstanceSecretHarnessResolver::new(instance_secrets),
+            crate::agents::driver::harness::credentials::LocalHarnessCredentialResolver::new(
+                &self.config.data_dir,
+                instance_secrets,
+            ),
         );
         let harness_connections = Arc::new(
             crate::agents::driver::harness::HarnessConnectionsManager::new(
