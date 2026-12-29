@@ -67,6 +67,8 @@ function measureSelectPopover(trigger: HTMLElement, popover: HTMLElement): Popov
   const minWidth = Math.min(maxWidth, Math.max(MIN_POPOVER_WIDTH, Math.round(triggerWidth)));
 
   // Constrain width in local CSS pixels before measuring so CSS `100vw` under root zoom cannot widen the list.
+  const prevScrollTop = popover.scrollTop;
+  popover.style.left = "0px";
   popover.style.minWidth = `${minWidth}px`;
   popover.style.maxWidth = `${maxWidth}px`;
   popover.style.maxHeight = "";
@@ -104,6 +106,7 @@ function measureSelectPopover(trigger: HTMLElement, popover: HTMLElement): Popov
   popover.style.left = `${left}px`;
   popover.style.top = `${top}px`;
   popover.style.maxHeight = `${maxHeight}px`;
+  popover.scrollTop = prevScrollTop;
 
   return { top, left, minWidth, maxWidth, maxHeight };
 }
@@ -183,6 +186,10 @@ export function NativeSelect({
     setOpen(true);
   };
 
+  const optionsKey = options
+    .map((opt) => `${opt.value}\0${opt.label}\0${opt.description ?? ""}\0${opt.disabled ? "1" : "0"}`)
+    .join("\u0001");
+
   useLayoutEffect(() => {
     if (!open) {
       setCoords(null);
@@ -191,8 +198,18 @@ export function NativeSelect({
     const trigger = triggerRef.current;
     const popover = popoverRef.current;
     if (!trigger || !popover) return;
-    setCoords(measureSelectPopover(trigger, popover));
-  }, [open, options]);
+    const next = measureSelectPopover(trigger, popover);
+    setCoords((prev) =>
+      prev &&
+      prev.top === next.top &&
+      prev.left === next.left &&
+      prev.minWidth === next.minWidth &&
+      prev.maxWidth === next.maxWidth &&
+      prev.maxHeight === next.maxHeight
+        ? prev
+        : next,
+    );
+  }, [open, optionsKey]);
 
   useLayoutEffect(() => {
     if (!open || activeIndex < 0) return;

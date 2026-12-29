@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { viewportBounds } from "../usePopover";
-import { NativeSelect, type NativeSelectOption } from "./index";
+import { viewportBounds } from "../../usePopover";
+import { NativeSelect, type NativeSelectOption } from "../index";
 
 describe("NativeSelect scaled viewport bounds (UX-608)", () => {
   const originalInnerWidth = window.innerWidth;
@@ -45,8 +45,8 @@ describe("NativeSelect scaled viewport bounds (UX-608)", () => {
       const minW = parsePx(el.style.minWidth);
       const maxW = parsePx(el.style.maxWidth);
       let width = naturalWidth;
-      if (Number.isFinite(minW)) width = Math.max(width, minW);
       if (Number.isFinite(maxW)) width = Math.min(width, maxW);
+      if (Number.isFinite(minW)) width = Math.max(width, minW);
       return Math.max(0, width);
     };
     const popoverHeight = (el: HTMLElement) => {
@@ -273,5 +273,83 @@ describe("NativeSelect scaled viewport bounds (UX-608)", () => {
 
     fireEvent.keyDown(listbox, { key: "Escape" });
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps a top-edge trigger below and clamps maxHeight to spaceBelow in a short zoomed viewport", () => {
+    setViewport(390, 360, "1.25");
+    const triggerRect = new DOMRect(20, 20, 240, 40);
+    mockSelectGeometry({
+      triggerRect,
+      naturalWidth: 240,
+      naturalHeight: 420,
+    });
+
+    render(
+      <NativeSelect
+        options={[
+          { value: "1", label: "One" },
+          { value: "2", label: "Two" },
+          { value: "3", label: "Three" },
+          { value: "4", label: "Four" },
+          { value: "5", label: "Five" },
+        ]}
+        value="1"
+        onChange={vi.fn()}
+        ariaLabel="Top-edge select"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Top-edge select" }));
+    const listbox = screen.getByRole("listbox", { name: "Top-edge select" });
+    const rect = listbox.getBoundingClientRect();
+    const scale = 1.25;
+    // Local height = 288; triggerBottom = 48 -> spaceBelow = 288 - (48 + 6) - 8 = 226.
+    expect(rect.top).toBeGreaterThanOrEqual(triggerRect.bottom + 6 * scale - 0.01);
+    expect(rect.bottom).toBeLessThanOrEqual(360 - 8 * scale + 0.01);
+    expect(Number.parseFloat(listbox.style.maxHeight)).toBe(226);
+  });
+
+  it("preserves scrollTop and avoids re-measuring on parent re-render with equivalent inline options", () => {
+    setViewport(390, 420, "1.25");
+    const triggerRect = new DOMRect(20, 20, 240, 40);
+    const rectSpy = mockSelectGeometry({
+      triggerRect,
+      naturalWidth: 240,
+      naturalHeight: 460,
+    });
+
+    function InlineOptionsParent() {
+      const [count, setCount] = useState(0);
+      const [val, setVal] = useState("a");
+      return (
+        <div>
+          <button type="button" onClick={() => setCount((c) => c + 1)}>
+            Rerender {count}
+          </button>
+          <NativeSelect
+            options={[
+              { value: "a", label: "Alpha" },
+              { value: "b", label: "Beta" },
+              { value: "c", label: "Gamma" },
+              { value: "d", label: "Delta" },
+            ]}
+            value={val}
+            onChange={setVal}
+            ariaLabel="Inline select"
+          />
+        </div>
+      );
+    }
+
+    render(<InlineOptionsParent />);
+    fireEvent.click(screen.getByRole("button", { name: "Inline select" }));
+    const listbox = screen.getByRole("listbox", { name: "Inline select" });
+    listbox.scrollTop = 48;
+    const callsBefore = rectSpy.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Rerender 0" }));
+    expect(screen.getByRole("button", { name: "Rerender 1" })).toBeInTheDocument();
+    expect(listbox.scrollTop).toBe(48);
+    expect(rectSpy.mock.calls.length).toBe(callsBefore);
   });
 });
