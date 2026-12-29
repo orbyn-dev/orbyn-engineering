@@ -89,7 +89,7 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
   useEscapeReturnFocus({
     returnTarget: confirmedPages.returnTarget,
     ready: confirmed.status === "ready",
-    settling: confirmedPages.settling,
+    settling: confirmedPages.settling || possible.status === "loading",
     rows: confirmedPages.rows,
     listRootRef: pageRootRef,
     hidden: Boolean(rows && total === 0),

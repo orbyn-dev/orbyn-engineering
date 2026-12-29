@@ -225,15 +225,16 @@ export function useEscapeReturnFocus(opts: {
   layoutKey?: unknown;
 }) {
   const { returnTarget, ready, settling, rows, listRootRef, hidden = false, layoutKey } = opts;
+  const prevTargetRef = useRef<EscapeReturnTarget | null>(returnTarget);
   const doneRef = useRef(false);
   const restoredBtnRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    doneRef.current = false;
-    restoredBtnRef.current = null;
-  }, [returnTarget]);
-
   useLayoutEffect(() => {
+    if (prevTargetRef.current !== returnTarget) {
+      prevTargetRef.current = returnTarget;
+      doneRef.current = false;
+      restoredBtnRef.current = null;
+    }
     const root = listRootRef.current;
     if (!returnTarget || !ready || doneRef.current || !root) return;
     const active = document.activeElement;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { useCrewFlag } from "../../../../product/state/connection";
@@ -29,22 +29,9 @@ export function LiveEscapes({ view, id, panel = false, initial }: { view: "log" 
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
-  const [chosen, setChosen] = useState<string | null>(() => {
-    if ((view === "log" || view === "possible") && !panel) {
-      const back = readEscapeReturn(view);
-      if (back) return back.project;
-    }
-    return initial ?? null;
-  });
-  const prevListRef = useRef<{ view: "log" | "possible" | "dashboard"; initial?: string } | null>(null);
+  const [picked, setPicked] = useState<{ view: "log" | "possible" | "dashboard"; hash: string; project: string } | null>(null);
   useEffect(() => {
-    if (view === "detail") return;
-    const prev = prevListRef.current;
-    prevListRef.current = { view, initial };
-    if (!prev) return;
-    const back = (view === "log" || view === "possible") && !panel ? readEscapeReturn(view) : null;
-    if (back) setChosen(back.project);
-    else if (prev.initial !== initial || (view === "log" && initial === undefined)) setChosen(initial ?? null);
+    setPicked(null);
   }, [view, initial, panel]);
   useEffect(() => {
     if (on) void refresh();
@@ -52,11 +39,14 @@ export function LiveEscapes({ view, id, panel = false, initial }: { view: "log" 
   if (!on) return null;
   if (projects === null)
     return <Card>{failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} /> : <Loading label="Reading projects" rows={2} />}</Card>;
-  const project = projects.find((entry) => entry.id === chosen) ?? projects[0];
+  const backProject = (view === "log" || view === "possible") && !panel ? readEscapeReturn(view)?.project : undefined;
+  const activePick = picked && picked.view === view && picked.hash === window.location.hash ? picked.project : undefined;
+  const selected = backProject ?? activePick ?? initial ?? null;
+  const project = projects.find((entry) => entry.id === selected) ?? projects[0];
   if (!project) return <Card><Empty title="No project to show" /></Card>;
   const pickProject = (next: string) => {
     clearEscapeReturn();
-    setChosen(next);
+    if (view !== "detail") setPicked({ view, hash: window.location.hash, project: next });
   };
   if (view === "log") return <LiveEscapeLog key={project.id} project={project.id} name={project.name} projects={projects} onPick={pickProject} panel={panel} />;
   if (view === "possible") return <LiveEscapePossible key={project.id} project={project.id} name={project.name} projects={projects} onPick={pickProject} panel={panel} />;

@@ -86,11 +86,10 @@ export interface LoadMoreResult {
 export function useEscapeLogPages(project: string, state?: EscapeState, returnView?: EscapeReturnView) {
   const read = useEscapeLog(project, state);
   const base = read.status === "ready" ? read.data : null;
-  const initialRestore = returnView ? readEscapeReturn(returnView, project, state) : null;
-  const [restore, setRestore] = useState<EscapeReturnSnapshot | null>(initialRestore);
-  const restoreRef = useRef<EscapeReturnSnapshot | null>(initialRestore);
-  const [returnTarget, setReturnTarget] = useState<EscapeReturnTarget | null>(
-    initialRestore ? { id: initialRestore.lastOpenedId, index: initialRestore.lastOpenedIndex } : null,
+  const [restore, setRestore] = useState<EscapeReturnSnapshot | null>(() => (returnView ? readEscapeReturn(returnView, project, state) : null));
+  const restoreRef = useRef<EscapeReturnSnapshot | null>(restore);
+  const [returnTarget, setReturnTarget] = useState<EscapeReturnTarget | null>(() =>
+    restore ? { id: restore.lastOpenedId, index: restore.lastOpenedIndex } : null,
   );
   const [paged, setPaged] = useState<{ base: EscapeLog; rows: EscapeRow[]; total: number; nextOffset: number; exhausted: boolean } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -126,7 +125,7 @@ export function useEscapeLogPages(project: string, state?: EscapeState, returnVi
       replayedRef.current = true;
       return clear(true);
     }
-    if (!base) return clear(false);
+    if (!base || base.project !== project) return clear(false);
     const snap = restoreRef.current;
     if (!snap || replayedRef.current) return clear(true);
     replayedRef.current = true;
@@ -163,7 +162,7 @@ export function useEscapeLogPages(project: string, state?: EscapeState, returnVi
     return () => { abortRef.current?.abort(); };
   }, [project, state, base, read.status]);
 
-  const active = base && paged?.base === base ? paged : null;
+  const active = base && base.project === project && paged?.base === base ? paged : null;
   const restoring = restore !== null && active === null && read.status !== "error";
   const effectiveRead: AsyncState<EscapeLog> & Pick<typeof read, "reload" | "reloadNow" | "refreshQuietly" | "setData"> =
     restoring && restore ? { ...read, status: "ready", data: restore.base, error: null, refreshing: true } : read;
@@ -173,10 +172,9 @@ export function useEscapeLogPages(project: string, state?: EscapeState, returnVi
   const nextOffset = source ? source.nextOffset : (base?.rows.length ?? 0);
   const exhausted = source ? source.exhausted : false;
   const hasMore = Boolean((restoring && restore ? restore.base : base) && !exhausted && rows.length < total && nextOffset < total && nextOffset > 0);
-  const replaying = Boolean(restoring && base);
 
   const loadMore = async (): Promise<LoadMoreResult> => {
-    if (!base || loadingMore || replaying || !hasMore) return { firstAddedId: null, failed: false, cancelled: true };
+    if (!base || loadingMore || restoring || !hasMore) return { firstAddedId: null, failed: false, cancelled: true };
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -201,7 +199,7 @@ export function useEscapeLogPages(project: string, state?: EscapeState, returnVi
   const snapshotState = (): EscapePageSnapshot | null =>
     effectiveRead.status === "ready" ? { base: effectiveRead.data, rows, total, nextOffset, exhausted } : null;
 
-  return { read: effectiveRead, rows, total, hasMore, loadingMore: loadingMore || replaying, moreError, loadMore, returnTarget, settling: restoring, snapshotState };
+  return { read: effectiveRead, rows, total, hasMore, loadingMore: loadingMore || restoring, moreError, loadMore, returnTarget, settling: restoring, snapshotState };
 }
 
 /** What Crew's scan found and nobody has decided. */
