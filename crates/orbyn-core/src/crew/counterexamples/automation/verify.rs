@@ -32,10 +32,11 @@ impl Core {
         let project = finding.project_id.clone();
         self.counterexample_access(&project)?;
         let mut started = false;
-        let claimed = self.store.counterexample_transition_finding(
+        let claimed = self.store.counterexample_transition_for_repair(
             &project,
             &finding.id,
             "verification-start",
+            self.repair_guard(finding)?,
             |row| {
                 if row.state != FindingState::Verifying {
                     return Ok(());
@@ -52,7 +53,13 @@ impl Core {
                 started = true;
                 Ok(())
             },
-        )?;
+        );
+        let claimed = match claimed {
+            Err(crate::error::CoreError::Stale(_)) if super::proof::guarded(finding) => {
+                return self.block_repair_task(finding, verifier_task_id);
+            }
+            other => other?,
+        };
         let claimed_now = claimed.state == FindingState::Verifying
             && claimed.assignment.as_ref().is_some_and(|assignment| {
                 assignment.verifier_task_id.as_deref() == Some(verifier_task_id)
@@ -243,8 +250,29 @@ impl Core {
         let timeout_ms = VERIFY_SINGLE_TIMEOUT_MS.min(budget.budget_ms);
         let mut executions = Vec::new();
         let mut passed = true;
+        let guard = self.repair_guard(finding)?;
         for schedule in [&base, &unseen] {
             let (_cancel_tx, cancel_rx) = watch::channel(false);
+            if guard.is_some() {
+                // An unchanged row makes this a check only. A pause during the first replay
+                // permanently cancels this job even if maintenance has since resumed.
+                self.store.counterexample_transition_for_repair(
+                    project,
+                    &finding.id,
+                    "verification-check",
+                    guard.clone(),
+                    |row| {
+                        if row.state != FindingState::Verifying
+                            || row.assignment != finding.assignment
+                        {
+                            return Err(crate::error::CoreError::Stale(
+                                "Verifier task changed.".into(),
+                            ));
+                        }
+                        Ok(())
+                    },
+                )?;
+            }
             let executed = match execute_schedule_on_build(
                 &runner,
                 &scenario,

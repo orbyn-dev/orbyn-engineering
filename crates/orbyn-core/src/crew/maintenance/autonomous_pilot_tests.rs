@@ -407,6 +407,7 @@ async fn cancelled_repair_cannot_resume_after_the_same_policy_is_restored() {
     .await;
     assert!(env.wait_finding(&run.id).await.verification.is_none());
     assert_eq!(repair().status, AutonomousJobStatus::Cancelled);
+    assert_eq!(env.runner.verification_calls.load(Ordering::SeqCst), 1);
     env.core.runs.shutdown().await;
 }
 

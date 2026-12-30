@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -30,6 +30,7 @@ pub(super) struct PilotRunner {
     pub(super) hold_cancel: AtomicBool,
     pub(super) fail_err: AtomicBool,
     pub(super) wrong_build: AtomicBool,
+    pub(super) verification_calls: AtomicUsize,
     pub(super) hold_verification: AtomicBool,
     pub(super) verification_entered: tokio::sync::Notify,
     pub(super) verification_release: tokio::sync::Notify,
@@ -120,6 +121,9 @@ impl ScenarioRunner for PilotRunner {
                 reason: "cancelled".into(),
                 timed_out: false,
             });
+        }
+        if req.variant.is_some() {
+            self.verification_calls.fetch_add(1, Ordering::SeqCst);
         }
         if req.variant.is_some() && self.hold_verification.swap(false, Ordering::SeqCst) {
             self.verification_entered.notify_one();
@@ -228,6 +232,7 @@ impl PilotEnv {
             hold_cancel: AtomicBool::new(false),
             fail_err: AtomicBool::new(false),
             wrong_build: AtomicBool::new(false),
+            verification_calls: AtomicUsize::new(0),
             hold_verification: AtomicBool::new(false),
             verification_entered: tokio::sync::Notify::new(),
             verification_release: tokio::sync::Notify::new(),

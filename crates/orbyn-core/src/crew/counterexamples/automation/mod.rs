@@ -242,10 +242,11 @@ impl Core {
         }
         let verifier_task = format!("task-{}", new_id());
         // Record the verifier task before queueing so a fast split-settle cannot miss the link.
-        let claimed = self.store.counterexample_transition_finding(
+        let claimed = self.store.counterexample_transition_for_repair(
             &project,
             &current.id,
             "verifier-dispatch",
+            self.repair_guard(&current)?,
             |row| {
                 if row.state != FindingState::Assigned {
                     return Ok(());
@@ -268,7 +269,16 @@ impl Core {
                 row.state = FindingState::Verifying;
                 Ok(())
             },
-        )?;
+        );
+        let claimed = match claimed {
+            Err(CoreError::Stale(_)) if proof::guarded(&current) => {
+                return self.block_repair_task(
+                    &current,
+                    assignment.task_id.as_deref().unwrap_or_default(),
+                );
+            }
+            other => other?,
+        };
         if claimed.state != FindingState::Verifying
             || claimed
                 .assignment
