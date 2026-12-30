@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiFailure } from "../../../api/client";
 import { NativeButton, NativeSelect, StatusPill } from "../../../ui/native";
 import { reposApi, useApiVersion } from "../api";
@@ -242,6 +242,19 @@ export function CompatibilitySection({
   return <ScopedCompatibility key={scope} projectId={projectId} trustedGit={trustedGit} disabled={disabled} />;
 }
 
+function initialRepoSelection(trustedGit: RepoRow[]) {
+  const first = trustedGit[0];
+  const second = first ? (trustedGit.find((r) => r.id !== first.id) ?? trustedGit[1]) : undefined;
+  return {
+    svcRepoId: first?.id ?? "",
+    cliRepoId: second?.id ?? "",
+    svcCurRef: first?.branch ?? "main",
+    svcCandRef: first?.branch ?? "HEAD",
+    cliCurRef: second?.branch ?? "main",
+    cliCandRef: second?.branch ?? "HEAD",
+  };
+}
+
 function ScopedCompatibility({ projectId, trustedGit, disabled }: {
   projectId: string;
   trustedGit: RepoRow[];
@@ -256,18 +269,23 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
   const [readFailed, setReadFailed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
-  const [svcRepoId, setSvcRepoId] = useState("");
-  const [cliRepoId, setCliRepoId] = useState("");
-  const [svcCurRef, setSvcCurRef] = useState("main");
-  const [svcCandRef, setSvcCandRef] = useState("HEAD");
-  const [cliCurRef, setCliCurRef] = useState("main");
-  const [cliCandRef, setCliCandRef] = useState("HEAD");
+  const [initialRepos] = useState(() => initialRepoSelection(trustedGit));
+  const [svcRepoId, setSvcRepoId] = useState(initialRepos.svcRepoId);
+  const [cliRepoId, setCliRepoId] = useState(initialRepos.cliRepoId);
+  const [svcCurRef, setSvcCurRef] = useState(initialRepos.svcCurRef);
+  const [svcCandRef, setSvcCandRef] = useState(initialRepos.svcCandRef);
+  const [cliCurRef, setCliCurRef] = useState(initialRepos.cliCurRef);
+  const [cliCandRef, setCliCandRef] = useState(initialRepos.cliCandRef);
   const [checkName, setCheckName] = useState("Contract check");
   const [commandText, setCommandText] = useState("");
   const [timeoutSecs, setTimeoutSecs] = useState("60");
   const [statefulChanges, setStatefulChanges] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [clientRoleError, setClientRoleError] = useState<string | null>(null);
+  const [serviceSwapNote, setServiceSwapNote] = useState<string | null>(null);
+  const clientRoleNoteId = useId();
+  const serviceRoleNoteId = useId();
 
   const cancelRead = useCallback(() => {
     pending.current?.abort();
@@ -298,22 +316,6 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
     load();
     return cancelRead;
   }, [load, cancelRead]);
-
-  useEffect(() => {
-    if (trustedGit.length < 2) return;
-    if (!svcRepoId || !trustedGit.some((r) => r.id === svcRepoId)) {
-      const first = trustedGit[0]!;
-      setSvcRepoId(first.id);
-      setSvcCurRef(first.branch ?? "main");
-      setSvcCandRef(first.branch ?? "HEAD");
-    }
-    if (!cliRepoId || cliRepoId === svcRepoId || !trustedGit.some((r) => r.id === cliRepoId)) {
-      const second = trustedGit.find((r) => r.id !== (svcRepoId || trustedGit[0]!.id)) ?? trustedGit[1]!;
-      setCliRepoId(second.id);
-      setCliCurRef(second.branch ?? "main");
-      setCliCandRef(second.branch ?? "HEAD");
-    }
-  }, [trustedGit, svcRepoId, cliRepoId]);
 
   const anyRunning = matrices?.some((m) => m.pairs.some((p) => p.outcome === "running")) ?? false;
   useEffect(() => {
@@ -358,6 +360,36 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
   const repoOptions = trustedGit.map((r) => ({ value: r.id, label: plain(r.name) }));
   const formOpen = showForm || matrices.length === 0;
 
+  const handleClientRepoChange = (nextCliId: string) => {
+    setServiceSwapNote(null);
+    if (nextCliId === svcRepoId) {
+      const svcName = plain(trustedGit.find((r) => r.id === svcRepoId)?.name ?? "Service");
+      setClientRoleError(`Service and client must be different repositories; ${svcName} is selected as Service.`);
+      return;
+    }
+    if (!trustedGit.some((r) => r.id === nextCliId)) return;
+    setClientRoleError(null);
+    setFormError(null);
+    setCliRepoId(nextCliId);
+  };
+
+  const handleServiceRepoChange = (nextSvcId: string) => {
+    setClientRoleError(null);
+    setFormError(null);
+    if (!trustedGit.some((r) => r.id === nextSvcId)) return;
+    if (nextSvcId === cliRepoId) {
+      if (svcRepoId && svcRepoId !== nextSvcId && trustedGit.some((r) => r.id === svcRepoId)) {
+        const prevSvcName = plain(trustedGit.find((r) => r.id === svcRepoId)?.name ?? "the previous repository");
+        setSvcRepoId(nextSvcId);
+        setCliRepoId(svcRepoId);
+        setServiceSwapNote(`Moved Client to ${prevSvcName} because Service and client must be different repositories.`);
+      }
+      return;
+    }
+    setServiceSwapNote(null);
+    setSvcRepoId(nextSvcId);
+  };
+
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
     if (disabled || submitting) return;
@@ -379,6 +411,8 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
     }
     setSubmitting(true);
     setFormError(null);
+    setClientRoleError(null);
+    setServiceSwapNote(null);
     try {
       const created = await createCompat(projectId, {
         service_repo_id: svcRepoId,
@@ -423,26 +457,42 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
       {formOpen ? (
         <form className="compat-form" onSubmit={(e) => void handleCreate(e)}>
           <div className="compat-form-grid">
-            <label>
-              Service repository
-              <NativeSelect
-                aria-label="Service repository"
-                options={repoOptions}
-                value={svcRepoId}
-                onChange={setSvcRepoId}
-                disabled={disabled || submitting}
-              />
-            </label>
-            <label>
-              Client repository
-              <NativeSelect
-                aria-label="Client repository"
-                options={repoOptions}
-                value={cliRepoId}
-                onChange={setCliRepoId}
-                disabled={disabled || submitting}
-              />
-            </label>
+            <div className="compat-field">
+              <label>
+                Service repository
+                <NativeSelect
+                  aria-label="Service repository"
+                  aria-describedby={serviceSwapNote ? serviceRoleNoteId : undefined}
+                  options={repoOptions}
+                  value={svcRepoId}
+                  onChange={handleServiceRepoChange}
+                  disabled={disabled || submitting}
+                />
+              </label>
+              {serviceSwapNote ? (
+                <p id={serviceRoleNoteId} className="field-hint compat-role-note" role="status">
+                  {serviceSwapNote}
+                </p>
+              ) : null}
+            </div>
+            <div className="compat-field">
+              <label>
+                Client repository
+                <NativeSelect
+                  aria-label="Client repository"
+                  aria-describedby={clientRoleError ? clientRoleNoteId : undefined}
+                  options={repoOptions}
+                  value={cliRepoId}
+                  onChange={handleClientRepoChange}
+                  disabled={disabled || submitting}
+                />
+              </label>
+              {clientRoleError ? (
+                <p id={clientRoleNoteId} className="compat-error" role="alert">
+                  {clientRoleError}
+                </p>
+              ) : null}
+            </div>
             <label>
               Service current ref
               <input className="dialog-field" value={svcCurRef} onChange={(e) => setSvcCurRef(e.target.value)} disabled={disabled || submitting} />
