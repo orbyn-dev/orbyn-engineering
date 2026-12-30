@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -511,5 +513,62 @@ describe("PermissionsSafetySection", () => {
       if (origZoom) document.documentElement.style.setProperty("zoom", origZoom);
       else document.documentElement.style.removeProperty("zoom");
     }
+  });
+
+  it("UX-626: pairs concise failure alert and wrapping manual path directly with Retry inside #general-accessibility across both steps, retries, and intentional focus moves", async () => {
+    let retryAttempt = 0;
+    const tccErr = (ax: boolean, msg: string) => ({
+      supported: true, open: false, accessibility: ax, screen_recording: false, all_granted: false,
+      step: ax ? "screen_recording" : "accessibility", step_index: ax ? 2 : 1, total_steps: 2, pane_open_error: msg,
+    });
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === "computer_permissions_status") {
+        return { platform: "macos", accessibility: false, screen_recording: false, microphone: false, all_granted: false, polling: false, panes: [] };
+      }
+      if (cmd === "computer_use_tcc_status") return tccErr(false, "Could not open Accessibility in System Settings.");
+      if (cmd === "open_computer_use_grant_companion") {
+        retryAttempt += 1;
+        return retryAttempt === 1
+          ? tccErr(false, "Still unable to open Accessibility.")
+          : tccErr(true, "Could not open Screen Recording in System Settings.");
+      }
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+
+    const user = userEvent.setup();
+    const { container } = render(<PermissionsSafetySection />);
+    const accessibilityRow = container.querySelector<HTMLElement>("#general-accessibility")!;
+    const screenRecordingRow = container.querySelector<HTMLElement>("#general-screen-recording")!;
+
+    // Step 1 initial failure: alert + manual path live inside #general-accessibility before #general-screen-recording.
+    const alertBox = await screen.findByTestId("safety-computer-grant-alert");
+    const retryBtn = screen.getByRole("button", { name: "Retry System Settings" });
+    const manualPath = screen.getByTestId("safety-computer-manual-path");
+    expect(accessibilityRow.contains(retryBtn)).toBe(true);
+    expect(accessibilityRow.contains(alertBox)).toBe(true);
+    expect(screenRecordingRow.contains(alertBox)).toBe(false);
+    expect(alertBox.compareDocumentPosition(screenRecordingRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open Accessibility in System Settings.");
+    expect(manualPath).toHaveTextContent("System Settings → Privacy & Security → Accessibility");
+
+    // Retry while keeping focus on Retry updates step 1 and then advances to step 2 failure with updated manual path.
+    await user.click(retryBtn);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Still unable to open Accessibility.");
+
+    // Intentional focus move before step-2 simulated failure preserves focus while keeping alert + manual path paired with Retry.
+    const addAppInput = screen.getByRole("textbox", { name: "Add protected app" });
+    addAppInput.focus();
+    expect(document.activeElement).toBe(addAppInput);
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
+    expect(document.activeElement).toBe(addAppInput);
+    expect(accessibilityRow.contains(screen.getByTestId("safety-computer-grant-alert"))).toBe(true);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open Screen Recording in System Settings.");
+    expect(screen.getByTestId("safety-computer-manual-path")).toHaveTextContent("System Settings → Privacy & Security → Screen & System Audio Recording");
+
+    // Wrapping rules keep long error and manual directions compact and breakable on narrow viewports.
+    const css = readFileSync(join(process.cwd(), "src/features/settings/styles/design-sections.css"), "utf8");
+    expect(css).toMatch(/\.safety-computer-grant-error\s*\{[^}]*overflow-wrap:\s*anywhere;[^}]*white-space:\s*normal;/);
+    expect(css).toMatch(/\.safety-computer-manual-path\s*\{[^}]*overflow-wrap:\s*anywhere;[^}]*white-space:\s*normal;/);
   });
 });

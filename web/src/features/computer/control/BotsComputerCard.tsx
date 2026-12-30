@@ -161,19 +161,21 @@ export function BotsComputerCard({ desktopSupported = false, backendDisconnected
             {canOpenCompanion && !isAwake && !stopping && !pausedByHuman && allGranted && onWake ? <Button small disabled={busy} onClick={onWake}>Wake computer</Button> : null}
           </div>
           {displayedGrantError ? (
-            <div className="bots-computer-error-row">
-              <p className="bots-computer-error" role="alert" data-testid="bots-computer-grant-error">
-                {displayedGrantError}
-              </p>
+            <div className="bots-computer-error-row" data-testid="bots-computer-error-row">
+              <div className="bots-computer-error-copy">
+                <p className="bots-computer-error" role="alert" data-testid="bots-computer-grant-error">
+                  {displayedGrantError}
+                </p>
+                {!tccUnsupported && !backendDisconnected ? (
+                  <span className="bots-computer-manual-path" data-testid="bots-computer-manual-path">
+                    {manualPath}
+                  </span>
+                ) : null}
+              </div>
               {onOpenManualSettings && canOpenCompanion ? (
                 <Button small tone="quiet" onClick={() => onOpenManualSettings(manualPane)}>
                   Open System Settings
                 </Button>
-              ) : null}
-              {!tccUnsupported && !backendDisconnected ? (
-                <span className="bots-computer-manual-path" data-testid="bots-computer-manual-path">
-                  {manualPath}
-                </span>
               ) : null}
             </div>
           ) : null}
