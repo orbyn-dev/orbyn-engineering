@@ -268,7 +268,6 @@ function CrewActivityContent({
     // Receipts reload on return. Don't steal focus if the person has already moved on.
     if (document.activeElement !== allFilter.current) return;
     button.focus({ preventScroll: true });
-    button.scrollIntoView?.({ block: "nearest" });
   };
   const openRecord = (destination: RecordDestinationId) => {
     if (!project) return;
