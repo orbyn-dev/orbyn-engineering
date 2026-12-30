@@ -21,7 +21,8 @@ function Routed() {
     return () => window.removeEventListener("hashchange", read);
   }, []);
   const view = hash.includes("/escapes/dashboard") ? "dashboard" : hash.includes("/escapes/possible") ? "possible" : "log";
-  return <LiveEscapes view={view} initial="p-app" />;
+  const repo = new URLSearchParams(hash.split("?")[1] ?? "").get("repo") ?? "p-app";
+  return <LiveEscapes view={view} initial={repo} />;
 }
 
 beforeEach(() => {
@@ -85,5 +86,94 @@ describe("the Report tab", () => {
     expect(screen.getAllByText("Escape log", { selector: "b" })).toHaveLength(1);
     expect(screen.queryByText("Escape report", { selector: "b" })).toBeNull();
     expect(screen.getByRole("tab", { name: /^Possible/ })).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("supports keyboard Arrow/Home/End + Enter navigation across all three views while preserving the picked project (UX-648)", async () => {
+    const user = userEvent.setup();
+    const second = { ...project, id: "p-two", name: "second-repo" };
+    const seenUrls: string[] = [];
+    useWorkspace.setState({ projects: { data: [project, second], loading: false, error: null } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        seenUrls.push(url);
+        if (url.startsWith("/api/projects")) return new Response(JSON.stringify([project, second]), { status: 200 });
+        if (url.includes("/api/crew/preview")) return new Response(JSON.stringify({ enabled: true }), { status: 200 });
+        if (url.includes("/api/crew/escapes/thresholds"))
+          return new Response(JSON.stringify({ report_days: 60, follow_up_days: 14, min_merges: 10, rate_multiple: 2, stored: false }), { status: 200 });
+        if (url.includes("/api/crew/escapes/report"))
+          return new Response(JSON.stringify(escapeReportOf("figures", 60, 1_793_984_400)), { status: 200 });
+        if (url.includes("/api/crew/escapes/possible")) {
+          const isTwo = url.includes("project=p-two");
+          return new Response(
+            JSON.stringify({ project: isTwo ? "p-two" : "p-app", as_of: 1, total: isTwo ? 5 : 2, rows: [row({ id: isTwo ? "esc-two" : "esc-4", project: isTwo ? "p-two" : "p-app" })] }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/api/crew/escapes?")) {
+          const isTwo = url.includes("project=p-two");
+          return new Response(JSON.stringify(log({ project: isTwo ? "p-two" : "p-app", possible: isTwo ? 5 : 2 })), { status: 200 });
+        }
+        return new Response(JSON.stringify({ code: "not_found", message: "No such route." }), { status: 404 });
+      }),
+    );
+
+    render(<Routed />);
+    await screen.findByRole("tab", { name: "Possible 2" });
+
+    // Pick the second project via ProjectChip and verify tab links update before navigating.
+    await user.click(screen.getByRole("button", { name: project.name }));
+    await user.click(await screen.findByRole("menuitem", { name: second.name }));
+    await screen.findByRole("tab", { name: "Possible 5" });
+    expect(screen.getByRole("tab", { name: "All escapes" })).toHaveAttribute("href", "#/settings/crew/escapes?repo=p-two");
+    expect(screen.getByRole("tab", { name: "Possible 5" })).toHaveAttribute("href", "#/settings/crew/escapes/possible?repo=p-two");
+    expect(screen.getByRole("tab", { name: "Report" })).toHaveAttribute("href", "#/settings/crew/escapes/dashboard?repo=p-two");
+
+    // ArrowRight to Possible does not navigate until Enter is pressed.
+    const allTab = screen.getByRole("tab", { name: "All escapes" });
+    allTab.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Possible 5" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "All escapes" })).toHaveAttribute("aria-selected", "true");
+    expect(window.location.hash).toBe("#/settings/crew/escapes?repo=p-app");
+
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/5 possible escapes\./)).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/settings/crew/escapes/possible?repo=p-two");
+    expect(screen.getByRole("button", { name: second.name })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Possible 5" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Possible 5" }).tabIndex).toBe(0);
+
+    // ArrowRight to Report + Enter navigates to the full report host with p-two preserved.
+    screen.getByRole("tab", { name: "Possible 5" }).focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Report" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Escape report", { selector: "b" })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: "Merges and confirmed escapes per week" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/settings/crew/escapes/dashboard?repo=p-two");
+    expect(screen.getByRole("button", { name: second.name })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Report" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Report" }).tabIndex).toBe(0);
+    expect(seenUrls.some((url) => url.includes("/api/crew/escapes/report?project=p-two"))).toBe(true);
+
+    // ArrowRight wraps from Report back to All escapes, and Enter returns to the log for p-two.
+    screen.getByRole("tab", { name: "Report" }).focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "All escapes" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/crew/escapes?repo=p-two"));
+    expect(await screen.findByRole("tab", { name: "All escapes" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: second.name })).toBeInTheDocument();
+
+    // ArrowLeft wraps from All escapes to Report, and Enter returns to the report for p-two.
+    screen.getByRole("tab", { name: "All escapes" }).focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("tab", { name: "Report" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Escape report", { selector: "b" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/settings/crew/escapes/dashboard?repo=p-two");
+    expect(screen.getByRole("button", { name: second.name })).toBeInTheDocument();
   });
 });
