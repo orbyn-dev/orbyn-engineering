@@ -238,13 +238,32 @@ async fn provisional_evaluations_never_auto_promote_or_mutate_permanent_rules() 
     core.crew_immunity_propose_rule(&pid, sample_rule("rule-prop"))
         .unwrap();
 
-    // Missing evaluator fails closed and records zero runs.
+    // Default production evaluator fails closed on a checkout missing the fixture and records zero runs.
     assert!(matches!(
         core.crew_immunity_evaluate(
             &pid,
             ImmunityEvaluationRequest {
                 rule_id: "rule-prop".into(),
                 target: wire_cap("billing"),
+                target_revision: None,
+                run_id: None,
+                provisional: Some(true),
+            },
+        )
+        .await,
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(core.crew_immunity_list(&pid).unwrap().runs.is_empty());
+
+    // Missing evaluator fails closed and records zero runs.
+    core.set_immunity_evaluator_for_test(None);
+    assert!(matches!(
+        core.crew_immunity_evaluate(
+            &pid,
+            ImmunityEvaluationRequest {
+                rule_id: "rule-prop".into(),
+                target: wire_cap("billing"),
+                target_revision: None,
                 run_id: None,
                 provisional: Some(true),
             },
@@ -262,6 +281,7 @@ async fn provisional_evaluations_never_auto_promote_or_mutate_permanent_rules() 
             ImmunityEvaluationRequest {
                 rule_id: "rule-prop".into(),
                 target: wire_cap("billing"),
+                target_revision: None,
                 run_id: None,
                 provisional: Some(false),
             },
@@ -277,6 +297,7 @@ async fn provisional_evaluations_never_auto_promote_or_mutate_permanent_rules() 
             ImmunityEvaluationRequest {
                 rule_id: "rule-prop".into(),
                 target: wire_cap("billing"),
+                target_revision: None,
                 run_id: Some("prov-run-1".into()),
                 provisional: Some(true),
             },
@@ -311,6 +332,7 @@ async fn provisional_evaluations_never_auto_promote_or_mutate_permanent_rules() 
             ImmunityEvaluationRequest {
                 rule_id: "rule-prop".into(),
                 target: wire_cap("permissions"),
+                target_revision: None,
                 run_id: None,
                 provisional: Some(false),
             },
@@ -344,6 +366,7 @@ async fn provisional_evaluations_never_auto_promote_or_mutate_permanent_rules() 
                 ImmunityEvaluationRequest {
                     rule_id: "rule-prop".into(),
                     target: wire_cap("permissions"),
+                    target_revision: None,
                     run_id: Some("cancel-run-1".into()),
                     provisional: Some(false),
                 },
@@ -373,6 +396,7 @@ async fn provisional_evaluations_never_auto_promote_or_mutate_permanent_rules() 
             ImmunityEvaluationRequest {
                 rule_id: "rule-prop".into(),
                 target: wire_cap("permissions"),
+                target_revision: None,
                 run_id: None,
                 provisional: Some(true),
             },
@@ -406,6 +430,7 @@ async fn duplicate_in_flight_run_id_is_rejected_without_disturbing_live_cancel()
                 ImmunityEvaluationRequest {
                     rule_id: "rule-dup".into(),
                     target: wire_cap("permissions"),
+                    target_revision: None,
                     run_id: Some("dup-run-1".into()),
                     provisional: Some(true),
                 },
@@ -421,6 +446,7 @@ async fn duplicate_in_flight_run_id_is_rejected_without_disturbing_live_cancel()
             ImmunityEvaluationRequest {
                 rule_id: "rule-dup".into(),
                 target: wire_cap("permissions"),
+                target_revision: None,
                 run_id: Some("dup-run-1".into()),
                 provisional: Some(true),
             },
@@ -457,12 +483,14 @@ async fn concurrent_active_evaluations_accumulate_effectiveness_without_lost_upd
     let req1 = ImmunityEvaluationRequest {
         rule_id: "rule-conc".into(),
         target: wire_cap("billing"),
+        target_revision: None,
         run_id: Some("conc-run-1".into()),
         provisional: Some(false),
     };
     let req2 = ImmunityEvaluationRequest {
         rule_id: "rule-conc".into(),
         target: wire_cap("permissions"),
+        target_revision: None,
         run_id: Some("conc-run-2".into()),
         provisional: Some(false),
     };

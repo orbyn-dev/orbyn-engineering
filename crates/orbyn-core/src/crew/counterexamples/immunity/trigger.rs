@@ -99,6 +99,7 @@ pub fn evaluate_fix_trigger(event: &ConfirmedFixEvent) -> Result<FixTriggerPlan>
         requests.push(ImmunityEvaluationRequest {
             rule_id: event.rule_id.clone(),
             target: wire_capability(cap),
+            target_revision: None,
             run_id: Some(run_id),
             provisional: Some(true),
         });
