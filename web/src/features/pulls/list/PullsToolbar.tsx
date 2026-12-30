@@ -152,13 +152,13 @@ export function PullsToolbar(props: ToolbarProps) {
             {props.phoneRefresh}
           </div>
           <div className="pulls-sels">
-            <button type="button" className="pulls-sel" aria-haspopup="menu" aria-expanded={menu?.kind === "project"} data-on={menu?.kind === "project" || undefined} onClick={open("project")}>
+            <button type="button" className="pulls-sel" aria-haspopup="menu" aria-expanded={menu?.kind === "project"} data-on={menu?.kind === "project" || undefined} title={project?.name} onClick={open("project")}>
               <span className="pulls-dots" aria-hidden>
                 {dots.map((entry) => (
                   <i key={entry.id} className={`project-color-${entry.color}`} />
                 ))}
               </span>
-              {project ? project.name : "All projects"}
+              <span className="pulls-sel-label">{project ? project.name : "All projects"}</span>
               <ChevronDown size={14} aria-hidden />
             </button>
             {showRepoControl ? (
@@ -168,9 +168,10 @@ export function PullsToolbar(props: ToolbarProps) {
                 aria-haspopup="menu"
                 aria-expanded={menu?.kind === "repository"}
                 data-on={menu?.kind === "repository" || undefined}
+                title={activeRepo?.name}
                 onClick={open("repository")}
               >
-                {activeRepo ? activeRepo.name : "All repositories"}
+                <span className="pulls-sel-label">{activeRepo ? activeRepo.name : "All repositories"}</span>
                 <ChevronDown size={14} aria-hidden />
               </button>
             ) : null}
