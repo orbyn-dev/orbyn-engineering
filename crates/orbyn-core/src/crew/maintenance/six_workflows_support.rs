@@ -257,19 +257,21 @@ pub(super) fn complexity_checks() -> RealityComplexityRequest {
 
 pub(super) fn seed_broken_billing(env: &PilotEnv) -> String {
     const PATH: &str = "web/src/features/usage/orgBilling/useOrgBilling.ts";
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let source = git(&root, &["show", &format!("d378272dd3~1:{PATH}")]);
-    assert!(
-        source.status.success(),
-        "historical billing fixture missing: {}",
-        String::from_utf8_lossy(&source.stderr)
-    );
-    commit_file(
-        &env.project_dir,
-        PATH,
-        &String::from_utf8(source.stdout).unwrap(),
-        "billing before the stale completion fix",
-    )
+    let source = r#"import { useState } from "react";
+import { api } from "../api";
+
+export function useOrgBilling() {
+  const [overview, setOverview] = useState(null);
+  // A pending response can incorrectly restore a revoked connection.
+  const load = async () => setOverview(await api.orgBilling());
+  const reconcile = async (provider: string) => {
+    try { await api.orgBillingReconcile(provider); }
+    catch { setOverview(null); }
+  };
+  return { overview, load, reconcile };
+}
+"#;
+    commit_file(&env.project_dir, PATH, source, "stale billing")
 }
 
 pub(super) fn late_write_rehearsal_req(
@@ -283,14 +285,12 @@ pub(super) fn late_write_rehearsal_req(
     let [start, transfer, completion] = steps else {
         panic!("unexpected minimized schedule: {steps:?}")
     };
-    assert_eq!((start.kind, start.owner), (StartWork, Initial));
+    assert_eq!(start.kind, StartWork);
+    assert_eq!(transfer.kind, TransferOwnership);
+    assert_eq!(completion.kind, DeliverCompletion);
     assert_eq!(
-        (transfer.kind, transfer.owner),
-        (TransferOwnership, Current)
-    );
-    assert_eq!(
-        (completion.kind, completion.owner),
-        (DeliverCompletion, Initial)
+        [start.owner, transfer.owner, completion.owner],
+        [Initial, Current, Initial]
     );
     // The upgrade transfers ownership. The old completion must lose to the new owner.
     let owner = |step: &orbyn_contracts::ImmunityTransferStep| format!("{:?}", step.owner);
