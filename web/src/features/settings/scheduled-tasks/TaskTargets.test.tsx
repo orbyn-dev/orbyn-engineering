@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as fixtures from "../../../../mock/fixtures";
@@ -148,4 +148,110 @@ it("opens a fresh New scheduled task dialog under React StrictMode with zero pre
   const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
   expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveFocus();
   expect(within(dialog).queryByText("Give the task a name.")).toBeNull();
+});
+
+async function openBlankNewTask() {
+  ready();
+  window.location.hash = "#/tasks";
+  installMockFetch();
+  const user = userEvent.setup();
+  render(<ScheduledTasksPage />);
+  await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull());
+  await user.click(await screen.findByRole("button", { name: "New task" }));
+  const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
+  const name = within(dialog).getByRole("textbox", { name: "Name" });
+  const schedule = within(dialog).getByRole("button", { name: "Schedule" });
+  expect(name).toHaveFocus();
+  return { user, dialog, name, schedule };
+}
+
+it("UX-633: opens Schedule on the first pointer click from blank focused Name without pointer-down shift", async () => {
+  const { dialog, name, schedule } = await openBlankNewTask();
+  const nameField = name.closest(".field") as HTMLElement;
+  expect(nameField.querySelector(".field-error-placeholder")).toHaveAttribute("aria-hidden", "true");
+  expect(within(dialog).queryByText("Give the task a name.")).toBeNull();
+
+  // Simulate pointer press -> mousedown -> Name blur before pointerup/click.
+  fireEvent.pointerDown(schedule);
+  fireEvent.mouseDown(schedule);
+  fireEvent.blur(name);
+
+  // While the pointer is held down, validation stays deferred so wrapping cannot shift Schedule.
+  expect(within(dialog).queryByText("Give the task a name.")).toBeNull();
+  expect(name).not.toHaveAttribute("aria-invalid");
+  expect(nameField.querySelector(".field-error-placeholder")).not.toBeNull();
+
+  fireEvent.pointerUp(schedule);
+  fireEvent.mouseUp(schedule);
+  fireEvent.click(schedule);
+
+  expect(schedule).toHaveAttribute("aria-expanded", "true");
+  const listbox = screen.getByRole("listbox", { name: "Schedule" });
+  expect(listbox).toBeVisible();
+  expect(within(listbox).getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "Every few minutes", "At a time", "From a webhook", "After another thread",
+  ]);
+  const alert = within(dialog).getByRole("alert");
+  expect(alert).toHaveTextContent("Give the task a name.");
+  expect(name).toHaveAttribute("aria-invalid", "true");
+  expect(name).toHaveAccessibleDescription("Give the task a name.");
+  expect(nameField.querySelector(".field-error-placeholder")).toBeNull();
+});
+
+it("UX-633: opens Schedule on the first userEvent click from blank focused Name and preserves the error", async () => {
+  const { user, dialog, name, schedule } = await openBlankNewTask();
+  await user.click(schedule);
+  expect(schedule).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("listbox", { name: "Schedule" })).toBeVisible();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Give the task a name.");
+  expect(name).toHaveAttribute("aria-invalid", "true");
+  expect(name).toHaveAccessibleDescription("Give the task a name.");
+});
+
+it("UX-633: commits deferred Name validation if a pointer press is released without clicking Schedule", async () => {
+  const { dialog, name, schedule } = await openBlankNewTask();
+  fireEvent.pointerDown(schedule);
+  fireEvent.mouseDown(schedule);
+  fireEvent.blur(name);
+  expect(within(dialog).queryByText("Give the task a name.")).toBeNull();
+
+  fireEvent.mouseUp(document.body);
+  await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("Give the task a name."));
+  expect(name).toHaveAttribute("aria-invalid", "true");
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+it("UX-633: opens Schedule cleanly when blank Name was previously blurred or when Name is filled", async () => {
+  const first = await openBlankNewTask();
+  await first.user.tab();
+  expect(within(first.dialog).getByRole("alert")).toHaveTextContent("Give the task a name.");
+  expect(first.name).toHaveAttribute("aria-invalid", "true");
+  await first.user.click(first.schedule);
+  expect(first.schedule).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("listbox", { name: "Schedule" })).toBeVisible();
+  expect(within(first.dialog).getByRole("alert")).toHaveTextContent("Give the task a name.");
+
+  await first.user.click(within(first.dialog).getByRole("button", { name: "Cancel" }));
+  await first.user.click(await screen.findByRole("button", { name: "New task" }));
+  const reopened = await screen.findByRole("dialog", { name: "New scheduled task" });
+  const filledName = within(reopened).getByRole("textbox", { name: "Name" });
+  const filledSchedule = within(reopened).getByRole("button", { name: "Schedule" });
+  await first.user.type(filledName, "Nightly audit");
+  await first.user.click(filledSchedule);
+  expect(filledSchedule).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("listbox", { name: "Schedule" })).toBeVisible();
+  expect(within(reopened).queryByText("Give the task a name.")).toBeNull();
+  expect(filledName).not.toHaveAttribute("aria-invalid");
+  expect((filledName.closest(".field") as HTMLElement).querySelector(".field-error-placeholder")).not.toBeNull();
+});
+
+it("UX-633: never traps Tab validation after a secondary-button contextmenu press inside the dialog", async () => {
+  const { user, dialog, name } = await openBlankNewTask();
+  fireEvent.pointerDown(name, { button: 2 });
+  fireEvent.mouseDown(name, { button: 2 });
+  fireEvent.contextMenu(name);
+  await user.tab();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Give the task a name.");
+  expect(name).toHaveAttribute("aria-invalid", "true");
+  expect(name).toHaveAccessibleDescription("Give the task a name.");
 });
