@@ -82,6 +82,7 @@ impl Core {
         let dispatched_receipts = self
             .store
             .list_crew_routine_receipts_by_status(project_id, RoutineReceiptStatus::Dispatched)?;
+        let maintenance_jobs = self.store.list_maintenance_jobs(project_id)?;
         Ok(read::aggregate(read::BriefingSnapshot {
             project_id: project_id.to_owned(),
             decisions,
@@ -91,6 +92,7 @@ impl Core {
             routines,
             paused_receipts,
             dispatched_receipts,
+            maintenance_jobs,
             generated_at: now(),
         }))
     }

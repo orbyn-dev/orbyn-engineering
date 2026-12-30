@@ -467,6 +467,7 @@ impl Core {
             core.settle_held_background_task(task, why);
         }
         core.apply_login_preference()?;
+        core.reconcile_autonomous_maintenance_on_startup()?;
         core.wire_changes();
         Ok(core)
     }

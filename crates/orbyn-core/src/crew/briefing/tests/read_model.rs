@@ -379,6 +379,7 @@ fn full_snapshot() -> BriefingSnapshot {
         routines,
         paused_receipts,
         dispatched_receipts,
+        maintenance_jobs: vec![],
         generated_at: AT.into(),
     }
 }
@@ -578,6 +579,7 @@ fn an_empty_snapshot_produces_empty_buckets_actions_and_routines() {
         routines: vec![],
         paused_receipts: vec![],
         dispatched_receipts: vec![],
+        maintenance_jobs: vec![],
         generated_at: "2026-12-17T00:00:00Z".into(),
     });
     assert_eq!(briefing.project_id, "empty");
