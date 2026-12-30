@@ -63,6 +63,8 @@ use {
 };
 
 #[cfg(test)]
+mod matching_replay_tests;
+#[cfg(test)]
 mod matching_tests;
 #[cfg(test)]
 mod tests;
