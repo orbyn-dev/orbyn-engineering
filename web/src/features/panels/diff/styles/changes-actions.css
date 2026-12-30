@@ -61,10 +61,60 @@
   margin: 0;
   padding: 6px 12px 0;
 }
-/* The turn and commit pickers: a row of a commit reads hash, subject, author and time. */
+/* The turn, commit, and changes header menus: stay inside the zoomed viewport without clipping rows or focus outlines. */
 .popup-menu[aria-label="Turn"],
 .popup-menu[aria-label="Commit"] {
-  max-width: calc(100vw - 16px);
+  max-width: var(--changes-menu-max-w, calc(100vw - 16px));
+}
+.popup-menu[aria-label="Compare"],
+.popup-menu[aria-label="Scope"],
+.popup-menu[aria-label="View options"] {
+  max-width: min(320px, var(--changes-menu-max-w, calc(100vw - 16px)));
+}
+.popup-menu[aria-label="Turn"] button {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding-block: 5px;
+}
+.popup-menu[aria-label="Turn"] button > span:not(.menu-lead) {
+  min-width: 0;
+  max-width: 100%;
+}
+.popup-menu[aria-label="Turn"] .menu-shortcut {
+  min-width: 0;
+  max-width: 100%;
+  padding-left: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.popup-menu[aria-label="Commit"] button {
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.popup-menu[aria-label="Commit"] .menu-heading {
+  overflow-wrap: anywhere;
+}
+.popup-menu[aria-label="Compare"] button {
+  min-width: 0;
+  max-width: 100%;
+}
+.popup-menu[aria-label="Compare"] button > svg {
+  flex: none;
+}
+.popup-menu[aria-label="Compare"] button > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.popup-menu[aria-label="Compare"] .menu-shortcut {
+  flex: none;
+  padding-left: 10px;
 }
 .popup-menu .pk-hash {
   flex: none;

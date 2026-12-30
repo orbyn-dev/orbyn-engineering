@@ -2,7 +2,7 @@ import { CircleAlert, FileDiff as DiffIcon, GitPullRequest, Undo2 } from "lucide
 import type { BranchInfo, Thread } from "../../../../api/types";
 import { createPullRequestPlan } from "../../../../product/git/plans";
 import { Button } from "../../../../ui/controls";
-import { Menu, type MenuItem } from "../../../../ui/Menu";
+import type { MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
 import { TrustRepo, type usePickedRepo } from "../../../repos";
 import { openInEditor } from "../../files/openInEditor";
@@ -10,7 +10,7 @@ import { DIFF_SOURCES, type DiffSource } from "../ChangesHeader";
 import { GitActionDialog } from "../GitActionDialog";
 import { RestoreFilesDialog } from "../RestoreFilesDialog";
 import type { useHunkActions } from "../useHunkActions";
-import { NEAREST, Placeholders, pickerWidth } from "./DiffHelpers";
+import { CappedMenu, NEAREST, Placeholders, pickerWidth } from "./DiffHelpers";
 
 export function DiffHunkAlerts({
   hunkActions,
@@ -81,7 +81,7 @@ export function DiffPickerMenu({
   return (
     <Presence>
       {pickerAt && pickerItems.length > 0 && (source === "turn" || source === "commit") ? (
-        <Menu
+        <CappedMenu
           x={pickerAt.x}
           y={pickerAt.y}
           label={source === "turn" ? "Turn" : "Commit"}
