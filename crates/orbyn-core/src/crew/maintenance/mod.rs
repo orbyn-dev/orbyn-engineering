@@ -29,6 +29,10 @@ mod autonomous_helpers;
 mod autonomous_pilot_support;
 #[cfg(test)]
 mod autonomous_pilot_tests;
+mod continuous;
+mod hooks;
+#[cfg(test)]
+mod production_automation_tests;
 mod verification;
 
 pub use autonomous::MaintenanceContextOverrides;
@@ -240,6 +244,7 @@ impl Core {
                 affected.push(updated);
             }
         }
+        self.hook_features_marked_at_risk(project_id, changed_paths, &affected);
         Ok(affected)
     }
 
@@ -274,7 +279,8 @@ impl Core {
         }
 
         let ts = now();
-        self.store
+        let updated = self
+            .store
             .record_crew_feature_revalidation(RevalidateFeatureParams {
                 project_id,
                 feature_id,
@@ -282,7 +288,9 @@ impl Core {
                 passed,
                 evidence_uri: clean_uri.as_deref(),
                 checked_at: &ts,
-            })
+            })?;
+        self.hook_feature_revalidation(project_id, &updated, &rev, passed);
+        Ok(updated)
     }
 
     /// Requests authorization for a bounded repair proposal on an `Invalidated`/`AtRisk` feature.
@@ -436,7 +444,10 @@ impl Core {
         if affected_files.is_empty() {
             return Ok(Vec::new());
         }
-        self.mark_features_at_risk_for_change(project_id, affected_files, &[], &[])
+        let affected =
+            self.mark_features_at_risk_for_change(project_id, affected_files, &[], &[])?;
+        self.hook_semantic_drift(project_id, affected_files, &affected);
+        Ok(affected)
     }
 
     /// Live design frame-change drift producer: changed orbyn-designs frame ids challenge
@@ -486,6 +497,7 @@ impl Core {
             orbyn_contracts::RoutineTriggerKind::DesignChange,
             &revision,
         )?;
+        self.hook_design_frames(project_id, &changed_frames, &revision);
         Ok(affected)
     }
 
@@ -529,6 +541,7 @@ impl Core {
             orbyn_contracts::RoutineTriggerKind::DependencyUpdate,
             &revision,
         )?;
+        self.hook_dependency_change(project_id, &key, &revision);
         Ok(affected)
     }
 }

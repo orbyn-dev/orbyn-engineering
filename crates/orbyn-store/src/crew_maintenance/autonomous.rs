@@ -1,7 +1,9 @@
 //! Durable Autonomous Engineering Maintenance policies and deduplicated jobs.
 //! Every project-scoped mutation verifies project trust and writes an audit row first.
 
-use orbyn_contracts::{AutonomousJobStatus, AutonomousMaintenanceJob, AutonomousMaintenancePolicy};
+use orbyn_contracts::{
+    AutonomousJobStatus, AutonomousMaintenanceJob, AutonomousMaintenancePolicy, AutonomousWorkflow,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
@@ -217,6 +219,64 @@ impl Store {
         })
     }
 
+    /// Atomically settles a maintenance job by adding elapsed spend and never overwriting `Cancelled`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn settle_maintenance_job(
+        &self,
+        project_id: &str,
+        job_key: &str,
+        status: AutonomousJobStatus,
+        receipt_confirmed: bool,
+        add_time_secs: u32,
+        add_cost_cents: u32,
+        summary: &str,
+        escalation_reason: Option<&str>,
+        updated_at: &str,
+    ) -> Result<AutonomousMaintenanceJob> {
+        self.commit(|tx, _| {
+            check_trusted_conn(tx, project_id)?;
+            let current = fetch_job(tx, project_id, job_key)?
+                .ok_or_else(|| CoreError::NotFound("maintenance_job".into()))?;
+            let cancelled = current.status == AutonomousJobStatus::Cancelled;
+            let next_status = if cancelled {
+                AutonomousJobStatus::Cancelled
+            } else {
+                status
+            };
+            let next_receipt = !cancelled && receipt_confirmed;
+            let next_sum = if cancelled { &current.summary } else { summary };
+            let next_esc = if cancelled {
+                current.escalation_reason.as_deref()
+            } else {
+                escalation_reason
+            };
+            let status_str = wire_name(next_status)?;
+            let total_secs = current.spent_time_secs.saturating_add(add_time_secs);
+            let total_cost = current.spent_cost_cents.saturating_add(add_cost_cents);
+            audit(
+                tx,
+                project_id,
+                "settle_job",
+                "crew",
+                json!({ "jobKey": job_key, "previousStatus": wire_name(current.status)?, "status": status_str, "receiptConfirmed": next_receipt }),
+            )?;
+            tx.execute(
+                "UPDATE crew_maintenance_jobs
+                 SET status = ?1,
+                     receipt_confirmed = CASE WHEN ?2 THEN 1 ELSE 0 END,
+                     spent_time_secs = ?3, spent_cost_cents = ?4, summary = ?5,
+                     escalation_reason = ?6, updated_at = ?7
+                 WHERE project_id = ?8 AND job_key = ?9",
+                params![
+                    status_str, next_receipt, i64::from(total_secs), i64::from(total_cost),
+                    next_sum, next_esc, updated_at, project_id, job_key,
+                ],
+            )?;
+            fetch_job(tx, project_id, job_key)?
+                .ok_or_else(|| CoreError::NotFound("maintenance_job".into()))
+        })
+    }
+
     pub fn cancel_active_maintenance_jobs(
         &self,
         project_id: &str,
@@ -275,25 +335,27 @@ impl Store {
     }
 
     /// Counts durable autonomous repair attempts (only repair-attempt jobs carry `feature_key`
-    /// with `provisional_only = 0`) for `(project_id, feature_key, source_revision)`.
+    /// with `provisional_only = 0`) for `(project_id, workflow, feature_key, source_revision)`.
     pub fn count_autonomous_repairs_for_feature_rev(
         &self,
         project_id: &str,
+        workflow: AutonomousWorkflow,
         feature_key: &str,
         source_revision: &str,
     ) -> Result<u32> {
+        let wf = wire_name(workflow)?;
         let conn = self.reader();
         check_trusted_conn(&conn, project_id)?;
         let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM crew_maintenance_jobs
-             WHERE project_id = ?1 AND feature_key = ?2 AND source_revision = ?3
+             WHERE project_id = ?1 AND workflow = ?4 AND feature_key = ?2 AND source_revision = ?3
                AND provisional_only = 0
                AND (
                  status IN ('queued', 'running', 'completed', 'paused_uncertain_effect')
                  OR (status IN ('escalated', 'cancelled', 'blocked')
                      AND (had_external_side_effect = 1 OR spent_time_secs > 0 OR spent_cost_cents > 0))
                )",
-            params![project_id, feature_key, source_revision],
+            params![project_id, feature_key, source_revision, wf],
             |row| row.get(0),
         )?;
         Ok(u32::try_from(count.max(0)).unwrap_or(u32::MAX))

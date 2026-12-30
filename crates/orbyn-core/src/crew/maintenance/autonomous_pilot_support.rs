@@ -28,6 +28,7 @@ pub(super) struct PilotRunner {
     pub(super) pass: AtomicBool,
     pub(super) auto_fix: AtomicBool,
     pub(super) hold_cancel: AtomicBool,
+    pub(super) fail_err: AtomicBool,
 }
 
 #[async_trait]
@@ -52,6 +53,12 @@ impl ScenarioRunner for PilotRunner {
         _: Duration,
         mut cancel: watch::Receiver<bool>,
     ) -> std::result::Result<RunnerResponse, RunnerFailure> {
+        if self.fail_err.load(Ordering::SeqCst) {
+            return Err(RunnerFailure {
+                reason: "simulated runner crash".into(),
+                timed_out: false,
+            });
+        }
         if self.hold_cancel.load(Ordering::SeqCst) {
             while !*cancel.borrow() && cancel.changed().await.is_ok() {}
             return Err(RunnerFailure {
@@ -98,12 +105,13 @@ pub(super) struct PilotEnv {
     mk_driver: fn(Arc<PilotRunner>) -> Arc<dyn EngineDriver>,
 }
 
-fn pilot_cfg(data_dir: &Path) -> CoreConfig {
+fn pilot_cfg(data_dir: &Path, watch: Option<Duration>) -> CoreConfig {
     let mut cfg = CoreConfig::new(data_dir.join("data"), "http://127.0.0.1:1".into());
     cfg.engines.lookup_latest = false;
     cfg.engines.known_engine_ids = Some(Vec::new());
     cfg.crew_preview = true;
     cfg.crew_confine_workers = false;
+    cfg.dev_background_watch_interval = watch;
     cfg
 }
 
@@ -144,13 +152,23 @@ impl PilotEnv {
         auto_fix: bool,
         mk_driver: fn(Arc<PilotRunner>) -> Arc<dyn EngineDriver>,
     ) -> Self {
+        Self::open_with_watch(pass, auto_fix, None, mk_driver).await
+    }
+
+    pub(super) async fn open_with_watch(
+        pass: bool,
+        auto_fix: bool,
+        watch: Option<Duration>,
+        mk_driver: fn(Arc<PilotRunner>) -> Arc<dyn EngineDriver>,
+    ) -> Self {
         let dir = TempDir::new();
         let runner = Arc::new(PilotRunner {
             pass: AtomicBool::new(pass),
             auto_fix: AtomicBool::new(auto_fix),
             hold_cancel: AtomicBool::new(false),
+            fail_err: AtomicBool::new(false),
         });
-        let core = Self::wire(dir.path(), &runner, mk_driver);
+        let core = Self::wire(dir.path(), watch, &runner, mk_driver);
         let path = dir.path().join("project");
         std::fs::create_dir_all(&path).unwrap();
         run_git(&path, &["init", "-q", "-b", "main"]);
@@ -191,10 +209,11 @@ impl PilotEnv {
 
     fn wire(
         data_dir: &Path,
+        watch: Option<Duration>,
         runner: &Arc<PilotRunner>,
         mk_driver: fn(Arc<PilotRunner>) -> Arc<dyn EngineDriver>,
     ) -> Arc<Core> {
-        let core = Arc::new(Core::open(pilot_cfg(data_dir)).unwrap());
+        let core = Arc::new(Core::open(pilot_cfg(data_dir, watch)).unwrap());
         core.engines.register(mk_driver(runner.clone()));
         core.runs.ensure_crew_bound(&core);
         core.set_counterexample_runner_for_test(Some(runner.clone()));
@@ -214,7 +233,7 @@ impl PilotEnv {
         } = self;
         core.runs.shutdown().await;
         drop(core);
-        let core = Self::wire(dir.path(), &runner, mk_driver);
+        let core = Self::wire(dir.path(), None, &runner, mk_driver);
         Self {
             dir,
             project_dir,
