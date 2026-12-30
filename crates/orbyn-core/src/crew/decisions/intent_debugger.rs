@@ -17,6 +17,12 @@ use orbyn_crew::intent_debugger::{
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 
+#[path = "intent_discover.rs"]
+mod intent_discover;
+#[cfg(test)]
+#[path = "intent_discover_tests.rs"]
+mod intent_discover_tests;
+
 const MAX_DEBUG_TEXT_CHARS: usize = 512;
 
 /// Caller-supplied observations and premises for a read-only architectural intent investigation.
@@ -63,7 +69,7 @@ impl Core {
         decision_id: &str,
         req: IntentDebugRequest,
     ) -> Result<WireIntentDebugReport> {
-        let (decision, version, revision) =
+        let (decision, version, mut revision) =
             self.load_decision_target(project_id, decision_id, req.target_revision.as_deref())?;
 
         if let Some(body_id) = req
@@ -77,17 +83,53 @@ impl Core {
                 "decisionId does not match route decision_id".into(),
             ));
         }
-        let premises = req.premises.into_iter().map(map_premise_in).collect();
-        let consumers = req
+
+        let project = self.store.project(project_id)?;
+        let explicit_revision = req
+            .target_revision
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let discovered = intent_discover::discover_project_intent_observations(
+            self,
+            &project,
+            &decision,
+            explicit_revision,
+        )?;
+        if explicit_revision.is_none()
+            && let Some(discovered_rev) = discovered.revision.as_deref()
+        {
+            revision = discovered_rev.to_owned();
+        }
+
+        let mut premises: Vec<DecisionPremise> =
+            req.premises.into_iter().map(map_premise_in).collect();
+        for cand in discovered.premises {
+            if !premises.iter().any(|p| p.id == cand.id) {
+                premises.push(cand);
+            }
+        }
+        let mut consumers: Vec<ConsumerObligation> = req
             .consumer_obligations
             .into_iter()
             .map(map_consumer_in)
             .collect();
-        let observations = req
+        append_extra_consumers(&mut consumers, discovered.extra_consumers);
+        let mut observations: Vec<WorkloadObservation> = req
             .observations
             .into_iter()
             .map(|obs| map_observation_in(&decision.id, &revision, obs))
             .collect();
+        for cand in discovered.observations {
+            if !observations.iter().any(|o| {
+                o.consumer_id == cand.consumer_id
+                    && o.check_id == cand.check_id
+                    && o.mode == cand.mode
+                    && o.arm == cand.arm
+            }) {
+                observations.push(cand);
+            }
+        }
 
         let (report, source_citation) = self.run_intent_investigation(
             project_id,
@@ -98,7 +140,31 @@ impl Core {
             consumers,
             observations,
         )?;
-        Ok(to_wire_report(report, source_citation))
+        Ok(to_wire_report(
+            report,
+            source_citation,
+            discovered.extra_citations,
+            discovered.sources,
+        ))
+    }
+
+    /// Matches active decisions affected by `changed_paths` and runs read-only
+    /// intent debugging with automatically discovered project observations.
+    pub fn crew_decisions_auto_debug_for_change(
+        &self,
+        project_id: &str,
+        changed_paths: &[String],
+    ) -> Result<Vec<WireIntentDebugReport>> {
+        self.decision_access(project_id)?;
+        let decisions = self.store.list_decisions(project_id)?;
+        let matches = super::intent_trigger::match_intent_debug_trigger(changed_paths, &decisions);
+        let mut reports = Vec::with_capacity(matches.len());
+        for item in matches {
+            let mut req = item.request;
+            req.target_revision = None;
+            reports.push(self.crew_decision_intent_debug(project_id, &item.decision_id, req)?);
+        }
+        Ok(reports)
     }
 
     fn load_decision_target(
@@ -316,9 +382,14 @@ fn push_citation(citations: &mut Vec<IntentSourceCitation>, maybe: Option<Source
 fn to_wire_report(
     report: IntentDebugReport,
     source_citation: Option<SourceCitation>,
+    extra_citations: Vec<SourceCitation>,
+    auto_discovered_sources: Vec<String>,
 ) -> WireIntentDebugReport {
     let mut provenance_citations = Vec::new();
     push_citation(&mut provenance_citations, source_citation);
+    for cit in extra_citations {
+        push_citation(&mut provenance_citations, Some(cit));
+    }
 
     let mut premise_verdicts = Vec::with_capacity(report.premise_findings.len());
     for finding in report.premise_findings {
@@ -365,6 +436,7 @@ fn to_wire_report(
         unknown_consumers,
         human_amendment_required: true,
         provenance_citations,
+        auto_discovered_sources,
     }
 }
 
@@ -382,7 +454,7 @@ fn sanitize_allow_empty(raw: &str) -> String {
         .collect()
 }
 
-fn sanitize_required(raw: &str, fallback: &str) -> String {
+pub(super) fn sanitize_required(raw: &str, fallback: &str) -> String {
     let clean = sanitize_allow_empty(raw);
     if clean.is_empty() {
         sanitize_allow_empty(fallback)
@@ -391,7 +463,7 @@ fn sanitize_required(raw: &str, fallback: &str) -> String {
     }
 }
 
-fn build_decision_citation(
+pub(super) fn build_decision_citation(
     version: &CrewDecisionVersion,
     decision_title: &str,
 ) -> Option<SourceCitation> {
@@ -412,7 +484,7 @@ fn build_decision_citation(
     })
 }
 
-fn watcher_citation(feature: &CrewFeatureHealth) -> Option<SourceCitation> {
+pub(super) fn watcher_citation(feature: &CrewFeatureHealth) -> Option<SourceCitation> {
     let rev = feature
         .verified_revision
         .as_deref()
