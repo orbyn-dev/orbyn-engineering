@@ -140,7 +140,11 @@ export function ComposerBar({
         multiple
         hidden
         aria-label="Attach files"
-        onChange={(event) => upload(event.target.files)}
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (files.length > 0) upload(files);
+        }}
       />
       <div className="composer-pill">
         {field}

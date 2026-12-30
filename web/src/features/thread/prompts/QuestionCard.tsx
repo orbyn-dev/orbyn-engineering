@@ -195,9 +195,9 @@ function QuestionAttachControl({
         aria-label={`Attach a file to ${question.question}`}
         disabled={disabled}
         onChange={(event) => {
-          const file = event.target.files?.[0];
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
           if (file) onAttach(file);
-          event.target.value = "";
         }}
       />
       <button

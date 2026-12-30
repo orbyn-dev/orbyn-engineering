@@ -12,7 +12,7 @@ export function AttachFilesButton({
   accept,
 }: {
   filePicker: RefObject<HTMLInputElement | null>;
-  onPick(files: FileList | null): void;
+  onPick(files: FileList | File[] | null): void;
   /** Visible name and aria-label; the main composer and direct composer both read "Attach files". */
   label?: string;
   disabled?: boolean;
@@ -30,7 +30,11 @@ export function AttachFilesButton({
         aria-label={label}
         accept={accept}
         disabled={disabled}
-        onChange={(event) => onPick(event.target.files)}
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          onPick(files);
+        }}
       />
       <IconButton
         label={label}

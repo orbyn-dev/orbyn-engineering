@@ -91,9 +91,11 @@ export function useAttachments(thread: Thread, setError: (message: string | null
 
   /** Each file starts at once and ends up kept or refused on its own. */
   const upload = (files: FileList | File[] | null) => {
-    if (!files || files.length === 0) return;
+    const selected = files ? Array.from(files) : [];
+    if (filePicker.current) filePicker.current.value = "";
+    if (selected.length === 0) return;
     setError(null);
-    const added: ShownAttachment[] = [...files].map((file) => {
+    const added: ShownAttachment[] = selected.map((file) => {
       const kind = conversionKindOf(file);
       return {
         key: crypto.randomUUID(),
@@ -108,7 +110,6 @@ export function useAttachments(thread: Thread, setError: (message: string | null
     });
     setAttachments((current) => [...current, ...added]);
     added.forEach(startUpload);
-    if (filePicker.current) filePicker.current.value = "";
   };
 
   return { attachments, setAttachments, getAttachments, filePicker, uploading, startUpload, upload, cancel };
