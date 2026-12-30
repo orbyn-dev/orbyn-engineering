@@ -4,13 +4,14 @@ import { routeHref } from "../../../product/state/route";
 import { AllRepos } from "./AllRepos";
 import { AreaModes } from "./AreaModes";
 import { PeriodChoice, ProjectMenu, type Choosable } from "./Controls";
+import { Ic } from "../shared/parts";
 import { OutcomeDigestCard } from "../brief/OutcomeDigestCard";
 import { Failure } from "./Failure";
 import { Bars, Tile } from "./parts";
 import { AreaTable, EngineTable } from "./Tables";
 import { Tiles, type Metric } from "./Tiles";
 import { PERIODS, dashboardClient, type DashboardClient, type Period } from "./contract";
-import { CHECKS_TEXT, NEEDED_TEXT, dayLong, mergesOf, waitingKindLabel, workingWhyLabel, type DashLive, type DashModel } from "./model";
+import { CHECKS_TEXT, NEEDED_TEXT, dayLong, mergesOf, text, waitingKindLabel, workingWhyLabel, type DashLive, type DashModel } from "./model";
 import { ALL, readChoice, writeChoice } from "./prefs";
 import { useModel } from "./useDashboard";
 import "./dashboard.css";
@@ -26,6 +27,8 @@ export interface DashboardProps {
   compact?: boolean;
   /** Hide the inner ProjectMenu when embedded inside a host that already owns the project selector. */
   hideProjectMenu?: boolean;
+  /** Show the active project name beside or below the Dashboard heading when the host header picker is hidden. */
+  showProjectName?: boolean;
   /** Hide the repo-local Needs you tile when the app shell's sidebar Inbox badge owns that count. */
   hideNeedsYou?: boolean;
   /** A project the address named. */
@@ -242,7 +245,7 @@ function ProjectView({ client, id, days, compact, hideNeedsYou, metric, onMetric
  * hold and omits unavailable metrics cleanly rather than fabricating zeros. Every tile says the number of merges it rests
  * on, a rate shows only from the minimum sample, and cost stays per engine in its own unit.
  */
-export function Dashboard({ projects, client: given, sample, compact, hideProjectMenu = false, hideNeedsYou = false, wanted, wantedDays, onChoice, onResolved, initial }: DashboardProps) {
+export function Dashboard({ projects, client: given, sample, compact, hideProjectMenu = false, showProjectName = false, hideNeedsYou = false, wanted, wantedDays, onChoice, onResolved, initial }: DashboardProps) {
   const client = given ?? dashboardClient();
   const [kept] = useState(() => (sample ? { project: null, days: null } : readChoice()));
   const valid = (id: string | null | undefined): id is string =>
@@ -284,10 +287,24 @@ export function Dashboard({ projects, client: given, sample, compact, hideProjec
       onChoice?.(next, period);
     }
   };
+  const activeProjectLabel = project === ALL
+    ? "All projects"
+    : text(projects.find((entry) => entry.id === project)?.name, Number.POSITIVE_INFINITY) || (project ? "Unnamed project" : "");
+  const showActiveProject = hideProjectMenu && showProjectName && activeProjectLabel !== "";
   return (
     <section className="cx-dash" aria-label="Crew dashboard" data-compact={compact ? "" : undefined}>
       <div className="cx-t10hd">
         <h2>Dashboard</h2>
+        {showActiveProject ? (
+          <span
+            className="cx-dash-project"
+            role="note"
+            aria-label={`Project: ${activeProjectLabel}`}
+          >
+            <Ic n="folder" sm />
+            <span className="cx-dash-project-name">{activeProjectLabel}</span>
+          </span>
+        ) : null}
         {sample ? <span className="cx-rtag cx-lo">Sample data</span> : null}
         <span className="cx-rtag cx-lo">This device only</span>
         <span className="cx-t10sp">
