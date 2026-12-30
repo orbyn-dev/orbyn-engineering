@@ -174,6 +174,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "Crew Futures: person key, local only, Preview, delete a stopped experiment belonging to this project",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/time-machine/replay",
+        "core crew_time_machine_replay: Preview, person transport, trusted Git project, bounded disposable clone replay with zero source history mutation; local only",
+    ),
+    (
         "PUT",
         "/api/crew/projects/{id}/profile",
         "core crew_save_project_profile: Preview, person transport, known project, enforces Region A transitions, StrictDepthOne max_depth=1, and NoSilentModelSwap, audited in same transaction; local only",

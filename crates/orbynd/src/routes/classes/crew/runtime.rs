@@ -227,4 +227,9 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/crew/projects/{id}/maintenance/design-frames",
         "Crew Maintenance: person key, local only, Preview, report changed design frames that mark bound features at risk and route DesignChange routines",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/time-machine/replay",
+        "Crew Time Machine: person key, local only, Preview, replay alternative history in a disposable clone without mutating source",
+    ),
 ];
