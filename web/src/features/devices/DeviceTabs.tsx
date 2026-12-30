@@ -1,7 +1,8 @@
 import { MoreHorizontal, Plus, X } from "lucide-react";
-import { useEffect, useRef, useState, type FocusEvent } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
+import { tabKeys } from "../../ui/tabKeys";
 import type { Device } from "./contract";
 import { plain, stateLabel, tabName } from "./model";
 
@@ -37,7 +38,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const pendingFocusTabId = useRef<string | null>(null);
-  const pendingCloseFocus = useRef<{ closedId: string; nextTabId: string | null } | null>(null);
+  const pendingCloseFocus = useRef<{ closedId: string; nextTabId: string | null; wasActive: boolean } | null>(null);
   const cancelled = useRef(false);
   const menuOpened = useRef(false);
 
@@ -45,6 +46,8 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
   const labelOf = (device: Device) => tabName(names[device.id], plain(device.name, 60));
   const tabs = open.map(deviceOf).filter((device): device is Device => device !== undefined);
   const openKey = tabs.map((device) => device.id).join("\0");
+  const activeTab = tabs.find((device) => device.id === active);
+  const tabStopId = activeTab?.id ?? tabs[0]?.id ?? null;
 
   const editingId = editing?.id;
   useEffect(() => {
@@ -68,7 +71,8 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
     pendingCloseFocus.current = null;
     const activeEl = document.activeElement;
     if (activeEl !== null && activeEl !== document.body) return;
-    const target = (pending.nextTabId ? tabRefs.current.get(pending.nextTabId) : null) ?? addButtonRef.current;
+    const preferredId = pending.wasActive ? (tabStopId ?? pending.nextTabId) : pending.nextTabId;
+    const target = (preferredId ? tabRefs.current.get(preferredId) : null) ?? addButtonRef.current;
     target?.focus();
     // `openKey` tracks the exact ordered list of rendered tab ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -123,10 +127,18 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
     }
   };
 
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (editing || event.defaultPrevented || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    tabKeys(event, (index) => {
+      const target = tabs[index];
+      if (target && target.id !== active) onSelect(target.id);
+    });
+  };
+
   return (
     <div className="dev-tabs">
       <div className="dev-tab-bar" onFocus={revealFocused}>
-        <div ref={tabListRef} className="dev-tab-row" role="tablist" aria-label="Device tabs">
+        <div ref={tabListRef} className="dev-tab-row" role="tablist" aria-label="Device tabs" onKeyDown={handleTabKeyDown}>
           {tabs.map((device, index) => {
             const name = labelOf(device);
             const on = device.id === active;
@@ -166,6 +178,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
                     role="tab"
                     className="dev-tab"
                     aria-selected={on}
+                    tabIndex={device.id === tabStopId ? 0 : -1}
                     title={name}
                     onClick={() => onSelect(device.id)}
                     onDoubleClick={() => { cancelled.current = false; setEditing({ id: device.id, value: name }); }}
@@ -195,7 +208,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
                   disabled={busy}
                   onClick={() => {
                     const nextTab = tabs[index + 1] ?? tabs[index - 1] ?? null;
-                    pendingCloseFocus.current = { closedId: device.id, nextTabId: nextTab?.id ?? null };
+                    pendingCloseFocus.current = { closedId: device.id, nextTabId: nextTab?.id ?? null, wasActive: device.id === active };
                     onClose(device.id);
                   }}
                 >

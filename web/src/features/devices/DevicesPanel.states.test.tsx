@@ -475,7 +475,9 @@ it("keeps Open another device outside the scrollable tablist, scrolls focused co
     const firstClose = screen.getByRole("button", { name: "Close Pixel Fold tab" });
     const secondTab = screen.getByRole("tab", { name: "Pixel 8" });
     const secondClose = screen.getByRole("button", { name: "Close Pixel 8 tab" });
-    const sequence = [firstTab, firstMenu, firstClose, secondTab, secondClose, addButton];
+    expect(firstTab.tabIndex).toBe(0);
+    expect(secondTab.tabIndex).toBe(-1);
+    const sequence = [firstTab, firstMenu, firstClose, secondClose, addButton];
 
     screen.getByRole("button", { name: "Devices menu" }).focus();
     scrollIntoView.mockClear();
