@@ -10,8 +10,9 @@ import { resolveConfiguredBotAvatar, useCrewProfiles } from "../crewProfileStore
 import { goalRows, goalTime } from "../goalRows";
 import {
   projectGoalToBoardColumns, projectWorkerStrip,
-  type BoardColumn, type BoardStage, type BoardTaskCard, type WorkerStripCard,
+  type BoardColumn, type BoardTaskCard, type WorkerStripCard,
 } from "./liveBoardModel";
+import { useNarrowBoardReset } from "./useNarrowBoardReset";
 import { WorkerStrip } from "./WorkerStrip";
 import { useWorkerPreviewBindings } from "./workerPreviewClient";
 import "./liveBoard.css";
@@ -64,7 +65,8 @@ export function LiveCrewBoard({
 }: LiveCrewBoardProps) {
   const [leadOpen, setLeadOpen] = useState<boolean>(() => initialLeadDrawerOpen(defaultLeadOpen));
   const [pauseMenuOpen, setPauseMenuOpen] = useState(false);
-  const [narrowStageFilter, setNarrowStageFilter] = useState<BoardStage | "all">("all");
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [narrowStageFilter, setNarrowStageFilter] = useNarrowBoardReset(shellRef);
   const [detailSheetOpen, setDetailSheetOpen] = useState(false);
   const [inspectorFocusSeq, setInspectorFocusSeq] = useState(0);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
@@ -314,6 +316,7 @@ export function LiveCrewBoard({
 
   return (
     <div
+      ref={shellRef}
       className="lcb-shell"
       data-live-board="true"
       data-connection-state={stale ? "stale" : "live"}
