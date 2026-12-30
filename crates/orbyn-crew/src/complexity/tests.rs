@@ -13,12 +13,25 @@ fn p(s: &str) -> Vec<SourceUnit> {
 
 fn c(id: &str, units: Vec<SourceUnit>, cancel: bool, unc: bool, ms: u64) -> ComplexityCandidate {
     let evidence = BehavioralEvidence {
-        functional_passed: true,
-        cancellation_passed: cancel,
+        functional: PropertyVerdict::Passed,
+        cancellation: if cancel {
+            PropertyVerdict::Passed
+        } else {
+            PropertyVerdict::Failed
+        },
+        coverage: if unc {
+            PropertyVerdict::Failed
+        } else {
+            PropertyVerdict::Passed
+        },
+        timeout_budget: if ms <= 100 {
+            PropertyVerdict::Passed
+        } else {
+            PropertyVerdict::Failed
+        },
         checks_disagreed: unc,
-        coverage_complete: !unc,
-        elapsed_ms: ms,
-        timeout_budget_ms: 100,
+        elapsed_ms: Some(ms),
+        timeout_budget_ms: Some(100),
         failed_checks: vec![],
     };
     ComplexityCandidate {
@@ -86,4 +99,36 @@ fn parse<'a>(s: &'a str) -> impl Sized + use<'a> {
     let j = serde_json::to_string(&r).unwrap();
     let d: ComplexityComparisonReport = serde_json::from_str(&j).unwrap();
     assert_eq!(d, r);
+}
+
+#[test]
+fn unknown_required_properties_block_adoption_with_inconclusive_verdict() {
+    let ph = |s, h| vec![u("client.rs", s, false), u("helper.rs", h, true)];
+    let calls = "fn fetch_user(c: bool, n: u32) -> Result<u32, &'static str> { retry(c, n, 1) }\nfn fetch_orders(c: bool, n: u32) -> Result<u32, &'static str> { retry(c, n, 2) }";
+    let missing_cand = ComplexityCandidate {
+        id: "unknown-cancel-cov".into(),
+        units: ph(calls, HELPER),
+        evidence: BehavioralEvidence {
+            functional: PropertyVerdict::Passed,
+            cancellation: PropertyVerdict::Unknown,
+            coverage: PropertyVerdict::Unknown,
+            timeout_budget: PropertyVerdict::Passed,
+            checks_disagreed: false,
+            elapsed_ms: Some(15),
+            timeout_budget_ms: Some(100),
+            failed_checks: vec![],
+        },
+    };
+    let r = evaluate_candidates(&p(BASE), &[missing_cand], &ComplexityPolicy::default());
+    assert!(r.recommended_candidate_id.is_none());
+    let eval = &r.evaluations[0];
+    assert_eq!(eval.outcome, InconclusiveMissingEvidence);
+    assert_eq!(
+        eval.unknown_properties,
+        vec!["cancellation".to_string(), "coverage".to_string()]
+    );
+    assert_eq!(eval.functional_verdict, PropertyVerdict::Passed);
+    assert_eq!(eval.cancellation_verdict, PropertyVerdict::Unknown);
+    assert_eq!(eval.coverage_verdict, PropertyVerdict::Unknown);
+    assert_eq!(eval.performance_verdict, PropertyVerdict::Passed);
 }

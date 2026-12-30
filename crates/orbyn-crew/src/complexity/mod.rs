@@ -6,19 +6,66 @@ pub mod measure;
 mod tests;
 
 pub use measure::{ComplexityMetrics, SourceUnit, measure_source_set};
+pub use orbyn_contracts::PropertyVerdict;
 use serde::{Deserialize, Serialize};
 
 /// Deterministic check evidence attached to a complexity reduction candidate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BehavioralEvidence {
-    pub functional_passed: bool,
-    pub cancellation_passed: bool,
+    pub functional: PropertyVerdict,
+    pub cancellation: PropertyVerdict,
+    pub coverage: PropertyVerdict,
+    pub timeout_budget: PropertyVerdict,
     pub checks_disagreed: bool,
-    pub coverage_complete: bool,
-    pub elapsed_ms: u64,
-    pub timeout_budget_ms: u64,
+    pub elapsed_ms: Option<u64>,
+    pub timeout_budget_ms: Option<u64>,
     pub failed_checks: Vec<String>,
+}
+
+impl BehavioralEvidence {
+    /// Returns an all-`Unknown` evidence record when no measurement has been recorded.
+    pub fn unknown(timeout_budget_ms: Option<u64>) -> Self {
+        Self {
+            functional: PropertyVerdict::Unknown,
+            cancellation: PropertyVerdict::Unknown,
+            coverage: PropertyVerdict::Unknown,
+            timeout_budget: PropertyVerdict::Unknown,
+            checks_disagreed: false,
+            elapsed_ms: None,
+            timeout_budget_ms,
+            failed_checks: Vec::new(),
+        }
+    }
+
+    /// Computes the effective performance/timeout verdict from explicit state and timing bounds.
+    pub fn effective_performance_verdict(&self) -> PropertyVerdict {
+        if self.timeout_budget == PropertyVerdict::Failed
+            || matches!((self.elapsed_ms, self.timeout_budget_ms), (Some(e), Some(b)) if e > b)
+        {
+            PropertyVerdict::Failed
+        } else {
+            self.timeout_budget
+        }
+    }
+
+    /// Lists every required behavioral or structural property whose verdict is `Unknown`.
+    pub fn unknown_properties(&self) -> Vec<String> {
+        let mut unknown = Vec::new();
+        if self.functional == PropertyVerdict::Unknown {
+            unknown.push("functional".into());
+        }
+        if self.cancellation == PropertyVerdict::Unknown {
+            unknown.push("cancellation".into());
+        }
+        if self.coverage == PropertyVerdict::Unknown {
+            unknown.push("coverage".into());
+        }
+        if self.effective_performance_verdict() == PropertyVerdict::Unknown {
+            unknown.push("timeout_budget".into());
+        }
+        unknown
+    }
 }
 
 /// Policy gates controlling when a candidate can be recommended over baseline.
@@ -66,6 +113,7 @@ pub enum CandidateRejection {
 pub enum Outcome {
     RecommendedForHumanAdoption,
     UncertainKeepBaseline,
+    InconclusiveMissingEvidence,
     Rejected(CandidateRejection),
 }
 
@@ -77,6 +125,11 @@ pub struct CandidateEvaluation {
     pub metrics: ComplexityMetrics,
     pub reduction_permille: i32,
     pub added_dependencies: Vec<String>,
+    pub unknown_properties: Vec<String>,
+    pub functional_verdict: PropertyVerdict,
+    pub cancellation_verdict: PropertyVerdict,
+    pub coverage_verdict: PropertyVerdict,
+    pub performance_verdict: PropertyVerdict,
     pub outcome: Outcome,
     pub rationale: String,
 }
@@ -146,19 +199,39 @@ fn eval_one(b: &ComplexityMetrics, cand: &ComplexityCandidate, p: &ComplexityPol
     }
     let ok_min = bt > 0 && ct < bt && u64::from(bt - ct) * 1000 >= u64::from(bt) * u64::from(min_p);
     let ev = &cand.evidence;
-    let (fp, cp) = (ev.functional_passed, ev.cancellation_passed);
-    let (dis, cov) = (ev.checks_disagreed, ev.coverage_complete);
+    let fv = ev.functional;
+    let cv = ev.cancellation;
+    let cov_v = ev.coverage;
+    let perf_v = ev.effective_performance_verdict();
+    let unknown_properties = ev.unknown_properties();
+    let missing_required = fv == PropertyVerdict::Unknown
+        || cv == PropertyVerdict::Unknown
+        || perf_v == PropertyVerdict::Unknown
+        || (p.require_complete_coverage && cov_v == PropertyVerdict::Unknown);
+    let dis = ev.checks_disagreed;
     let shuf = m.primary_decision_points < b.primary_decision_points
         && m.helper_decision_points > b.helper_decision_points;
     let rationale;
-    let outcome = if !fp || !cp || !ev.failed_checks.is_empty() {
-        rationale = format!("rejected: func={fp} cancel={cp} {:?}", ev.failed_checks);
+    let outcome = if fv == PropertyVerdict::Failed
+        || cv == PropertyVerdict::Failed
+        || !ev.failed_checks.is_empty()
+    {
+        rationale = format!("rejected: func={fv:?} cancel={cv:?} {:?}", ev.failed_checks);
         Outcome::Rejected(BehavioralRegression)
-    } else if ev.elapsed_ms > ev.timeout_budget_ms {
-        rationale = format!("rejected: {}ms > {}ms", ev.elapsed_ms, ev.timeout_budget_ms);
+    } else if perf_v == PropertyVerdict::Failed {
+        rationale = format!(
+            "rejected: {:?}ms > {:?}ms",
+            ev.elapsed_ms, ev.timeout_budget_ms
+        );
         Outcome::Rejected(TimeoutBudgetExceeded)
-    } else if dis || (p.require_complete_coverage && !cov) {
-        rationale = format!("uncertain: {bt}->{ct} ({perm}‰), disagreed={dis}, cov={cov}");
+    } else if missing_required {
+        rationale = format!(
+            "inconclusive: missing evidence for {}",
+            unknown_properties.join(", ")
+        );
+        Outcome::InconclusiveMissingEvidence
+    } else if dis || (p.require_complete_coverage && cov_v == PropertyVerdict::Failed) {
+        rationale = format!("uncertain: {bt}->{ct} ({perm}‰), disagreed={dis}, cov={cov_v:?}");
         Outcome::UncertainKeepBaseline
     } else if !p.allow_new_dependencies && !added.is_empty() {
         rationale = format!("rejected: deps {}", added.join(", "));
@@ -178,6 +251,11 @@ fn eval_one(b: &ComplexityMetrics, cand: &ComplexityCandidate, p: &ComplexityPol
         metrics: m,
         reduction_permille: perm,
         added_dependencies: added,
+        unknown_properties,
+        functional_verdict: fv,
+        cancellation_verdict: cv,
+        coverage_verdict: cov_v,
+        performance_verdict: perf_v,
         outcome,
         rationale,
     }
