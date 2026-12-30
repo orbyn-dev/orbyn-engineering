@@ -38,13 +38,18 @@ const isLong = (text: string) => text.split("\n").length > HOLD_LINES || text.le
  * always on screen, and an unclear line goes to the shell.
  */
 export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: string }) {
-  const [mode, setMode] = useState<Mode>("suggest");
+  const [mode, setModeState] = useState<Mode>("suggest");
   const [line, setLine] = useState("");
   const [cursor, setCursor] = useState(0);
   const [held, setHeld] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [keepInShell, setKeepInShell] = useState(false);
+  const setMode = (next: Mode | ((current: Mode) => Mode)) => {
+    setModeState(next);
+    setKeepInShell(false);
+    setConfirmed(false);
+  };
   const [picked, setPicked] = useState(-1);
   const [dismissed, setDismissed] = useState(false);
   const [explicit, setExplicit] = useState(false);
@@ -66,6 +71,13 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const sending = useRef(false);
   const undoing = useRef(false);
   const retrying = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const ranProposal = useRef<string | null>(null);
   const thread = useWorkspace((state) => state.threads[threadId]);
   const projectThreads = useWorkspace((state) => state.threads);
@@ -91,6 +103,10 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   useLayoutEffect(() => {
     draftRevision.current += 1;
   }, [line, held]);
+  const latestRef = useRef({ mode, full, keepInShell, held, reviewing, engine, thread });
+  useLayoutEffect(() => {
+    latestRef.current = { mode, full, keepInShell, held, reviewing, engine, thread };
+  });
   const route = useMemo(() => routeLine(mode, full, engine, keepInShell), [mode, full, engine, keepInShell]);
   const tokens = useMemo(() => (route.target === "engine" ? [] : tokenize(line)), [route.target, line]);
 
@@ -151,19 +167,22 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   };
 
   const sendToEngine = async () => {
-    if (sending.current || !thread) return;
+    const liveThread = useWorkspace.getState().threads[threadId] ?? latestRef.current.thread;
+    const liveFull = latestRef.current.full;
+    if (sending.current || !liveThread) return;
     sending.current = true;
     const revision = draftRevision.current;
-    const text = full.trim();
+    const text = liveFull.trim();
     try {
-      const to = await sendPrompt(thread, text);
-      setSent({ text: full, to });
+      const to = await sendPrompt(liveThread, text);
+      if (!mounted.current) return;
+      setSent({ text: liveFull, to });
       setAskedRun(to.kind === "run" ? to.id : null);
       if (draftRevision.current === revision) clear();
       void useWorkspace.getState().refreshThread(threadId);
     } catch (failure) {
       // The text stays where it is, so nothing is lost and nothing ran.
-      pushToast(`Couldn't send it. ${toFailure(failure).message}`);
+      if (mounted.current) pushToast(`Couldn't send it. ${toFailure(failure).message}`);
     } finally {
       sending.current = false;
     }
@@ -213,16 +232,26 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     if (retrying.current) return;
     retrying.current = true;
     const revision = draftRevision.current;
+    const startedFull = latestRef.current.full;
     try {
       await api.refreshEngines();
+      if (!mounted.current) return;
       await useWorkspace.getState().refreshEngines();
-      if (revision !== draftRevision.current) return;
+      if (!mounted.current || revision !== draftRevision.current || latestRef.current.full !== startedFull) return;
+      const latest = latestRef.current;
       const fresh = readEngineTarget(threadId);
-      const next = routeLine(mode, full, fresh, keepInShell);
-      if (next.target === "blocked") pushToast(`${fresh.name} still can't be reached.`);
-      else if (next.target === "engine" && !next.confirm) await sendToEngine();
+      const next = routeLine(latest.mode, latest.full, fresh, latest.keepInShell);
+      if (next.target === "blocked") {
+        pushToast(`${fresh.name} still can't be reached.`);
+      } else if (next.target === "engine") {
+        if (latest.held !== null) {
+          if (!latest.reviewing) setReviewing(true);
+          return;
+        }
+        if (!next.confirm && latest.full.trim() !== "") await sendToEngine();
+      }
     } catch (failure) {
-      pushToast(`Couldn't check ${engine.name}. ${toFailure(failure).message}`);
+      if (mounted.current) pushToast(`Couldn't check ${latestRef.current.engine.name}. ${toFailure(failure).message}`);
     } finally {
       retrying.current = false;
     }
@@ -279,7 +308,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
       controlsOf(keyOf)?.clear();
     } else if (meta && event.key === "/") {
       event.preventDefault();
-      setMode(MODES[(MODES.findIndex((entry) => entry.mode === mode) + 1) % MODES.length]?.mode ?? "suggest");
+      setMode((current) => MODES[(MODES.findIndex((entry) => entry.mode === current) + 1) % MODES.length]?.mode ?? "suggest");
     } else if (event.ctrlKey && event.key.toLowerCase() === "r") {
       event.preventDefault();
       setSearching(event.shiftKey ? "project" : "shell");
