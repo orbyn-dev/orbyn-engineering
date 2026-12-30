@@ -14,19 +14,19 @@ use orbyn_contracts::{
 };
 use serde_json::json;
 
-use crate::app::Core;
-use crate::crew::guard::find_secret;
 use crate::error::{CoreError, Result};
-
-mod skill_ledger;
+use crate::{app::Core, crew::guard::find_secret};
 
 mod evidence;
 mod format;
+mod intent_debugger;
+mod skill_ledger;
 pub(crate) mod telemetry;
 mod verify_link;
-
+pub use self::intent_debugger::InvestigateDecisionInput;
 pub use self::{format::format_decision_context, verify_link::skill_verification_checks};
-
+#[cfg(test)]
+mod intent_debugger_tests;
 #[cfg(test)]
 mod phase1b_tests;
 #[cfg(test)]
