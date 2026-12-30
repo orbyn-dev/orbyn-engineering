@@ -140,6 +140,7 @@ impl Core {
         let mut worker_prompt =
             build_worker_prompt(bot_cfg, &item.task_id, item.depth, &item.prompt);
         if bot_cfg.role == CrewBotRole::Reviewer
+            && !crate::crew::counterexamples::repair_verifier(&item.task_id)
             && self.crew.channels.thread_bots(thread_id).state == ThreadChannelState::Reviewing
             && let Some((id, _)) = self.crew.channels.review_scope(thread_id)
         {

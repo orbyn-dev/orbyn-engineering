@@ -216,6 +216,20 @@ impl Core {
             run_error = Some(error.public_message());
         }
 
+        // A scenario verdict carries no authority to approve the separate Team review batch.
+        let scenario_verifier = crate::crew::counterexamples::repair_verifier(&active.task_id);
+        if scenario_verifier
+            && run_state == RunState::Completed
+            && let Err(error) = self.confirm_scenario_verdict(
+                &active.task_id,
+                &active.bot_id,
+                summary_text.as_deref(),
+            )
+        {
+            run_state = RunState::Failed;
+            run_error = Some(error.public_message());
+        }
+
         // Freeze the reported revision before releasing this bot's execution slot.
         let is_builder = !goal_step
             && !is_read_only_bot_role(active.role)
@@ -289,6 +303,7 @@ impl Core {
         };
 
         let reviewing = succeeded
+            && !scenario_verifier
             && !goal_step
             && active.role == CrewBotRole::Reviewer
             && self

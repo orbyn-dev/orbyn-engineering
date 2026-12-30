@@ -5666,7 +5666,9 @@ For provisional maintenance repairs the writer must run in an isolated Git workt
 Core freezes its clean starting commit before launch and requires a successful task and a
 new clean descendant with a changed tree. The assignment note holds the starting commit,
 then the repair commit when the independent verifier is dispatched. Both tasks must finish
-successfully. Both checks must observe that exact commit and tree with the same build stamp
+successfully. A dedicated verifier task requires an explicit pass and a nonempty summary
+bound to the captured commit. This scenario verdict cannot close the separate Team review
+or approve a diff. Both checks must observe that exact commit and tree with the same build stamp
 through a variant-aware runner. Missing or inconsistent proof escalates without a verdict.
 Acquisition, capture and verdict each check the running job and its policy version inside
 the finding transaction. A scheduled check of an active scenario records any finding

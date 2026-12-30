@@ -98,7 +98,16 @@ async fn unattended_counterexamples_pilot_end_to_end() {
     );
     let finding = env.wait_finding(&run.id).await;
     let assign = finding.assignment.unwrap();
+    assert_eq!(assign.verifier_bot_id.as_deref(), Some("reviewer"));
     assert_ne!(assign.owner_bot_id, assign.verifier_bot_id.unwrap());
+    assert!(
+        env.core
+            .crew
+            .channels
+            .close_substantial_work(&env.thread_id)
+            .is_err(),
+        "scenario evidence must not approve Team work"
+    );
     let ver = finding.verification.unwrap();
     assert!(ver.passed && ver.run_id.is_some() && ver.variation_run_id.is_some());
 
@@ -428,7 +437,7 @@ async fn revoked_then_reenabled_job_cannot_acquire_a_writer() {
             f.state = FindingState::Assigned;
             f.assignment = Some(orbyn_contracts::RepairAssignment {
                 owner_bot_id: "builder".into(),
-                verifier_bot_id: Some("researcher".into()),
+                verifier_bot_id: Some("reviewer".into()),
                 task_id: Some(task.into()),
                 verifier_task_id: None,
                 verification_started: false,

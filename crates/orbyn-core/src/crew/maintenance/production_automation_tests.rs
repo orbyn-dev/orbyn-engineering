@@ -31,7 +31,7 @@ fn policy(e: &PilotEnv, m: Mode, wfs: &[Wf], c: u32, q: Option<(u8, u8)>) {
     let (qs, qe) = (q.map(|x| x.0), q.map(|x| x.1));
     let req: SetMaintenancePolicyRequest = j(json!({
         "mode": m, "enabledWorkflows": wfs, "allowedPaths": ["crates/"], "allowedTools": ["cargo_test"],
-        "allowedRoles": ["builder", "researcher"], "approvedRunnerDigest": "pilot-digest",
+        "allowedRoles": ["builder", "reviewer"], "approvedRunnerDigest": "pilot-digest",
         "maxConcurrency": c, "timeBudgetSecs": 600, "costBudgetCents": 1000,
         "continuousIntervalSecs": iv, "quietHoursStart": qs, "quietHoursEnd": qe
     }));

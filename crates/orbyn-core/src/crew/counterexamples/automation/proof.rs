@@ -13,6 +13,37 @@ use crate::error::Result;
 use crate::util::new_id;
 
 const PREFIX: &str = "task-repair-";
+const VERIFY_PREFIX: &str = "task-scenario-verifier-";
+
+pub(crate) fn repair_verifier(task: &str) -> bool {
+    task.starts_with(VERIFY_PREFIX)
+}
+
+pub(super) fn verifier_task(prompt: &mut String, commit: Option<&str>) -> String {
+    let Some(commit) = commit else {
+        return format!("task-{}", new_id());
+    };
+    prompt.push_str(&format!(
+        r#"
+Review repair commit {commit} independently without editing it.
+This checks the scenario only. It does not approve a Team diff. Return exactly one JSON object:
+{{"commit":"{commit}","verdict":"pass","summary":"what you checked"}}
+Use "blocked" instead of "pass" for missing evidence or any unresolved issue."#
+    ));
+    format!("{VERIFY_PREFIX}{}", new_id())
+}
+
+fn positive_verdict(reply: &str, expected: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Verdict {
+        commit: String,
+        verdict: String,
+        summary: String,
+    }
+    serde_json::from_str::<Verdict>(reply)
+        .is_ok_and(|v| v.verdict == "pass" && v.commit == expected && !v.summary.trim().is_empty())
+}
 
 pub(crate) fn isolated_repair(id: &str) -> bool {
     id.starts_with(PREFIX)
@@ -46,6 +77,39 @@ async fn snapshot(path: &str) -> Result<(String, String)> {
 }
 
 impl Core {
+    pub(crate) fn confirm_scenario_verdict(
+        &self,
+        task: &str,
+        bot: &str,
+        reply: Option<&str>,
+    ) -> Result<()> {
+        let finding = self
+            .store
+            .counterexample_finding_by_task(task)?
+            .ok_or_else(|| stale("Missing verification task."))?;
+        let assignment = finding
+            .assignment
+            .as_ref()
+            .ok_or_else(|| stale("Missing repair assignment."))?;
+        let commit = assignment
+            .note
+            .as_deref()
+            .filter(|id| object_id(id))
+            .ok_or_else(|| stale("Missing repair commit."))?;
+        if !guarded(&finding)
+            || finding.state != FindingState::Verifying
+            || assignment.verifier_task_id.as_deref() != Some(task)
+            || assignment.verifier_bot_id.as_deref() != Some(bot)
+            || assignment.owner_bot_id == bot
+            || !reply.is_some_and(|reply| positive_verdict(reply, commit))
+        {
+            return Err(stale(
+                "The independent verifier did not confirm this repair commit.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn repair_guard(
         &self,
         finding: &CounterexampleFinding,
@@ -305,5 +369,24 @@ impl Core {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn scenario_verdict_must_approve_the_exact_commit() {
+        let check = |text| super::positive_verdict(text, "new");
+        assert!(check(
+            r#"{"commit":"new","verdict":"pass","summary":"Checked the change"}"#
+        ));
+        assert!(!check(
+            r#"{"commit":"old","verdict":"pass","summary":"Checked"}"#
+        ));
+        assert!(!check(
+            r#"{"commit":"new","verdict":"blocked","summary":"Unsafe"}"#
+        ));
+        assert!(!check(r#"{"commit":"new","verdict":"pass","summary":" "}"#));
+        assert!(!check("Looks good"));
     }
 }

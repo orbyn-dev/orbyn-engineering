@@ -235,12 +235,7 @@ impl Core {
             .await
             .map_err(|error| CoreError::Invalid(error.message))?;
         let mut prompt = verifier_prompt(&current, &owner, &verifier);
-        if let Some(commit) = &commit {
-            prompt.push_str(&format!(
-                "\nReview repair commit {commit} independently without editing it."
-            ));
-        }
-        let verifier_task = format!("task-{}", new_id());
+        let verifier_task = proof::verifier_task(&mut prompt, commit.as_deref());
         // Record the verifier task before queueing so a fast split-settle cannot miss the link.
         let claimed = self.store.counterexample_transition_for_repair(
             &project,

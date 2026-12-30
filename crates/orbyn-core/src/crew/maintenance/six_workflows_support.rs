@@ -111,7 +111,7 @@ pub(super) fn configure_all_workflows(env: &PilotEnv, mode: AutonomousMaintenanc
         ],
         "allowedPaths": ["crates/", "src/", "cache.rs"],
         "allowedTools": ["cargo_test", "time_machine_node_test"],
-        "allowedRoles": ["builder", "researcher"],
+        "allowedRoles": ["builder", "reviewer"],
         "approvedRunnerDigest": "pilot-digest",
         "maxConcurrency": 4,
         "timeBudgetSecs": 1200,

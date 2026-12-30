@@ -76,6 +76,16 @@ impl PilotRunner {
                             .contains(&format!("Review repair commit {commit} "))
                     );
                     assert!(!run_git(&checkout, &["show", "HEAD:crates/repair"]).is_empty());
+                    assert!(!spec.prompt.contains("IndependentReviewGate: review batch"));
+                    use orbyn_contracts::AgUiEvent;
+                    let message_id = crate::util::new_id();
+                    for event in [
+                        AgUiEvent::TextMessageStart { message_id: message_id.clone(), role:"assistant".into() },
+                        AgUiEvent::TextMessageContent { message_id: message_id.clone(), delta: json!({
+                            "commit":commit,"verdict":"pass","summary":"Read the proposed repair from the candidate commit."
+                        }).to_string() },
+                        AgUiEvent::TextMessageEnd { message_id },
+                    ] { tx.send(EngineEvent::Agui(event)).await.unwrap(); }
                 }
                 let _ = tx
                     .send(EngineEvent::Finished(EngineOutcome::Completed))
@@ -268,11 +278,9 @@ impl PilotEnv {
             fixtures::ThreadSeed::new(&project.id, "Chief", "alpha", &path.to_string_lossy()),
         );
         let bot = |id: &str, role: &str| json!({ "id": id, "name": id, "role": role, "worktree_isolated": role == "builder", "face_color": "#4F8EF7", "provider": "alpha", "model": "default" });
-        // The read-only specialist checks the candidate. A separate Team review would
-        // require a keyed protocol task and cannot be satisfied by a test driver reply.
         let prof: orbyn_contracts::ProjectCrewProfile = serde_json::from_value(json!({
             "project_id": project.id, "state": "ready", "default_thread_mode": "team",
-            "work_mode": "isolated", "roster": [bot("builder", "builder"), bot("researcher", "researcher")]
+            "work_mode": "isolated", "roster": [bot("builder", "builder"), bot("reviewer", "reviewer")]
         })).unwrap();
         core.crew_save_project_profile(&project.id, prof)
             .await
@@ -344,7 +352,7 @@ impl PilotEnv {
     pub(super) fn set_mode_budget(&self, mode: AutonomousMaintenanceMode, cost_cents: u32) {
         let mut req: SetMaintenancePolicyRequest = serde_json::from_value(json!({
             "mode": mode, "enabledWorkflows": ["counterexamples"], "allowedPaths": ["crates/"], "allowedTools": ["cargo_test"],
-            "allowedRoles": ["builder", "researcher"], "approvedRunnerDigest": "pilot-digest", "maxConcurrency": 3, "timeBudgetSecs": 600, "costBudgetCents": cost_cents
+            "allowedRoles": ["builder", "reviewer"], "approvedRunnerDigest": "pilot-digest", "maxConcurrency": 3, "timeBudgetSecs": 600, "costBudgetCents": cost_cents
         })).unwrap();
         req.continuous_interval_secs =
             (mode == AutonomousMaintenanceMode::Continuous).then_some(60);
