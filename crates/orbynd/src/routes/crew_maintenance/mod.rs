@@ -1,11 +1,12 @@
 //! Thin HTTP transport for Autonomous Engineering Maintenance & Continuous Verification (Phase 7).
 //! Registered behind Crew Preview. `GET` is Local; writes are Person + `local_only`.
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::extract::{FromRequest, Path, Request, State};
+use axum::http::{StatusCode, header};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use orbyn_contracts as wire;
+use serde::Deserialize;
 
 use crate::http::{ApiJson, ApiResult, AppState};
 
@@ -37,6 +38,22 @@ pub fn writes() -> Router<AppState> {
         .route(
             "/api/crew/projects/{id}/maintenance/design-frames",
             post(record_design_frames),
+        )
+        .route(
+            "/api/crew/projects/{id}/maintenance/policy",
+            put(set_policy),
+        )
+        .route(
+            "/api/crew/projects/{id}/maintenance/pause",
+            post(pause_policy),
+        )
+        .route(
+            "/api/crew/projects/{id}/maintenance/revoke",
+            post(revoke_policy),
+        )
+        .route(
+            "/api/crew/projects/{id}/maintenance/trigger",
+            post(trigger_maintenance),
         )
 }
 
@@ -102,4 +119,64 @@ async fn record_design_frames(
             .core
             .record_design_frame_change(&project, &req.frames, &req.revision)?;
     Ok(Json(wire::DesignFrameChangeResult { affected_features }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PauseMaintenanceBody {
+    #[serde(default = "default_paused")]
+    paused: bool,
+}
+
+fn default_paused() -> bool {
+    true
+}
+
+async fn set_policy(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(req): ApiJson<wire::SetMaintenancePolicyRequest>,
+) -> ApiResult<Json<wire::AutonomousMaintenancePolicy>> {
+    Ok(Json(state.core.set_autonomous_maintenance_policy(
+        &project, req, "person",
+    )?))
+}
+
+async fn pause_policy(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    request: Request,
+) -> ApiResult<Json<wire::AutonomousMaintenancePolicy>> {
+    let paused = if request.headers().contains_key(header::CONTENT_TYPE) {
+        let ApiJson(body) = ApiJson::<PauseMaintenanceBody>::from_request(request, &state).await?;
+        body.paused
+    } else {
+        true
+    };
+    Ok(Json(state.core.pause_autonomous_maintenance(
+        &project, paused, "person",
+    )?))
+}
+
+async fn revoke_policy(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<wire::AutonomousMaintenancePolicy>> {
+    Ok(Json(
+        state
+            .core
+            .revoke_autonomous_maintenance(&project, "person")?,
+    ))
+}
+
+async fn trigger_maintenance(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(req): ApiJson<wire::AutonomousTriggerRequest>,
+) -> ApiResult<Json<wire::AutonomousTriggerOutcome>> {
+    Ok(Json(
+        state
+            .core
+            .trigger_autonomous_maintenance(&project, req, None)?,
+    ))
 }
