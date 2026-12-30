@@ -39,6 +39,90 @@ fn bound_reality_run(features: &[CrewFeatureHealth]) -> Option<String> {
 
 pub(super) const VOICE_SOURCE: &str = "crates/orbyn-core/src/plugins/voice/live/session.rs";
 
+pub(super) const REDIAL_TEST: &str =
+    "crates/orbyn-core/src/plugins/voice/live_hybrid_router/playback_tests.rs";
+
+// Match the paired change from 09b225ae81, independent of surrounding edits.
+// Only regular, size-bounded blobs from ls-tree can reach this read.
+fn ownership_text(root: &std::path::Path, oid: &str) -> Option<String> {
+    let output = crate::source_control::git::command(root)
+        .into_std()
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["--no-replace-objects", "cat-file", "blob", oid])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
+
+fn ordered_lines(text: &str, expected: &[&str]) -> bool {
+    let mut lines = text.lines().map(str::trim);
+    expected
+        .iter()
+        .all(|needle| lines.any(|line| line == *needle))
+}
+
+fn has_guard(source: &str) -> bool {
+    let Some((_, body)) = source.split_once(" fn finish_session(") else {
+        return false;
+    };
+    let body = body.split("\n    }").next().unwrap_or_default();
+    ordered_lines(
+        body,
+        &[
+            "let _playback = self.hybrid_cancel.playback_guard();",
+            "if state.session_id.as_deref() != Some(session_id) {",
+            "return None;",
+            "}",
+            "state.active = false;",
+            "state.session_id = None;",
+            "let _ = tts.stop();",
+        ],
+    )
+}
+
+fn has_regression(source: &str) -> bool {
+    let Some((_, body)) = source.split_once(
+        "async fn controller_drop_stops_playback_but_deferred_close_cannot_stop_redial() {",
+    ) else {
+        return false;
+    };
+    let body = body.split("\n}").next().unwrap_or_default();
+    ordered_lines(
+        body,
+        &[
+            "let first_id = start().await.unwrap().session_id.unwrap();",
+            "let late_driver = Arc::clone(&old);",
+            "controller.deactivate_now(&tts);",
+            "start().await.unwrap();",
+            "super::super::live_capture::drive_live_events(",
+            "first_id,",
+            "late_driver,",
+            ".await;",
+            "assert!(tts.is_speaking());",
+        ],
+    )
+}
+
+fn known_redial_fix(
+    root: &std::path::Path,
+    before: &str,
+    after: &str,
+    old_test: Option<&String>,
+    new_test: Option<&String>,
+) -> bool {
+    let (Some(old), Some(new)) = (old_test, new_test) else {
+        return false;
+    };
+    old != new
+        && ownership_text(root, before).is_some_and(|s| !has_guard(&s))
+        && ownership_text(root, after).is_some_and(|s| has_guard(&s))
+        && ownership_text(root, old).is_some_and(|s| !has_regression(&s))
+        && ownership_text(root, new).is_some_and(|s| has_regression(&s))
+}
+
 // Only exact paths from the built-in ownership adapters are read. ls-tree reads
 // committed object IDs without checkout, filters, text conversion, or file content.
 fn ownership_blobs(
@@ -52,10 +136,11 @@ fn ownership_blobs(
             "--no-replace-objects",
             "--literal-pathspecs",
             "ls-tree",
-            "-z",
+            "-lz",
             revision,
             "--",
             VOICE_SOURCE,
+            REDIAL_TEST,
         ])
         .args(IMMUNITY_TARGETS.map(|(_, path)| path))
         .output()
@@ -73,7 +158,12 @@ fn ownership_blobs(
             .strip_prefix("100644 blob ")
             .or_else(|| meta.strip_prefix("100755 blob "))
         {
-            blobs.insert(path.to_owned(), oid.to_owned());
+            let mut fields = oid.split_whitespace();
+            let id = fields.next()?;
+            let size = fields.next()?.parse::<usize>().ok()?;
+            if size <= 512 * 1024 {
+                blobs.insert(path.to_owned(), id.to_owned());
+            }
         }
     }
     Some(blobs)
@@ -231,12 +321,6 @@ impl Core {
         let Ok(head) = self.scenario_revision_blocking(pid, None) else {
             return;
         };
-        let mut matching = rules.iter().filter(|r| confirmed_voice_rule(r, &head));
-        let Some(rule) = matching.next() else { return };
-        // A path alone cannot distinguish two competing source rules.
-        if matching.next().is_some() {
-            return;
-        }
         let root = std::path::Path::new(&project.path);
         let Some(current) = ownership_blobs(root, &head) else {
             return;
@@ -248,9 +332,45 @@ impl Core {
         else {
             return;
         };
-        if before == after {
+        if before == after
+            || !IMMUNITY_TARGETS
+                .iter()
+                .any(|(_, path)| in_scope(path) && current.contains_key(*path))
+        {
             return;
         }
+        // A rejected, retired, malformed or ambiguous source must never be replaced.
+        let mut matching = rules
+            .iter()
+            .filter(|r| r.source_component == "voice" && r.source_revision == head);
+        let rule = match (matching.next(), matching.next()) {
+            (Some(rule), None) if confirmed_voice_rule(rule, &head) => rule.clone(),
+            (None, None)
+                if in_scope(REDIAL_TEST)
+                    && known_redial_fix(
+                        root,
+                        before,
+                        after,
+                        parent.get(REDIAL_TEST),
+                        current.get(REDIAL_TEST),
+                    ) =>
+            {
+                let Ok(proposal) = ImmunityRule::extract(
+                    &format!("voice-redial-{head}"),
+                    "Keep stale drivers from stopping a redial",
+                    "voice",
+                    &head,
+                    RulePattern::OwnershipHandoff,
+                ) else {
+                    return;
+                };
+                let Ok(saved) = self.crew_immunity_propose_rule(pid, proposal) else {
+                    return;
+                };
+                saved
+            }
+            _ => return,
+        };
         for (component, path) in IMMUNITY_TARGETS {
             if in_scope(path)
                 && let Some(target) = current.get(path)

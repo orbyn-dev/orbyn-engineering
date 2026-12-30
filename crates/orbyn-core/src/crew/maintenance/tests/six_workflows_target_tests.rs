@@ -159,6 +159,9 @@ async fn ownership_producer_requires_unique_current_rule_and_changed_source_blob
     configure_all_workflows(&env, AutonomousMaintenanceMode::Observe);
     notify("other/session.rs");
     env.core
+        .crew_immunity_propose_rule(&env.project, immunity_rule("first-voice", &head))
+        .unwrap();
+    env.core
         .crew_immunity_propose_rule(&env.project, immunity_rule("other-voice", &head))
         .unwrap();
     notify(VOICE_SOURCE); // Two eligible rules are ambiguous.
@@ -173,6 +176,63 @@ async fn ownership_producer_requires_unique_current_rule_and_changed_source_blob
         .crew_immunity_propose_rule(&env.project, immunity_rule("unchanged", &next))
         .unwrap();
     notify(VOICE_SOURCE); // Even a current rule needs a changed source blob.
+    assert!(
+        !env.jobs()
+            .iter()
+            .any(|j| j.workflow == AutonomousWorkflow::BugImmunity)
+    );
+    env.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn rejected_redial_fix_and_unrelated_edits_cannot_create_proposals() {
+    use super::hooks::{REDIAL_TEST, VOICE_SOURCE};
+    use super::six_workflows_support::{immunity_rule, seed_all_workflow_prereqs};
+    use crate::testing::run_git;
+    use orbyn_contracts::{
+        ImmunityRuleDecisionAction, ImmunityRuleDecisionRequest, ImmunityRuleState,
+    };
+    let mut env = PilotEnv::open_with(true, false, |r| Arc::new(BridgeDriver(r))).await;
+    let (head, _, _) = seed_all_workflow_prereqs(&mut env);
+    configure_all_workflows(&env, AutonomousMaintenanceMode::Observe);
+    env.core
+        .crew_immunity_propose_rule(&env.project, immunity_rule("declined", &head))
+        .unwrap();
+    env.core
+        .crew_immunity_decide_rule(
+            &env.project,
+            "declined",
+            ImmunityRuleDecisionRequest {
+                action: ImmunityRuleDecisionAction::Reject,
+                reason: Some("not applicable".into()),
+                digest: None,
+            },
+        )
+        .unwrap();
+    let notify = || {
+        env.core
+            .mark_features_at_risk_for_change(
+                &env.project,
+                &[VOICE_SOURCE.into(), REDIAL_TEST.into()],
+                &[],
+                &[],
+            )
+            .unwrap()
+    };
+    notify();
+    for path in [VOICE_SOURCE, REDIAL_TEST] {
+        let file = env.project_dir.join(path);
+        let content = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(file, format!("// unrelated edit\n{content}")).unwrap();
+    }
+    run_git(
+        &env.project_dir,
+        &["commit", "-qam", "unrelated edits to both files"],
+    );
+    notify();
+    let rules = env.core.store.crew_immunity_rules(&env.project).unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].state, ImmunityRuleState::Rejected);
     assert!(
         !env.jobs()
             .iter()

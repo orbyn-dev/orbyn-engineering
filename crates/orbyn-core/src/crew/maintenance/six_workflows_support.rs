@@ -9,10 +9,9 @@ use async_trait::async_trait;
 use orbyn_contracts::{
     AgUiEvent, AutonomousJobStatus, AutonomousMaintenanceMode, AutonomousTriggerOutcome,
     AutonomousWorkflow, FutureStateFaultMode, FutureStateOperation, FutureStateProfileVersion,
-    FutureStateRehearsalRequest, FutureStateScenarioKind, ImmunityRuleState, PermissionMode,
-    ProviderHoldReason, RealityComplexityMeasuredCheck, RealityComplexityRequest,
-    RecordDecisionRequest, RegisterFeatureHealthRequest, SetMaintenancePolicyRequest,
-    StartRealityRunRequest,
+    FutureStateRehearsalRequest, FutureStateScenarioKind, PermissionMode, ProviderHoldReason,
+    RealityComplexityMeasuredCheck, RealityComplexityRequest, RecordDecisionRequest,
+    RegisterFeatureHealthRequest, SetMaintenancePolicyRequest, StartRealityRunRequest,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -208,14 +207,8 @@ pub(super) fn setup_cache_history_and_decision(env: &PilotEnv) -> (String, Strin
     commit_file(dir, "pipeline.rs", "fn r() {\n init();\n}\n", "base-pipe");
     let cache_c = commit_file(dir, "cache.rs", "fn get() -> i32 { 1 }\n", "add-cache");
     commit_file(dir, "search.rs", "fn q() -> bool { true }\n", "add-search");
-    let voice = super::hooks::VOICE_SOURCE;
-    if dir.join(voice).is_file() {
-        fs::write(
-            dir.join(voice),
-            "fn complete(token: u64, owner: u64) -> bool { token == owner }",
-        )
-        .unwrap();
-        run_git(dir, &["add", voice]);
+    if dir.join(super::hooks::VOICE_SOURCE).is_file() {
+        stage_redial_fixture(dir, true);
     }
     let head = commit_file(
         dir,
@@ -466,6 +459,37 @@ pub(super) async fn draft_via_mcp(env: &PilotEnv, run_id: &str, title: &str) -> 
     out["scenario_id"].as_str().unwrap().to_owned()
 }
 
+// Replay the guard and regression against today's files, including later edits.
+fn stage_redial_fixture(dir: &Path, fixed: bool) {
+    use super::hooks::{REDIAL_TEST, VOICE_SOURCE};
+    let mut source = include_str!("../../plugins/voice/live/session.rs").replace("\r\n", "\n");
+    let mut regression = include_str!("../../plugins/voice/live_hybrid_router/playback_tests.rs")
+        .replace("\r\n", "\n");
+    if !fixed {
+        let start = source
+            .find("    pub(in crate::plugins::voice) fn finish_session(")
+            .unwrap();
+        let end = source
+            .find("    /// Returns a snapshot of live talker status")
+            .unwrap();
+        source.replace_range(start..end, "");
+        regression = regression
+            .replace(
+                "    let first_id = start().await.unwrap().session_id.unwrap();",
+                "    start().await.unwrap();",
+            )
+            .replace("    let late_driver = Arc::clone(&old);\n", "");
+        let start = regression.find("    // Model the old event task").unwrap();
+        let end = regression.find("    drop(held);").unwrap();
+        regression.replace_range(start..end, "");
+    }
+    for (path, content) in [(VOICE_SOURCE, source), (REDIAL_TEST, regression)] {
+        fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        fs::write(dir.join(path), content).unwrap();
+        run_git(dir, &["add", path]);
+    }
+}
+
 pub(super) fn seed_all_workflow_prereqs(env: &mut PilotEnv) -> (String, String, String) {
     commit_file(
         &env.project_dir,
@@ -484,23 +508,14 @@ test('parent still has the original cache', () => {
 });",
         "verify reconstructed cache",
     );
-    commit_file(
+    stage_redial_fixture(&env.project_dir, false);
+    run_git(
         &env.project_dir,
-        super::hooks::VOICE_SOURCE,
-        "fn complete(_token: u64, _owner: u64) -> bool { true }",
-        "voice-before-handoff-fix",
+        &["commit", "-q", "-m", "before-redial-fix"],
     );
     let reality_id = setup_complexity_run(env);
     let (_, head, decision_id) = setup_cache_history_and_decision(env);
     env.head = head.clone();
-    assert_eq!(
-        env.core
-            .crew_immunity_propose_rule(&env.project, immunity_rule("rule-prod-e2e", &head))
-            .unwrap()
-            .state,
-        ImmunityRuleState::Proposed
-    );
-
     let task =
         crate::crew::counterexamples::test_support::crew_task(&env.core, &env.thread_id, "fix");
     let st = &env.core.store;
