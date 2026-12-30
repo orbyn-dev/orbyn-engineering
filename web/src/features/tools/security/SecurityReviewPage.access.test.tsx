@@ -11,7 +11,7 @@ const PROJECTS: SecurityProjectOption[] = [
   { id: "proj-untrusted", name: "untrusted", trusted: false },
 ];
 
-const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+const tick = () => act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
 
 function makePreview(overrides: Partial<SecurityReviewPreview> = {}): SecurityReviewPreview {
   return {
