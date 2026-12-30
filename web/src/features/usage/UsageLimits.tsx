@@ -39,6 +39,69 @@ function NotReportedRow({ label, note }: { label: string; note?: string }) {
   );
 }
 
+function SignedOutRow({
+  label,
+  name,
+  engineId,
+  onCheck,
+}: {
+  label: string;
+  name: string;
+  engineId: string;
+  onCheck?(): void;
+}) {
+  return (
+    <div className="limit-win limit-win-plain">
+      <div>
+        <b>{label}</b>
+        <small>{name} is signed out. Sign in with the CLI, then check again.</small>
+      </div>
+      <span className="limit-end">
+        <a className="native-btn native-btn-secondary native-btn-sm usage-link-btn" href={routeHref({ name: "settings", section: "providers" })}>
+          Open Providers
+        </a>
+        {onCheck ? (
+          <NativeButton size="sm" variant="secondary" data-limit-check={engineId} onClick={onCheck}>
+            Check again
+          </NativeButton>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
+function StandardWindows({
+  windows,
+  engineId,
+  family,
+  notReportedNote,
+  onCheck,
+}: {
+  windows: readonly LimitWindow[];
+  engineId?: string;
+  family?: string;
+  notReportedNote?: string;
+  onCheck?(): void;
+}) {
+  if (windows.length === 0) {
+    return <NotReportedRow label="Subscription window" note={notReportedNote} />;
+  }
+  return (
+    <>
+      {windows.map((win) => (
+        <WindowRow
+          onCheck={onCheck}
+          key={win.id}
+          name={windowName(win.label, win.window_minutes, win.id, engineId, family)}
+          used={win.used_percent}
+          windowMinutes={win.window_minutes}
+          resets={win.resets_at}
+        />
+      ))}
+    </>
+  );
+}
+
 /** A quota window: bar with pace tick, percentage and reset time. Below 90% stays neutral ink; >= 90% shifts to amber and >= 100% shifts to red. */
 function WindowRow({
   name,
@@ -196,6 +259,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   const isCodexId = (id: string) => familyOf(id) === WINDOW_ENGINE;
   const isClaudeId = (id: string) => familyOf(id) === "claude";
   const isCursorId = (id: string) => familyOf(id) === "cursor";
+  const isMeteredId = (id: string) => ASKING_METERED_FAMILIES.has(familyOf(id));
 
   const allIds = [
     ...new Set([
@@ -215,8 +279,8 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   };
 
   const claudeIds = allIds.filter(isClaudeId);
-  const activeClaudeIds = claudeIds.filter(hasReport);
-  const failedClaudeIds = claudeIds.filter((id) => !hasReport(id) && isFailed(id));
+  const activeClaudeIds = claudeIds.filter((id) => isSignedOut(id) || hasReport(id));
+  const failedClaudeIds = claudeIds.filter((id) => !isSignedOut(id) && !hasReport(id) && isFailed(id));
 
   const codexIds = allIds.filter(isCodexId);
   const activeCodexIds = codexIds.filter((id) => isSignedOut(id) || hasReport(id));
@@ -224,30 +288,23 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   const hasReadableCodex = codexIds.some((id) => !isSignedOut(id) && !isFailed(id));
 
   const cursorIds = allIds.filter(isCursorId);
-  const activeCursorIds = cursorIds.filter(hasReport);
-  const failedCursorIds = cursorIds.filter((id) => !hasReport(id) && isFailed(id));
+  const activeCursorIds = cursorIds.filter((id) => isSignedOut(id) || hasReport(id));
+  const failedCursorIds = cursorIds.filter((id) => !isSignedOut(id) && !hasReport(id) && isFailed(id));
 
   const claudeNote = (id: string) =>
     codexIds.length > 0 && !hasReadableCodex
       ? `${nameOf(id)} doesn\u2019t report one.`
       : `${nameOf(id)} doesn\u2019t report a limit. See Tokens for usage.`;
 
-  const windowEngines = data.engines.filter(
-    (entry) =>
-      !isCodexId(entry.engine) &&
-      !isClaudeId(entry.engine) &&
-      !isCursorId(entry.engine) &&
-      hasReport(entry.engine),
-  );
+  const otherIds = allIds.filter((id) => !isCodexId(id) && !isClaudeId(id) && !isCursorId(id));
+  const activeOtherIds = otherIds.filter((id) => (isMeteredId(id) && isSignedOut(id)) || hasReport(id));
   const activeSet = new Set([
     ...activeClaudeIds,
     ...activeCodexIds,
     ...activeCursorIds,
-    ...windowEngines.map((entry) => entry.engine),
+    ...activeOtherIds,
   ]);
-  const failedOtherIds = allIds.filter(
-    (id) => !isClaudeId(id) && !isCodexId(id) && !isCursorId(id) && !activeSet.has(id) && isFailed(id),
-  );
+  const failedOtherIds = otherIds.filter((id) => !activeSet.has(id) && isFailed(id));
   const failedAllIds = [...failedClaudeIds, ...failedCodexIds, ...failedCursorIds, ...failedOtherIds];
   const failedAllSet = new Set(failedAllIds);
 
@@ -259,7 +316,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   const title = (id: string) => (plan(id) ? `${nameOf(id)} · ${plan(id)}` : nameOf(id));
 
   const { pools, sharedWithByEngine } = collectLimitPools({
-    engineLimits: data.engines,
+    engineLimits: data.engines.filter((entry) => !isSignedOut(entry.engine)),
     engines,
     nameOf,
   });
@@ -276,60 +333,40 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   return (
     <div className="usage-body limits" data-limits>
       {empty ? <p className="usage-note">No engine reports limits.</p> : null}
-      {activeClaudeIds.length > 0 ? renderPoolOnce("claude") : null}
+      {activeClaudeIds.some((id) => !isSignedOut(id)) ? renderPoolOnce("claude") : null}
       {activeClaudeIds.map((id) => {
-        const entry = reported.get(id);
-        const windows = entry?.windows ?? [];
+        const signedOut = isSignedOut(id);
+        const entry = signedOut ? undefined : reported.get(id);
+        const heading = signedOut ? nameOf(id) : title(id);
         return (
-          <section key={id} className="limit-group" data-limit-engine={id} aria-label={title(id)}>
-            <SectionHead heading={title(id)} entry={entry} sharedWith={sharedWithByEngine[id]} />
-            {windows.length > 0 ? (
-              windows.map((win) => (
-                <WindowRow
-                  onCheck={onCheck}
-                  key={win.id}
-                  name={windowName(win.label, win.window_minutes, win.id)}
-                  used={win.used_percent}
-                  windowMinutes={win.window_minutes}
-                  resets={win.resets_at}
-                />
-              ))
+          <section key={id} className="limit-group" data-limit-engine={id} aria-label={heading}>
+            <SectionHead heading={heading} entry={entry} sharedWith={sharedWithByEngine[id]} />
+            {signedOut ? (
+              <SignedOutRow label="Subscription window" name={nameOf(id)} engineId={id} onCheck={onCheck} />
             ) : (
-              <NotReportedRow label="Subscription window" note={claudeNote(id)} />
+              <>
+                <StandardWindows windows={entry?.windows ?? []} notReportedNote={claudeNote(id)} onCheck={onCheck} />
+                <ClaudeResetCredits engineId={id} onRedeemed={onCheck} />
+              </>
             )}
-            <ClaudeResetCredits engineId={id} onRedeemed={onCheck} />
           </section>
         );
       })}
       {unreportedIds.filter(isClaudeId).map((id) => (
         <ClaudeResetCredits key={`reset-${id}`} engineId={id} onRedeemed={onCheck} />
       ))}
-      {activeCodexIds.length > 0 ? renderPoolOnce(WINDOW_ENGINE) : null}
+      {activeCodexIds.some((id) => !isSignedOut(id)) ? renderPoolOnce(WINDOW_ENGINE) : null}
       {activeCodexIds.map((id) => {
         const signedOut = isSignedOut(id);
-        const entry = reported.get(id);
+        const entry = signedOut ? undefined : reported.get(id);
+        const heading = signedOut ? nameOf(id) : title(id);
         const windows = entry?.windows ?? [];
         const grouped = groupCodexWindows(windows);
         return (
-          <section className="limit-group" key={id} data-limit-engine={id} aria-label={title(id)}>
-            <SectionHead heading={title(id)} entry={entry} sharedWith={sharedWithByEngine[id]} />
+          <section className="limit-group" key={id} data-limit-engine={id} aria-label={heading}>
+            <SectionHead heading={heading} entry={entry} sharedWith={sharedWithByEngine[id]} />
             {signedOut ? (
-              <div className="limit-win limit-win-plain">
-                <div>
-                  <b>Weekly limit</b>
-                  <small>{nameOf(id)} is signed out. Sign in with the CLI, then check again.</small>
-                </div>
-                <span className="limit-end">
-                  <a className="native-btn native-btn-secondary native-btn-sm usage-link-btn" href={routeHref({ name: "settings", section: "providers" })}>
-                    Open Providers
-                  </a>
-                  {onCheck ? (
-                    <NativeButton size="sm" variant="secondary" onClick={onCheck}>
-                      Check again
-                    </NativeButton>
-                  ) : null}
-                </span>
-              </div>
+              <SignedOutRow label="Weekly limit" name={nameOf(id)} engineId={id} onCheck={onCheck} />
             ) : windows.length > 0 ? (
               <>
                 {grouped.main.map((win) => (
@@ -364,49 +401,36 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
           </section>
         );
       })}
-      {activeCursorIds.length > 0 ? renderPoolOnce("cursor") : null}
+      {activeCursorIds.some((id) => !isSignedOut(id)) ? renderPoolOnce("cursor") : null}
       {activeCursorIds.map((id) => {
-        const entry = reported.get(id)!;
+        const signedOut = isSignedOut(id);
+        const entry = signedOut ? undefined : reported.get(id);
+        const heading = signedOut ? nameOf(id) : title(id);
         return (
-          <section key={id} className="limit-group" data-limit-engine={id} aria-label={title(id)}>
-            <SectionHead heading={title(id)} entry={entry} sharedWith={sharedWithByEngine[id]} />
-            {entry.windows.length > 0 ? (
-              entry.windows.map((win) => (
-                <WindowRow
-                  onCheck={onCheck}
-                  key={win.id}
-                  name={windowName(win.label, win.window_minutes, win.id, id, "cursor")}
-                  used={win.used_percent}
-                  windowMinutes={win.window_minutes}
-                  resets={win.resets_at}
-                />
-              ))
+          <section key={id} className="limit-group" data-limit-engine={id} aria-label={heading}>
+            <SectionHead heading={heading} entry={entry} sharedWith={sharedWithByEngine[id]} />
+            {signedOut ? (
+              <SignedOutRow label="Subscription window" name={nameOf(id)} engineId={id} onCheck={onCheck} />
             ) : (
-              <NotReportedRow label="Subscription window" />
+              <StandardWindows windows={entry?.windows ?? []} engineId={id} family="cursor" onCheck={onCheck} />
             )}
           </section>
         );
       })}
-      {windowEngines.map((entry) => {
-        const family = familyOf(entry.engine);
+      {activeOtherIds.map((id) => {
+        const signedOut = isSignedOut(id);
+        const entry = signedOut ? undefined : reported.get(id);
+        const family = familyOf(id);
+        const heading = signedOut ? nameOf(id) : title(id);
         return (
-          <Fragment key={entry.engine}>
-            {renderPoolOnce(family)}
-            <section className="limit-group" data-limit-engine={entry.engine} aria-label={title(entry.engine)}>
-              <SectionHead heading={title(entry.engine)} entry={entry} sharedWith={sharedWithByEngine[entry.engine]} />
-              {entry.windows.length > 0 ? (
-                entry.windows.map((win) => (
-                  <WindowRow
-                    onCheck={onCheck}
-                    key={win.id}
-                    name={windowName(win.label, win.window_minutes, win.id, entry.engine, family)}
-                    used={win.used_percent}
-                    windowMinutes={win.window_minutes}
-                    resets={win.resets_at}
-                  />
-                ))
+          <Fragment key={id}>
+            {!signedOut ? renderPoolOnce(family) : null}
+            <section className="limit-group" data-limit-engine={id} aria-label={heading}>
+              <SectionHead heading={heading} entry={entry} sharedWith={sharedWithByEngine[id]} />
+              {signedOut ? (
+                <SignedOutRow label="Subscription window" name={nameOf(id)} engineId={id} onCheck={onCheck} />
               ) : (
-                <NotReportedRow label="Subscription window" />
+                <StandardWindows windows={entry?.windows ?? []} engineId={id} family={family} onCheck={onCheck} />
               )}
             </section>
           </Fragment>
