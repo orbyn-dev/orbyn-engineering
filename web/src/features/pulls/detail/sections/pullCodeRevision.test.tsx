@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -187,5 +189,100 @@ describe("UX-611: PullCode Revision focus during loading and recovery", () => {
     await act(async () => finishCommit([file({ path: "commit-one.ts", viewed: false })]));
     expect(await screen.findByText("commit-one.ts")).toBeInTheDocument();
     expect(outside).toHaveFocus();
+  });
+});
+
+describe("UX-610: PullCode Revision bounds and truncation with long commit titles", () => {
+  const longMessage = "Add documentation for keyboard navigation and screen reader access to the controls";
+  const longCommits = [
+    { sha: "aaaaaaa111", message: "Adjust header", author: "sam", committed_at: null },
+    { sha: "fed5678abc", message: longMessage, author: "sam", committed_at: null },
+  ];
+
+  it("keeps All changes, short title, and very long title accessible with trigger title, non-shrinking short SHA suffix, and working file filter", async () => {
+    vi.mocked(pullsApi.revisions).mockResolvedValue(longCommits);
+    vi.spyOn(pullsApi, "commitFiles").mockImplementation(async (_p, sha) =>
+      sha === "aaaaaaa111" ? [file({ path: "header.ts", viewed: false })] : [file({ path: "docs.ts", viewed: false })],
+    );
+    const user = userEvent.setup();
+    render(<Shared load={async () => files()} />);
+    await screen.findByText("auth/login.ts");
+
+    const select = await screen.findByRole("button", { name: "Revision" });
+    const wrapper = select.closest<HTMLElement>(".pull-revision");
+    expect(wrapper).not.toBeNull();
+    expect(wrapper?.closest(".pull-files")).not.toBeNull();
+    expect(wrapper).not.toHaveAttribute("title");
+    expect(select).toHaveAttribute("title", "All changes");
+    expect(select).toHaveAccessibleDescription("Selected revision: All changes");
+    expect(select.querySelector(".native-select-value")).toHaveTextContent("All changes");
+    expect(select.querySelector(".native-select-suffix")).toBeNull();
+    expect(select.querySelector(".native-select-chevron")).not.toBeNull();
+
+    // Keyboard select short commit title.
+    select.focus();
+    await user.keyboard("{Enter}{ArrowDown}{Enter}");
+    expect(await screen.findByText("header.ts")).toBeInTheDocument();
+    const shortLabel = "1. Adjust header (aaaaaaa)";
+    expect(select.querySelector(".native-select-value")).toHaveTextContent("1. Adjust header");
+    expect(select.querySelector(".native-select-suffix")?.textContent).toBe(" (aaaaaaa)");
+    expect(select.textContent).toBe(shortLabel);
+    expect(select).toHaveAttribute("title", shortLabel);
+    expect(wrapper).not.toHaveAttribute("title");
+    expect(select).toHaveAccessibleDescription(`Selected revision: ${shortLabel}`);
+    expect(select).toHaveFocus();
+
+    // Pointer select very long commit title; dropdown option preserves verbatim text.
+    const longLabel = `2. ${longMessage} (fed5678)`;
+    await user.click(select);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "All changes",
+      shortLabel,
+      longLabel,
+    ]);
+    await user.click(screen.getByRole("option", { name: longLabel }));
+    expect(await screen.findByText("docs.ts")).toBeInTheDocument();
+    expect(select.querySelector(".native-select-value")).toHaveTextContent(`2. ${longMessage}`);
+    expect(select.querySelector(".native-select-suffix")?.textContent).toBe(" (fed5678)");
+    expect(select.querySelector(".native-select-chevron")).not.toBeNull();
+    expect(select.textContent).toBe(longLabel);
+    expect(select).toHaveAttribute("title", longLabel);
+    expect(wrapper).not.toHaveAttribute("title");
+    expect(select).toHaveAccessibleDescription(`Selected revision: ${longLabel}`);
+
+    // Adjacent file filter stays mounted and usable while a long commit title is active.
+    const filter = screen.getByRole("textbox", { name: "Filter files" });
+    expect(filter.closest(".pull-filter")).not.toBeNull();
+    await user.type(filter, "docs");
+    expect(screen.getByText("docs.ts")).toBeInTheDocument();
+    await user.clear(filter);
+
+    // Reverse selection back to short title and All changes.
+    await user.click(select);
+    await user.click(screen.getByRole("option", { name: shortLabel }));
+    expect(await screen.findByText("header.ts")).toBeInTheDocument();
+    await user.keyboard("{Enter}{Home}{Enter}");
+    expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
+    expect(select).toHaveAttribute("title", "All changes");
+    expect(select.querySelector(".native-select-suffix")).toBeNull();
+  });
+
+  it("enforces bounded width, non-shrinking suffix/chevron, and ellipsis truncation in pulls-code.css and native.css", () => {
+    const pullsCodeCss = readFileSync(resolve(__dirname, "../../styles/pulls-code.css"), "utf8");
+    const nativeCss = readFileSync(resolve(__dirname, "../../../../ui/native/native.css"), "utf8");
+    const pullCodeSource = readFileSync(resolve(__dirname, "../PullCode.tsx"), "utf8");
+
+    expect(pullCodeSource).toContain('import "../styles/pulls-code.css";');
+    expect(pullsCodeCss).toMatch(/\.pull-files\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(pullsCodeCss).toMatch(/\.pull-revision\s*\{[^}]*position:\s*relative;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(pullsCodeCss).toMatch(/\.pull-files \.pull-revision \.native-select-trigger\s*\{[^}]*min-width:\s*min\(140px,\s*100%\);[^}]*max-width:\s*100%;/s);
+    expect(pullsCodeCss).toMatch(/\.pull-files \.pull-revision \.native-select-value\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s);
+    expect(pullsCodeCss).toMatch(/\.pull-files \.pull-revision \.native-select-suffix\s*\{[^}]*flex:\s*0 0 auto;[^}]*white-space:\s*nowrap;/s);
+    expect(pullsCodeCss).toMatch(/\.pull-files \.pull-revision \.native-select-chevron\s*\{[^}]*flex:\s*0 0 auto;/s);
+    expect(pullsCodeCss).toMatch(/\.pull-files \.pull-filter\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+
+    expect(nativeCss).toMatch(/\.native-select-trigger\s*\{[^}]*max-width:\s*100%;/s);
+    expect(nativeCss).toMatch(/\.native-select-value\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s);
+    expect(nativeCss).toMatch(/\.native-select-suffix\s*\{[^}]*flex:\s*0 0 auto;\s*white-space:\s*nowrap;/s);
   });
 });

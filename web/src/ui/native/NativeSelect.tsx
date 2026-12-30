@@ -1,5 +1,6 @@
 import { Check, ChevronDown } from "lucide-react";
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -14,6 +15,7 @@ import { usePopover, viewportBounds } from "../usePopover";
 export interface NativeSelectOption {
   value: string;
   label: string;
+  suffix?: string;
   description?: string;
   icon?: ReactNode;
   disabled?: boolean;
@@ -31,6 +33,7 @@ export interface NativeSelectProps {
   "aria-labelledby"?: string;
   "data-dialog-focus"?: boolean;
   disabled?: boolean;
+  title?: string;
   className?: string;
   id?: string;
 }
@@ -40,6 +43,84 @@ const POPOVER_GAP = 6;
 const DEFAULT_MAX_HEIGHT = 280;
 const MIN_POPOVER_WIDTH = 180;
 const MIN_POPOVER_HEIGHT = 80;
+const POINTER_MOVE_THRESHOLD_PX = 2;
+
+interface PointerPoint {
+  x: number;
+  y: number;
+}
+
+interface PointerLikeEvent {
+  clientX: number;
+  clientY: number;
+  pointerType?: string;
+}
+
+interface PointerGuardState {
+  guarded: boolean;
+  origin: PointerPoint | null;
+}
+
+let mountedSelectCount = 0;
+let lastKnownPointer: PointerPoint | null = null;
+
+function shouldIgnorePointerEvent(event: PointerLikeEvent): boolean {
+  return event.pointerType === "touch" || (event.clientX === 0 && event.clientY === 0);
+}
+
+function recordWindowPointer(event: MouseEvent | PointerEvent) {
+  if (shouldIgnorePointerEvent(event)) return;
+  lastKnownPointer = { x: event.clientX, y: event.clientY };
+}
+
+function armGuard(guard: PointerGuardState) {
+  guard.guarded = true;
+  guard.origin = lastKnownPointer;
+}
+
+function resetGuard(guard: PointerGuardState) {
+  guard.guarded = false;
+  guard.origin = null;
+}
+
+function unlockGuard(guard: PointerGuardState, x: number, y: number) {
+  const point = { x, y };
+  lastKnownPointer = point;
+  guard.origin = point;
+  guard.guarded = false;
+}
+
+function movedPastThreshold(origin: PointerPoint | null, x: number, y: number): boolean {
+  return origin !== null && Math.hypot(x - origin.x, y - origin.y) >= POINTER_MOVE_THRESHOLD_PX;
+}
+
+/**
+ * Tracks the latest pointer position while any NativeSelect is mounted so opening or
+ * scrolling a listbox under a stationary cursor cannot steal keyboard focus.
+ */
+function retainPointerTracking(): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  if (mountedSelectCount === 0) {
+    window.addEventListener("pointermove", recordWindowPointer, { passive: true, capture: true });
+    window.addEventListener("mousemove", recordWindowPointer, { passive: true, capture: true });
+    window.addEventListener("pointerdown", recordWindowPointer, { passive: true, capture: true });
+    window.addEventListener("mousedown", recordWindowPointer, { passive: true, capture: true });
+  }
+  mountedSelectCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    mountedSelectCount = Math.max(0, mountedSelectCount - 1);
+    if (mountedSelectCount === 0) {
+      window.removeEventListener("pointermove", recordWindowPointer, { capture: true });
+      window.removeEventListener("mousemove", recordWindowPointer, { capture: true });
+      window.removeEventListener("pointerdown", recordWindowPointer, { capture: true });
+      window.removeEventListener("mousedown", recordWindowPointer, { capture: true });
+      lastKnownPointer = null;
+    }
+  };
+}
 
 interface PopoverCoords {
   top: number;
@@ -137,6 +218,7 @@ export function NativeSelect({
   "aria-labelledby": ariaLabelledBy,
   "data-dialog-focus": dataDialogFocus,
   disabled = false,
+  title,
   className,
   id,
 }: NativeSelectProps): JSX.Element {
@@ -148,8 +230,11 @@ export function NativeSelect({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pointerGuardRef = useRef<PointerGuardState>({ guarded: false, origin: null });
   const generatedId = useId();
   const listboxId = `${id ?? generatedId}-listbox`;
+
+  useEffect(() => retainPointerTracking(), []);
 
   const selectedOption = options.find((opt) => opt.value === value);
 
@@ -159,6 +244,7 @@ export function NativeSelect({
     trigger: () => triggerRef.current,
     active: open,
     onClose: () => {
+      resetGuard(pointerGuardRef.current);
       setOpen(false);
       setPortalHost(null);
     },
@@ -181,13 +267,14 @@ export function NativeSelect({
         motion.finish();
       }
     }
+    armGuard(pointerGuardRef.current);
     setPortalHost(dialog ?? document.body);
     setActiveIndex(startIdx);
     setOpen(true);
   };
 
   const optionsKey = options
-    .map((opt) => `${opt.value}\0${opt.label}\0${opt.description ?? ""}\0${opt.disabled ? "1" : "0"}`)
+    .map((opt) => `${opt.value}\0${opt.label}\0${opt.suffix ?? ""}\0${opt.description ?? ""}\0${opt.disabled ? "1" : "0"}`)
     .join("\u0001");
 
   useLayoutEffect(() => {
@@ -198,6 +285,7 @@ export function NativeSelect({
     const trigger = triggerRef.current;
     const popover = popoverRef.current;
     if (!trigger || !popover) return;
+    armGuard(pointerGuardRef.current);
     const next = measureSelectPopover(trigger, popover);
     setCoords((prev) =>
       prev &&
@@ -239,15 +327,21 @@ export function NativeSelect({
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
+      armGuard(pointerGuardRef.current);
       setActiveIndex((prev) => findNextEnabled(options, prev + 1, 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((prev) => findNextEnabled(options, prev - 1, -1));
+      armGuard(pointerGuardRef.current);
+      setActiveIndex((prev) =>
+        findNextEnabled(options, prev >= 0 ? prev - 1 : options.length - 1, -1),
+      );
     } else if (event.key === "Home") {
       event.preventDefault();
+      armGuard(pointerGuardRef.current);
       setActiveIndex(findNextEnabled(options, 0, 1));
     } else if (event.key === "End") {
       event.preventDefault();
+      armGuard(pointerGuardRef.current);
       setActiveIndex(findNextEnabled(options, options.length - 1, -1));
     } else if (event.key === "Enter" || event.key === " ") {
       const current = options[activeIndex];
@@ -255,6 +349,45 @@ export function NativeSelect({
         event.preventDefault();
         handleSelect(current);
       }
+    }
+  };
+
+  const handleListboxPointerMove = (event: PointerLikeEvent) => {
+    if (shouldIgnorePointerEvent(event)) return;
+    const guard = pointerGuardRef.current;
+    if (!guard.guarded) return;
+    if (guard.origin === null) {
+      const point = { x: event.clientX, y: event.clientY };
+      guard.origin = point;
+      lastKnownPointer = point;
+      return;
+    }
+    if (movedPastThreshold(guard.origin, event.clientX, event.clientY)) {
+      unlockGuard(guard, event.clientX, event.clientY);
+    }
+  };
+
+  const handleOptionPointer = (
+    index: number,
+    option: NativeSelectOption,
+    event: PointerLikeEvent,
+  ) => {
+    if (shouldIgnorePointerEvent(event)) return;
+    const guard = pointerGuardRef.current;
+    if (guard.guarded) {
+      if (guard.origin === null) {
+        const point = { x: event.clientX, y: event.clientY };
+        guard.origin = point;
+        lastKnownPointer ??= point;
+        return;
+      }
+      if (!movedPastThreshold(guard.origin, event.clientX, event.clientY)) return;
+      unlockGuard(guard, event.clientX, event.clientY);
+    } else {
+      lastKnownPointer = { x: event.clientX, y: event.clientY };
+    }
+    if (!option.disabled) {
+      setActiveIndex((prev) => (prev === index ? prev : index));
     }
   };
 
@@ -268,6 +401,7 @@ export function NativeSelect({
         type="button"
         className={triggerClasses}
         disabled={disabled}
+        title={title}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
@@ -277,7 +411,18 @@ export function NativeSelect({
         aria-labelledby={ariaLabelledBy}
         data-dialog-focus={dataDialogFocus ? "" : undefined}
         data-open={open ? "true" : "false"}
-        onClick={() => (open ? dismiss("escape") : openMenu())}
+        onPointerDown={(event) => {
+          if (!shouldIgnorePointerEvent(event)) {
+            lastKnownPointer = { x: event.clientX, y: event.clientY };
+          }
+        }}
+        onClick={(event) => {
+          if (event.detail > 0 && !shouldIgnorePointerEvent(event)) {
+            lastKnownPointer = { x: event.clientX, y: event.clientY };
+          }
+          if (open) dismiss("escape");
+          else openMenu();
+        }}
         onKeyDown={handleTriggerKeyDown}
       >
         {selectedOption?.icon ? (
@@ -292,6 +437,9 @@ export function NativeSelect({
         >
           {selectedOption ? selectedOption.label : placeholder}
         </span>
+        {selectedOption?.suffix ? (
+          <span className="native-select-suffix">{selectedOption.suffix}</span>
+        ) : null}
         <ChevronDown
           size={14}
           strokeWidth={1.5}
@@ -320,6 +468,9 @@ export function NativeSelect({
                   : { top: 0, left: 0, minWidth: MIN_POPOVER_WIDTH }
               }
               onKeyDown={handleListKeyDown}
+              onScroll={() => armGuard(pointerGuardRef.current)}
+              onPointerMove={handleListboxPointerMove}
+              onMouseMove={handleListboxPointerMove}
             >
               {options.map((option, index) => {
                 const isSelected = option.value === value;
@@ -336,9 +487,10 @@ export function NativeSelect({
                     className="native-select-option"
                     data-selected={isSelected ? "true" : "false"}
                     tabIndex={index === activeIndex ? 0 : -1}
-                    onMouseEnter={() => {
-                      if (!option.disabled) setActiveIndex(index);
-                    }}
+                    onPointerEnter={(event) => handleOptionPointer(index, option, event)}
+                    onMouseEnter={(event) => handleOptionPointer(index, option, event)}
+                    onPointerMove={(event) => handleOptionPointer(index, option, event)}
+                    onMouseMove={(event) => handleOptionPointer(index, option, event)}
                     onClick={() => handleSelect(option)}
                   >
                     {option.icon ? (
@@ -347,7 +499,10 @@ export function NativeSelect({
                       </span>
                     ) : null}
                     <span className="native-select-option-copy">
-                      <span className="native-select-option-label">{option.label}</span>
+                      <span className="native-select-option-label">
+                        {option.label}
+                        {option.suffix ?? ""}
+                      </span>
                       {option.description ? (
                         <span className="native-select-option-desc">{option.description}</span>
                       ) : null}
