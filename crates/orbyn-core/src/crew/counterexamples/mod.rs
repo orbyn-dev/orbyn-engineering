@@ -23,6 +23,7 @@ mod draft_tool_tests;
 mod finding;
 #[cfg(test)]
 mod hardening_tests;
+pub mod immunity;
 #[cfg(test)]
 #[path = "automation/p6_budget_tests.rs"]
 mod p6_budget_tests;
@@ -84,15 +85,22 @@ struct CachedCapabilities {
 }
 
 /// Counterexamples runtime state: the approved runner, cached capabilities and per-run cancellation.
-#[derive(Default)]
 pub(crate) struct CounterexamplesRuntime {
     slot: Mutex<RunnerSlot>,
     cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
+    immunity_cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     capabilities: Mutex<Option<CachedCapabilities>>,
+    immunity_evaluator: Mutex<Option<Arc<dyn immunity::ImmunityTargetEvaluator>>>,
     /// Serialises one repair dispatch per core so two calls cannot both pass the unlinked check.
     repair_dispatch: tokio::sync::Mutex<()>,
     /// Serialises independent gate verification for one comparison at a time.
     gate_verify: tokio::sync::Mutex<()>,
+}
+
+impl Default for CounterexamplesRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl std::fmt::Debug for CounterexamplesRuntime {
@@ -111,6 +119,21 @@ impl std::fmt::Debug for CounterexamplesRuntime {
 }
 
 impl CounterexamplesRuntime {
+    /// Initializes Counterexamples runtime state with the default production Bug Immunity evaluator.
+    pub(crate) fn new() -> Self {
+        Self {
+            slot: Mutex::new(RunnerSlot::default()),
+            cancels: Mutex::new(HashMap::new()),
+            immunity_cancels: Mutex::new(HashMap::new()),
+            capabilities: Mutex::new(None),
+            immunity_evaluator: Mutex::new(Some(Arc::new(
+                immunity::ProcessImmunityTargetEvaluator::new(),
+            ))),
+            repair_dispatch: tokio::sync::Mutex::new(()),
+            gate_verify: tokio::sync::Mutex::new(()),
+        }
+    }
+
     /// Installs the person-configured runner. `None` leaves execution unavailable.
     pub(crate) fn configure(&self, config: Option<CounterexampleRunnerConfig>) {
         let pinned = config
@@ -184,6 +207,69 @@ impl CounterexamplesRuntime {
             .capabilities
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    pub(crate) fn immunity_evaluator(&self) -> Option<Arc<dyn immunity::ImmunityTargetEvaluator>> {
+        self.immunity_evaluator
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_immunity_evaluator(
+        &self,
+        evaluator: Option<Arc<dyn immunity::ImmunityTargetEvaluator>>,
+    ) {
+        *self
+            .immunity_evaluator
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = evaluator;
+    }
+
+    pub(crate) fn register_immunity_cancel(
+        &self,
+        run_id: &str,
+    ) -> Result<tokio::sync::watch::Receiver<bool>> {
+        let mut cancels = self
+            .immunity_cancels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match cancels.entry(run_id.to_owned()) {
+            std::collections::hash_map::Entry::Occupied(_) => {
+                Err(crate::error::CoreError::Invalid(format!(
+                    "Bug Immunity evaluation '{run_id}' is already running."
+                )))
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let (sender, receiver) = tokio::sync::watch::channel(false);
+                slot.insert(sender);
+                Ok(receiver)
+            }
+        }
+    }
+
+    pub(crate) fn finish_immunity_cancel(&self, run_id: &str) {
+        self.immunity_cancels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(run_id);
+    }
+
+    pub(crate) fn cancel_immunity(&self, run_id: &str) -> bool {
+        let sender = self
+            .immunity_cancels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(run_id)
+            .cloned();
+        match sender {
+            Some(sender) => {
+                let _ = sender.send(true);
+                true
+            }
+            None => false,
+        }
     }
 
     pub(crate) fn register_cancel(&self, run_id: &str) -> tokio::sync::watch::Receiver<bool> {

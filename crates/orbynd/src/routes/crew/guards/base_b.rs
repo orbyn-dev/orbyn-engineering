@@ -150,6 +150,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/futures/rehearsal",
+        "Crew Futures: person key, local only, Preview, run a bounded disposable SQLite future-state rehearsal",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/futures/{experiment}/start",
         "Crew Futures: person key, local only, Preview, start only the matching frozen input",
     ),
@@ -167,6 +172,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/futures/{experiment}",
         "Crew Futures: person key, local only, Preview, delete a stopped experiment belonging to this project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/time-machine/replay",
+        "core crew_time_machine_replay: Preview, person transport, trusted Git project, bounded disposable clone replay with zero source history mutation; local only",
     ),
     (
         "PUT",
@@ -242,6 +252,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
         "core crew_attach_decision_evidence: Preview, person transport, trusted project, revision-bound evidence attachment, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
+        "core crew_decision_intent_debug: Preview, person transport, trusted project, strictly read-only architectural intent investigation with human_amendment_required=true and zero mutation; local only",
     ),
     (
         "DELETE",

@@ -9,6 +9,8 @@ use orbyn_contracts as wire;
 use crate::http::{ApiJson, ApiResult, AppState};
 
 #[cfg(test)]
+mod complexity_tests;
+#[cfg(test)]
 mod tests;
 
 pub fn reads() -> Router<AppState> {
@@ -23,6 +25,10 @@ pub fn writes() -> Router<AppState> {
         .route(
             "/api/crew/projects/{id}/reality/{run_id}/bind",
             post(bind_comparison),
+        )
+        .route(
+            "/api/crew/projects/{id}/reality/{run_id}/complexity",
+            post(evaluate_complexity),
         )
         .route(
             "/api/crew/projects/{id}/reality/{run_id}/import",
@@ -72,6 +78,19 @@ async fn bind_comparison(
                 &input.comparison_id,
                 input.candidate_map,
             )
+            .await?,
+    ))
+}
+
+async fn evaluate_complexity(
+    State(state): State<AppState>,
+    Path((project, run_id)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::RealityComplexityRequest>,
+) -> ApiResult<Json<wire::RealityComplexityReport>> {
+    Ok(Json(
+        state
+            .core
+            .crew_reality_evaluate_complexity(&project, &run_id, input)
             .await?,
     ))
 }
