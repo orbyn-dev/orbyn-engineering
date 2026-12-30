@@ -10,7 +10,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type JSX, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX, type MouseEvent } from "react";
 import {
   emitLivePillAction,
   invokeLivePillHide,
@@ -23,12 +23,12 @@ import {
   subscribeLivePillEvents,
 } from "./livePillBridge";
 import {
-  INITIAL_LIVE_PILL_SNAPSHOT,
+  buildInitialLivePillSnapshot,
   formatElapsedTimer,
   formatShortcutBadge,
-  parseInitialModeFromHash,
   pillDimensionsForMode,
   resolveEffectivePillMode,
+  shouldClearBusyApprovalOnSync,
   type LivePillApprovalDecision,
   type LivePillSnapshot,
 } from "./livePillModel";
@@ -50,33 +50,6 @@ export interface LivePillViewProps {
   onDismiss?: () => void;
 }
 
-function buildInitialSnapshot(override?: Partial<LivePillSnapshot>): LivePillSnapshot {
-  const hashMode =
-    typeof window !== "undefined" ? parseInitialModeFromHash(window.location.hash) : null;
-  return {
-    ...INITIAL_LIVE_PILL_SNAPSHOT,
-    ...(hashMode ? { mode: hashMode } : {}),
-    ...(hashMode === "voice"
-      ? {
-          voicePhase: "listening",
-          voiceCaption: "Listening. Ask anything.",
-        }
-      : {}),
-    ...(hashMode === "approval"
-      ? {
-          computerActive: true,
-          computerAppName: "Terminal",
-          pendingApproval: {
-            id: "preview-approval",
-            appName: "Terminal",
-            actionSummary: "Run pytest tests/unit",
-          },
-        }
-      : {}),
-    ...override,
-  };
-}
-
 /**
  * Always-on-top non-activating Floating Pill rendered at `#/live-pill`.
  * Supports three frosted-glass states: Skydive Ready, Live Voice Orb, and Floating Approval / Takeover.
@@ -95,9 +68,17 @@ export function LivePillView({
   onPauseToggle,
   onDismiss,
 }: LivePillViewProps = {}): JSX.Element {
-  const [state, setState] = useState<LivePillSnapshot>(() => buildInitialSnapshot(initialState));
+  const [state, setState] = useState<LivePillSnapshot>(() => buildInitialLivePillSnapshot(initialState));
   const [busyApprovalId, setBusyApprovalId] = useState<string | null>(null);
+  const busyApprovalIdRef = useRef<string | null>(null);
+  const approvalAttemptRef = useRef(0);
   const hasLiveUpdateRef = useRef(false);
+
+  const clearBusyApproval = useCallback(() => {
+    approvalAttemptRef.current += 1;
+    busyApprovalIdRef.current = null;
+    setBusyApprovalId(null);
+  }, []);
 
   const effectiveMode = resolveEffectivePillMode(state);
   const isVoiceRunning =
@@ -132,10 +113,10 @@ export function LivePillView({
       },
       onSync: (patch) => {
         hasLiveUpdateRef.current = true;
-        setState((prev) => ({ ...prev, ...patch }));
-        if ("pendingApproval" in patch || "decisionError" in patch) {
-          setBusyApprovalId(null);
+        if (shouldClearBusyApprovalOnSync(busyApprovalIdRef.current, patch)) {
+          clearBusyApproval();
         }
+        setState((prev) => ({ ...prev, ...patch }));
       },
       onTranscript: (event) => {
         hasLiveUpdateRef.current = true;
@@ -158,7 +139,7 @@ export function LivePillView({
       },
       onAborted: () => {
         hasLiveUpdateRef.current = true;
-        setBusyApprovalId(null);
+        clearBusyApproval();
         setState((prev) => ({
           ...prev,
           mode: prev.voicePhase !== "idle" ? "voice" : "ready",
@@ -184,7 +165,7 @@ export function LivePillView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => { active = false; window.removeEventListener("keydown", onKeyDown); unsub(); };
-  }, [disableBridge]);
+  }, [disableBridge, clearBusyApproval]);
 
   useEffect(() => {
     if (disableBridge) return;
@@ -285,8 +266,10 @@ export function LivePillView({
 
   const handleApproval = (decision: LivePillApprovalDecision) => {
     const approval = state.pendingApproval;
-    if (!approval || decisionBusy) return;
+    if (!approval || decisionBusy || busyApprovalIdRef.current === approval.id) return;
     hasLiveUpdateRef.current = true;
+    const attemptId = ++approvalAttemptRef.current;
+    busyApprovalIdRef.current = approval.id;
     setBusyApprovalId(approval.id);
     setState((prev) => ({ ...prev, decisionError: null }));
     onDecideApproval?.(approval.id, decision);
@@ -299,7 +282,10 @@ export function LivePillView({
         bundleOrAumid: approval.bundleOrAumid ?? null,
         displayName: approval.appName,
       }).catch(() => {
-        setBusyApprovalId((current) => (current === approval.id ? null : current));
+        if (approvalAttemptRef.current !== attemptId) return;
+        if (busyApprovalIdRef.current === approval.id) {
+          clearBusyApproval();
+        }
         setState((prev) =>
           prev.pendingApproval?.id === approval.id
             ? { ...prev, decisionError: "Couldn't send decision to Orbyn. Try again." }
@@ -311,7 +297,7 @@ export function LivePillView({
 
   const handlePanicStop = () => {
     hasLiveUpdateRef.current = true;
-    setBusyApprovalId(null);
+    clearBusyApproval();
     onPanicStop?.();
     setState((prev) => ({
       ...prev,
