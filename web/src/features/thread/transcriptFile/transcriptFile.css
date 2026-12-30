@@ -180,12 +180,13 @@
   cursor: pointer;
 }
 
-.transcript-engine-button:hover:not(:disabled) {
+.transcript-engine-button:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--color-borderHover);
   background: var(--color-hover);
 }
 
-.transcript-engine-button:disabled {
+.transcript-engine-button:disabled,
+.transcript-engine-button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
 }
