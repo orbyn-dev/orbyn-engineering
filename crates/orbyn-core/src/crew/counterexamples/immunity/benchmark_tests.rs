@@ -129,7 +129,7 @@ fn voice_rule() -> ImmunityRule {
 }
 
 #[tokio::test]
-#[ignore = "requires full git history containing 09b225ae81, d378272dd3, abcfa5eac3, 07cc5d36f0"]
+#[ignore = "requires full git history containing 09b225ae81, d378272dd3, abcfa5eac3, 07cc5d36f0 (#6075)"]
 async fn historical_voice_rule_transfers_via_default_prod_evaluator_across_three_components() {
     let root = repo_root();
     verify_historical_fixtures(&root)
