@@ -45,6 +45,6 @@ Check **Autonomous outcomes** for recent summaries, revisions, spend and status.
 
 - **Deferred** can mean quiet hours or capacity limits. **Blocked** can mean stale evidence, unavailable tools or missing inputs. Resolve the stated cause before relying on a later check.
 - **Needs You** groups related exceptions. Open **Repeat receipts** to compare job details. Dismissing a notice leaves the cause unchanged.
-- **Pause maintenance** stops dispatch and cancels active maintenance jobs. **Resume maintenance** allows eligible work again. Individual feature watchers have separate controls.
-- **Pause & Revoke** followed by **Confirm revoke** withdraws authorization. Review and save a new policy to re-enable it. Resuming alone leaves revocation in place.
+- **Pause maintenance** stops new dispatch and marks queued, running and deferred jobs cancelled. A worker already running may take time to stop. **Resume maintenance** allows eligible work again. Individual feature watchers have separate controls.
+- **Pause & Revoke** followed by **Confirm revoke** withdraws authorization. Review and save a new policy to clear revocation. If the policy is still paused, choose **Resume maintenance**.
 - If **Paused — prior effect uncertain after restart** appears, inspect the job, revision and actual effect before choosing **Confirm effect & resume**. If you cannot establish what happened, choose **Discard & revoke**. Revocation cannot undo a prior effect.
