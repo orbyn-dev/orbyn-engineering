@@ -23,6 +23,7 @@ import "../futures/futures.css";
 import { hasBriefingContent, ProjectReturnBriefing, subscribeBriefingChanged } from "./ReturnBriefingCard";
 import { RealityRecords } from "./RealityRecord";
 import { WorkspacesRecord } from "./WorkspacesRecord";
+import { BugImmunityPanel, FutureStateRehearsalPanel, IntentDebuggerPanel } from "./futures";
 import "./nextgen.css";
 
 type Write = (action: () => Promise<unknown>, errorMessage?: string) => Promise<boolean>;
@@ -136,11 +137,14 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
   const always = useRecord<AlwaysOnState>(projectId, alwaysOn);
   const compare = useRecord<CrewRealityProject>(projectId, reality);
   const health = useRecord<CrewMaintenanceState>(projectId, maintenance);
+  const [activeFutureTool, setActiveFutureTool] = useState<"immunity" | "rehearsal" | "intent" | null>(null);
+  useEffect(() => { setActiveFutureTool(null); }, [projectId]);
   const opener = (destination: RecordDestination) => ({
     onClick: () => onOpenDestination?.(destination),
     ref: (button: HTMLButtonElement | null) => { if (button) onOpenerReady?.(destination, button); },
   });
   return (
+    <>
     <section className="cng-records" aria-label="Project records">
       <div className="cng-records-head"><span>Project records</span></div>
       <div className="cng-receipts" role="list">
@@ -229,6 +233,21 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
         }} />
       </div>
     </section>
+    <section className="ef-launcher" aria-label="Engineering futures">
+      <div className="ef-launcher-bar">
+        <span className="ef-launcher-label">Engineering futures</span>
+        <button type="button" className="cng-rec-act" aria-pressed={activeFutureTool === "immunity"}
+          onClick={() => setActiveFutureTool((cur) => (cur === "immunity" ? null : "immunity"))}>Bug immunity</button>
+        <button type="button" className="cng-rec-act" aria-pressed={activeFutureTool === "rehearsal"}
+          onClick={() => setActiveFutureTool((cur) => (cur === "rehearsal" ? null : "rehearsal"))}>Upgrade rehearsal</button>
+        <button type="button" className="cng-rec-act" aria-pressed={activeFutureTool === "intent"}
+          onClick={() => setActiveFutureTool((cur) => (cur === "intent" ? null : "intent"))}>Intent debugger</button>
+      </div>
+      {activeFutureTool === "immunity" ? <BugImmunityPanel projectId={projectId} /> : null}
+      {activeFutureTool === "rehearsal" ? <FutureStateRehearsalPanel projectId={projectId} /> : null}
+      {activeFutureTool === "intent" ? <IntentDebuggerPanel projectId={projectId} /> : null}
+    </section>
+    </>
   );
 }
 
@@ -265,6 +284,7 @@ function BoundDecisionView({
   feature: CrewFeatureHealth;
 }): JSX.Element {
   const api = futuresApi(projectId);
+  const [showIntentDebugger, setShowIntentDebugger] = useState(false);
   const uniqueIds = [...new Set(feature.boundDecisionIds)];
   const label = uniqueIds.length === 1 ? "Bound decision" : "Bound decisions";
   return (
@@ -299,6 +319,17 @@ function BoundDecisionView({
                 Unavailable bound {missingIds.length === 1 ? "decision" : "decisions"}:{" "}
                 <span className="cng-mono">{missingIds.join(", ")}</span>
               </p>
+            ) : null}
+            {active.length > 0 ? (
+              <div className="cng-actions">
+                <button type="button" className="cng-btn" aria-expanded={showIntentDebugger}
+                  onClick={() => setShowIntentDebugger((v) => !v)}>
+                  Debug intent
+                </button>
+              </div>
+            ) : null}
+            {showIntentDebugger && active[0] ? (
+              <IntentDebuggerPanel key={active[0].id} projectId={projectId} decisionId={active[0].id} decisionTitle={active[0].title} />
             ) : null}
           </div>
         );
@@ -385,6 +416,7 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
           proofRows={proofRows}
           runRows={runRows}
           outcomeDigestFetcher={fetchOutcomeDigest}
+          maintenanceFetcher={maintenance}
           onBriefingChanged={onBriefingChanged}
         />
       )
@@ -422,6 +454,7 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
                 onRegisterFeature={(input) => write(() => api.registerFeatureHealth(input), "Could not register feature.")}
                 onProposeRepair={(feature) => write(() => api.requestFeatureRepair(feature.id, feature.verifiedRevision ? { revision: feature.verifiedRevision } : {}), "Could not request repair.")}
                 onViewDecision={(feature) => setViewingFeature(feature)}
+                onMaintenanceChanged={() => void write(() => Promise.resolve())}
                 onDecisionButtonReady={restoreDecisionButton} />
             )}
           </DestinationRecord>

@@ -44,3 +44,12 @@ export {
   type ReturnBriefingCardProps,
 } from "./ReturnBriefingCard";
 export { WorkspacesCard, type WorkspacesCardProps } from "./WorkspacesCard";
+export {
+  AutonomousMaintenancePanel,
+  AutonomousOutcomesSummary,
+  BugImmunityPanel,
+  ComplexityReductionPanel,
+  FutureStateRehearsalPanel,
+  IntentDebuggerPanel,
+  TimeMachinePanel,
+} from "./futures";

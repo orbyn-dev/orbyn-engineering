@@ -1,11 +1,14 @@
 import type { JSX, RefObject } from "react";
 import type { CrewRealityCandidate } from "../../../generated/CrewRealityCandidate";
 import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
+import type { RealityComplexityReport } from "../../../generated/RealityComplexityReport";
 import type { RealityEvaluationCriteria } from "../../../generated/RealityEvaluationCriteria";
+import { ComplexityReductionPanel } from "./futures";
 import "./nextgen.css";
 
 export interface RealityCompareCardProps {
   run: CrewRealityRun;
+  complexityReport?: RealityComplexityReport | null;
   onCancelRun?: (run: CrewRealityRun) => void;
   onInspectCandidate?: (candidate: CrewRealityCandidate) => void;
   inspectingCandidateId?: string | null;
@@ -82,6 +85,7 @@ function outcomeIntro(run: CrewRealityRun): string {
  *  Never renders AI-preference badges; owner decides from objective measurements. */
 export function RealityCompareCard({
   run,
+  complexityReport = null,
   onCancelRun,
   onInspectCandidate,
   inspectingCandidateId = null,
@@ -243,6 +247,15 @@ export function RealityCompareCard({
           ) : null}
         </div>
       </div>
+
+      {complexityReport ? (
+        <ComplexityReductionPanel
+          projectId={run.projectId}
+          run={run}
+          initialReport={complexityReport}
+          disabled={disabled}
+        />
+      ) : null}
     </section>
   );
 }

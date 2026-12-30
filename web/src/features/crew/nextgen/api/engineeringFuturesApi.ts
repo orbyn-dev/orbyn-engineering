@@ -86,11 +86,13 @@ export function evaluateBugImmunity(
 export function runFutureStateRehearsal(
   projectId: string,
   body: FutureStateRehearsalRequest,
+  signal?: AbortSignal,
 ): Promise<FutureStateRehearsalResponse> {
   return request<FutureStateRehearsalResponse>(
     "POST",
     `${projectBase(projectId)}/futures/rehearsal`,
     body,
+    signal,
   );
 }
 
@@ -98,7 +100,7 @@ export function runFutureStateRehearsal(
 export function runIntentDebug(
   projectId: string,
   decisionId: string,
-  body: IntentDebugRequest,
+  body: Partial<IntentDebugRequest> = {},
 ): Promise<IntentDebugReport> {
   const id = validatePathSegment(decisionId);
   return request<IntentDebugReport>(
@@ -126,11 +128,13 @@ export function evaluateRealityComplexity(
 export function runTimeMachineReplay(
   projectId: string,
   body: TimeMachineReplayRequest,
+  signal?: AbortSignal,
 ): Promise<TimeMachineReplayResponse> {
   return request<TimeMachineReplayResponse>(
     "POST",
     `${projectBase(projectId)}/time-machine/replay`,
     body,
+    signal,
   );
 }
 
@@ -147,7 +151,7 @@ export function engineeringFuturesApi(projectId: string) {
       decideImmunityRule(projectId, ruleId, body),
     evaluateBugImmunity: (body: ImmunityEvaluationRequest) => evaluateBugImmunity(projectId, body),
     runFutureStateRehearsal: (body: FutureStateRehearsalRequest) => runFutureStateRehearsal(projectId, body),
-    runIntentDebug: (decisionId: string, body: IntentDebugRequest) =>
+    runIntentDebug: (decisionId: string, body: Partial<IntentDebugRequest> = {}) =>
       runIntentDebug(projectId, decisionId, body),
     evaluateRealityComplexity: (runId: string, body: RealityComplexityRequest) =>
       evaluateRealityComplexity(projectId, runId, body),
