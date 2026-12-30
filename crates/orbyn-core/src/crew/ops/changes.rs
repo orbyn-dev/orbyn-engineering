@@ -135,6 +135,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ),
     ("POST", "/api/crew/projects/{id}/maintenance/watcher"),
     ("POST", "/api/crew/projects/{id}/maintenance/design-frames"),
+    ("PUT", "/api/crew/projects/{id}/maintenance/policy"),
+    ("POST", "/api/crew/projects/{id}/maintenance/pause"),
+    ("POST", "/api/crew/projects/{id}/maintenance/revoke"),
+    ("POST", "/api/crew/projects/{id}/maintenance/trigger"),
     ("POST", "/api/crew/projects/{id}/continuity/policy"),
     (
         "POST",
@@ -236,6 +240,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/reality"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/bind"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/import"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/complexity",
+    ),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"),
     ("POST", "/api/crew/projects/{id}/rule-proposals"),
     (
@@ -470,46 +478,47 @@ pub fn crew_change(text: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// The read paths that a state-changing route shares: lessons read and write one path (the list, and one lesson's
-    /// edit and delete). The marker is by path and ignores the method, so it refuses the shared path whole: an agent may
-    /// not send a person's write, and the read costs the conservative answer.
     fn shared_with_a_change(route: &str) -> bool {
         STATE_CHANGING
             .iter()
-            .any(|(_, change)| pattern_matches(change, route))
+            .any(|(_, c)| pattern_matches(c, route))
     }
 
     #[test]
     fn every_listed_change_is_refused_and_every_read_is_not() {
-        for (_, route) in STATE_CHANGING {
-            assert!(changes_crew_state(&route.replace("{id}", "t-1")), "{route}");
+        for (_, r) in STATE_CHANGING {
+            assert!(changes_crew_state(&r.replace("{id}", "t-1")), "{r}");
         }
-        for (_, route) in READS {
-            // A read that shares its path with a write is refused whole by the path-only marker; the dedicated test
-            // below pins that trade and the paths it covers.
-            if shared_with_a_change(route) {
-                continue;
+        for (_, r) in READS {
+            if !shared_with_a_change(r) {
+                assert!(!changes_crew_state(&r.replace("{id}", "t-1")), "{r}");
             }
-            assert!(
-                !changes_crew_state(&route.replace("{id}", "t-1")),
-                "{route}"
-            );
         }
     }
 
     #[test]
     fn a_read_that_shares_a_person_writes_path_is_refused_whole() {
-        for path in ["/api/crew/lessons", "/api/crew/lessons/les_one"] {
-            assert!(changes_crew_state(path), "{path}");
-            assert!(crew_change(&format!("curl {path}")), "{path}");
+        for p in ["/api/crew/lessons", "/api/crew/lessons/les_one"] {
+            assert!(
+                changes_crew_state(p) && crew_change(&format!("curl {p}")),
+                "{p}"
+            );
         }
-        assert!(READS.contains(&("GET", "/api/crew/lessons")));
-        assert!(READS.contains(&("GET", "/api/crew/lessons/{id}")));
-        assert!(STATE_CHANGING.contains(&("POST", "/api/crew/lessons")));
-        assert!(STATE_CHANGING.contains(&("PATCH", "/api/crew/lessons/{id}")));
-        assert!(STATE_CHANGING.contains(&("DELETE", "/api/crew/lessons/{id}")));
-        // The rest of the lesson paths are changes only.
-        for path in [
+        for item in [
+            ("GET", "/api/crew/lessons"),
+            ("GET", "/api/crew/lessons/{id}"),
+        ] {
+            assert!(READS.contains(&item));
+        }
+        for m in ["POST", "PATCH", "DELETE"] {
+            let p = if m == "POST" {
+                "/api/crew/lessons"
+            } else {
+                "/api/crew/lessons/{id}"
+            };
+            assert!(STATE_CHANGING.contains(&(m, p)));
+        }
+        for p in [
             "/api/crew/lessons/les_one/disable",
             "/api/crew/lessons/les_one/enable",
             "/api/crew/lessons/les_one/undo",
@@ -517,64 +526,47 @@ mod tests {
             "/api/crew/lessons/les_one/demote",
             "/api/crew/lessons/settings",
         ] {
-            assert!(changes_crew_state(path), "{path}");
+            assert!(changes_crew_state(p), "{p}");
         }
     }
 
     #[test]
-    fn the_skill_proposal_read_has_no_write_on_its_path_and_is_not_refused() {
+    fn the_skill_proposal_and_capacity_writes_are_refused_and_reads_are_not() {
         assert!(!changes_crew_state("/api/crew/skill-proposals"));
         assert!(!crew_change(
             "curl http://127.0.0.1:9/api/crew/skill-proposals"
         ));
         assert!(READS.contains(&("GET", "/api/crew/skill-proposals")));
-        for path in [
+        for p in [
             "/api/crew/skill-proposals/prop_1/approve",
             "/api/crew/skill-proposals/prop_1/dismiss",
-        ] {
-            assert!(changes_crew_state(path), "{path}");
-            assert!(
-                crew_change(&format!("curl -X POST http://127.0.0.1:9{path} -d '{{}}'")),
-                "{path}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_agents_request_to_a_capacity_write_is_refused_by_path_and_the_reads_are_not() {
-        for path in [
             "/api/crew/capacity/settings",
             "/api/crew/capacity/tasks/t-1",
             "/api/crew/projects/p-1/window-capacity/pause",
         ] {
-            assert!(changes_crew_state(path), "{path}");
+            assert!(changes_crew_state(p), "{p}");
             assert!(
-                crew_change(&format!("curl -X POST http://127.0.0.1:9{path} -d x")),
-                "{path}"
+                crew_change(&format!("curl -X POST http://127.0.0.1:9{p} -d x")),
+                "{p}"
             );
         }
-        for path in [
+        for p in [
             "/api/crew/capacity",
             "/api/crew/capacity/coverage",
             "/api/crew/capacity/coverage/area",
             "/api/crew/projects/p-1/window-capacity",
             "/api/crew/platform-qualification",
         ] {
-            assert!(!changes_crew_state(path), "{path}");
+            assert!(!changes_crew_state(p), "{p}");
         }
     }
 
     #[test]
-    fn an_unknown_route_under_crew_counts_as_a_change() {
+    fn unknown_and_obfuscated_routes_and_commands_match_safely() {
         assert!(changes_crew_state("/api/crew/new-thing"));
         assert!(changes_crew_state("/api/crew/autopilot/review/t/revert/x"));
-        assert!(!changes_crew_state("/api/crews"));
-        assert!(!changes_crew_state("/api/projects"));
-    }
-
-    #[test]
-    fn spelling_tricks_do_not_hide_a_route() {
-        for path in [
+        assert!(!changes_crew_state("/api/crews") && !changes_crew_state("/api/projects"));
+        for p in [
             "/api/CREW/autopilot/mode",
             "/api//crew/autopilot/mode",
             "/api/./crew/autopilot/mode/",
@@ -584,12 +576,8 @@ mod tests {
             "/api/crew/autopilot/review/T-1/REVERT/",
             "/api/crew/autopilot/mo%64e",
         ] {
-            assert!(changes_crew_state(path), "{path}");
+            assert!(changes_crew_state(p), "{p}");
         }
-    }
-
-    #[test]
-    fn a_route_is_found_in_a_command_whatever_the_host() {
         assert!(crew_change(
             "curl -X PUT http://127.0.0.1:9/api/crew/autopilot/mode -d '{}'"
         ));

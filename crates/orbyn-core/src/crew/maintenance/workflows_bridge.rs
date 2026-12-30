@@ -2,19 +2,21 @@
 //! across all six workflows: Counterexamples, Bug Immunity, Future State Simulator,
 //! Architectural Intent Debugger, Complexity Reduction, and Engineering Time Machine.
 
+use std::sync::Arc;
+
 use orbyn_contracts::{
-    AutonomousMaintenanceMode, AutonomousTriggerOutcome, AutonomousWorkflow,
+    AutonomousJobStatus, AutonomousMaintenanceMode, AutonomousTriggerOutcome, AutonomousWorkflow,
     FutureStateRehearsalRequest, FutureStateRehearsalResponse, ImmunityEvaluationReport,
     IntentDebugReport, IntentDebugRequest, RealityComplexityReport, RealityComplexityRequest,
-    TimeMachineReplayResponse,
+    TimeMachineReplayResponse, TimeMachineReplayStatus,
 };
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 use super::MaintenanceContextOverrides;
 use super::autonomous_helpers::{
     BridgeOutcome, admit_bridge_job, bridge_digest, bridge_req, continuous_bucket,
-    finish_bridge_job, merge_intent_extra, run_scheduled_future_state_tick,
-    settle_scheduled_bookkeeping,
+    finish_bridge_job, merge_intent_extra,
 };
 use crate::app::Core;
 use crate::crew::counterexamples::immunity::{
@@ -25,6 +27,7 @@ use crate::crew::futures::{is_rehearsal_evidence_current, plan_migration_rehears
 use crate::crew::reality::should_trigger_complexity_reduction;
 use crate::crew::time_machine::plan_regression_replay_trigger;
 use crate::error::{CoreError, Result};
+use crate::util::now;
 
 /// Shared revision-freshness predicate reused across autonomous pilots.
 pub fn is_revision_evidence_current(evidence_rev: &str, current_rev: &str) -> bool {
@@ -53,7 +56,7 @@ impl Core {
     /// Evaluates one scheduled revalidation tick for `Continuous` mode, honoring
     /// `continuous_interval_secs` and coalescing duplicate ticks within the same interval.
     pub async fn run_continuous_revalidation_tick(
-        &self,
+        self: &Arc<Self>,
         project_id: &str,
         workflow: AutonomousWorkflow,
         now_unix_secs: Option<u64>,
@@ -84,12 +87,40 @@ impl Core {
             None,
         )?;
         if admitted {
-            if workflow == AutonomousWorkflow::FutureStateSimulator {
-                run_scheduled_future_state_tick(self, project_id, &mut outcome, is_git, &rev)
-                    .await?;
-            } else {
-                settle_scheduled_bookkeeping(self, project_id, &mut outcome, &rev);
-            }
+            let key = outcome
+                .job_key
+                .as_deref()
+                .ok_or_else(|| CoreError::Internal("admitted scheduled job missing key".into()))?;
+            let job = self
+                .store
+                .list_maintenance_jobs(project_id)?
+                .into_iter()
+                .find(|j| j.job_key == key)
+                .ok_or_else(|| {
+                    CoreError::Internal("admitted scheduled job not persisted".into())
+                })?;
+            let runner_pin = self
+                .store
+                .get_maintenance_policy(project_id)?
+                .and_then(|p| p.approved_runner_digest);
+            let stop = CancellationToken::new();
+            let exec = self
+                .execute_autonomous_maintenance_job(project_id, is_git, &job, runner_pin, &stop)
+                .await;
+            let confirmed = exec.status == AutonomousJobStatus::Completed && exec.receipt_confirmed;
+            let add_secs = if confirmed { 1 } else { 0 };
+            let settled = self.store.settle_maintenance_job(
+                project_id,
+                key,
+                exec.status,
+                confirmed,
+                add_secs,
+                exec.cost_cents,
+                &exec.summary,
+                exec.escalation_reason.as_deref(),
+                &now(),
+            )?;
+            outcome.status = settled.status;
         }
         Ok(outcome)
     }
@@ -236,6 +267,8 @@ impl Core {
                 let msg = format!("Future-State rehearsal at {} ({tag})", r.revision);
                 Ok(if r.cancelled {
                     BridgeOutcome::Cancelled(msg)
+                } else if !r.valid_for_revision {
+                    BridgeOutcome::Blocked(format!("{msg} (stale revision)"))
                 } else {
                     BridgeOutcome::Completed(msg)
                 })
@@ -439,10 +472,25 @@ impl Core {
                         "Time Machine replay must leave source repo untouched".into(),
                     ));
                 }
-                Ok(BridgeOutcome::Completed(format!(
+                let msg = format!(
                     "Time Machine replayed omitting {} ({:?})",
                     r.target_commit, r.status
-                )))
+                );
+                Ok(match r.status {
+                    TimeMachineReplayStatus::CompletedClean
+                    | TimeMachineReplayStatus::StoppedIncompatible => BridgeOutcome::Completed(msg),
+                    TimeMachineReplayStatus::StoppedAmbiguous => {
+                        let cancelled = r
+                            .dependency_trace
+                            .iter()
+                            .any(|e| e.reason.to_ascii_lowercase().contains("cancel"));
+                        if cancelled {
+                            BridgeOutcome::Cancelled(msg)
+                        } else {
+                            BridgeOutcome::Blocked(format!("{msg} (ambiguous or timed out)"))
+                        }
+                    }
+                })
             },
         )?;
         Ok((Some(outcome), Some(resp)))

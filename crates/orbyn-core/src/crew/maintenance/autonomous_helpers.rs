@@ -5,13 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use orbyn_contracts::{
     AutonomousJobStatus, AutonomousMaintenanceJob, AutonomousMaintenanceMode,
     AutonomousMaintenancePolicy, AutonomousTriggerOutcome, AutonomousTriggerRequest,
-    AutonomousWorkflow, FutureStateRehearsalRequest, FutureStateScenarioKind, IntentDebugRequest,
+    AutonomousWorkflow, IntentDebugRequest,
 };
 use orbyn_crew::maintenance::{
     BlockReason, DispatchDecision, JobIdentityInput, MaintenanceMode, MaintenancePolicy,
     MaintenanceWorkflow, RequestedAction, RuntimeContext, TriggerOrigin, compute_job_key,
 };
-use tokio::sync::watch;
 
 use super::MaintenanceContextOverrides;
 use crate::app::Core;
@@ -268,13 +267,10 @@ pub(super) fn persist_outcome(
             job_key,
             provisional_only,
         } => {
-            let is_provisional = provisional_only
-                || (req.trigger_origin == "scheduled_revalidation"
-                    && req.workflow != AutonomousWorkflow::FutureStateSimulator);
             let job = mk_job(
                 job_key,
                 AutonomousJobStatus::Queued,
-                is_provisional,
+                provisional_only,
                 format!("Admitted {}", req.trigger_origin),
                 None,
             );
@@ -377,14 +373,19 @@ pub(super) fn set_bridge_job_state(
     escalation: Option<&str>,
 ) {
     if let Some(key) = job_key {
+        let (time, cost) = if status == AutonomousJobStatus::Completed && confirmed {
+            (1, 1)
+        } else {
+            (0, 0)
+        };
         let _ = core.store.update_maintenance_job_state(
             project_id,
             key,
             status,
             false,
             confirmed,
-            1,
-            1,
+            time,
+            cost,
             summary,
             escalation,
             &now(),
@@ -418,6 +419,7 @@ pub(super) fn admit_bridge_job(
 pub(super) enum BridgeOutcome {
     Completed(String),
     Cancelled(String),
+    Blocked(String),
     #[allow(dead_code)]
     Escalated(String),
 }
@@ -448,6 +450,12 @@ pub(super) fn finish_bridge_job<T>(
     let (status, confirmed, summary, esc) = match &outcome {
         BridgeOutcome::Completed(s) => (AutonomousJobStatus::Completed, true, s.as_str(), None),
         BridgeOutcome::Cancelled(s) => (AutonomousJobStatus::Cancelled, false, s.as_str(), None),
+        BridgeOutcome::Blocked(s) => (
+            AutonomousJobStatus::Blocked,
+            false,
+            s.as_str(),
+            Some(s.as_str()),
+        ),
         BridgeOutcome::Escalated(s) => (
             AutonomousJobStatus::Escalated,
             false,
@@ -467,68 +475,6 @@ pub(super) fn continuous_bucket(interval: u32, now_unix_secs: Option<u64>) -> St
             .unwrap_or(0)
     });
     format!("interval:{interval}:{}", secs / u64::from(interval))
-}
-
-pub(super) fn settle_scheduled_bookkeeping(
-    core: &Core,
-    project_id: &str,
-    outcome: &mut AutonomousTriggerOutcome,
-    rev: &str,
-) {
-    set_bridge_job_state(
-        core,
-        project_id,
-        outcome.job_key.as_deref(),
-        AutonomousJobStatus::Completed,
-        false,
-        &format!("Scheduled revalidation bookkeeping at {rev} (provisional)"),
-        None,
-    );
-    outcome.status = AutonomousJobStatus::Completed;
-}
-
-pub(super) async fn run_scheduled_future_state_tick(
-    core: &Core,
-    project_id: &str,
-    outcome: &mut AutonomousTriggerOutcome,
-    is_git: bool,
-    rev: &str,
-) -> Result<()> {
-    let (_tx, cancel) = watch::channel(false);
-    let rehearsal = FutureStateRehearsalRequest {
-        seed: 6040,
-        scenario_kind: FutureStateScenarioKind::ProfileMigration,
-        operations: Vec::new(),
-        fault_mode: None,
-        source_revision: is_git.then(|| rev.to_owned()),
-        target_revision: is_git.then(|| rev.to_owned()),
-        max_steps: Some(12),
-        budget_ms: Some(10_000),
-    };
-    let res = core
-        .crew_futures_run_rehearsal(project_id, rehearsal, cancel)
-        .await;
-    let resp = finish_bridge_job(
-        core,
-        project_id,
-        outcome.job_key.as_deref(),
-        res,
-        "Scheduled Future-State revalidation failed",
-        |r| {
-            let msg = format!("Scheduled Future-State rehearsal at {}", r.revision);
-            Ok(if r.cancelled {
-                BridgeOutcome::Cancelled(format!("{msg} (cancelled)"))
-            } else {
-                BridgeOutcome::Completed(msg)
-            })
-        },
-    )?;
-    outcome.status = if resp.cancelled {
-        AutonomousJobStatus::Cancelled
-    } else {
-        AutonomousJobStatus::Completed
-    };
-    Ok(())
 }
 
 pub(super) fn merge_intent_extra(
