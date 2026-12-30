@@ -676,3 +676,42 @@ async fn stale_explicit_targets_never_switch_to_other_eligible_work() {
     }
     env.core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn observe_producers_keep_the_bound_reality_run_across_revalidation_and_drift() {
+    let mut env = PilotEnv::open_with(true, false, |r| Arc::new(BridgeDriver(r))).await;
+    let (head, _, watcher) = super::six_workflows_support::seed_all_workflow_prereqs(&mut env);
+    let run = env
+        .core
+        .store
+        .list_reality_runs(&env.project)
+        .unwrap()
+        .remove(0);
+    configure_all_workflows(&env, AutonomousMaintenanceMode::Observe);
+    env.core
+        .record_feature_revalidation(
+            &env.project,
+            &watcher,
+            &head,
+            true,
+            Some("ci://pass/observe"),
+        )
+        .unwrap();
+    let files = ["src/client.rs", "b.rs", "c.rs", "d.rs", "e.rs"].map(String::from);
+    let affected = env
+        .core
+        .record_semantic_impact_drift(&env.project, &files)
+        .unwrap();
+    assert!(affected.iter().any(|feat| feat.id == watcher));
+    let jobs: Vec<_> = env
+        .jobs()
+        .into_iter()
+        .filter(|j| j.workflow == AutonomousWorkflow::ComplexityReduction)
+        .collect();
+    assert_eq!(jobs.len(), 2);
+    for job in jobs {
+        assert_eq!(job.feature_key.as_deref(), Some(run.id.as_str()));
+        assert_eq!(job.status, AutonomousJobStatus::Queued);
+    }
+    env.core.runs.shutdown().await;
+}
