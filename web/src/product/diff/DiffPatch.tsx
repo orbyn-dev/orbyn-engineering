@@ -8,7 +8,7 @@ import { formatShortcut } from "../shell/shortcuts";
 import { charactersOver, chipId, chipLabel, languageForPath, promptWithChips, type ComposerChip, type ReviewChip } from "../composer/composerContext";
 import { ConfirmDialog } from "../../ui/Dialog";
 import { Button } from "../../ui/controls";
-import { diffCommentRange, gutterNumber, markers, numberRows, shownLimit, splitRows, targetEditorLine, type DiffLine, type Row } from "./diffModel";
+import { diffCommentRange, diffSelectionAnchor, gutterNumber, isSelectableDiffRow, markers, numberRows, shownLimit, splitRows, targetEditorLine, type DiffLine, type Row } from "./diffModel";
 import type { HunkStaging } from "../../generated/HunkStaging";
 import { changedLines, heldReason, hunksOf, type Hunk } from "./hunkModel";
 import { PatchHunkHeader, UNSTAGE_EDIT_TIP, type PatchActions } from "./PatchHunkHeader";
@@ -203,14 +203,15 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   }, [chips, sentChips, path, repoId, origin, cwd]);
   const low = pick ? Math.min(pick.anchor, pick.end) : -1;
   const high = pick ? Math.max(pick.anchor, pick.end) : -1;
-  useOneShotFocus(root, commenting && pick !== null ? String(high) : null, "form.cmt2 textarea", winStart, winEnd);
+  const anchorAt = pick ? diffSelectionAnchor(rows, pick.anchor, pick.end) : null;
+  useOneShotFocus(root, commenting && anchorAt !== null ? String(anchorAt) : null, "form.cmt2 textarea", winStart, winEnd);
   useOneShotFocus(root, editing ? String(editing.at) : null, ".pd-ledit input.pd-field", winStart, winEnd);
   const range = pick ? diffCommentRange(rows, pick.anchor, pick.end) : null;
   const where = range ? `${path} line ${range.line}${range.endLine !== range.line ? `–${range.endLine}` : ""}` : path;
   const heading = range
     ? range.endLine !== range.line ? `Comment on lines ${range.line}–${range.endLine}` : `Comment on line ${range.line}`
     : "Comment";
-  const cancel = (restore = true) => flushWithRowFocus(root.current, high >= 0 ? high : cursor, () => { setPick(null); setText(""); setError(null); setCommenting(false); }, restore);
+  const cancel = (restore = true) => flushWithRowFocus(root.current, anchorAt ?? cursor, () => { setPick(null); setText(""); setError(null); setCommenting(false); }, restore);
   const start = (at: number, extend: boolean) => {
     setPick((now) => ({ anchor: extend && now ? now.anchor : at, end: at }));
     setCursor(at);
@@ -303,8 +304,9 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
     if (step) {
       event.preventDefault();
       const at = Math.min(Math.max((cursor ?? (step > 0 ? -1 : shown.length)) + step, 0), shown.length - 1);
-      if (reviewComments && event.shiftKey && shown[at]?.newNo != null) {
-        setPick((now) => ({ anchor: now?.anchor ?? cursor ?? at, end: at }));
+      if (reviewComments && event.shiftKey && isSelectableDiffRow(shown[at])) {
+        const origin = cursor !== null && isSelectableDiffRow(shown[cursor]) ? cursor : at;
+        setPick((now) => ({ anchor: now?.anchor ?? origin, end: at }));
         setCursor(at);
         setError(null);
         setCommenting(false);
@@ -342,7 +344,8 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
         aria-label={`Comment on line ${row.newNo}`}
         aria-pressed={pick !== null && row.at >= low && row.at <= high}
         onPointerDown={(event) => {
-          if (event.button !== 0 || event.shiftKey) return;
+          if (event.button !== 0) return;
+          if (event.shiftKey) { dragged.current = false; return; }
           dragging.current = true;
           dragged.current = false;
           setPick({ anchor: row.at, end: row.at });
@@ -394,7 +397,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           lastRow.current = row.at;
           const hunk = hunkOf(row.at);
           if (hunk) setHoveredHunk(hunk.at);
-          if (!dragging.current || row.newNo === null && row.line.kind !== "del") return;
+          if (!dragging.current || !isSelectableDiffRow(row)) return;
           dragged.current = true;
           setPick((now) => (now ? { ...now, end: row.at } : now));
         }}
@@ -455,8 +458,8 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   const after = (row: Row | null) => {
     if (!row || row.newNo === null) return null;
     const under = reviewComments ? (commentsByEndLine.get(row.newNo) ?? []) : [];
-    const form = reviewComments && pick !== null && commenting && row.at === high;
-    const bar = reviewComments && pick !== null && !commenting && row.at === high;
+    const form = reviewComments && pick !== null && commenting && row.at === anchorAt;
+    const bar = reviewComments && pick !== null && !commenting && row.at === anchorAt;
     const editBar = editing?.at === row.at ? row : null;
     if (under.length === 0 && !form && !bar && !editBar) return null;
     return (

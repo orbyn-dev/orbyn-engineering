@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import {
-  changeOf, diffCommentRange, findHits, gutterNumber, hunkLabel, isBinaryPatch, isLockFile, numberRows, parsePatch, renameOf,
-  splitRows, withoutWhitespaceChanges,
+  changeOf, diffCommentRange, diffSelectionAnchor, findHits, gutterNumber, hunkLabel, isBinaryPatch, isLockFile,
+  isSelectableDiffRow, numberRows, parsePatch, renameOf, splitRows, withoutWhitespaceChanges,
 } from "./diffModel";
 
 const PATCH = "diff --git a/n.txt b/n.txt\nindex 1..2 100644\n--- a/n.txt\n+++ b/n.txt\n@@ -1,3 +1,3 @@ fn()\n one\n-two\n+TWO\n three\n";
@@ -34,6 +34,32 @@ it("a comment range covers the shown new-side rows, skips removals, and stays wi
   expect(diffCommentRange(rows, 2, 2)).toBeNull();
   const long = numberRows(parsePatch(`@@ -0,0 +1 @@\n+${"x".repeat(5000)}\n`));
   expect(diffCommentRange(long, 0, 1)).toBeNull();
+});
+
+it("anchors a selection to the last numbered row in range and omits anchors for deletions alone", () => {
+  const rows = numberRows(parsePatch(PATCH));
+  expect(rows.map((row) => isSelectableDiffRow(row))).toEqual([false, true, true, true, true]);
+  expect(isSelectableDiffRow(undefined)).toBe(false);
+
+  // Context 1 through deletion 2 (both directions) anchors on row 1 and keeps row 1's excerpt.
+  expect(diffSelectionAnchor(rows, 1, 2)).toBe(1);
+  expect(diffSelectionAnchor(rows, 2, 1)).toBe(1);
+  expect(diffCommentRange(rows, 1, 2)).toEqual({ line: 1, endLine: 1, excerpt: "one" });
+  expect(diffCommentRange(rows, 2, 1)).toEqual({ line: 1, endLine: 1, excerpt: "one" });
+
+  // Deletion 2 through addition 3 (both directions) anchors on row 3.
+  expect(diffSelectionAnchor(rows, 2, 3)).toBe(3);
+  expect(diffSelectionAnchor(rows, 3, 2)).toBe(3);
+  expect(diffCommentRange(rows, 2, 3)).toEqual({ line: 2, endLine: 2, excerpt: "TWO" });
+
+  // Deletion alone has no anchor and no range, while an over-limit numbered row keeps its anchor.
+  expect(diffSelectionAnchor(rows, 2, 2)).toBeNull();
+  const twoDeletes = numberRows(parsePatch("@@ -1,3 +1,1 @@\n one\n-two\n-three\n"));
+  expect(diffSelectionAnchor(twoDeletes, 2, 3)).toBeNull();
+  expect(diffCommentRange(twoDeletes, 2, 3)).toBeNull();
+  const long = numberRows(parsePatch(`@@ -1,2 +1,1 @@\n+${"x".repeat(5000)}\n-removed\n`));
+  expect(diffSelectionAnchor(long, 1, 2)).toBe(1);
+  expect(diffCommentRange(long, 1, 2)).toBeNull();
 });
 
 it("drops a pair that differs only in spacing, as git diff -w would", () => {
