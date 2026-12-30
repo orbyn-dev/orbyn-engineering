@@ -6,6 +6,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::git::bounded;
+use crate::crew::verification::{cargo_tests_passed, node_tests_passed};
 use crate::error::CoreError;
 use crate::host::process::{CappedOutputError, ManagedChild, ResolvedCommand, resolve};
 use crate::redaction::Redactor;
@@ -99,9 +100,9 @@ async fn run_node_test(mut ctx: Ctx<'_>, paths: &[String]) -> VerificationResult
             .push("no Node test files found in reconstructed checkout".into());
         return ctx.finish(Out::Passed, Out::Unsupported);
     }
-    let mut args = vec!["--test"];
+    let mut args = vec!["--test", "--test-reporter=tap"];
     args.extend(tests.iter().copied());
-    let label = format!("node --test {}", tests.join(" "));
+    let label = format!("node --test --test-reporter=tap {}", tests.join(" "));
     let test = run_step(&mut ctx, &node, &args, &label, &[]).await;
     ctx.finish(Out::Passed, test)
 }
@@ -183,6 +184,15 @@ async fn run_step(
                     .map_or_else(|| "signal".into(), |c| format!("exit {c}")),
             );
             if d.status.success() {
+                let passed = match args.first().copied() {
+                    Some("test") => cargo_tests_passed(&d.stdout),
+                    Some("--test") => node_tests_passed(&d.stdout),
+                    _ => true,
+                };
+                if !passed {
+                    ctx.deps.push("no passing tests reported".into());
+                    return Out::Unsupported;
+                }
                 return Out::Passed;
             }
             collect_unresolved(ctx.dir, label, &d.stdout, &d.stderr, &mut ctx.deps);

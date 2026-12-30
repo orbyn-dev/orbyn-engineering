@@ -552,3 +552,33 @@ async fn isolated_exec_rejects_disallowed_commands_and_enforces_receipt_integrit
         }
     }
 }
+
+#[tokio::test]
+async fn zero_selected_tests_keep_exit_zero_but_provide_no_behavioral_evidence() {
+    let (dir, _core, _pid, _run) = setup_cargo_repo(&[
+        (
+            "cand-empty",
+            &[("empty.test.mjs", "export const value = 1;")],
+        ),
+        ("cand-other", &[("src/lib.rs", NO_CANCEL_LIB)]),
+    ]);
+    let spec = IsolatedCheckSpec {
+        functional: ApprovedCheckCommand::CargoTest {
+            args: vec!["--offline".into(), "--lib".into()],
+        },
+        cancellation: Some(ApprovedCheckCommand::NodeTest {
+            args: vec!["empty.test.mjs".into()],
+        }),
+        coverage: None,
+        timeout_budget_ms: 60_000,
+    };
+    let (_tx, mut cancel) = watch::channel(false);
+    let result =
+        execute_isolated_candidate_check(dir.path(), "cand-empty", true, &spec, &mut cancel)
+            .await
+            .unwrap();
+    assert_eq!(result.functional_exit_code, Some(0));
+    assert_eq!(result.cancellation_exit_code, Some(0));
+    assert_eq!(result.evidence.functional, PropertyVerdict::Unknown);
+    assert_eq!(result.evidence.cancellation, PropertyVerdict::Unknown);
+}

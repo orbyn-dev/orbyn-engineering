@@ -32,7 +32,7 @@ pub fn measure_source_set(units: &[SourceUnit]) -> ComplexityMetrics {
     for u in units {
         lines =
             lines.saturating_add(u.content.lines().filter(|l| !l.trim().is_empty()).count() as u32);
-        let (d, depth, f) = scan(&u.content, &mut deps);
+        let (d, depth, f) = scan(u, &mut deps);
         let target = if u.is_extracted_helper {
             &mut hlp
         } else {
@@ -53,7 +53,9 @@ pub fn measure_source_set(units: &[SourceUnit]) -> ComplexityMetrics {
     }
 }
 
-fn scan(src: &str, deps: &mut BTreeSet<String>) -> (u32, u32, u32) {
+fn scan(unit: &SourceUnit, deps: &mut BTreeSet<String>) -> (u32, u32, u32) {
+    let src = &unit.content;
+    let typescript = unit.path.ends_with(".ts") || unit.path.ends_with(".tsx");
     let (mut dec, mut depth, mut max_d, mut fns) = (0u32, 0u32, 0u32, 0u32);
     let (mut pend, mut blocks) = (None::<u8>, Vec::<(u32, u8)>::new());
     let (mut p1, mut p2, mut in_use) = ("", "", None::<(u32, u8)>);
@@ -62,6 +64,23 @@ fn scan(src: &str, deps: &mut BTreeSet<String>) -> (u32, u32, u32) {
     while i < n {
         if b[i].is_ascii_whitespace() {
             i += 1;
+            continue;
+        }
+        if typescript && matches!(b[i], b'"' | b'\'' | b'`') {
+            let quote = b[i];
+            let start = i + 1;
+            i = start;
+            while i < n && b[i] != quote {
+                i += 1 + usize::from(b[i] == b'\\');
+            }
+            if i < n
+                && (matches!(p1, "from" | "import")
+                    || (p1 == "(" && matches!(p2, "import" | "require")))
+            {
+                record_package(&src[start..i], deps);
+            }
+            i += 1;
+            (p2, p1) = ("", "");
             continue;
         }
         if let Some(next) = skip_non_code(src, i) {
@@ -85,13 +104,16 @@ fn scan(src: &str, deps: &mut BTreeSet<String>) -> (u32, u32, u32) {
             ch = b[i];
             i += 1;
         }
+        if typescript && ch == b'(' {
+            sym = "(";
+        }
         if step_use(&mut in_use, sym, ch, &mut unit_deps) {
             (p2, p1) = (p1, sym);
             continue;
         }
         let top = blocks.last().copied();
         match sym {
-            "use" => in_use = Some((0, 4)),
+            "use" if !typescript => in_use = Some((0, 4)),
             "if" | "for" | "while" | "loop" | "catch" | "&&" | "||" | "?" => {
                 dec = dec.saturating_add(1)
             }
@@ -219,4 +241,23 @@ fn skip_non_code(src: &str, i: usize) -> Option<usize> {
         j += 1;
     }
     Some(if j < n { j + 1 + h } else { n })
+}
+
+fn record_package(specifier: &str, deps: &mut BTreeSet<String>) {
+    if specifier.is_empty()
+        || specifier.starts_with(['.', '/', '#'])
+        || specifier.contains(':')
+        || specifier.contains("${")
+    {
+        return;
+    }
+    let mut parts = specifier.split('/');
+    let Some(first) = parts.next() else { return };
+    if first.starts_with('@') {
+        if let Some(name) = parts.next().filter(|name| !name.is_empty()) {
+            deps.insert(format!("{first}/{name}"));
+        }
+    } else {
+        deps.insert(first.to_owned());
+    }
 }

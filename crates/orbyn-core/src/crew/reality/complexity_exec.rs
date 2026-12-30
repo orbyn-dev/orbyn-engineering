@@ -17,6 +17,7 @@ use super::complexity::{
     ok_cargo_arg, ok_node_arg, resolve_commit, wait_cancelled,
 };
 use super::complexity_wire::{build_wire_report, merge_stored_failure};
+use crate::crew::verification::{cargo_tests_passed, node_tests_passed};
 use crate::error::{CoreError, Result};
 use crate::host::process::{CappedOutputError, ManagedChild};
 use crate::util::{canonicalize, new_id};
@@ -167,7 +168,8 @@ pub async fn execute_isolated_candidate_check(
         Instant::now(),
         Vec::new(),
     );
-    let mut res: [Option<Option<i32>>; 3] = [None; 3];
+    let mut codes = [None; 3];
+    let mut verdicts = [PropertyVerdict::Unknown; 3];
     let mut step_timed_out = false;
     let steps = [
         ("functional", Some(&spec.functional)),
@@ -177,8 +179,8 @@ pub async fn execute_isolated_candidate_check(
     for (idx, (label, opt)) in steps.into_iter().enumerate() {
         let Some(cmd) = opt else { continue };
         let rem = budget.saturating_sub(started.elapsed());
-        let (code, to) = if rem.is_zero() {
-            (None, true)
+        let (code, to, verdict) = if rem.is_zero() {
+            (None, true, PropertyVerdict::Unknown)
         } else {
             run_step(&dir.0, &co, cmd, rem, cancel).await?
         };
@@ -186,8 +188,9 @@ pub async fn execute_isolated_candidate_check(
             step_timed_out = true;
             break;
         }
-        res[idx] = Some(code);
-        if code != Some(0) && idx < 2 {
+        codes[idx] = code;
+        verdicts[idx] = verdict;
+        if verdict == PropertyVerdict::Failed && idx < 2 {
             failed.push(format!("isolated_{label}_failed"));
         }
     }
@@ -198,15 +201,10 @@ pub async fn execute_isolated_candidate_check(
     } else {
         raw_ms
     };
-    let v = |r: Option<Option<i32>>| match r {
-        None => PropertyVerdict::Unknown,
-        Some(Some(0)) => PropertyVerdict::Passed,
-        Some(_) => PropertyVerdict::Failed,
-    };
     let evidence = BehavioralEvidence {
-        functional: v(res[0]),
-        cancellation: v(res[1]),
-        coverage: v(res[2]),
+        functional: verdicts[0],
+        cancellation: verdicts[1],
+        coverage: verdicts[2],
         timeout_budget: if timed_out {
             PropertyVerdict::Failed
         } else {
@@ -219,9 +217,9 @@ pub async fn execute_isolated_candidate_check(
     };
     Ok(IsolatedCheckOutput {
         resolved_commit: oid,
-        functional_exit_code: res[0].flatten(),
-        cancellation_exit_code: res[1].flatten(),
-        coverage_exit_code: res[2].flatten(),
+        functional_exit_code: codes[0],
+        cancellation_exit_code: codes[1],
+        coverage_exit_code: codes[2],
         elapsed_ms,
         timed_out,
         evidence,
@@ -234,7 +232,7 @@ async fn run_step(
     cmd: &ApprovedCheckCommand,
     timeout: Duration,
     cancel: &mut watch::Receiver<bool>,
-) -> Result<(Option<i32>, bool)> {
+) -> Result<(Option<i32>, bool, PropertyVerdict)> {
     check_cancelled(cancel)?;
     let (prog, args, is_cargo) = match cmd {
         ApprovedCheckCommand::CargoTest { args } => (
@@ -246,7 +244,11 @@ async fn run_step(
             check_node_paths(co, args)?;
             (
                 "node".into(),
-                [vec!["--test".into()], args.clone()].concat(),
+                [
+                    vec!["--test".into(), "--test-reporter=tap".into()],
+                    args.clone(),
+                ]
+                .concat(),
                 false,
             )
         }
@@ -286,10 +288,18 @@ async fn run_step(
         biased;
         () = wait_cancelled(cancel) => Err(inv("Complexity evaluation cancelled.")),
         res = fut => match res {
-            Ok(Ok(c)) => Ok((c.status.code(), false)),
-            Ok(Err(CappedOutputError::TooLarge)) => Ok((None, false)),
+            Ok(Ok(c)) => {
+                let verdict = match cmd {
+                    _ if !c.status.success() => PropertyVerdict::Failed,
+                    ApprovedCheckCommand::CargoTest { .. } if !cargo_tests_passed(&c.stdout) => PropertyVerdict::Unknown,
+                    ApprovedCheckCommand::NodeTest { .. } if !node_tests_passed(&c.stdout) => PropertyVerdict::Unknown,
+                    _ => PropertyVerdict::Passed,
+                };
+                Ok((c.status.code(), false, verdict))
+            },
+            Ok(Err(CappedOutputError::TooLarge)) => Ok((None, false, PropertyVerdict::Failed)),
             Ok(Err(CappedOutputError::Io(e))) => Err(inv(format!("Output failed: {e}."))),
-            Err(_) => Ok((None, true)),
+            Err(_) => Ok((None, true, PropertyVerdict::Unknown)),
         },
     }
 }
