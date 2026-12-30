@@ -100,6 +100,7 @@ impl Core {
         let ov = MaintenanceContextOverrides {
             current_revision: Some(rev.clone()),
             now_unix: Some(now_unix),
+            ..Default::default()
         };
         let Ok((engine, _, id, ctx)) = self.prepare_dispatch(project_id, &req, &ov, true, is_git)
         else {

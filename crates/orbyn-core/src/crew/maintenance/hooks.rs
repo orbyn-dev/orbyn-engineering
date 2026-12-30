@@ -69,7 +69,7 @@ impl Core {
                 };
                 let ov = MaintenanceContextOverrides {
                     current_revision: Some(rev.clone()),
-                    now_unix: None,
+                    ..Default::default()
                 };
                 (rev, Some(ov))
             }

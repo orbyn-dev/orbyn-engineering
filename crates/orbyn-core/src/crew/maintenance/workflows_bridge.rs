@@ -106,8 +106,8 @@ impl Core {
         let plan = evaluate_fix_trigger(event)?;
         let mut results = Vec::with_capacity(plan.requests.len());
         let ov = evaluator.is_some().then_some(MaintenanceContextOverrides {
-            current_revision: None,
             runner_available: Some(true),
+            ..Default::default()
         });
         for mut eval_req in plan.requests {
             eval_req.provisional = Some(true);
