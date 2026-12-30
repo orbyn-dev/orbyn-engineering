@@ -101,6 +101,32 @@ describe("DisclosureRow", () => {
     expect(panel).not.toHaveAttribute("inert");
     expect(screen.getByText("Expanded body")).toBeVisible();
   });
+
+  it("moves focus from the body to the trigger when collapsed externally", () => {
+    const { rerender } = render(
+      <DisclosureRow title="Controlled row" open>
+        <a href="#row-link">Inside link</a>
+      </DisclosureRow>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Controlled row" });
+    const panel = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    const link = screen.getByRole("link", { name: "Inside link" });
+
+    link.focus();
+    expect(link).toHaveFocus();
+    expect(panel).not.toHaveAttribute("inert");
+
+    rerender(
+      <DisclosureRow title="Controlled row" open={false}>
+        <a href="#row-link">Inside link</a>
+      </DisclosureRow>,
+    );
+
+    expect(panel).toHaveAttribute("inert");
+    expect(trigger).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+  });
 });
 
 describe("StatusPill", () => {

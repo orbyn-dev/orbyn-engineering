@@ -39,6 +39,7 @@ export function Collapsible({
   const open = controlled ?? internal;
   const panelId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const summaryRef = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const first = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -52,11 +53,13 @@ export function Collapsible({
     if (first.current) {
       first.current = false;
       element.hidden = !open;
+      element.toggleAttribute("inert", !open);
       return;
     }
     clearTimeout(timer.current);
     if (frame.current !== undefined) cancelAnimationFrame(frame.current);
     if (open) {
+      element.toggleAttribute("inert", false);
       element.hidden = false;
       element.setAttribute("data-collapsed", "");
       void getComputedStyle(element).gridTemplateRows;
@@ -66,6 +69,11 @@ export function Collapsible({
       });
       return;
     }
+    // Move focus out of the body before marking it inert so collapse never drops focus to document.body.
+    if (element.contains(document.activeElement)) {
+      summaryRef.current?.focus();
+    }
+    element.toggleAttribute("inert", true);
     element.setAttribute("data-collapsed", "");
     const raw = getComputedStyle(element).transitionDuration;
     const parsed = Number.parseFloat(raw);
@@ -98,6 +106,7 @@ export function Collapsible({
     <div ref={root} className={className} {...rest}>
       <button
         {...summaryProps}
+        ref={summaryRef}
         type="button"
         className={summaryClassName}
         aria-expanded={open}
