@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../../../test-support";
@@ -39,7 +39,9 @@ describe("Background Watches focus persistence (UX-044)", () => {
       expect(window.location.hash).toContain("filter=watches");
       expect(useWatchFocus.getState().id).toBeNull();
     });
-    expect(await screen.findByRole("region", { name: /watch/i })).toBeVisible();
+    const panel = await screen.findByRole("region", { name: /watch/i });
+    expect(panel).toBeVisible();
+    expect(within(panel).getByRole("button", { name: "Background crews" })).toHaveFocus();
   });
 
   it("preserves filter=watches when switching projects in CrewHome Activity", async () => {

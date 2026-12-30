@@ -5,7 +5,7 @@ import { isCrewTaskId, routeHref } from "../../../../product/state/route";
 import { ErrorState, Loading } from "../../../../product/ui/states";
 import { LinkButton } from "../../../../ui/controls";
 import { runDetailView } from "./backgroundModel";
-import { Chip, Facts } from "./parts";
+import { Chip, Facts, useDetailEntryFocus } from "./parts";
 import { useBackgroundRun } from "./useBackground";
 
 export interface RunPanelProps {
@@ -26,6 +26,7 @@ export interface RunPanelProps {
 export function RunPanel({ runId, onBack, sectionRef }: RunPanelProps) {
   const read = useBackgroundRun(runId);
   const missing = read.error instanceof ApiFailure && read.error.status === 404;
+  const attachSectionRef = useDetailEntryFocus(sectionRef, runId, !missing && read.status !== "loading", read.status);
   useEffect(() => {
     if (missing) onBack();
   }, [missing, onBack]);
@@ -41,7 +42,7 @@ export function RunPanel({ runId, onBack, sectionRef }: RunPanelProps) {
   );
   if (read.status === "error") {
     return (
-      <section ref={sectionRef} className="ap-page ap-watch" aria-label="Background run">
+      <section ref={attachSectionRef} className="ap-page ap-watch" aria-label="Background run">
         {back}
         <ErrorState title="Can’t read this run" failure={read.error} onRetry={() => void read.reload()} />
       </section>
@@ -52,7 +53,7 @@ export function RunPanel({ runId, onBack, sectionRef }: RunPanelProps) {
   const taskId = detail.task_id ?? detail.run.task_id ?? null;
   const flowHref = taskId && isCrewTaskId(taskId) ? routeHref({ name: "crew", tab: "flow", task: taskId }) : null;
   return (
-    <section ref={sectionRef} className="ap-page ap-watch" aria-label={detail.name + " run"}>
+    <section ref={attachSectionRef} className="ap-page ap-watch" aria-label={detail.name + " run"}>
       <header className="ap-set-head ap-watch-head">
         <button type="button" className="ap-watch-back" onClick={onBack}>
           <ChevronLeft size={14} aria-hidden />
