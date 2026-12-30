@@ -59,6 +59,8 @@ fn setup_repo(branches: &[Branch<'_>]) -> Repo {
     let (dir, core, pid) = core_with_project(true);
     let root = dir.path();
     run_git(root, &["init", "-b", "main"]);
+    // Keep the byte-for-byte preservation check independent of host checkout defaults.
+    run_git(root, &["config", "--local", "core.autocrlf", "false"]);
     run_git(root, &["config", "user.name", "Complexity Tester"]);
     run_git(root, &["config", "user.email", "test@example.invalid"]);
     fs::create_dir_all(root.join("src")).unwrap();
