@@ -9,6 +9,7 @@ import { NativeSelect } from "../../../ui/native";
 import { issuesApi, useApiVersion } from "../api";
 import type { IssueDetail } from "../contract";
 import { reloadIssueLinks } from "../model/links";
+import { RelatedIssuesSection } from "../matching/RelatedIssuesSection";
 import { reasonOf, refKey } from "../model/model";
 
 const isLostFocus = (active: Element | null, dialog: Element | null) =>
@@ -107,6 +108,7 @@ How to verify the fix
             ))}
           </div>
         ) : null}
+        <RelatedIssuesSection key={project} issue={issue} projectId={project} compact />
         <label className="iss-work"><input type="checkbox" checked={investigating} onChange={(event) => setInvestigating(event.target.checked)} /> Investigation brief</label>
         <label htmlFor={messageId}>First message</label>
         <textarea ref={messageRef} id={messageId} data-dialog-focus rows={8} value={message} readOnly={draft.status !== "ready"} aria-busy={draft.status === "loading" || undefined}

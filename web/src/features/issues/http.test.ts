@@ -430,6 +430,25 @@ describe("the routes", () => {
     await expect(createHttpIssuesApi().list(query, undefined, { "github o/r": "x".repeat(4200) })).rejects.toThrow(/too many pages/i);
     expect(calls).toEqual([]);
   });
+
+  it("handles matches 404 flag-off as null, propagates real errors, and sends person key on dismiss/undismiss", async () => {
+    service(() => json({ code: "not_found", message: "issue_matching not found" }, 404));
+    expect(await createHttpIssuesApi().matches(REF)).toBeNull();
+    expect(calls[0]!.headers.has(PERSON_HEADER)).toBe(false);
+
+    service(() => json({ code: "forbidden", message: "Refused" }, 403));
+    await expect(createHttpIssuesApi().matches(REF)).rejects.toMatchObject({ status: 403 });
+
+    service(() => new Response(null, { status: 204 }));
+    await createHttpIssuesApi().dismissMatch(REF, { ...REF, key: "99" });
+    await createHttpIssuesApi().undismissMatch(REF, { ...REF, key: "99" });
+    expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+      "POST /api/issues/matches/dismiss",
+      "POST /api/issues/matches/undismiss",
+    ]);
+    expect(calls[0]!.headers.get(PERSON_HEADER)).toBe("shell-key");
+    expect(calls[1]!.headers.get(PERSON_HEADER)).toBe("shell-key");
+  });
 });
 
 describe("the client the app starts with", () => {

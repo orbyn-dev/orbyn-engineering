@@ -58,6 +58,9 @@ const CASES: { name: string; route: string; reply: unknown; run: (api: IssuesApi
   { name: "comment", route: "POST /api/issues/item/comment", reply: { id: "1", author: null, body: "Hi.", created_at: "2026-01-01T00:00:00Z" }, run: (api) => api.comment(REF, "Hi.") },
   { name: "react", route: "POST /api/issues/item/react", reply: DETAIL, run: (api) => api.react(REF, "thumbs_up", true) },
   { name: "react, taken back", route: "POST /api/issues/item/react", reply: DETAIL, run: (api) => api.react(REF, "heart", false) },
+  { name: "matches", route: "GET /api/issues/matches", reply: { source: REF, source_updated_at: "2026-01-01T00:00:00Z", checked_at: "2026-01-01T00:00:00Z", candidates: [], dismissed_count: 0, missing_details: [], coverage: { status: "complete", candidates_examined: 0, failed: [], note: null } }, run: (api) => api.matches(REF) },
+  { name: "dismiss match", route: "POST /api/issues/matches/dismiss", reply: undefined, run: (api) => api.dismissMatch(REF, { tracker: "gitlab", scope: "acme/app", key: "8" }) },
+  { name: "undismiss match", route: "POST /api/issues/matches/undismiss", reply: undefined, run: (api) => api.undismissMatch(REF, { tracker: "gitlab", scope: "acme/app", key: "8" }) },
 ];
 
 let seen: Entry[] = [];

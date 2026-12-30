@@ -461,5 +461,64 @@
       "reaction": "heart",
       "on": false
     }
+  },
+  {
+    "name": "matches",
+    "method": "GET",
+    "route": "GET /api/issues/matches",
+    "path": "/api/issues/matches",
+    "query": [
+      [
+        "tracker",
+        "gitlab"
+      ],
+      [
+        "scope",
+        "acme/app"
+      ],
+      [
+        "key",
+        "42"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "dismiss match",
+    "method": "POST",
+    "route": "POST /api/issues/matches/dismiss",
+    "path": "/api/issues/matches/dismiss",
+    "query": [],
+    "body": {
+      "source": {
+        "tracker": "gitlab",
+        "scope": "acme/app",
+        "key": "42"
+      },
+      "candidate": {
+        "tracker": "gitlab",
+        "scope": "acme/app",
+        "key": "8"
+      }
+    }
+  },
+  {
+    "name": "undismiss match",
+    "method": "POST",
+    "route": "POST /api/issues/matches/undismiss",
+    "path": "/api/issues/matches/undismiss",
+    "query": [],
+    "body": {
+      "source": {
+        "tracker": "gitlab",
+        "scope": "acme/app",
+        "key": "42"
+      },
+      "candidate": {
+        "tracker": "gitlab",
+        "scope": "acme/app",
+        "key": "8"
+      }
+    }
   }
 ]
