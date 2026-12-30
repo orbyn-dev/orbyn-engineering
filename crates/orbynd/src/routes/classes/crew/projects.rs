@@ -174,6 +174,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/rules/{rule_id}/decide",
+        "Crew Counterexamples: person key, local only, Preview, accept, reject or retire a Bug Immunity rule",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/evaluate",
+        "Crew Counterexamples: person key, local only, Preview, evaluate a Bug Immunity rule against a target capability",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/decisions",
         "Crew Decisions: person key, local only, Preview, record a versioned project decision in a trusted project",
     ),

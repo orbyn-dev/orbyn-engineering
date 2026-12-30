@@ -253,6 +253,9 @@ mod crew_guard_tests;
 #[path = "crew_tasks/crew_held_tests.rs"]
 mod crew_held_tests;
 #[cfg(test)]
+#[path = "crew_ops/immunity/tests.rs"]
+mod crew_immunity_tests;
+#[cfg(test)]
 #[path = "crew_tasks/crew_job_log_tests.rs"]
 mod crew_job_log_tests;
 #[cfg(test)]

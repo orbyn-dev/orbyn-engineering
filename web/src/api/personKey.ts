@@ -158,6 +158,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide"],
   ["POST", "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/cancel"],
   ["DELETE", "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}"],
+  ["POST", "/api/crew/projects/{id}/counterexamples/immunity/rules/{rule_id}/decide"],
+  ["POST", "/api/crew/projects/{id}/counterexamples/immunity/evaluate"],
   ["PUT", "/api/crew/projects/{id}/futures"],
   ["POST", "/api/crew/projects/{id}/futures/preview"],
   ["POST", "/api/crew/projects/{id}/futures/{experiment}/start"],

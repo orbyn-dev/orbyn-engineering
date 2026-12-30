@@ -2,6 +2,12 @@
 
 #[cfg(test)]
 mod benchmark_tests;
+#[cfg(test)]
+mod lifecycle_tests;
+mod service;
+mod trigger;
+
+pub use trigger::{ConfirmedFixEvent, FixTriggerPlan, MAX_TRIGGER_TARGETS, evaluate_fix_trigger};
 
 use async_trait::async_trait;
 pub use orbyn_crew::counterexamples::immunity::{
