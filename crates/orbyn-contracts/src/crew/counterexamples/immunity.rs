@@ -147,6 +147,9 @@ pub struct ImmunityEvaluationRequest {
     pub target: ImmunityComponentCapability,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub target_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
