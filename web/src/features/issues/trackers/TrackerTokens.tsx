@@ -71,7 +71,7 @@ function TokenDialog({ tracker, replacing, address: saved, scope: savedScope, bu
         <Button disabled={busy} onClick={onCancel}>Cancel</Button>
         <Button tone="primary" busy={busy} disabled={!filled || !addressed || !teamOk} onClick={save}>Save token</Button>
       </>}>
-      <form onSubmit={submit} autoComplete="off" data-form-type="other">
+      <form className="trk-token-form" onSubmit={submit} autoComplete="off" data-form-type="other">
         <p>{replacing ? "Paste the new token. The saved token stays until the new one is saved." : "Paste the token. Orbyn saves it in your keychain and does not show it again."}</p>
         {where ? (
           <label className="trk-field">
