@@ -5,7 +5,7 @@
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  height: 100dvh;
+  height: calc(100dvh / var(--ui-scale, 1));
   background: var(--color-sidebar);
 }
 .shell[data-nav="hidden"],
