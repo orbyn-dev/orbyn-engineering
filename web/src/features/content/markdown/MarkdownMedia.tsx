@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { toFailure } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { IconButton, LinkButton } from "../../../ui/controls";
+import { viewportBounds } from "../../../ui/usePopover";
 import {
   mediaAttribute,
   mediaCopyTarget,
@@ -77,8 +78,16 @@ export function MediaDialog({ items, index: start, opener: trigger, onClose }: {
   useLayoutEffect(() => {
     const dialog = ref.current;
     const opener = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const syncScale = () => {
+      document.documentElement.style.setProperty("--ui-scale", String(viewportBounds().scale));
+    };
+    syncScale();
     dialog?.showModal();
+    window.addEventListener("resize", syncScale);
+    window.visualViewport?.addEventListener("resize", syncScale);
     return () => {
+      window.removeEventListener("resize", syncScale);
+      window.visualViewport?.removeEventListener("resize", syncScale);
       // Close before the portal is removed, then restore the surviving opener.
       if (dialog?.open) dialog.close();
       if (opener?.isConnected) opener.focus();
