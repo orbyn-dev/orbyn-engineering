@@ -168,6 +168,22 @@ async fn scenario_2_all_six_workflows_from_real_production_producers() {
         serde_json::from_value(json!({ "project": env.project, "seen": { "state": "possible" } }))
             .unwrap();
     env.core.crew_escape_confirm("esc-e2e-1", &esc).unwrap();
+    // An escape alone has no rule binding. Submit the explicit target via the public trigger.
+    env.core
+        .trigger_autonomous_maintenance(
+            &env.project,
+            AutonomousTriggerRequest {
+                workflow: Wf::BugImmunity,
+                source_revision: head.clone(),
+                trigger_origin: "confirmed_fix".into(),
+                trigger_evidence_digest: "confirmed-billing-fix".into(),
+                feature_key: Some("rule-prod-e2e:billing".into()),
+                parent_job_key: None,
+                schedule_bucket: None,
+            },
+            None,
+        )
+        .unwrap();
     env.core
         .mark_features_at_risk_for_change(
             &env.project,
@@ -197,7 +213,13 @@ async fn scenario_2_all_six_workflows_from_real_production_producers() {
                 .unwrap()
                 .iter()
                 .any(|f| f.scenario_id == sid && f.state == FindingState::Verified);
-            cx_ok && ALL_WFS.iter().all(|wf| has_wf_done(&jobs, *wf, false))
+            cx_ok
+                && jobs.iter().any(|j| {
+                    j.feature_key.as_deref() == Some("escape:esc-e2e-1")
+                        && j.status == JobSt::Blocked
+                        && !j.receipt_confirmed
+                })
+                && ALL_WFS.iter().all(|wf| has_wf_done(&jobs, *wf, false))
         },
         "all 6 production workflows executed",
     )
@@ -246,6 +268,10 @@ async fn scenario_3_live_continuous_mode_real_work_or_honest_blocked() {
             .iter()
             .find(|x| x.workflow == wf && x.trigger_origin == "scheduled_revalidation")
             .unwrap();
+        assert!(
+            j.spent_time_secs >= 1,
+            "blocked check must consume time: {wf:?}"
+        );
         assert_eq!(
             (j.status, j.receipt_confirmed),
             (JobSt::Blocked, false),

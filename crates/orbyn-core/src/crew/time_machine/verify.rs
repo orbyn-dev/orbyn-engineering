@@ -214,6 +214,7 @@ fn safe_file(dir: &Path, rel: &str) -> bool {
     let p = Path::new(rel);
     !rel.is_empty()
         && !rel.split('/').any(|s| s == "node_modules")
+        && !rel.starts_with('-')
         && !p.is_absolute()
         && !p.components().any(|c| {
             matches!(
@@ -221,7 +222,10 @@ fn safe_file(dir: &Path, rel: &str) -> bool {
                 Component::ParentDir | Component::Prefix(_) | Component::RootDir
             )
         })
-        && dir.join(p).is_file()
+        && dir
+            .join(p)
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file())
 }
 
 fn is_test_file(rel: &str) -> bool {

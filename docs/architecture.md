@@ -2805,6 +2805,24 @@ Moving or deleting a thread clears its setup and closes its old terminals/previe
 
 ## Crew activity records and verification
 
+An unattended Time Machine job may run historical project code only for a trusted
+project with active autonomous or continuous maintenance and exactly one explicit
+Time Machine grant in `allowedTools`. Select `time_machine_node_test` for Node checks
+or `time_machine_cargo_check_and_test` for offline Cargo checks. These profiles run
+the project's tests in a disposable checkout, which is not a sandbox. Generic tool
+permissions do not opt in. A clean Git replay without passing build and test evidence
+is blocked. A Git conflict is a completed incompatibility finding, with no claim that
+the reconstructed tree passed tests.
+
+An explicit job must resolve its own target. A revalidated feature links to a
+Reality run through `reality:<run-id>` in its bound check IDs. An escape alone
+does not establish a Bug Immunity rule or component. A confirmed fix needs
+`<rule-id>:<component-id>` for that evaluation. Missing bindings block the job.
+Scheduled revalidation can choose an eligible target when none was requested.
+The worker claims pending work only while its saved policy version, trust,
+quota, quiet hours and remaining budget allow it. Time spent on failed and
+blocked attempts counts toward that budget.
+
 In the trusted local Activity view, All keeps the run list mounted. Each of the
 five supporting records loads on expansion. Closing a record or changing projects
 cancels its read. The [Activity frame](https://github.com/orbyn-dev/orbyn-designs/blob/05e41efa/artifacts/engineer-designs.html#crew-activity)

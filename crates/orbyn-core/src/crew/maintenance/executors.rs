@@ -7,12 +7,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AutonomousJobStatus as JobSt, AutonomousMaintenanceJob, AutonomousWorkflow,
-    CounterexampleFixture, CounterexampleScenario, DecisionLifecycleState,
+    AutonomousJobStatus as JobSt, AutonomousMaintenanceJob, AutonomousMaintenanceMode,
+    AutonomousWorkflow, CounterexampleFixture, CounterexampleScenario, DecisionLifecycleState,
     FutureStateRehearsalRequest, FutureStateScenarioKind, ImmunityComponentCapability,
     ImmunityEvaluationRequest, ImmunityRuleState, ImmunityVerdict, IntentDebugRequest,
     RealityComplexityRequest, RealityRunStatus, RunStatus, ScenarioStatus,
-    TimeMachineReplayRequest, TimeMachineReplayStatus,
+    TimeMachineReplayRequest, TimeMachineReplayStatus, TimeMachineVerifyProfile,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -87,8 +87,10 @@ fn linked_cancel(stop: &CancellationToken) -> watch::Receiver<bool> {
     let (tx, rx) = watch::channel(stop.is_cancelled());
     let stop_c = stop.clone();
     tokio::spawn(async move {
-        stop_c.cancelled().await;
-        let _ = tx.send(true);
+        tokio::select! {
+            () = stop_c.cancelled() => { let _ = tx.send(true); }
+            () = tx.closed() => {}
+        }
     });
     rx
 }
@@ -106,6 +108,36 @@ async fn commit_has_parent(root: &Path, rev: &str) -> bool {
 }
 
 impl Core {
+    // Only the person's project policy can opt in to executing historical project code.
+    // Generic tool grants and repository files never select a verification profile.
+    pub(super) fn maintenance_replay_profile(
+        &self,
+        project_id: &str,
+    ) -> Option<TimeMachineVerifyProfile> {
+        let policy = self.store.get_maintenance_policy(project_id).ok()??;
+        if policy.paused
+            || policy.revoked
+            || !matches!(
+                policy.mode,
+                AutonomousMaintenanceMode::Autonomous | AutonomousMaintenanceMode::Continuous
+            )
+            || !policy
+                .enabled_workflows
+                .contains(&AutonomousWorkflow::TimeMachine)
+        {
+            return None;
+        }
+        let allowed = |name| policy.allowed_tools.iter().any(|tool| tool == name);
+        match (
+            allowed("time_machine_node_test"),
+            allowed("time_machine_cargo_check_and_test"),
+        ) {
+            (true, false) => Some(TimeMachineVerifyProfile::NodeTest),
+            (false, true) => Some(TimeMachineVerifyProfile::CargoCheckAndTest),
+            _ => None,
+        }
+    }
+
     pub(super) async fn execute_autonomous_maintenance_job(
         self: &Arc<Self>,
         project_id: &str,
@@ -122,16 +154,19 @@ impl Core {
                 job.source_revision.as_str(),
                 "unversioned" | "runner" | "provisional" | ""
             )
-            && let Ok(cur) = self.scenario_revision_blocking(project_id, None)
-            && cur != job.source_revision
         {
-            return blk(
-                format!(
-                    "Stale revision: queued for {} but HEAD is {cur}",
-                    job.source_revision
-                ),
-                "stale_revision",
-            );
+            let Ok(cur) = self.scenario_revision_blocking(project_id, None) else {
+                return blk("Cannot verify queued revision", "blocked_missing_revision");
+            };
+            if cur != job.source_revision {
+                return blk(
+                    format!(
+                        "Stale revision: queued for {} but HEAD is {cur}",
+                        job.source_revision
+                    ),
+                    "stale_revision",
+                );
+            }
         }
         match job.workflow {
             AutonomousWorkflow::Counterexamples => {
@@ -165,11 +200,12 @@ impl Core {
                 && s.status == ScenarioStatus::Active
                 && s.spec.fixture != CounterexampleFixture::ReviewsSwitchIdentityFixture
         };
-        if let Some(id) = preferred_id
-            && let Ok(sc) = self.store.counterexample_scenario(project_id, id, None)
-            && eligible(&sc)
-        {
-            return Some(sc);
+        if let Some(id) = preferred_id {
+            return self
+                .store
+                .counterexample_scenario(project_id, id, None)
+                .ok()
+                .filter(eligible);
         }
         let mut list = self.store.counterexample_scenarios(project_id).ok()?;
         list.retain(eligible);
@@ -254,10 +290,13 @@ impl Core {
             .as_deref()
             .and_then(|fk| fk.split_once(':'))
             .filter(|(l, r)| !l.is_empty() && !r.is_empty() && *l != "escape");
-        let Some(rule) = fk_pair
-            .and_then(|(rid, _)| rules.iter().find(|r| r.id == rid).cloned())
-            .or_else(|| rules.into_iter().next())
-        else {
+        let Some(rule) = (match fk_pair {
+            Some((rid, _)) => rules.into_iter().find(|r| r.id == rid),
+            None if job.feature_key.is_none() && job.trigger_origin == "scheduled_revalidation" => {
+                rules.into_iter().next()
+            }
+            None => None,
+        }) else {
             return blk("No eligible Immunity rule", "blocked_no_eligible_rule");
         };
         let Ok(project) = self.store.project(project_id) else {
@@ -343,6 +382,10 @@ impl Core {
                 format!("Stale revision {} for Future-State rehearsal", r.revision),
                 "stale_revision",
             ),
+            Ok(r) if !r.crash_recovery_verified => blk(
+                "Future-State crash recovery was not verified",
+                "blocked_unverified_recovery",
+            ),
             Ok(r) => ok(format!(
                 "Future-State real schema rehearsal v{}..v{} crashVerified={} ({})",
                 r.schema_from_version, r.schema_to_version, r.crash_recovery_verified, r.revision
@@ -371,14 +414,18 @@ impl Core {
                         .is_some_and(|v| v.lifecycle_state != DecisionLifecycleState::Superseded)
             })
             .collect();
-        let Some(decision_id) = job
+        let Some(decision_id) = (match job
             .feature_key
             .as_deref()
             .and_then(|fk| fk.strip_prefix("decision:"))
-            .and_then(|id| active.iter().find(|d| d.id == id))
-            .or_else(|| active.first())
-            .map(|d| d.id.clone())
-        else {
+        {
+            Some(id) => active.iter().find(|d| d.id == id),
+            None if job.feature_key.is_none() && job.trigger_origin == "scheduled_revalidation" => {
+                active.first()
+            }
+            None => None,
+        })
+        .map(|d| d.id.clone()) else {
             return blk("No active decision", "blocked_no_active_decision");
         };
         let req = IntentDebugRequest {
@@ -416,12 +463,11 @@ impl Core {
             return blk("Store error loading Reality runs", "blocked_store_error");
         };
         runs.retain(|r| r.status != RealityRunStatus::Cancelled && r.candidates.len() >= 2);
-        let Some(run) = job
-            .feature_key
-            .as_deref()
-            .and_then(|fk| runs.iter().find(|r| r.id == fk).cloned())
-            .or_else(|| runs.into_iter().next())
-        else {
+        let Some(run) = (match job.feature_key.as_deref() {
+            Some(id) => runs.into_iter().find(|r| r.id == id),
+            None if job.trigger_origin == "scheduled_revalidation" => runs.into_iter().next(),
+            None => None,
+        }) else {
             return blk("No eligible Reality run", "blocked_no_eligible_reality_run");
         };
         let req = RealityComplexityRequest {
@@ -462,29 +508,16 @@ impl Core {
             return blk("Blocked: project not found", "blocked_project");
         };
         let root = Path::new(&project.path);
-        let mut target = None;
-        for cand in [
-            job.feature_key.as_deref(),
-            Some(job.source_revision.as_str()),
-            Some("HEAD"),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if commit_has_parent(root, cand).await {
-                target = Some(cand.to_owned());
-                break;
-            }
-        }
-        let Some(target_commit) = target else {
+        let target = job.feature_key.as_deref().unwrap_or(&job.source_revision);
+        if !commit_has_parent(root, target).await {
             return blk("No non-root commit", "blocked_no_non_root_commit");
-        };
+        }
         let req = TimeMachineReplayRequest {
-            target_commit,
-            tip_ref: Some("HEAD".into()),
+            target_commit: target.to_owned(),
+            tip_ref: Some(job.source_revision.clone()),
             max_commits: Some(DEFAULT_MAX_TIME_MACHINE_COMMITS),
             timeout_ms: Some(30_000),
-            verify_profile: None,
+            verify_profile: self.maintenance_replay_profile(project_id),
         };
         match self
             .crew_time_machine_replay(project_id, req, linked_cancel(stop))
@@ -494,6 +527,19 @@ impl Core {
                 "Time Machine mutated source repo",
                 "invariant_source_repo_untouched",
             ),
+            Ok(_) if stop.is_cancelled() => canc("Time Machine replay cancelled"),
+            Ok(r)
+                if r.status == TimeMachineReplayStatus::CompletedClean
+                    && !r.behaviorally_verified =>
+            {
+                blk(
+                    format!(
+                        "Time Machine {} unverified (build={:?}, test={:?})",
+                        r.target_commit, r.build_status, r.test_status
+                    ),
+                    "blocked_unverified_replay",
+                )
+            }
             Ok(r) => match r.status {
                 TimeMachineReplayStatus::CompletedClean
                 | TimeMachineReplayStatus::StoppedIncompatible => ok(format!(

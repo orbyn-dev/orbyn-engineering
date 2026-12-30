@@ -24,6 +24,16 @@ pub(crate) fn is_migration_or_store_path(path: &str) -> bool {
         || l.contains("schema")
 }
 
+// Multiple distinct run bindings are ambiguous. Never choose by feature ordering.
+fn bound_reality_run(features: &[CrewFeatureHealth]) -> Option<String> {
+    let mut ids = features
+        .iter()
+        .flat_map(|feature| &feature.bound_check_ids)
+        .filter_map(|check| check.strip_prefix("reality:"));
+    let id = ids.next()?;
+    (!id.is_empty() && ids.all(|other| other == id)).then(|| id.to_owned())
+}
+
 impl Core {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn trigger_autonomous_hook_failsafe(
@@ -74,9 +84,14 @@ impl Core {
                 (rev, Some(ov))
             }
         };
-        let fk = (policy.mode != AutonomousMaintenanceMode::Observe)
-            .then_some(feature_key)
-            .flatten();
+        // Only Counterexamples interprets a target as permission to attempt a repair.
+        let fk = if policy.mode == AutonomousMaintenanceMode::Observe
+            && workflow == AutonomousWorkflow::Counterexamples
+        {
+            None
+        } else {
+            feature_key
+        };
         let req = AutonomousTriggerRequest {
             workflow,
             source_revision: revision.clone(),
@@ -163,16 +178,17 @@ impl Core {
         if files.len() >= SEMANTIC_COMPLEXITY_FILE_THRESHOLD {
             let mut s: Vec<&str> = files.iter().map(String::as_str).collect();
             s.sort_unstable();
-            let fk = affected
-                .first()
-                .map(|f| f.feature_key.clone())
-                .or_else(|| Some("semantic-complexity".into()));
+            let fk = bound_reality_run(affected);
             self.emit(
                 pid,
                 AutonomousWorkflow::ComplexityReduction,
                 "feature_completed",
                 None,
-                &format!("complexity:{}", s.join("\0")),
+                &format!(
+                    "complexity:{}:{}",
+                    fk.as_deref().unwrap_or("unbound"),
+                    s.join("\0")
+                ),
                 fk,
                 "record_semantic_impact_drift",
             );
@@ -225,13 +241,18 @@ impl Core {
         passed: bool,
     ) {
         if passed {
+            let fk = bound_reality_run(std::slice::from_ref(feat));
             self.emit(
                 pid,
                 AutonomousWorkflow::ComplexityReduction,
                 "feature_completed",
                 Some(rev),
-                &format!("restored:{}:{rev}", feat.id),
-                Some(feat.feature_key.clone()),
+                &format!(
+                    "restored:{}:{rev}:{}",
+                    feat.id,
+                    fk.as_deref().unwrap_or("unbound")
+                ),
+                fk,
                 "record_feature_revalidation",
             );
         }
@@ -257,7 +278,11 @@ impl Core {
             orig,
             Some(&ev.revision),
             &raw,
-            Some(ev.source_key.clone()),
+            Some(if wf == AutonomousWorkflow::TimeMachine {
+                ev.revision.clone()
+            } else {
+                ev.source_key.clone()
+            }),
             "route_observation",
         );
     }
