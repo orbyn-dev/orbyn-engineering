@@ -24,6 +24,7 @@ import { IssueStateButton } from "./IssueStateMenu";
 import { LinkedThreadsChip } from "../linking/LinkedThreadsChip";
 import { LinkThreadDialog } from "../linking/LinkThreadDialog";
 import { reloadIssueLinks, useIssueThreads } from "../model/links";
+import { RelatedIssuesSection } from "../matching/RelatedIssuesSection";
 import { StartThreadDialog } from "../linking/StartThreadDialog";
 
 const LINKED_FOCUS_MARGIN = { scrollMarginBlock: "12px" } as const;
@@ -426,6 +427,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
             <aside className="iss-right">
               <Facts issue={read.data} edit={{ issue: read.data, offered, write, writing }} host={host} />
               <LinkedThreads issue={read.data} link={linkThread} onLinked={() => { void read.refreshQuietly(); }} />
+              <RelatedIssuesSection issue={read.data} />
             </aside>
           ) : null}
         </div>
