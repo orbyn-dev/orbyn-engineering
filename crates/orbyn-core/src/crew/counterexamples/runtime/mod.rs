@@ -505,7 +505,7 @@ impl Core {
                     "reproducible_regression",
                     Some(&run.revision),
                     &format!("tm:{}", created.digest),
-                    Some(scenario.id.clone()),
+                    Some(run.revision.clone()),
                     "counterexample_settle",
                 );
             }

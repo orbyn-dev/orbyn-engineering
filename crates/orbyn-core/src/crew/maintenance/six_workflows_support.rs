@@ -114,7 +114,7 @@ pub(super) fn configure_all_workflows(env: &PilotEnv, mode: AutonomousMaintenanc
             "intent_debugger", "complexity_reduction", "time_machine"
         ],
         "allowedPaths": ["crates/", "src/", "cache.rs"],
-        "allowedTools": ["cargo_test"],
+        "allowedTools": ["cargo_test", "time_machine_node_test"],
         "allowedRoles": ["builder", "reviewer"],
         "approvedRunnerDigest": "pilot-digest",
         "maxConcurrency": 4,
@@ -163,7 +163,7 @@ fn git_head(dir: &Path) -> String {
         .to_owned()
 }
 
-fn commit_file(dir: &Path, file: &str, content: &str, msg: &str) -> String {
+pub(super) fn commit_file(dir: &Path, file: &str, content: &str, msg: &str) -> String {
     if let Some(parent) = dir.join(file).parent() {
         fs::create_dir_all(parent).unwrap();
     }
@@ -464,7 +464,18 @@ pub(super) fn seed_all_workflow_prereqs(env: &mut PilotEnv) -> (String, String, 
         BILLING_TS,
         "billing-target",
     );
-    let _reality_id = setup_complexity_run(env);
+    commit_file(
+        &env.project_dir,
+        "src/replay.test.mjs",
+        r"import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+test('parent still has the original cache', () => {
+    assert.ok(fs.readFileSync('cache.rs', 'utf8').includes('i32 { 1'));
+});",
+        "verify reconstructed cache",
+    );
+    let reality_id = setup_complexity_run(env);
     let (_, head, decision_id) = setup_cache_history_and_decision(env);
     env.head = head.clone();
     assert_eq!(
@@ -493,7 +504,7 @@ pub(super) fn seed_all_workflow_prereqs(env: &mut PilotEnv) -> (String, String, 
     .unwrap();
 
     let reg: RegisterFeatureHealthRequest = serde_json::from_value(json!({
-        "featureKey": "client-retry", "title": "Client retry", "boundPaths": ["src/client.rs"]
+        "featureKey": "client-retry", "title": "Client retry", "boundPaths": ["src/client.rs"], "boundCheckIds": [format!("reality:{reality_id}")]
     }))
     .unwrap();
     let feat = env

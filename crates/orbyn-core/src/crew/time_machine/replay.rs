@@ -137,7 +137,8 @@ pub(super) async fn run(
     let (mut tree, mut verify, mut rev) = (vec![], VerificationResult::default(), (false, vec![]));
     if !acc.early {
         tree = glines(dir, &["ls-files"]).await?;
-        if has_clean {
+        // Omitting the tip leaves its parent as the candidate without any cherry-picks.
+        if has_clean || hsha == tsha {
             verify = run_verification(verify_profile, dir, &tree, dl, cancel).await;
         }
         if !*cancel.borrow()

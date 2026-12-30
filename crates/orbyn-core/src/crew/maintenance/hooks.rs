@@ -231,7 +231,13 @@ impl Core {
                 "feature_completed",
                 Some(rev),
                 &format!("restored:{}:{rev}", feat.id),
-                Some(feat.feature_key.clone()),
+                Some(
+                    feat.bound_check_ids
+                        .iter()
+                        .find_map(|check| check.strip_prefix("reality:"))
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("unbound:{}", feat.id)),
+                ),
                 "record_feature_revalidation",
             );
         }
@@ -257,7 +263,11 @@ impl Core {
             orig,
             Some(&ev.revision),
             &raw,
-            Some(ev.source_key.clone()),
+            Some(if wf == AutonomousWorkflow::TimeMachine {
+                ev.revision.clone()
+            } else {
+                ev.source_key.clone()
+            }),
             "route_observation",
         );
     }

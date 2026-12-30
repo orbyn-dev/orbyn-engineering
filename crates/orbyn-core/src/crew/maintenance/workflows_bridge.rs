@@ -428,7 +428,7 @@ impl Core {
         Option<TimeMachineReplayResponse>,
     )> {
         self.maintenance_access(project_id)?;
-        let Some(replay_req) =
+        let Some(mut replay_req) =
             plan_regression_replay_trigger(regression_commit, tip_ref, is_reproducible, false)
         else {
             return Ok((None, None));
@@ -456,6 +456,7 @@ impl Core {
         if !admitted {
             return Ok((Some(outcome), None));
         }
+        replay_req.verify_profile = self.maintenance_replay_profile(project_id);
         let (_tx, cancel) = watch::channel(false);
         let res = self
             .crew_time_machine_replay(project_id, replay_req, cancel)
@@ -477,6 +478,12 @@ impl Core {
                     r.target_commit, r.status
                 );
                 Ok(match r.status {
+                    TimeMachineReplayStatus::CompletedClean if !r.behaviorally_verified => {
+                        BridgeOutcome::Blocked(format!(
+                            "{msg} (unverified, build={:?}, test={:?})",
+                            r.build_status, r.test_status
+                        ))
+                    }
                     TimeMachineReplayStatus::CompletedClean
                     | TimeMachineReplayStatus::StoppedIncompatible => BridgeOutcome::Completed(msg),
                     TimeMachineReplayStatus::StoppedAmbiguous => {
