@@ -1,5 +1,5 @@
 import { ArrowLeft, ExternalLink as ExternalIcon, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import { useQueuePlace } from "../../../lib/useQueueReturn";
 import { relativeTime, compactAge } from "../../../lib/format";
 import { safeHref } from "../../../lib/links";
@@ -10,6 +10,7 @@ import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { PageBar } from "../../../product/ui/PageBar";
 import { Button } from "../../../ui/controls";
+import { viewportBounds } from "../../../ui/usePopover";
 import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { ApiFailure } from "../../../api/client";
 import { Markdown } from "../../content";
@@ -27,6 +28,119 @@ import { reloadIssueLinks, useIssueThreads } from "../model/links";
 import { StartThreadDialog } from "../linking/StartThreadDialog";
 
 const LINKED_FOCUS_MARGIN = { scrollMarginBlock: "12px" } as const;
+const EMBEDDED_START_FOCUS_MARGIN = { scrollMarginBlock: "12px" } as const;
+const STANDALONE_START_FOCUS_MARGIN = {
+  scrollMarginTop: "calc(var(--titlebar-h, 44px) + 12px)",
+  scrollMarginBottom: "12px",
+} as const;
+
+const FOCUS_OUTLINE_CLEARANCE_PX = 4;
+const FOCUS_REVEAL_TARGET_PX = 12;
+
+function overlappingHeaderBottom(element: HTMLElement, rect: DOMRect, viewportTop: number): number {
+  let bottom = viewportTop;
+  const candidates = document.querySelectorAll<HTMLElement>(
+    '.titlebar[data-bar="float"] > :not(.titlebar-drag), .topbar, header, [data-sticky-header]',
+  );
+  for (const candidate of candidates) {
+    if (candidate === element || candidate.contains(element)) continue;
+    const style = getComputedStyle(candidate);
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    const isFloatingBarItem = !!candidate.parentElement?.matches('.titlebar[data-bar="float"]');
+    if (!isFloatingBarItem && style.position !== "fixed" && style.position !== "sticky") continue;
+    const hdr = candidate.getBoundingClientRect();
+    if (hdr.width <= 0 || hdr.height <= 0) continue;
+    if (hdr.right <= rect.left || hdr.left >= rect.right) continue;
+    const topEdge = isFloatingBarItem
+      ? (candidate.parentElement?.getBoundingClientRect().top ?? hdr.top)
+      : hdr.top;
+    if (topEdge <= bottom + 1 && hdr.bottom > bottom) bottom = hdr.bottom;
+  }
+  return bottom;
+}
+
+function isFocusVisible(element: HTMLElement): boolean {
+  try { return element.matches(":focus-visible"); } catch { return true; }
+}
+
+/**
+ * Native Shift+Tab focus-scroll can align a button flush with its scrollport, viewport, or floating header under root
+ * CSS `zoom`. Only nudge scroll when `element` currently owns keyboard-visible focus and its outline clearance is clipped.
+ */
+function ensureFocusOutlineClearance(element: HTMLElement): void {
+  if (document.activeElement !== element || document.documentElement.dataset.input === "pointer") return;
+  const style = getComputedStyle(element);
+  if (style.outlineStyle === "none" && !isFocusVisible(element)) return;
+
+  const { scale } = viewportBounds();
+  const outlineViewportPx =
+    style.outlineStyle === "none"
+      ? 0
+      : ((Number.parseFloat(style.outlineWidth) || 0) + (Number.parseFloat(style.outlineOffset) || 0)) * scale;
+  const requiredClearance = Math.max(FOCUS_OUTLINE_CLEARANCE_PX, FOCUS_OUTLINE_CLEARANCE_PX * scale, outlineViewportPx);
+  const targetClearance = Math.max(requiredClearance, FOCUS_REVEAL_TARGET_PX * scale);
+
+  const rootScroller = (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+  const innerContainers: HTMLElement[] = [];
+  for (let node = element.parentElement; node && node !== rootScroller; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") innerContainers.push(node);
+  }
+
+  const initialRect = element.getBoundingClientRect();
+  if (initialRect.width === 0 && initialRect.height === 0) return;
+
+  let rectTop = initialRect.top;
+  let rectBottom = initialRect.bottom;
+  const headerBottom = overlappingHeaderBottom(element, initialRect, 0);
+
+  const allContainers = [...innerContainers, rootScroller];
+  const viewportTop = Math.max(0, headerBottom);
+
+  for (const container of allContainers) {
+    const isRoot = container === rootScroller;
+    const scrollScale = isRoot ? 1 : scale;
+    const effectiveTop = isRoot
+      ? viewportTop
+      : Math.max(container.getBoundingClientRect().top + container.clientTop * scale, headerBottom);
+    const topSpace = rectTop - effectiveTop;
+    if (topSpace < requiredClearance && container.scrollTop > 0) {
+      const step = Math.min(container.scrollTop, Math.ceil((targetClearance - topSpace) / scrollScale));
+      if (step > 0) {
+        container.scrollTop -= step;
+        const deltaViewport = step * scrollScale;
+        rectTop += deltaViewport;
+        rectBottom += deltaViewport;
+      }
+    }
+  }
+
+  for (const container of allContainers) {
+    const isRoot = container === rootScroller;
+    const scrollScale = isRoot ? 1 : scale;
+    const cRect = isRoot ? null : container.getBoundingClientRect();
+    const containerTop = isRoot ? viewportTop : Math.max(cRect!.top + container.clientTop * scale, viewportTop);
+    const innerBottom = !isRoot && container.clientHeight > 0
+      ? cRect!.top + (container.clientTop + container.clientHeight) * scale
+      : Number.POSITIVE_INFINITY;
+    const containerBottom = isRoot
+      ? window.innerHeight
+      : Math.min(window.innerHeight, cRect!.bottom - container.clientTop * scale, innerBottom);
+    const bottomSpace = containerBottom - rectBottom;
+    if (bottomSpace < requiredClearance) {
+      const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+      const availableDown = Math.max(0, maxScrollTop - container.scrollTop);
+      const maxHeadroom = Math.max(0, Math.floor((rectTop - (containerTop + requiredClearance)) / scrollScale));
+      const step = Math.min(availableDown, maxHeadroom, Math.ceil((targetClearance - bottomSpace) / scrollScale));
+      if (step > 0) {
+        container.scrollTop += step;
+        const deltaViewport = step * scrollScale;
+        rectTop -= deltaViewport;
+        rectBottom -= deltaViewport;
+      }
+    }
+  }
+}
 
 function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId: string): Promise<boolean>; onLinked(): void }) {
   const { threadIds, loaded, failed, retry } = useIssueThreads(issue);
@@ -271,6 +385,26 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
   const version = useApiVersion();
   const phone = useLayoutWidth() === "phone";
   const [starting, setStarting] = useState(false);
+  const pointerFocusRef = useRef(false);
+  useEffect(() => {
+    const clear = () => { pointerFocusRef.current = false; };
+    window.addEventListener("pointerup", clear, true);
+    window.addEventListener("keydown", clear, true);
+    return () => {
+      window.removeEventListener("pointerup", clear, true);
+      window.removeEventListener("keydown", clear, true);
+    };
+  }, []);
+  const startThreadFocusProps = {
+    onPointerDown: () => { pointerFocusRef.current = true; },
+    onMouseDown: () => { pointerFocusRef.current = true; },
+    onBlur: () => { pointerFocusRef.current = false; },
+    onFocus: (event: FocusEvent<HTMLButtonElement>) => {
+      const fromPointer = pointerFocusRef.current;
+      pointerFocusRef.current = false;
+      if (!fromPointer) ensureFocusOutlineClearance(event.currentTarget);
+    },
+  };
   const offered = useEditOffered();
   const embedded = !!cacheScope;
   const detailKey = "issues:detail:" + JSON.stringify([cacheScope, version, host, tracker, scope, issueKey]);
@@ -371,7 +505,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
     embedded ? (
       <>
         {href ? <a className="btn btn-secondary btn-small" href={href} target="_blank" rel="noopener noreferrer"><ExternalIcon size={13} aria-hidden />Open on {TRACKER_NAMES[issue.tracker]}</a> : null}
-        <Button small tone="primary" onClick={() => setStarting(true)}>Start a thread</Button>
+        <Button small tone="primary" style={EMBEDDED_START_FOCUS_MARGIN} {...startThreadFocusProps} onClick={() => setStarting(true)}>Start a thread</Button>
       </>
     ) : issue.linked_threads.length > 0 ? <LinkedThreadsChip issue={issue} /> : undefined
   ) : undefined;
@@ -404,7 +538,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
             {read.status === "ready" && !embedded ? (
               <div className="iss-actions">
                 {href ? <a className="btn btn-secondary" href={href} target="_blank" rel="noopener noreferrer"><ExternalIcon size={14} aria-hidden />Open on {TRACKER_NAMES[read.data.tracker]}</a> : null}
-                <Button tone="primary" onClick={() => setStarting(true)}>Start a thread</Button>
+                <Button tone="primary" style={STANDALONE_START_FOCUS_MARGIN} {...startThreadFocusProps} onClick={() => setStarting(true)}>Start a thread</Button>
               </div>
             ) : null}
             <div className="iss-main">
