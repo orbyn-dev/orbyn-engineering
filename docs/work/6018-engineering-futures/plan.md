@@ -1,10 +1,16 @@
 # Autonomous maintenance and five engineering experiments for Crew
 
-[Parent tracker #6018](https://github.com/orbyn-dev/orbyn-engineering/issues/6018) · Proposed for review · [Baseline 5673911aaf](https://github.com/orbyn-dev/orbyn-engineering/tree/5673911aafdefa3cadeeaae9f7ead944b6e7e574)
+[Parent tracker #6018](https://github.com/orbyn-dev/orbyn-engineering/issues/6018) · Implementation and acceptance · [Baseline 5673911aaf](https://github.com/orbyn-dev/orbyn-engineering/tree/5673911aafdefa3cadeeaae9f7ead944b6e7e574)
 
-Can a fix teach us where the next failure will occur? Can a maintainer remove an old design choice without losing behavior that later work depends on? Each experiment asks for a reproducible example that would change an engineer’s decision. All thresholds below are proposals. No pilot has run.
+Can a fix teach us where the next failure will occur? Can a maintainer remove an old design choice without losing behavior that later work depends on? Each experiment asks for a reproducible example that would change an engineer’s decision. The thresholds below describe the pilot acceptance criteria.
 
-**First decision.** Review the project policy and the Counterexamples pilot below. Each experiment can develop its fixtures independently. Automatic operation depends on the policy and job lifecycle in #6038. No experiment depends on another experiment shipping first.
+## Delivery status
+
+The six workflows, project policy, scheduler, Crew panels and recovery controls are on [main](https://github.com/orbyn-dev/orbyn-engineering/tree/f796774874b1b2d1f4ba6e8fc44788d1275eb2bf). The [tracker](https://github.com/orbyn-dev/orbyn-engineering/issues/6018) lists the merged changes. Migration 173 preserves existing steps 171 and 172.
+
+Follow the [setup guide](https://github.com/orbyn-dev/orbyn-engineering/blob/main/docs/crew-autonomous-maintenance.md) once per trusted project. Select all six workflows and grant the required paths, tools and budgets. Time Machine needs one explicit test profile. Existing projects remain off. Production rollout and adoption of proposed changes are separate decisions.
+
+The macOS integration checks passed 31 maintenance tests, 62 feature tests including the historical transfer benchmark, eight store recovery tests and three daemon route tests. The web integration suite passed 102 tests. These are fixture and integration results. They do not establish compatibility with historical packaged desktop binaries.
 
 ## Autonomous Engineering Maintenance
 
@@ -104,11 +110,12 @@ Continue the existing work in place. Engine work can proceed independently. Each
 3. **Before integration**, enable the project once and inject each event above through its real producer. Confirm six automatic outcomes and no per-run prompts. In Observe, require check reports with zero edits. In Continuous, verify one scheduled recheck after an idle interval. Replay a transferred late-write scenario across a simulated upgrade. Verify the same failure boundary and confirm that changing the revision invalidates the earlier result. Record macOS and Windows evidence separately. Document Linux service coverage where relevant.
 4. **At review**, link the exact revisions, reproduction steps, controls, failures and remaining uncertainty from each issue. Record proceed, revise or stop with a reason. Review briefing clarity and alert volume after the working demonstration. Route approved visible changes through Product UI/UX Design, then schedule a separate usability and accessibility pass. Keep this planning branch out of production.
 
-## Delivery & Pilot Evidence
+## Historical pilot evidence
 
-### 1. Complete PR stack & branch topology (27 Open Draft PRs)
+This pre-merge snapshot records the original branches and test conditions. The delivery status above supersedes its counts, migration numbering and launch claims.
 
-All 27 PRs (**26 in `orbyn-dev/orbyn-engineering` + 1 in `orbyn-dev/orbyn-designs`**) remain **Draft** and unmerged pending human review and explicit merge authorization. Every implementation PR is `< 2,000` lines. Design handoff brief: [`design-briefs.md`](./design-briefs.md) (`541315de75`).
+### 1. Original draft branches
+
 
 | Initiative | PR | Branch → Base | Size | Scope / Notes |
 | --- | --- | --- | --- | --- |
@@ -184,4 +191,3 @@ All 27 PRs (**26 in `orbyn-dev/orbyn-engineering` + 1 in `orbyn-dev/orbyn-design
 - **CI pending on Linux & Windows:** Linux and Windows CI matrix builds (`ci.yml`) and Tauri desktop packaging have **not** run locally (macOS host only); full cross-platform CI runs are required on GitHub Actions when PRs are marked Ready and merged to `main`.
 - **Desktop recovery binaries unverified:** `FutureStateBinaryCompatibility` remains explicitly `StoreFixturesOnlyUnverified` until packaged historical desktop binaries are supplied.
 - **Unrelated ambient failure:** Pre-existing `orbynd --test crew` test `crew_live_delegation::models_effort::crew_probe_proposes_real_model_ids_and_resolves_unique_display_label` fails on ambient codex probe (unrelated to `#6018`–`#6085`).
-- **Merge state:** **No PRs have been merged** — all 27 PRs (26 in `orbyn-engineering`, 1 in `orbyn-designs`) remain Draft pending human review and explicit merge authorization. Once the 6 independent stacks merge to `main`, retire/fast-forward `#6070` (`feat/6018-cross-feature-integration`) onto `main`.
