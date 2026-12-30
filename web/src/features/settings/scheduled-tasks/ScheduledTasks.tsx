@@ -543,10 +543,10 @@ export function ScheduledTasksPage() {
                     <button type="button" className="set-link" aria-label={`Open ${task.name}`} onClick={() => select(task.id)}><b>{task.name}</b></button>
                     <TaskRowScope task={task} project={project} />
                   </span>
-                  <span role="cell" className="task-when">
+                  <span role="cell" className="task-when" data-label="When">
                     {cadence(task.schedule)}
                   </span>
-                  <span role="cell">
+                  <span role="cell" data-label="Last run">
                     <LastRun task={task} />
                   </span>
                   <span role="cell">
