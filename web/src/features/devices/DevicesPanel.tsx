@@ -27,6 +27,24 @@ type View = "devices" | "setup" | "versions";
 
 const floatPlace = { x: 24, y: 80, width: 360 };
 
+/** Shared device list row body for the Devices panel list and the live preview list. */
+export function DeviceRowContent({ device, showIcon = true }: { device: Device; showIcon?: boolean }) {
+  const meta = `${platformLabel(device.platform)} ${plain(device.version, 16)}`.trim();
+  return (
+    <>
+      {showIcon ? <Smartphone size={14} strokeWidth={1.5} className="dev-row-icon" aria-hidden /> : null}
+      <span className="dev-row-main">
+        <span className="dev-name">{plain(device.name, 60)}</span>
+        <span className="dev-row-meta">
+          <span className="dev-meta">{meta}</span>
+          {device.foldable ? <StatusPill tone="idle" label="Foldable" /> : null}
+          <span className="dev-state" data-state={device.state}>{stateLabel(device.state)}</span>
+        </span>
+      </span>
+    </>
+  );
+}
+
 /**
  * The Devices tab (docs/devices.md, Beta, hidden until the service answers). It holds the list the service gave,
  * the setup hub when no platform is available, per-device tabs (the person's labels live in the UI preferences),
@@ -296,11 +314,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
                 {devices.map((one) => (
                   <li key={one.id}>
                     <button type="button" className="dev-row" disabled={busy} onClick={() => openDevice(one.id)}>
-                      <Smartphone size={14} strokeWidth={1.5} aria-hidden />
-                      <span className="dev-name">{plain(one.name, 60)}</span>
-                      <span className="dev-meta">{`${platformLabel(one.platform)} ${plain(one.version, 16)}`.trim()}</span>
-                      {one.foldable ? <StatusPill tone="idle" label="Foldable" /> : null}
-                      <span className="dev-state" data-state={one.state}>{stateLabel(one.state)}</span>
+                      <DeviceRowContent device={one} />
                     </button>
                   </li>
                 ))}

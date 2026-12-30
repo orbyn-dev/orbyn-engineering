@@ -7,13 +7,24 @@
 .dev-note { margin: 0; color: var(--color-muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
 .dev-empty { display: flex; flex-direction: column; gap: 8px; }
 .dev-empty-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.dev-list { list-style: none; margin: 0; padding: 0; }
-.dev-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 4px 6px; border: 0; border-top: 1px solid var(--color-border); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dev-list, .dvp-list { list-style: none; margin: 0; padding: 0; width: 100%; container-type: inline-size; }
+.dev-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 36px; padding: 6px; border: 0; border-top: 1px solid var(--color-border); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .dev-row:disabled { cursor: default; opacity: 0.7; }
 .dev-row:hover:not(:disabled) { background: var(--color-rowHover); }
-.dev-name { overflow-wrap: anywhere; font-weight: 500; }
+.dev-row:focus-visible { outline-offset: -2px; }
+.dev-row-icon { flex: none; }
+.dev-row-main { display: flex; flex: 1 1 0%; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-width: 0; }
+.dev-name { flex: 1 1 9rem; min-width: 0; font-weight: 500; overflow-wrap: break-word; word-break: normal; }
+.dev-row-meta { display: inline-flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%; }
 .dev-meta, .dev-state { color: var(--color-muted); font-size: var(--text-meta); white-space: nowrap; }
+.dev-row .dev-meta, .dev-row .dev-state { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .dev-state[data-state="booted"] { color: var(--color-info); }
+@container (max-width: 340px) {
+  .dev-row { align-items: flex-start; }
+  .dev-row-icon { margin-top: 3px; }
+  .dev-row-main { flex-direction: column; align-items: flex-start; }
+  .dev-name { flex: 0 0 auto; width: 100%; }
+}
 .dev-view { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--color-border); padding-top: 10px; min-width: 0; }
 .dev-bar { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
 .dev-bar b { overflow-wrap: anywhere; }
@@ -138,7 +149,6 @@
 /* The dev-only live frames (#/preview/devices?frame=device-input-* and device-agent-*). */
 .dvp-live { display: flex; align-items: flex-start; justify-content: center; gap: 16px; width: 100%; flex-wrap: wrap; }
 .dvp-live .dvp-panel { width: 380px; }
-.dvp-list { list-style: none; margin: 0; padding: 0; }
 .dvp-list .dev-row { cursor: default; }
 .dlv-thread { display: flex; flex-direction: column; gap: 10px; width: 420px; max-width: 100%; min-height: 520px; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
 .dlv-thread-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--color-border); }
