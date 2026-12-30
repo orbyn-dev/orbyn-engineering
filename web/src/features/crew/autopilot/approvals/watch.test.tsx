@@ -10,6 +10,7 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { FLOW_REFRESH_MS } from "../../flow/live/useFlow";
 import { BackgroundTab } from "./Background";
+import { useWatchFocus } from "./watchFocus";
 import { WatchChanges } from "./WatchPanel";
 import { WATCH_SCREENS } from "./watchScreens";
 
@@ -195,6 +196,57 @@ describe("watches in the Background list", () => {
     await user.keyboard("{Enter}");
     await screen.findByRole("table", { name: "Background crews" });
     expect(screen.getByRole("button", { name: "Open the Main build watch" })).toHaveFocus();
+  });
+
+  it("moves keyboard focus to the Back button on Enter entry, tabs through watch controls, and restores opener focus on Back", async () => {
+    const user = await openBackground("crew-background-watch");
+    const opener = screen.getByRole("button", { name: "Open the Main build watch" });
+    opener.focus();
+    expect(opener).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("region", { name: "Main build watch" });
+    const back = within(panel).getByRole("button", { name: "Background crews" });
+    expect(back).toHaveFocus();
+
+    await user.tab();
+    const toggle = within(panel).getByRole("button", { name: "Turn off" });
+    expect(toggle).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(back).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await screen.findByRole("table", { name: "Background crews" });
+    expect(screen.getByRole("button", { name: "Open the Main build watch" })).toHaveFocus();
+  });
+
+  it("moves focus to the Back button when switching watches via useWatchFocus, without stealing external focus", async () => {
+    useWatchFocus.getState().clear();
+    mock.reset("crew-background-watch");
+    render(
+      <>
+        <button type="button">Outside control</button>
+        <BackgroundTab />
+      </>,
+    );
+    await screen.findByRole("table", { name: "Background crews" });
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    act(() => {
+      useWatchFocus.getState().ask("bg-watch-main", "p-app");
+    });
+    const mainPanel = await screen.findByRole("region", { name: "Main build watch" });
+    expect(outside).toHaveFocus();
+
+    within(mainPanel).getByRole("button", { name: "Turn off" }).focus();
+    act(() => {
+      useWatchFocus.getState().ask("bg-watch-redirect", "p-app");
+    });
+    const redirectPanel = await screen.findByRole("region", { name: "Redirect tests watch" });
+    expect(within(redirectPanel).getByRole("button", { name: "Background crews" })).toHaveFocus();
   });
 
   it("falls back to the first remaining watch row when the opened watch is removed on refresh", async () => {

@@ -4,7 +4,7 @@ import { isCrewTaskId, routeHref } from "../../../../product/state/route";
 import { Button, LinkButton } from "../../../../ui/controls";
 import type { BackgroundCrew as WireCrew } from "../../../../generated/BackgroundCrew";
 import type { WatchReadRow } from "./backgroundModel";
-import { Chip, Facts } from "./parts";
+import { Chip, Facts, useDetailEntryFocus } from "./parts";
 import { watchView, type WatchChangesView } from "./watchModel";
 
 /**
@@ -64,12 +64,13 @@ export interface WatchPanelProps {
 }
 
 export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNeeds, onOpenRun, taskId, sectionRef }: WatchPanelProps) {
+  const attachSectionRef = useDetailEntryFocus(sectionRef, crew.id, true);
   const view = watchView(crew, watch.status, watch.changes, new Date(), repo);
   const changed = view.chip.tone === "am" || view.chip.tone === "no";
   const flowTaskId = view.banner.taskId ?? taskId ?? null;
   const flowHref = flowTaskId && isCrewTaskId(flowTaskId) ? routeHref({ name: "crew", tab: "flow", task: flowTaskId }) : null;
   return (
-    <section ref={sectionRef} className="ap-page ap-watch" aria-label={crew.name + " watch"}>
+    <section ref={attachSectionRef} className="ap-page ap-watch" aria-label={crew.name + " watch"}>
       <header className="ap-set-head ap-watch-head">
         <button type="button" className="ap-watch-back" onClick={onBack}>
           <ChevronLeft size={14} aria-hidden />

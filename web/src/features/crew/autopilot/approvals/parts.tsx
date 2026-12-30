@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { HARD_CELL, RESULT } from "./copy";
 import type { ApprovalRow, EngineRef, ResultKind, Risk } from "./model";
 
@@ -76,4 +76,40 @@ export function Facts({ rows }: { rows: { label: string; text: string; mono?: bo
       ))}
     </dl>
   );
+}
+
+/**
+ * Moves focus to the detail view's Back button on entry (or when an async loading/error
+ * replacement leaves focus on the document body), without stealing focus from external controls.
+ */
+export function useDetailEntryFocus(
+  sectionRef: RefObject<HTMLElement | null> | undefined,
+  entryKey: string,
+  mounted: boolean,
+  statusKey?: string,
+) {
+  const localRef = useRef<HTMLElement | null>(null);
+  const enteredKeyRef = useRef<string | null>(null);
+
+  const attachRef = useCallback(
+    (node: HTMLElement | null) => {
+      localRef.current = node;
+      if (sectionRef) sectionRef.current = node;
+    },
+    [sectionRef],
+  );
+
+  useLayoutEffect(() => {
+    if (!mounted) return;
+    const section = localRef.current;
+    if (!section) return;
+    const isNewEntry = enteredKeyRef.current !== entryKey;
+    enteredKeyRef.current = entryKey;
+    const active = document.activeElement;
+    const lost = !active || active === document.body || active === document.documentElement;
+    if (!lost && !(isNewEntry && section.contains(active))) return;
+    section.querySelector<HTMLButtonElement>("button.ap-watch-back")?.focus({ preventScroll: true });
+  }, [mounted, entryKey, statusKey]);
+
+  return attachRef;
 }

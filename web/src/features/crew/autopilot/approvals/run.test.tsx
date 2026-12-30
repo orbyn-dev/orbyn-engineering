@@ -166,6 +166,98 @@ describe("a background run's own page", () => {
     expect(screen.getByRole("button", { name: "Open the Main build watch" })).toHaveFocus();
   });
 
+  it("moves keyboard focus to Recent runs on Enter entry into a run detail, tabs to Activity link, and restores opener focus on Back", async () => {
+    mock.reset("crew-background-watch-template");
+    const user = userEvent.setup();
+    render(<BackgroundTab />);
+    await screen.findByRole("table", { name: "Background crews" });
+
+    const opener = screen.getByRole("button", { name: "Open the Main build watch" });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    const watch = await screen.findByRole("region", { name: "Main build watch" });
+    expect(within(watch).getByRole("button", { name: "Background crews" })).toHaveFocus();
+
+    await user.tab();
+    expect(within(watch).getByRole("button", { name: "Turn off" })).toHaveFocus();
+    await user.tab();
+    expect(within(watch).getByRole("button", { name: "Open the run" })).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    const run = await screen.findByRole("region", { name: "Main build run" });
+    const back = within(run).getByRole("button", { name: "Recent runs" });
+    expect(back).toHaveFocus();
+
+    await user.tab();
+    expect(within(run).getByRole("link", { name: "Open in Activity" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(back).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await screen.findByRole("table", { name: "Background crews" });
+    expect(screen.getByRole("button", { name: "Open the Main build watch" })).toHaveFocus();
+  });
+
+  it("focuses Recent runs on run read error and recovers focus after Retry without losing it to body", async () => {
+    mock.reset("crew-background-run-detail");
+    mock.fail("/api/crew/background/runs/r-main-1", 1, 500, "internal", "Run store failed.");
+    const user = userEvent.setup();
+    render(<BackgroundTab />);
+    await screen.findByRole("table", { name: "Background crews" });
+
+    const opener = screen.getByRole("button", { name: "Open the Main build watch" });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    const watch = await screen.findByRole("region", { name: "Main build watch" });
+    expect(within(watch).getByRole("button", { name: "Background crews" })).toHaveFocus();
+
+    await user.tab();
+    await user.tab();
+    expect(within(watch).getByRole("button", { name: "Open the run" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    const errorPanel = await screen.findByRole("region", { name: "Background run" });
+    expect(within(errorPanel).getByRole("button", { name: "Recent runs" })).toHaveFocus();
+
+    const retry = within(errorPanel).getByRole("button", { name: "Retry" });
+    retry.focus();
+    expect(retry).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    const run = await screen.findByRole("region", { name: "Main build run" });
+    expect(within(run).getByRole("button", { name: "Recent runs" })).toHaveFocus();
+  });
+
+  it("does not steal focus from an external control when a delayed run fetch resolves", async () => {
+    mock.reset("crew-background-run-detail");
+    let releaseRun!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseRun = resolve; });
+    const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/crew/background/runs/r-main-1")) await gate;
+      return baseFetch(input, init);
+    });
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Outside control</button>
+        <BackgroundTab />
+      </>,
+    );
+    await screen.findByRole("table", { name: "Background crews" });
+    await user.click(screen.getByRole("button", { name: "Open the Main build watch" }));
+    await screen.findByRole("region", { name: "Main build watch" });
+    await user.click(screen.getByRole("button", { name: "Open the run" }));
+
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    releaseRun();
+    await screen.findByRole("region", { name: "Main build run" });
+    expect(outside).toHaveFocus();
+  });
+
   it("falls back safely to the Background crews region when the opener row is removed before returning from a run", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
