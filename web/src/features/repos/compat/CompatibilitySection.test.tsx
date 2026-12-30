@@ -266,3 +266,167 @@ it("hides evidence on a failed poll and keeps cancellation and retry available",
   await user.click(retry);
   expect(await screen.findByText("Protocol v2 check")).toBeVisible();
 });
+
+const threeTrustedRepos: RepoRow[] = [
+  ...trustedRepos,
+  { id: "extra", name: "third-repo", path: "/work/third", is_git: true, trusted: true, branch: "stable", branches: ["stable"], has_remote: false, primary: false, clone: null },
+];
+
+const EDITED_REFS = [
+  ["Service current ref", "srv-now"],
+  ["Service candidate ref", "srv-next"],
+  ["Client current ref", "cli-now"],
+  ["Client candidate ref", "cli-next"],
+] as const;
+
+async function setupEditedCompatForm(repos: RepoRow[]) {
+  const fetching = vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method === "GET" && url.endsWith("/compat")) return json([]);
+    if (method === "POST" && url.endsWith("/compat")) return json(sampleMatrix());
+    return json({ code: "not_found" }, 404);
+  });
+  vi.stubGlobal("fetch", fetching);
+  const user = userEvent.setup();
+  render(<CompatibilitySection projectId="p1" repos={repos} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Client repository" })).toHaveTextContent("web-client"));
+  for (const [label, value] of EDITED_REFS) {
+    const input = screen.getByLabelText(label);
+    await user.clear(input);
+    await user.type(input, value);
+    expect(input).toHaveValue(value);
+  }
+  return { user, fetching };
+}
+
+function expectEditedRefsIntact() {
+  for (const [label, value] of EDITED_REFS) {
+    expect(screen.getByLabelText(label)).toHaveValue(value);
+  }
+}
+
+async function pickRepoOption(
+  user: ReturnType<typeof userEvent.setup>,
+  role: "Service" | "Client",
+  method: "keyboard" | "pointer",
+  selection: { key: string; label?: string },
+) {
+  const trigger = screen.getByRole("button", { name: `${role} repository` });
+  if (method === "keyboard") {
+    trigger.focus();
+    await user.keyboard("{Enter}");
+  } else {
+    await user.click(trigger);
+  }
+  const listbox = await screen.findByRole("listbox", { name: `${role} repository` });
+  if (selection.key === "{Escape}") {
+    await user.keyboard("{Escape}");
+  } else if (method === "keyboard") {
+    await user.keyboard(selection.key);
+  } else {
+    await user.click(within(listbox).getByRole("option", { name: selection.label! }));
+  }
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+  expect(trigger).toHaveFocus();
+  return trigger;
+}
+
+it.each(["keyboard", "pointer"] as const)(
+  "UX-722: rejects selecting the Service repository as Client via %s while preserving edited refs, focus, and valid submission",
+  async (method) => {
+    const { user, fetching } = await setupEditedCompatForm(threeTrustedRepos);
+    const clientTrigger = await pickRepoOption(user, "Client", method, { key: "{Home}{Enter}", label: "service-api" });
+
+    expect(screen.getByRole("button", { name: "Service repository" })).toHaveTextContent("service-api");
+    expect(clientTrigger).toHaveTextContent("web-client");
+    expectEditedRefsIntact();
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/Service and client must be different repositories/i);
+    expect(clientTrigger).toHaveAttribute("aria-describedby", alert.id);
+    expect(fetching.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
+
+    await user.type(screen.getByLabelText("Authorized check command"), "node scripts/compat.mjs");
+    await user.click(screen.getByRole("button", { name: "Create matrix" }));
+    await waitFor(() => expect(fetching.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true));
+    const postCall = fetching.mock.calls.find(([, init]) => init?.method === "POST");
+    const payload = JSON.parse(String(postCall![1]?.body));
+    expect(payload).toMatchObject({
+      service_repo_id: "svc",
+      client_repo_id: "cli",
+      service_current_ref: "srv-now",
+      service_candidate_ref: "srv-next",
+      client_current_ref: "cli-now",
+      client_candidate_ref: "cli-next",
+    });
+  },
+);
+
+it.each(["keyboard", "pointer"] as const)(
+  "UX-722: Escape changes nothing and a valid third repository remains selectable with edits preserved via %s",
+  async (method) => {
+    const { user } = await setupEditedCompatForm(threeTrustedRepos);
+
+    await pickRepoOption(user, "Client", method, { key: "{Escape}" });
+    expect(screen.getByRole("button", { name: "Service repository" })).toHaveTextContent("service-api");
+    expect(screen.getByRole("button", { name: "Client repository" })).toHaveTextContent("web-client");
+    expectEditedRefsIntact();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await pickRepoOption(user, "Client", method, { key: "{Home}{Enter}", label: "service-api" });
+    expect(screen.getByRole("alert")).toBeVisible();
+
+    const clientTrigger = await pickRepoOption(user, "Client", method, { key: "{End}{Enter}", label: "third-repo" });
+    expect(screen.getByRole("button", { name: "Service repository" })).toHaveTextContent("service-api");
+    expect(clientTrigger).toHaveTextContent("third-repo");
+    expect(clientTrigger).not.toHaveAttribute("aria-describedby");
+    expectEditedRefsIntact();
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+it.each(["keyboard", "pointer"] as const)(
+  "handles intentional Service changes to a third repository or current Client without discarding edited refs via %s",
+  async (method) => {
+    const { user, fetching } = await setupEditedCompatForm(threeTrustedRepos);
+
+    const svcTrigger = await pickRepoOption(user, "Service", method, { key: "{End}{Enter}", label: "third-repo" });
+    expect(svcTrigger).toHaveTextContent("third-repo");
+    expect(screen.getByRole("button", { name: "Client repository" })).toHaveTextContent("web-client");
+    expectEditedRefsIntact();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await pickRepoOption(user, "Service", method, { key: "{Home}{ArrowDown}{Enter}", label: "web-client" });
+    expect(svcTrigger).toHaveTextContent("web-client");
+    expect(screen.getByRole("button", { name: "Client repository" })).toHaveTextContent("third-repo");
+    expectEditedRefsIntact();
+    expect(screen.queryByRole("alert")).toBeNull();
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(/Moved Client to third-repo/i);
+    expect(svcTrigger).toHaveAttribute("aria-describedby", status.id);
+
+    await user.type(screen.getByLabelText("Authorized check command"), "node scripts/compat.mjs");
+    await user.click(screen.getByRole("button", { name: "Create matrix" }));
+    await waitFor(() => expect(fetching.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true));
+    const postCall = fetching.mock.calls.find(([, init]) => init?.method === "POST");
+    const payload = JSON.parse(String(postCall![1]?.body));
+    expect(payload.service_repo_id).toBe("cli");
+    expect(payload.client_repo_id).toBe("extra");
+  },
+);
+
+it("allows swapping Service and Client in a two-repo project while preserving edited refs and rejecting duplicate Client", async () => {
+  const { user } = await setupEditedCompatForm(trustedRepos);
+
+  await pickRepoOption(user, "Service", "pointer", { key: "", label: "web-client" });
+  expect(screen.getByRole("button", { name: "Service repository" })).toHaveTextContent("web-client");
+  expect(screen.getByRole("button", { name: "Client repository" })).toHaveTextContent("service-api");
+  expectEditedRefsIntact();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  const clientTrigger = await pickRepoOption(user, "Client", "keyboard", { key: "{Home}{ArrowDown}{Enter}" });
+  expect(screen.getByRole("button", { name: "Service repository" })).toHaveTextContent("web-client");
+  expect(clientTrigger).toHaveTextContent("service-api");
+  expectEditedRefsIntact();
+  expect(screen.getByRole("alert")).toHaveTextContent(/web-client is selected as Service/i);
+});
