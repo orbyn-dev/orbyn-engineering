@@ -34,12 +34,13 @@ function deferAppPowerQueries() {
   const base = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url.endsWith("/api/preferences/query") && typeof init?.body === "string" && (JSON.parse(init.body) as { keys?: string[] }).keys?.includes("background_activity_profile")) {
+    if (url.endsWith("/api/settings/preferences/query") && typeof init?.body === "string" && (JSON.parse(init.body) as { keys?: string[] }).keys?.includes("background_activity_profile")) {
       return new Promise<Response>((resolve) => { pending.push(() => { void base(input, init).then(resolve); }); });
     }
     return base(input, init);
   });
-  return async () => { while (pending.length > 0) { const next = pending.shift()!; await act(async () => { next(); await Promise.resolve(); }); } };
+  const flushQueries = async () => { while (pending.length > 0) { const next = pending.shift()!; await act(async () => { next(); await Promise.resolve(); }); } };
+  return { flushQueries, pending };
 }
 
 function gateInfoToMacOs() {
@@ -95,7 +96,7 @@ describe("Settings search destination focus and reveal (UX-629)", () => {
     ["Keep the computer awake during runs", "Keep the computer awake during runs · General", "general-keep-the-computer-awake-during-runs", "pointer", 1400],
   ] as const)("focuses %s via %s at %dpx through H1 heading focus and App & power remount", async (query, label, rowId, method, width) => {
     const releaseInfo = gateInfoToMacOs();
-    const flushQueries = deferAppPowerQueries();
+    const { flushQueries } = deferAppPowerQueries();
     await openProvidersAndSearch(userEvent.setup(), width, query, label, method);
     await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "General" })).toHaveFocus());
     await flushQueries();
@@ -120,7 +121,7 @@ describe("Settings search destination focus and reveal (UX-629)", () => {
     const flushFrames = () => act(async () => { while (frameQueue.length > 0) frameQueue.shift()!(performance.now()); });
     try {
       const releaseInfo = gateInfoToMacOs();
-      const flushQueries = deferAppPowerQueries();
+      const { flushQueries } = deferAppPowerQueries();
       await openProvidersAndSearch(userEvent.setup(), 390, "Activity profile", "Activity profile · General", "pointer");
       await screen.findByRole("heading", { level: 1, name: "General" });
       await flushQueries();
@@ -154,7 +155,7 @@ describe("Settings search destination focus and reveal (UX-629)", () => {
   });
 
   it.each(["pointer", "focus", "keydown"] as const)("cancels pending target focus immediately on deliberate %s move", async (kind) => {
-    const flushQueries = deferAppPowerQueries();
+    const { flushQueries } = deferAppPowerQueries();
     const user = userEvent.setup();
     if (kind === "pointer") await openProvidersAndSearch(user, 1400, "Activity profile", "Activity profile · General", "pointer");
     else { stubPageWidth(1400); window.location.hash = "#/settings/general/activity-profile"; render(<RoutedSettingsWithFocus />); }
@@ -171,14 +172,17 @@ describe("Settings search destination focus and reveal (UX-629)", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       stubPageWidth(1400);
-      const flushQueries = deferAppPowerQueries();
+      const { flushQueries, pending } = deferAppPowerQueries();
       window.location.hash = "#/settings/general/activity-profile";
       render(<RoutedSettingsWithFocus />);
       await act(async () => { await Promise.resolve(); });
       expect(screen.getByRole("heading", { level: 1, name: "General" })).toBeInTheDocument();
       const main = document.getElementById("main")!;
       expect(main).toHaveFocus();
+      expect(pending.length).toBeGreaterThan(0);
+      expect(document.getElementById("general-activity-profile")).toBeNull();
       await act(async () => { await vi.advanceTimersByTimeAsync(4_500); });
+      expect(document.getElementById("general-activity-profile")).toBeNull();
       vi.useRealTimers();
       await flushQueries();
       await expectRowUnanchoredAndFocusKept(main);
