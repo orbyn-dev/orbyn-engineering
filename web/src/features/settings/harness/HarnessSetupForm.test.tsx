@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -460,4 +462,80 @@ it("requires separate confirmation to remove only a legacy copy", async () => {
   expect(update).not.toHaveBeenCalled();
   await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove Keychain copy" }));
   expect(update).toHaveBeenCalledWith("deepseek", { action: "remove_legacy", expected_revision: 1 });
+});
+
+it("uses container queries, minmax(0, 1fr), and non-breaking choice labels in harnessForm.css", () => {
+  const css = readFileSync(join(import.meta.dirname, "harnessForm.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+  expect(css).toMatch(/\.oh-form\s*\{[^}]*container-type:\s*inline-size;/);
+  expect(css).toMatch(/\.oh-form-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/);
+  expect(css).toMatch(/\.oh-field-label\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*break-word;/);
+  expect(css).toMatch(/\.oh-field-hint\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*break-word;/);
+  expect(css).toMatch(/\.oh-form\s+\.native-select-trigger[\s\S]*?\{[^}]*width:\s*100%;[^}]*min-width:\s*0;/);
+  expect(css).toMatch(/\.oh-headers-head\s*\{[^}]*flex-wrap:\s*wrap;/);
+  expect(css).toMatch(/\.oh-model-choices\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/);
+  expect(css).toMatch(/\.oh-model-choices span\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow-wrap:\s*normal;[^}]*word-break:\s*normal;/);
+  expect(css).not.toMatch(/\.oh-model-choices span\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+
+  expect(css).toMatch(/@container\s*\(max-width:\s*520px\)\s*\{[\s\S]*?\.oh-form-grid,\s*\.oh-header-row\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  expect(css).toMatch(/@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.oh-form-grid,\s*\.oh-header-row\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+});
+
+it("keeps Model details and Advanced fields, hints, and tab order intact across disclosure toggles", async () => {
+  const { user } = setup("deepseek");
+  expect(screen.getByLabelText("Default model ID")).toHaveValue("deepseek-flash");
+  expect(screen.getByLabelText("Additional model ID")).toBeVisible();
+
+  const modelToggle = screen.getByRole("button", { name: "Model details" });
+  const advancedToggle = screen.getByRole("button", { name: "Advanced" });
+  expect(modelToggle).toHaveAttribute("aria-expanded", "false");
+  expect(advancedToggle).toHaveAttribute("aria-expanded", "false");
+
+  await user.click(modelToggle);
+  await user.click(advancedToggle);
+  expect(modelToggle).toHaveAttribute("aria-expanded", "true");
+  expect(advancedToggle).toHaveAttribute("aria-expanded", "true");
+
+  // Toggle closed and reopen to verify controls stay accessible and non-inert.
+  await user.click(modelToggle);
+  await user.click(advancedToggle);
+  expect(modelToggle).toHaveAttribute("aria-expanded", "false");
+  expect(advancedToggle).toHaveAttribute("aria-expanded", "false");
+
+  await user.click(modelToggle);
+  await user.click(advancedToggle);
+  expect(modelToggle).toHaveAttribute("aria-expanded", "true");
+  expect(advancedToggle).toHaveAttribute("aria-expanded", "true");
+
+  const modelToEdit = screen.getByLabelText("Model to edit");
+  const displayName = screen.getByLabelText("Display name");
+  expect(modelToEdit).toHaveTextContent("deepseek-flash");
+
+  const inputGroup = within(screen.getByRole("group", { name: "Input types" }));
+  expect(inputGroup.getByText("Inherited")).toBeVisible();
+  expect(inputGroup.getByRole("checkbox", { name: "Text" })).toBeChecked();
+  expect(inputGroup.getByRole("checkbox", { name: "Image" })).toBeChecked();
+
+  const outputGroup = within(screen.getByRole("group", { name: "Output types" }));
+  expect(outputGroup.getByText("Inherited")).toBeVisible();
+  expect(outputGroup.getByRole("checkbox", { name: "Text" })).toBeChecked();
+
+  modelToEdit.focus();
+  expect(modelToEdit).toHaveFocus();
+  await user.tab();
+  expect(displayName).toHaveFocus();
+
+  const protocol = screen.getByLabelText("Protocol");
+  const urlMode = screen.getByLabelText("URL mode");
+  const auth = screen.getByLabelText("Authentication");
+  const maxCtx = screen.getByLabelText("Max context window (tokens)");
+
+  protocol.focus();
+  expect(protocol).toHaveFocus();
+  await user.tab();
+  expect(urlMode).toHaveFocus();
+  await user.tab();
+  expect(auth).toHaveFocus();
+  await user.tab();
+  expect(maxCtx).toHaveFocus();
 });
