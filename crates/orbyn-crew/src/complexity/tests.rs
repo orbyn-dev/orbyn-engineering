@@ -132,3 +132,54 @@ fn unknown_required_properties_block_adoption_with_inconclusive_verdict() {
     assert_eq!(eval.coverage_verdict, PropertyVerdict::Unknown);
     assert_eq!(eval.performance_verdict, PropertyVerdict::Passed);
 }
+
+#[test]
+fn typescript_imports_track_external_packages_across_helpers() {
+    let units = [
+        u(
+            "main.ts",
+            r#"
+            import { parse } from 'parser/lib';
+            import type {
+                Options
+            } from "@scope/tools/options";
+            import 'polyfill';
+            export * from "parser";
+            import './local';
+            import path from 'node:path';
+            // import 'comment';
+            const text = "import 'string'";
+            const use = require('commonjs');
+        "#,
+            false,
+        ),
+        u(
+            "view.tsx",
+            r#"
+            const view = import(/* chunk */ "lazy/view");
+            import "../local";
+            /* require("comment") */
+        "#,
+            true,
+        ),
+    ];
+    assert_eq!(
+        measure_source_set(&units).external_dependencies,
+        ["@scope/tools", "commonjs", "lazy", "parser", "polyfill"]
+    );
+}
+
+#[test]
+fn reducing_typescript_decisions_by_importing_a_package_is_rejected() {
+    let baseline = [u("client.ts", "if (x) { if (y) run(); }", false)];
+    let candidate = c(
+        "external",
+        vec![u("client.ts", "import { run } from 'lib'; run();", false)],
+        true,
+        false,
+        10,
+    );
+    let report = evaluate_candidates(&baseline, &[candidate], &ComplexityPolicy::default());
+    assert_eq!(report.evaluations[0].outcome, Rejected(AddedDependencies));
+    assert_eq!(report.evaluations[0].added_dependencies, ["lib"]);
+}
