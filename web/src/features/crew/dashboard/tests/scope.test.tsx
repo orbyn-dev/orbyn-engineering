@@ -1,14 +1,14 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "../../../api/types";
-import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import type { AutopilotTrust } from "../../../generated/AutopilotTrust";
-import { useConnection } from "../../../product/state/connection";
-import { useWorkspace } from "../../../product/state/workspace";
-import { CrewHome } from "../home/CrewHome";
-import { LiveDashboard } from "./LiveDashboard";
-import { setDashboardClient } from "./contract";
+import type { Project } from "../../../../api/types";
+import type { AutopilotAreas } from "../../../../generated/AutopilotAreas";
+import type { AutopilotTrust } from "../../../../generated/AutopilotTrust";
+import { useConnection } from "../../../../product/state/connection";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { CrewHome } from "../../home/CrewHome";
+import { LiveDashboard } from "../LiveDashboard";
+import { setDashboardClient } from "../contract";
 
 const app = { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project;
 const planner = { id: "p-planner", name: "orbyn-planner", trusted: true, is_git: true, path: "/fixture/planner" } as Project;
