@@ -1,10 +1,39 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../../ui/controls";
 import { Banner } from "./Banner";
 import { CrewFrame } from "./CrewFrame";
 import { EmptyState } from "./Parts";
 import { ReviewCard, type OpenDialog } from "./ReviewCard";
 import type { QueueData, QueueEntry, QueueFilter } from "./model";
+
+export interface QueueFocusRequest {
+  id: string;
+  seq: number;
+  wasMoved?(): boolean;
+  onHandled?(): void;
+}
+
+function isLostFocus(active: Element | null): boolean {
+  return active === null || active === document.body || active === document.documentElement || !active.isConnected;
+}
+
+function focusWithReveal(target: HTMLElement | null) {
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+function resolveQueueReturnTarget(root: ParentNode, id: string): HTMLElement | null {
+  const card = id
+    ? [...root.querySelectorAll<HTMLElement>("[data-review-task]")].find(
+        (node) => node.getAttribute("data-review-task") === id,
+      )
+    : undefined;
+  if (card) {
+    return card.querySelector<HTMLElement>("button.crew-link, button:not(:disabled), a[href]") ?? card;
+  }
+  return root.querySelector<HTMLElement>("[data-crew-heading], [data-page-title]");
+}
 
 const FILTERS: { id: QueueFilter; label: string }[] = [
   { id: "to-review", label: "To review" },
@@ -56,23 +85,46 @@ export function ReviewQueue({
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
   onProposeCheck?(entry: QueueEntry): void;
   answering?: boolean;
-  focusRequest?: { id: string; seq: number } | null;
+  focusRequest?: QueueFocusRequest | null;
 }) {
   const [filter, setFilter] = useState<QueueFilter>("to-review");
-  useEffect(() => {
-    if (!focusRequest) return;
-    setFilter("to-review");
-    const frame = requestAnimationFrame(() => {
-      const target = [...document.querySelectorAll<HTMLElement>("[data-review-task]")].find(
-        (node) => node.getAttribute("data-review-task") === focusRequest.id,
-      );
-      target?.scrollIntoView?.({ block: "center" });
-      target?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [focusRequest]);
+  const listRef = useRef<HTMLDivElement>(null);
+  const handledSeqRef = useRef<number | null>(null);
+  const notifiedSeqRef = useRef<number | null>(null);
+  const restoredTargetRef = useRef<HTMLElement | null>(null);
   const counts = queueCounts(data);
   const list = visible(data, filter);
+
+  useLayoutEffect(() => {
+    if (!focusRequest || handledSeqRef.current === focusRequest.seq) return;
+    if (focusRequest.wasMoved?.()) {
+      handledSeqRef.current = focusRequest.seq;
+      return;
+    }
+    const active = document.activeElement;
+    if (!isLostFocus(active) && active !== restoredTargetRef.current) {
+      handledSeqRef.current = focusRequest.seq;
+      return;
+    }
+    const hasEntry = Boolean(focusRequest.id) && data.entries.some((entry) => entry.id === focusRequest.id);
+    if (hasEntry && filter !== "to-review" && !list.some((entry) => entry.id === focusRequest.id)) {
+      setFilter("to-review");
+      return;
+    }
+    const scope: ParentNode = listRef.current?.closest(".crew-page") ?? listRef.current?.parentElement ?? document;
+    const target = resolveQueueReturnTarget(scope, focusRequest.id);
+    handledSeqRef.current = focusRequest.seq;
+    if (!target) return;
+    restoredTargetRef.current = target;
+    focusWithReveal(target);
+  }, [focusRequest, data, filter, list]);
+
+  useEffect(() => {
+    if (!focusRequest || handledSeqRef.current !== focusRequest.seq || notifiedSeqRef.current === focusRequest.seq) return;
+    notifiedSeqRef.current = focusRequest.seq;
+    focusRequest.onHandled?.();
+  }, [focusRequest, data, filter, list]);
+
   return (
     <>
       {data.banner ? (
@@ -99,7 +151,7 @@ export function ReviewQueue({
         </div>
         <span className="crew-health">Ranked by risk, then by the time you have left</span>
       </div>
-      <div className="crew-list" role="list" aria-label="Merges to review">
+      <div ref={listRef} className="crew-list" role="list" aria-label="Merges to review">
         {list.map((entry) => (
           <div role="listitem" key={entry.id}>
             <ReviewCard entry={entry} onOpen={onOpen} onAnswer={onAnswer} onLooksGood={onLooksGood} onProposeCheck={onProposeCheck} answering={answering} />
@@ -110,11 +162,39 @@ export function ReviewQueue({
   );
 }
 
-export function ReviewQueueScreen({ data, onOpen, onDigest }: { data: QueueData; onOpen(entry: QueueEntry, dialog?: OpenDialog): void; onDigest(): void }) {
+export function ReviewQueueScreen({
+  data,
+  onOpen,
+  onDigest,
+  focusRequest,
+}: {
+  data: QueueData;
+  onOpen(entry: QueueEntry, dialog?: OpenDialog): void;
+  onDigest(): void;
+  focusRequest?: QueueFocusRequest | null;
+}) {
   const counts = queueCounts(data);
   const empty = data.entries.length === 0;
+  const pageRef = useRef<HTMLDivElement>(null);
+  const emptyHandledRef = useRef<number | null>(null);
+  const emptyNotifiedRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (!empty || !focusRequest || emptyHandledRef.current === focusRequest.seq) return;
+    emptyHandledRef.current = focusRequest.seq;
+    if (focusRequest.wasMoved?.() || !isLostFocus(document.activeElement)) return;
+    const heading = (pageRef.current ?? document).querySelector<HTMLElement>("[data-crew-heading], [data-page-title]");
+    focusWithReveal(heading);
+  }, [empty, focusRequest]);
+
+  useEffect(() => {
+    if (!empty || !focusRequest || emptyHandledRef.current !== focusRequest.seq || emptyNotifiedRef.current === focusRequest.seq) return;
+    emptyNotifiedRef.current = focusRequest.seq;
+    focusRequest.onHandled?.();
+  }, [empty, focusRequest]);
+
   return (
-    <CrewFrame tab="Review" tool="review" reviewCount={counts["to-review"]} mergeCount={3} health={data.health}>
+    <CrewFrame rootRef={pageRef} tab="Review" tool="review" reviewCount={counts["to-review"]} mergeCount={3} health={data.health}>
       {empty ? (
         <EmptyState
           heading="Nothing to review"
@@ -126,7 +206,7 @@ export function ReviewQueueScreen({ data, onOpen, onDigest }: { data: QueueData;
           }
         />
       ) : (
-        <ReviewQueue data={data} onOpen={onOpen} />
+        <ReviewQueue data={data} onOpen={onOpen} focusRequest={focusRequest} />
       )}
     </CrewFrame>
   );

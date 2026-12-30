@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Button } from "../../../../ui/controls";
 import { unavailable } from "./Parts";
 
@@ -29,6 +29,7 @@ export function CrewFrame({
   mergeCount,
   health,
   crumbs,
+  rootRef,
   children,
 }: {
   tab: CrewPageTab;
@@ -38,15 +39,16 @@ export function CrewFrame({
   mergeCount?: number;
   health?: string;
   crumbs?: ReactNode;
+  rootRef?: RefObject<HTMLDivElement | null>;
   children: ReactNode;
 }) {
   return (
-    <div className="crew-page">
+    <div ref={rootRef} className="crew-page">
       <p className="crew-notice" role="note">
         <strong>Sample data.</strong> Crew is not connected to this app yet, so nothing here changes a repository.
       </p>
       <header className="crew-ph">
-        <h2>
+        <h2 tabIndex={-1} data-crew-heading="">
           Crew<span className="crew-pv">Preview</span>
         </h2>
         <span className="crew-sub">Login redirect crew · Lead: Fix login redirect on Claude Code · 3 workers</span>
