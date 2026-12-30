@@ -441,14 +441,14 @@
   font-size: 13px;
 }
 .pulls-banner > svg { flex: none; color: var(--color-muted); }
-.pulls-banner > span:not(.pulls-banner-end) {
-  flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere;
-}
+.pulls-banner > :is(.pulls-repo-dot-err, [aria-hidden]) { flex: none; }
+.pulls-banner > .pulls-banner-body { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .pulls-banner-end {
   display: flex; flex-wrap: wrap;
   gap: 6px; max-width: 100%;
   margin-left: auto;
 }
+.pulls-banner-end .btn { max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: center; padding-block: 4px; }
 .pulls-block {
   display: flex;
   flex: 1;

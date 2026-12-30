@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pullsApi } from "../../../api/pulls";
@@ -6,6 +8,7 @@ import type { RepoRow } from "../../../generated/RepoRow";
 import { QueueScope } from "../../../lib/useQueueReturn";
 import { forgetKept } from "../../../lib/keptData";
 import { useWorkspace } from "../../../product/state/workspace";
+import { DetailsBanner, OfflineBanner, PullsBanner, RepoReadFailedBanner } from "./PullStates";
 import { PullsPage } from "./PullsPage";
 import { useProjectRepoPulls } from "./useProjectRepoPulls";
 
@@ -373,5 +376,80 @@ describe("per-repository pull requests (#2735)", () => {
     hook.rerender({ projectId: "p-fail" });
     await waitFor(() => expect(hook.result.current.allFailed).toBe(true));
     expect(hook.result.current.loadedAt).toBeNull();
+  });
+
+  it("UX-593: scopes banner flex sizing to .pulls-banner-body so failed-repo dot stays fixed 7px without stretching across 320px/UI-20", () => {
+    const pullsCss = readFileSync(join(__dirname, "../pulls.css"), "utf8");
+    const toolbarCss = readFileSync(join(__dirname, "../pullsToolbar.css"), "utf8");
+
+    expect(pullsCss).not.toMatch(/\.pulls-banner\s*>\s*span:not\(\.pulls-banner-end\)/);
+
+    const bannerBodyRule = pullsCss.match(/\.pulls-banner\s*>\s*\.pulls-banner-body\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(bannerBodyRule).toMatch(/flex:\s*1 1 160px;/);
+    expect(bannerBodyRule).toMatch(/min-width:\s*0;/);
+    expect(bannerBodyRule).toMatch(/overflow-wrap:\s*anywhere;/);
+
+    const iconRule = pullsCss.match(/\.pulls-banner\s*>\s*:is\(\.pulls-repo-dot-err,\s*\[aria-hidden\]\)\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(iconRule).toMatch(/flex:\s*none;/);
+
+    const dotRule = toolbarCss.match(/\.pulls-repo-dot-err\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(dotRule).toMatch(/width:\s*7px;/);
+    expect(dotRule).toMatch(/height:\s*7px;/);
+    expect(dotRule).toMatch(/border-radius:\s*50%;/);
+    expect(dotRule).toMatch(/display:\s*inline-block;/);
+    expect(dotRule).toMatch(/flex:\s*none;/);
+    expect(dotRule).toMatch(/background:\s*var\(--color-red,\s*var\(--color-danger\)\);/);
+
+    const endBtnRule = pullsCss.match(/\.pulls-banner-end\s+\.btn\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(endBtnRule).toMatch(/max-width:\s*100%;/);
+    expect(endBtnRule).toMatch(/white-space:\s*normal;/);
+    expect(endBtnRule).toMatch(/overflow-wrap:\s*anywhere;/);
+  });
+
+  it("UX-593: renders failed-repo dot outside .pulls-banner-body and keeps long-name Retry control reachable alongside other banners", () => {
+    const longRepo = "extremely-long-documentation-repository-name-for-narrow-viewports";
+    const onRetryRepo = vi.fn();
+    const onRetryOffline = vi.fn();
+    const onRetryDetails = vi.fn();
+    const onRemoveDetails = vi.fn();
+
+    render(
+      <>
+        <RepoReadFailedBanner repoName={longRepo} onRetry={onRetryRepo} />
+        <OfflineBanner ago="2m ago" onRetry={onRetryOffline} />
+        <DetailsBanner onRetry={onRetryDetails} onRemove={onRemoveDetails} />
+        <PullsBanner icon={<span className="pulls-dot" aria-hidden />} actions={null}>
+          Custom dot banner message
+        </PullsBanner>
+      </>,
+    );
+
+    const banners = Array.from(document.querySelectorAll(".pulls-banner"));
+    expect(banners).toHaveLength(4);
+
+    const failedBanner = banners[0]!;
+    expect(failedBanner).toHaveAttribute("data-tone", "err");
+    const dot = failedBanner.querySelector(":scope > .pulls-repo-dot-err");
+    expect(dot).not.toBeNull();
+    expect(dot).toHaveAttribute("aria-hidden", "true");
+    expect(dot).not.toHaveClass("pulls-banner-body");
+
+    const body = failedBanner.querySelector(":scope > .pulls-banner-body");
+    expect(body).not.toBeNull();
+    expect(body).toHaveTextContent(`Couldn’t load ${longRepo}. The list and Open count exclude it.`);
+
+    const end = failedBanner.querySelector(":scope > .pulls-banner-end");
+    expect(end).not.toBeNull();
+    const retryBtn = within(end as HTMLElement).getByRole("button", { name: `Retry ${longRepo}` });
+    fireEvent.click(retryBtn);
+    expect(onRetryRepo).toHaveBeenCalledTimes(1);
+
+    for (const banner of banners.slice(1)) {
+      expect(banner.querySelector(":scope > .pulls-banner-body")).not.toBeNull();
+      expect(banner.querySelector(":scope > .pulls-banner-end")).not.toBeNull();
+    }
+    const customDot = banners[3]!.querySelector(":scope > .pulls-dot");
+    expect(customDot).toHaveAttribute("aria-hidden", "true");
+    expect(customDot).not.toHaveClass("pulls-banner-body");
   });
 });
