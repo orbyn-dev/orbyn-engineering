@@ -26,6 +26,7 @@ export function LiveDashboard({
   wantedDays,
   compact,
   hideProjectMenu = false,
+  showProjectName = false,
   hideNeedsYou = true,
   onChoice,
   onResolved,
@@ -34,6 +35,7 @@ export function LiveDashboard({
   wantedDays?: Period;
   compact?: boolean;
   hideProjectMenu?: boolean;
+  showProjectName?: boolean;
   hideNeedsYou?: boolean;
   onChoice?: (project: string, days: Period) => void;
   onResolved?: (project: string, days: Period) => void;
@@ -75,6 +77,7 @@ export function LiveDashboard({
         projects={repos}
         compact={compact}
         hideProjectMenu={hideProjectMenu}
+        showProjectName={showProjectName}
         hideNeedsYou={hideNeedsYou}
         wanted={wanted}
         wantedDays={wantedDays}

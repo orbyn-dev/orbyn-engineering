@@ -402,6 +402,7 @@ function CrewHomeContent({
               <LiveDashboard
                 wanted={dashboardAllProjects ? "*" : selectedProjectId ?? undefined}
                 hideProjectMenu
+                showProjectName={headerPickerHidden}
                 hideNeedsYou
                 onChoice={handleDashboardChoice}
               />
