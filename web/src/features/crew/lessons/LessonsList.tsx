@@ -77,7 +77,7 @@ export function LessonsList({
     return (
       <Frame live>
         <div className="cx-cwpg">
-          <div className="cx-t14pg">
+          <div className="cx-t14pg cx-lspage">
             <div className="cx-t10hd">
               <b>Lessons</b>
               <span className="cx-rtag cx-lo">This device only</span>
@@ -104,7 +104,7 @@ export function LessonsList({
     <>
       <Frame live>
         <div className="cx-cwpg">
-          <div ref={pageRef} className="cx-t14pg">
+          <div ref={pageRef} className="cx-t14pg cx-lspage">
             <div className="cx-t10hd">
               <b ref={headingRef} tabIndex={-1}>Lessons</b>
               <span className="cx-rtag cx-lo">This device only</span>
