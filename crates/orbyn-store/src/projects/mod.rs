@@ -3,6 +3,7 @@
 pub(crate) mod agent_projects;
 pub(crate) mod catalog;
 pub(crate) mod changes;
+pub mod compat;
 pub(crate) mod core;
 pub(crate) mod installs;
 pub mod issue_trackers;

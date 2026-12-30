@@ -89,6 +89,16 @@ impl HarnessConnectionsManager {
         }
         // Profiles predating both records need a stable first generation too.
         for p in state.profiles.values_mut() {
+            if p.credential_status == CredentialStatus::Legacy {
+                if p.owns_key()
+                    && !p.credential_revoked
+                    && p.auth_mode != AuthMode::NoneLocalTrusted
+                {
+                    p.legacy_key_possible = true;
+                } else {
+                    p.credential_status = CredentialStatus::Missing;
+                }
+            }
             if p.probe_generation.is_empty() {
                 p.probe_generation = binding(p)?;
             }

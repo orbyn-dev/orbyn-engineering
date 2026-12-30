@@ -527,3 +527,48 @@ it("UX-512: restores focus to the subpage opener on header and footer Back to de
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.getByRole("button", { name: "Devices menu" })).toHaveFocus());
 });
+
+it("UX-638: Devices menu trigger uses aria-haspopup and aria-expanded without aria-pressed across keyboard and pointer toggle", async () => {
+  const user = userEvent.setup();
+  setDevicesApi(createDevicesMock());
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  render(<DevicesPanel />);
+  const trigger = await screen.findByRole("button", { name: "Devices menu" });
+
+  expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).not.toHaveAttribute("aria-pressed");
+
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("menu", { name: "Devices menu" })).toBeVisible();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  expect(trigger).not.toHaveAttribute("aria-pressed");
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu", { name: "Devices menu" })).toBeNull());
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).not.toHaveAttribute("aria-pressed");
+  expect(trigger).toHaveFocus();
+
+  await user.keyboard(" ");
+  expect(await screen.findByRole("menu", { name: "Devices menu" })).toBeVisible();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu", { name: "Devices menu" })).toBeNull());
+  expect(trigger).toHaveFocus();
+
+  await user.click(trigger);
+  expect(await screen.findByRole("menu", { name: "Devices menu" })).toBeVisible();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  expect(trigger).not.toHaveAttribute("aria-pressed");
+
+  await user.click(trigger);
+  await waitFor(() => expect(screen.queryByRole("menu", { name: "Devices menu" })).toBeNull());
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).not.toHaveAttribute("aria-pressed");
+
+  await user.click(trigger);
+  expect(await screen.findByRole("menu", { name: "Devices menu" })).toBeVisible();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+});

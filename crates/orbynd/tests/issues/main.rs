@@ -3,6 +3,7 @@ mod support;
 
 mod automations;
 mod hidden_helpers;
+mod issue_matching;
 mod issue_templates_route;
 mod issue_tracker_binding;
 mod issue_tracker_reads;

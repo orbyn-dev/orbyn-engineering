@@ -612,3 +612,25 @@ its own worktree and the task folder is never the checkout, and a thread that mo
 an unknown repository is `404` and an untrusted one is refused. A primary repository's file tab names its
 repository in its chip, Copy path and line comments while its read and write send no `repo_id`, and an
 ordinary thread's file tab, chip and paths are unchanged.
+
+## Cross-repository compatibility (#6090)
+
+Verifies two trusted Git repositories of a project (a **service** repository and a distinct **client** repository) across all four combinations of `(service_current | service_candidate) × (client_current | client_candidate)` using an explicitly authorized non-shell command.
+
+- **Feature flags.** Requires both `CoreConfig::multi_repo` (`ORBYN_MULTI_REPO`) and `CoreConfig::repo_compatibility` (`ORBYN_REPO_COMPATIBILITY`, default on; `0` or `false` opts out). When `multi_repo` is off routes answer `404 repositories not found`; when `repo_compatibility` is off routes answer `404 repo_compatibility not found`.
+- **Routes.** Reads are `Local`; mutations and runs are `Person` routes (listed in `ENFORCED`, `PERSON`, `tests/routes.json`, and `personKey.ts`):
+
+| Route | Person | Answers |
+|---|---|---|
+| `GET /api/projects/{id}/compat` | no | `CompatMatrix[]` |
+| `POST /api/projects/{id}/compat` | **yes** | `CompatMatrix` (resolves all 4 refs to 40-char SHAs) |
+| `GET /api/projects/{id}/compat/{matrix_id}` | no | `CompatMatrix` |
+| `POST /api/projects/{id}/compat/{matrix_id}/run` | **yes** | `CompatMatrix` (starts background execution of non-passing/stale cells, or all 4 when all pass) |
+| `POST /api/projects/{id}/compat/{matrix_id}/update` | **yes** | `CompatMatrix` (bumps `generation`, cancels active run, selectively invalidates changed cells) |
+| `POST /api/projects/{id}/compat/{matrix_id}/cancel` | **yes** | `CompatMatrix` (cancels active run and cleans disposable worktrees) |
+| `DELETE /api/projects/{id}/compat/{matrix_id}` | **yes** | `204` |
+
+- **Trust, pinning & isolation.** Both repositories must belong to the project, be distinct Git repositories (`409 not_git` otherwise), and be trusted (`409 repo_untrusted` otherwise); trust is re-verified before each cell starts, during execution and before recording the result. Losing access cancels the run. Refs starting with `-` or containing invalid syntax are rejected (`400 invalid_input`); valid refs are pinned to immutable 40-char SHAs via `git rev-parse --verify <ref>^{commit}`. Each cell runs in two detached disposable worktrees under `<data_dir>/compat/<matrix_id>/<pair>/{service,client}` guarded by an RAII `Drop` cleanup guard (`git worktree remove --force` for those exact paths only, then staging directory removal), leaving original checkouts untouched.
+- **Execution & redaction.** Commands (`command[0]` + `command[1..]`, `timeout_secs` in `1..=600`, no NUL/control characters, never shell-interpolated and never derived from issue text or candidate repos) spawn directly via `orbyn_host::child_env::for_tool` + `ManagedChild` with `ORBYN_COMPAT_SERVICE_DIR`, `ORBYN_COMPAT_CLIENT_DIR`, `ORBYN_COMPAT_SERVICE_SHA`, `ORBYN_COMPAT_CLIENT_SHA`, and `ORBYN_COMPAT_PAIR`. The tool resolves before changing directories. Exit 0 passes, exit 1 reports a contract mismatch, and other exits or a signal are execution errors. Stdout/stderr are redacted via `orbyn_redaction::redact` and capped at 16 KiB.
+- **Selective invalidation & late-result rejection.** Updating a matrix increments `generation` and cancels any active run. Changing a single revision marks only the 2 cells using that revision `stale: true, outcome: "unknown"` and preserves the other 2 cells; changing the check spec or environment fingerprint invalidates all 4 cells. Run admission and result settlement re-resolve refs and compare the platform, executable and absolute-file argument paths, sizes and modification times. A change refreshes the pins and requires a new Run request. This fingerprint does not attest to transitive dependencies or file content. Before persisting any cell result, SQLite requires a running cell and verifies `(generation, service_sha, client_sha, check_fingerprint, environment_fingerprint)` still match and discards late results.
+- **Rollout/rollback planner & recovery.** Only non-stale `pass` cells count as verified. Both endpoints must pass. A declared stateful change leaves rollback unknown pending separate recovery evidence. Rollout (`CurrentCurrent -> CandidateCandidate`) and rollback (`CandidateCandidate -> CurrentCurrent`) orders (`client_first`, `service_first`, `either_order`, `blocked`, `unknown`) are evaluated separately, and `stateful_caveat` always warns that passing checks verify code interfaces only and cannot prove stateful/schema data rollback is safe. On service startup, `compat_recover()` marks any `running` cell rows as `cancelled` (`"Interrupted by service restart"`, never `pass`) and removes only known matrix pair directories. Only trusted repositories are used to remove the matching Git registrations. Unrelated worktrees and directories are preserved.

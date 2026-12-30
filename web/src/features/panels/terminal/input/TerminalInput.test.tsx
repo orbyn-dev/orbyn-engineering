@@ -9,7 +9,7 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../../../test-support";
 import { wire } from "../../../../wire.test-support";
 import { registerTerminal } from "../terminalControls";
-import { recordCommand } from "./history";
+import { historyOf, recordCommand } from "./history";
 import { TerminalInput } from "./TerminalInput";
 
 // An idle thread of the mock service, which answers the runs, the queue and the cancel the editor sends.
@@ -300,4 +300,124 @@ describe("terminal input", () => {
     expect(screen.queryByRole("dialog", { name: "Search history" })).toBeNull();
     expect(document.activeElement).toBe(field);
   });
+});
+
+describe("UX-622: Terminal Search history Shift+Tab preserves draft and focuses scope", () => {
+  const SHELL_THREAD = "t-hist-shell";
+  const PROJ_THREAD = "t-hist-proj";
+  const PROJ_SIBLING = "t-hist-proj-sibling";
+  const SHELL_KEY = `${SHELL_THREAD}:main`;
+  const PROJ_KEY = `${PROJ_THREAD}:main`;
+  const PROJ_SIBLING_KEY = `${PROJ_SIBLING}:main`;
+
+  const seedHistory = () => {
+    const base = Date.now();
+    if (historyOf(SHELL_KEY).length === 0) {
+      recordCommand(SHELL_KEY, "echo shell-last", base - 30_000);
+      recordCommand(SHELL_KEY, "echo shell-mid", base - 20_000);
+      recordCommand(SHELL_KEY, "echo shell-first", base - 10_000);
+    }
+    if (historyOf(PROJ_KEY).length === 0) {
+      recordCommand(PROJ_KEY, "echo proj-mid", base - 20_000);
+    }
+    if (historyOf(PROJ_SIBLING_KEY).length === 0) {
+      recordCommand(PROJ_SIBLING_KEY, "echo proj-last", base - 30_000);
+      recordCommand(PROJ_SIBLING_KEY, "echo proj-first", base - 10_000);
+    }
+  };
+
+  const mountHistory = (scope: "shell" | "project") => {
+    seedHistory();
+    const shellWrite = vi.fn();
+    const threadId = scope === "shell" ? SHELL_THREAD : PROJ_THREAD;
+    const keyOf = scope === "shell" ? SHELL_KEY : PROJ_KEY;
+    useWorkspace.setState({
+      threads: {
+        [SHELL_THREAD]: { id: SHELL_THREAD, project_id: "p-hist-shell", engine: "claude", model: "Sonnet", active_run: null },
+        [PROJ_THREAD]: { id: PROJ_THREAD, project_id: "p-hist-proj", engine: "claude", model: "Sonnet", active_run: null },
+        [PROJ_SIBLING]: { id: PROJ_SIBLING, project_id: "p-hist-proj", engine: "claude", model: "Sonnet", active_run: null },
+      },
+      engines: { data: [{ id: "claude", name: "Claude", installed: true, auth: "logged_in" }] },
+    } as never);
+    const cleanup = registerTerminal(keyOf, { write: shellWrite, clear: vi.fn(), interrupt: vi.fn(), output: () => "", find: vi.fn(), onResults: () => () => undefined });
+    render(<TerminalInput threadId={threadId} keyOf={keyOf} />);
+    return {
+      field: screen.getByLabelText("Terminal input") as HTMLTextAreaElement,
+      user: userEvent.setup(),
+      shellWrite,
+      cleanup,
+    };
+  };
+
+  const noEngineCalls = () => wire().filter((call) => call.method === "POST" && /\/(runs|queue)$/.test(call.path));
+
+  const cases = (["shell", "project"] as const).flatMap((scope) =>
+    (["", "echo draft-in-progress"] as const).flatMap((draft) =>
+      ([
+        { label: "first", downs: 0, query: "", picked: `echo ${scope === "shell" ? "shell" : "proj"}-first` },
+        { label: "middle", downs: 1, query: "", picked: `echo ${scope === "shell" ? "shell" : "proj"}-mid` },
+        { label: "last", downs: 2, query: "", picked: `echo ${scope === "shell" ? "shell" : "proj"}-last` },
+        { label: "no match", downs: 0, query: "no_match_000", picked: null },
+      ] as const).map((row) => ({ scope, draft, ...row })),
+    ),
+  );
+
+  it.each(cases)(
+    "keeps search open, focuses scope button, preserves draft on Shift+Tab, and restores focus on Escape ($scope, draft=$draft, $label)",
+    async ({ scope, draft, downs, query }) => {
+      const { field, user, shellWrite, cleanup } = mountHistory(scope);
+      try {
+        field.focus();
+        if (draft !== "") await user.type(field, draft);
+        fireEvent.keyDown(field, { key: "r", ctrlKey: true, shiftKey: scope === "project" });
+        const search = await screen.findByRole("textbox", { name: "Search history" });
+        expect(search).toHaveFocus();
+        if (query) await user.type(search, query);
+        for (let i = 0; i < downs; i += 1) await user.keyboard("{ArrowDown}");
+
+        await user.tab({ shift: true });
+
+        const scopeButtonName = scope === "shell" ? "This shell, widen to this project" : "This project, narrow to this shell";
+        expect(screen.getByRole("dialog", { name: "Search history" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: scopeButtonName })).toHaveFocus();
+        expect(field.value).toBe(draft);
+        expect(shellWrite).not.toHaveBeenCalled();
+        expect(noEngineCalls()).toHaveLength(0);
+
+        await user.keyboard("{Escape}");
+
+        expect(screen.queryByRole("dialog", { name: "Search history" })).toBeNull();
+        expect(field).toHaveFocus();
+        expect(field.value).toBe(draft);
+        expect(shellWrite).not.toHaveBeenCalled();
+        expect(noEngineCalls()).toHaveLength(0);
+      } finally {
+        cleanup();
+      }
+    },
+  );
+
+  it.each(cases.filter((entry) => entry.picked !== null))(
+    "forward Tab still picks the highlighted row without writing to the shell ($scope, draft=$draft, $label)",
+    async ({ scope, draft, downs, picked }) => {
+      const { field, user, shellWrite, cleanup } = mountHistory(scope);
+      try {
+        field.focus();
+        if (draft !== "") await user.type(field, draft);
+        fireEvent.keyDown(field, { key: "r", ctrlKey: true, shiftKey: scope === "project" });
+        await screen.findByRole("textbox", { name: "Search history" });
+        for (let i = 0; i < downs; i += 1) await user.keyboard("{ArrowDown}");
+
+        await user.tab();
+
+        expect(screen.queryByRole("dialog", { name: "Search history" })).toBeNull();
+        expect(field).toHaveFocus();
+        expect(field.value).toBe(picked);
+        expect(shellWrite).not.toHaveBeenCalled();
+        expect(noEngineCalls()).toHaveLength(0);
+      } finally {
+        cleanup();
+      }
+    },
+  );
 });

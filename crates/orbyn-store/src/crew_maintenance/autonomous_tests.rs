@@ -361,3 +361,122 @@ fn count_repairs_for_feature_rev_persists_across_reopen() {
         .unwrap();
     assert_eq!((policies, jobs), (0, 0));
 }
+
+#[test]
+fn pending_claim_rechecks_version_revocation_capacity_and_snapshot_atomically() {
+    use AutonomousJobStatus as Status;
+    let dir = TempDir::new();
+    let (store, id) = open_trusted_store(&dir, "claim");
+    let mut policy = sample_policy(&id, AutonomousMaintenanceMode::Autonomous);
+    policy.enabled_workflows = vec![AutonomousWorkflow::BugImmunity];
+    let first = sample_job(&id, "claim-1", Status::Queued, None);
+    let second = sample_job(&id, "claim-2", Status::Deferred, None);
+    for job in [&first, &second] {
+        store.insert_or_coalesce_maintenance_job(job).unwrap();
+    }
+    let claim = |job, version| {
+        store
+            .transition_pending_maintenance_job(
+                job,
+                version,
+                Status::Running,
+                "claim",
+                None,
+                12 * 3600,
+            )
+            .unwrap()
+    };
+    assert!(!claim(&first, "v1"));
+    store
+        .upsert_maintenance_policy(&id, &policy, "person")
+        .unwrap();
+    assert!(!claim(&first, "obsolete"));
+    policy.revoked = true;
+    store
+        .upsert_maintenance_policy(&id, &policy, "person")
+        .unwrap();
+    assert!(!claim(&first, "v1"));
+    policy.revoked = false;
+    store
+        .upsert_maintenance_policy(&id, &policy, "person")
+        .unwrap();
+    assert!(claim(&first, "v1"));
+    assert!(!claim(&first, "v1"));
+    assert!(!claim(&second, "v1"));
+    store
+        .settle_maintenance_job(
+            &id,
+            &first.job_key,
+            Status::Blocked,
+            false,
+            policy.time_budget_secs,
+            0,
+            "failed",
+            None,
+            "2026-12-29T12:05:00Z",
+        )
+        .unwrap();
+    assert!(!claim(&second, "v1"));
+    policy.time_budget_secs += 1;
+    policy.policy_version = "v2".into();
+    store
+        .upsert_maintenance_policy(&id, &policy, "person")
+        .unwrap();
+    assert!(!claim(&second, "v1"));
+    assert!(claim(&second, "v2"));
+    store
+        .cancel_active_maintenance_jobs(&id, "cancelled", "2026-12-29T12:06:00Z")
+        .unwrap();
+    assert!(!claim(&second, "v2"));
+    assert!(
+        store
+            .list_maintenance_jobs(&id)
+            .unwrap()
+            .iter()
+            .any(|j| j.job_key == second.job_key && j.status == Status::Cancelled)
+    );
+}
+
+#[test]
+fn repair_claim_requires_mutation_permission_and_charges_only_the_winner() {
+    use AutonomousJobStatus as Status;
+    let dir = TempDir::new();
+    let (store, id) = open_trusted_store(&dir, "repair-claim");
+    let mut policy = sample_policy(&id, AutonomousMaintenanceMode::Observe);
+    let mut job = sample_job(&id, "repair", Status::Queued, Some("scenario"));
+    job.workflow = AutonomousWorkflow::Counterexamples;
+    store.insert_or_coalesce_maintenance_job(&job).unwrap();
+    let claim = || {
+        store
+            .transition_pending_maintenance_job(
+                &job,
+                "v1",
+                Status::Running,
+                "dispatch",
+                None,
+                12 * 3600,
+            )
+            .unwrap()
+    };
+    store
+        .upsert_maintenance_policy(&id, &policy, "person")
+        .unwrap();
+    assert!(!claim());
+    policy.mode = AutonomousMaintenanceMode::Autonomous;
+    store
+        .upsert_maintenance_policy(&id, &policy, "person")
+        .unwrap();
+    assert!(claim());
+    assert!(!claim());
+    let running = store.list_maintenance_jobs(&id).unwrap().pop().unwrap();
+    assert!(running.had_external_side_effect);
+    assert_eq!((running.spent_time_secs, running.spent_cost_cents), (1, 1));
+    store
+        .cancel_active_maintenance_jobs(&id, "stop", "2026-12-29T12:05:00Z")
+        .unwrap();
+    assert!(!claim());
+    assert_eq!(
+        store.list_maintenance_jobs(&id).unwrap()[0].status,
+        Status::Cancelled
+    );
+}

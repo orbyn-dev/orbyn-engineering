@@ -129,6 +129,16 @@ impl Core {
         req: AutonomousTriggerRequest,
         ctx_overrides: Option<MaintenanceContextOverrides>,
     ) -> Result<AutonomousTriggerOutcome> {
+        self.trigger_with_policy_version(project_id, req, ctx_overrides)
+            .map(|(outcome, _)| outcome)
+    }
+
+    fn trigger_with_policy_version(
+        &self,
+        project_id: &str,
+        req: AutonomousTriggerRequest,
+        ctx_overrides: Option<MaintenanceContextOverrides>,
+    ) -> Result<(AutonomousTriggerOutcome, String)> {
         self.maintenance_access(project_id)?;
         let ov = ctx_overrides.unwrap_or_default();
         let owner = self.store.project(project_id)?;
@@ -137,7 +147,8 @@ impl Core {
         let origin = parse_origin(&req.trigger_origin, req.parent_job_key.as_deref())?;
         let action = default_action(&req, policy.mode);
         let decision = evaluate_dispatch(&policy, &origin, &action, &id, &ctx);
-        persist_outcome(self, project_id, &req, decision, &id, &jobs)
+        let outcome = persist_outcome(self, project_id, &req, decision, &id, &jobs)?;
+        Ok((outcome, id.policy_version))
     }
 
     pub fn reconcile_autonomous_maintenance_on_startup(&self) -> Result<usize> {
@@ -458,14 +469,13 @@ impl Core {
         } else {
             AutonomousJobStatus::Escalated
         };
-        let _ = self.store.update_maintenance_job_state(
+        let _ = self.store.settle_maintenance_job(
             project_id,
             &job.job_key,
             status,
-            job.had_external_side_effect,
             passed,
-            job.spent_time_secs.saturating_add(add_time_secs),
-            job.spent_cost_cents.saturating_add(add_cost_cents),
+            add_time_secs,
+            add_cost_cents,
             summary,
             escalation,
             &now(),
@@ -494,40 +504,71 @@ impl Core {
             parent_job_key: None,
             schedule_bucket: None,
         };
-        let Ok(out) = self.trigger_autonomous_maintenance(project, req, None) else {
+        let Ok((out, version)) = self.trigger_with_policy_version(project, req, None) else {
             return;
         };
-        if out.status != AutonomousJobStatus::Queued {
+        let Some(key) = out
+            .job_key
+            .filter(|_| out.status == AutonomousJobStatus::Queued)
+        else {
             return;
-        }
-        if let Some(k) = out.job_key.as_deref() {
-            let _ = self.store.update_maintenance_job_state(
-                project,
-                k,
-                AutonomousJobStatus::Running,
-                true,
-                false,
-                1,
-                1,
-                "Dispatched repair",
-                None,
-                &now(),
-            );
-        }
-        if let Err(err) = self
-            .counterexample_auto_dispatch_finding(project, finding_id)
-            .await
-        {
-            self.settle_autonomous_counterexample_job(
-                project,
-                scenario_id,
-                revision,
-                false,
+        };
+        let Ok(jobs) = self.store.list_maintenance_jobs(project) else {
+            return;
+        };
+        let Some(job) = jobs.iter().find(|j| {
+            j.job_key == key
+                && j.status == AutonomousJobStatus::Queued
+                && j.feature_key.as_deref() == Some(scenario_id)
+        }) else {
+            return;
+        };
+        let transition = |status, summary: &str, reason: Option<&str>| {
+            self.store.transition_pending_maintenance_job(
+                job,
+                &version,
+                status,
+                summary,
+                reason,
+                time::OffsetDateTime::now_utc().unix_timestamp(),
+            )
+        };
+        let mut claimed = false;
+        let result = self
+            .counterexample_auto_dispatch_if(project, finding_id, || {
+                claimed = transition(AutonomousJobStatus::Running, "Dispatched repair", None)?;
+                Ok(claimed)
+            })
+            .await;
+        let settled = match result {
+            Ok(true) => return,
+            Ok(false) => transition(
+                AutonomousJobStatus::Blocked,
+                "Repair skipped",
+                Some("Finding or job no longer eligible for automatic repair"),
+            ),
+            Err(error) if claimed => self
+                .store
+                .settle_maintenance_job(
+                    project,
+                    &key,
+                    AutonomousJobStatus::Escalated,
+                    false,
+                    0,
+                    0,
+                    "Repair dispatch failed",
+                    Some(&error.to_string()),
+                    &now(),
+                )
+                .map(|_| true),
+            Err(error) => transition(
+                AutonomousJobStatus::Escalated,
                 "Repair dispatch failed",
-                Some(&err.to_string()),
-                0,
-                0,
-            );
+                Some(&error.to_string()),
+            ),
+        };
+        if let Err(error) = settled {
+            tracing::warn!(%error, job = %key, "could not settle skipped or failed repair");
         }
     }
 }

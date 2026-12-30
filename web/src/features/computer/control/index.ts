@@ -11,6 +11,11 @@ export {
 export * from "./computerConfigSync";
 export * from "./computerTccBridge";
 export {
+  useTccGuideFocus,
+  type UseTccGuideFocusOptions,
+  type UseTccGuideFocusResult,
+} from "./useTccGuideFocus";
+export {
   useComputerPreview,
   type PreviewStateSlice,
 } from "./useComputerPreview";

@@ -10,10 +10,10 @@ import type { LessonFilter, LessonList } from "./types";
  * `reload()` reads the same one again.
  */
 export type LessonsRead =
-  | { status: "loading"; list: null; failure: null }
-  | { status: "missing"; list: null; failure: null }
-  | { status: "error"; list: null; failure: ApiFailure }
-  | { status: "ready"; list: LessonList; failure: null };
+  | { status: "loading"; list: null; failure: null; refreshing: boolean }
+  | { status: "missing"; list: null; failure: null; refreshing: boolean }
+  | { status: "error"; list: null; failure: ApiFailure; refreshing: boolean }
+  | { status: "ready"; list: LessonList; failure: null; refreshing: boolean };
 
 export type LessonsReader = LessonsRead & {
   reload(): Promise<void>;
@@ -31,11 +31,11 @@ export function useLessons(repo: string, filter: LessonFilter): LessonsReader {
   const read = useAsync(`crew-lessons:${repo}:${filter}`, (signal) => lessonsApi.list(repo, filter, signal));
   const state: LessonsRead =
     read.status === "ready"
-      ? { status: "ready", list: read.data, failure: null }
+      ? { status: "ready", list: read.data, failure: null, refreshing: read.refreshing }
       : read.status === "error"
         ? read.error.status === 404
-          ? { status: "missing", list: null, failure: null }
-          : { status: "error", list: null, failure: read.error }
-        : { status: "loading", list: null, failure: null };
+          ? { status: "missing", list: null, failure: null, refreshing: read.refreshing }
+          : { status: "error", list: null, failure: read.error, refreshing: read.refreshing }
+        : { status: "loading", list: null, failure: null, refreshing: read.refreshing };
   return Object.assign(state, { reload: read.reload, setList: read.setData });
 }

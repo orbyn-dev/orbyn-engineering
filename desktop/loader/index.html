@@ -106,18 +106,42 @@
         commandError.hidden = false;
       };
       let attempt = 0;
+      let focusAttempt = 0;
+      const isDocumentFocus = (el) => !el || el === document.body || el === document.documentElement;
+      document.addEventListener("focusin", (event) => {
+        const target = event.target;
+        if (target && target !== document && !isDocumentFocus(target)) {
+          focusAttempt = 0;
+        }
+      });
+      // Disabling an active button drops focus to document.body; restore it once re-enabled unless the user moved elsewhere.
+      const restoreFocus = (current, button) => {
+        if (current !== focusAttempt) return;
+        focusAttempt = 0;
+        const active = document.activeElement;
+        if (!button.disabled && (isDocumentFocus(active) || active === button)) {
+          button.focus();
+        }
+      };
       // Every command takes no argument: the shell decides what each one does.
       const command = (button, name) => button.addEventListener("click", () => {
         const current = ++attempt;
+        focusAttempt = document.activeElement === button ? current : 0;
         button.disabled = true;
         clearCommandError();
         window.__TAURI_INTERNALS__.invoke(name).then(() => {
           if (current === attempt) clearCommandError();
           // Show log leaves this page in place, so it can be used again.
-          if (name === "show_core_log") button.disabled = false;
+          if (name === "show_core_log") {
+            button.disabled = false;
+            restoreFocus(current, button);
+          } else if (current === focusAttempt) {
+            focusAttempt = 0;
+          }
         }, () => {
           button.disabled = false;
           if (current === attempt) showCommandError(name);
+          restoreFocus(current, button);
         });
       });
       if (state !== "restarting" && state !== "failed" && state !== "repeated") {

@@ -85,7 +85,6 @@ pub struct ApprovedEditHostPort {
     project_id: String,
     run_id: String,
     thread_id: String,
-    checkout: PathBuf,
     edit_enabled: bool,
     max_edit_bytes: usize,
     step_index: u32,
@@ -110,7 +109,7 @@ impl ApprovedEditHostPort {
             project_id.clone(),
             run_id.clone(),
             thread_id.clone(),
-            checkout.clone(),
+            checkout,
         );
         let receipts = StepReceiptCoordinator::new(Arc::clone(&store));
         Self {
@@ -121,7 +120,6 @@ impl ApprovedEditHostPort {
             project_id,
             run_id,
             thread_id,
-            checkout,
             edit_enabled: false,
             max_edit_bytes: DEFAULT_HARNESS_MAX_READ_BYTES,
             step_index: 0,
@@ -130,6 +128,11 @@ impl ApprovedEditHostPort {
             consumed_grants: Mutex::new(HashSet::new()),
             in_flight: Mutex::new(HashSet::new()),
         }
+    }
+
+    pub(super) fn with_data_dir(mut self, data_dir: Option<PathBuf>) -> Self {
+        self.read_only = self.read_only.with_data_dir(data_dir);
+        self
     }
 
     pub fn with_edit_enabled(mut self, enabled: bool) -> Self {
@@ -363,11 +366,11 @@ impl ApprovedEditHostPort {
             target: &args.path,
         };
 
-        let checkout = self.checkout.clone();
+        let scope = self.read_only.scope.clone();
         let args_for_prepare = args.clone();
         let max_bytes = self.max_edit_bytes;
         let prep_res = tokio::task::spawn_blocking(move || {
-            validate_and_prepare_edit(&checkout, &args_for_prepare, max_bytes)
+            validate_and_prepare_edit(&scope, &args_for_prepare, max_bytes)
         })
         .await;
         let prepared =
@@ -443,14 +446,14 @@ impl ApprovedEditHostPort {
             );
         }
 
-        let checkout = self.checkout.clone();
+        let scope = self.read_only.scope.clone();
         let expected_checkout = binding.checkout_canonical.clone();
         let rel_for_apply = prepared.relative_path.clone();
         let expected_rev = prepared.previous_revision.clone();
         let updated_bytes = prepared.updated_bytes.clone();
         let write_res = tokio::task::spawn_blocking(move || {
             apply_verified_edit(
-                &checkout,
+                &scope,
                 &expected_checkout,
                 &rel_for_apply,
                 &expected_rev,

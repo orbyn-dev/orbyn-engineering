@@ -6,6 +6,8 @@ import { useCrewFlag } from "../../../product/state/connection";
 import { Frame } from "../shared/Frame";
 import type { Period } from "./contract";
 import { Dashboard } from "./Dashboard";
+import { text } from "./model";
+import { ALL } from "./prefs";
 
 const Card = ({ compact, children }: { compact?: boolean; children: ReactNode }) => (
   <Frame sheet={!compact} live>
@@ -53,6 +55,18 @@ export function LiveDashboard({
   }
   const repos = projects.filter((entry) => entry.is_git);
   if (repos.length === 0) return <Card compact={compact}><Empty title="No project to show" /></Card>;
+  // Resolve project eligibility before mounting Dashboard so selecting a non-Git folder never falls back to another Git project.
+  const requested = wanted && wanted !== ALL ? projects.find((entry) => entry.id === wanted) : undefined;
+  if (requested && !requested.is_git) {
+    const folderName = text(requested.name);
+    return (
+      <Card compact={compact}>
+        <Empty title="Dashboard needs a Git repository">
+          <p>{folderName ? `${folderName} is a plain folder, so there are no Git metrics to show.` : "Choose a Git project to view dashboard metrics."}</p>
+        </Empty>
+      </Card>
+    );
+  }
   return (
     <Card compact={compact}>
       {/* `Dashboard` syncs `wanted` and `wantedDays` without remounting, so choosing from the UI updates the address without losing focus or looping. */}

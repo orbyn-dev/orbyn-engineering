@@ -15,8 +15,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use orbyn_contracts::{
-    CommentIssue, ConnectTracker, CreateIssue, IssueKey, IssueSetStateInput, IssueUpdateInput,
-    ReactIssue, SetProjectIssueTracker, StartIssueThread, TrackerKind,
+    CommentIssue, ConnectTracker, CreateIssue, DismissIssueMatch, IssueKey, IssueSetStateInput,
+    IssueUpdateInput, ReactIssue, SetProjectIssueTracker, StartIssueThread, TrackerKind,
 };
 use orbyn_core::issues::IssueQuery;
 use serde::Serialize;
@@ -121,7 +121,7 @@ fn every_request_the_web_sends_is_one_the_service_reads() {
                     assert_eq!(format!("{:?}", parsed.state), "Closed");
                 }
             }
-            "GET /api/issues/item" | "GET /api/issues/draft" => {
+            "GET /api/issues/item" | "GET /api/issues/draft" | "GET /api/issues/matches" => {
                 assert_eq!(
                     names(&query),
                     BTreeSet::from(["tracker", "scope", "key"]),
@@ -201,6 +201,9 @@ fn every_request_the_web_sends_is_one_the_service_reads() {
             "POST /api/issues/item/state" => survives::<IssueSetStateInput>(name, body),
             "POST /api/issues/item/comment" => survives::<CommentIssue>(name, body),
             "POST /api/issues/item/react" => survives::<ReactIssue>(name, body),
+            "POST /api/issues/matches/dismiss" | "POST /api/issues/matches/undismiss" => {
+                survives::<DismissIssueMatch>(name, body)
+            }
             other => panic!("{name}: no check for {other}; add one here"),
         }
         if method == "GET" {
@@ -220,6 +223,7 @@ fn every_request_the_web_sends_is_one_the_service_reads() {
         "GET /api/issues/item",
         "GET /api/issues/links",
         "GET /api/issues/find",
+        "GET /api/issues/matches",
         "GET /api/issues/draft",
         "GET /api/issues/templates",
         "GET /api/issues/candidates",
@@ -228,6 +232,8 @@ fn every_request_the_web_sends_is_one_the_service_reads() {
         "POST /api/issues/item/state",
         "POST /api/issues/item/comment",
         "POST /api/issues/item/react",
+        "POST /api/issues/matches/dismiss",
+        "POST /api/issues/matches/undismiss",
         "POST /api/issues/start-thread",
         "POST /api/threads/{id}/issue-links",
         "POST /api/threads/{id}/issue-links/remove",

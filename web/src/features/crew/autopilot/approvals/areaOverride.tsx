@@ -1,18 +1,80 @@
 // The override menu of Autopilot by area (Crew Designs: autonomy-override, -override-warning, -override-off-warning). The
 // Settings page and the Needs you inbox open the same menu, so its words, its warning and its write flow live here once.
 // Nothing here raises an area above its ceiling; every write goes through the person-only routes that already exist.
-import { useState, type ReactNode } from "react";
+import { useInsertionEffect, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../../../api/client";
 import { plural } from "../../../../lib/format";
 import { toFailure } from "../../../../lib/useAsync";
 import type { AutopilotAreaRow } from "../../../../generated/AutopilotAreaRow";
+import { useUi } from "../../../../product/state/ui";
 import { ConfirmDialog } from "../../../../ui/Dialog";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
+import { viewportBounds } from "../../../../ui/usePopover";
 import { crewApi } from "./api";
 import { isLowered, modeName } from "./areas";
 import { Facts } from "./parts";
 import "./autopilot.css";
+
+const OVERRIDE_MENU_WIDTH = 408;
+const OVERRIDE_MENU_MARGIN = 16;
+let activeOverrideMenus = 0;
+
+function overrideMenuBounds() {
+  const bounds = viewportBounds();
+  const maxWidth = Math.min(OVERRIDE_MENU_WIDTH, Math.max(0, Math.floor(bounds.width - OVERRIDE_MENU_MARGIN)));
+  const maxHeight = Math.max(0, Math.floor(bounds.height - OVERRIDE_MENU_MARGIN));
+  return { maxWidth, maxHeight };
+}
+
+function OverrideMenu({
+  row,
+  x,
+  y,
+  trigger,
+  items,
+  closing,
+  onClose,
+}: {
+  row: AutopilotAreaRow;
+  x: number;
+  y: number;
+  trigger: HTMLElement;
+  items: MenuItem[];
+  closing?: boolean;
+  onClose(): void;
+}) {
+  const uiSize = useUi((state) => state.typography.uiSize);
+  const { maxWidth, maxHeight } = overrideMenuBounds();
+  useInsertionEffect(() => {
+    const root = document.documentElement;
+    activeOverrideMenus += 1;
+    root.style.setProperty("--ar-override-max-width", `${maxWidth}px`);
+    root.style.setProperty("--ar-override-max-height", `${maxHeight}px`);
+    return () => {
+      activeOverrideMenus = Math.max(0, activeOverrideMenus - 1);
+      if (activeOverrideMenus === 0) {
+        root.style.removeProperty("--ar-override-max-width");
+        root.style.removeProperty("--ar-override-max-height");
+      }
+    };
+  }, [maxWidth, maxHeight, uiSize]);
+
+  return (
+    <Menu
+      x={x}
+      y={y}
+      trigger={trigger}
+      minWidth={maxWidth || undefined}
+      closing={closing}
+      label={`${row.area} override`}
+      heading={`${row.area} is on ${modeName(row.now)}. What should it follow?`}
+      footer="Only you can change this. Never above the ceiling."
+      items={items}
+      onClose={onClose}
+    />
+  );
+}
 
 export type OverrideChoice = "follow" | "keep_ceiling" | "off";
 type Risky = "keep_ceiling" | "off";
@@ -88,7 +150,7 @@ export interface AreaOverride {
 
 /** The override menu, its warning and its failure line for one repository's areas. */
 export function useAreaOverride({ project, reload }: { project: string | null; reload(): void }): AreaOverride {
-  const [menu, setMenu] = useState<{ row: AutopilotAreaRow; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ row: AutopilotAreaRow; trigger: HTMLElement; x: number; y: number } | null>(null);
   const [keep, setKeep] = useState<{ row: AutopilotAreaRow; choice: Risky } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -109,20 +171,18 @@ export function useAreaOverride({ project, reload }: { project: string | null; r
   };
   const open = (row: AutopilotAreaRow, anchor: HTMLElement) => {
     const rect = anchor.getBoundingClientRect();
-    setMenu({ row, x: rect.left, y: rect.bottom + 4 });
+    setMenu({ row, trigger: anchor, x: rect.left, y: rect.bottom + 4 });
   };
   const node = (
     <>
       {failed ? <p role="alert" className="ap-error">{failed}</p> : null}
       <Presence>
         {menu ? (
-          <Menu
+          <OverrideMenu
+            row={menu.row}
             x={menu.x}
             y={menu.y}
-            minWidth={408}
-            label={`${menu.row.area} override`}
-            heading={`${menu.row.area} is on ${modeName(menu.row.now)}. What should it follow?`}
-            footer="Only you can change this. Never above the ceiling."
+            trigger={menu.trigger}
             items={overrideItems(menu.row, choose)}
             onClose={() => setMenu(null)}
           />

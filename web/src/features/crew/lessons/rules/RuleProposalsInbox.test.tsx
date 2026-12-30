@@ -219,4 +219,27 @@ describe("RuleProposalsInbox", () => {
     await waitFor(() => expect(calls.length).toBe(1));
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("UX-573: restores focus to Project rules heading or empty fallback after keyboard Try again", async () => {
+    const user = userEvent.setup();
+    const onEmptyRecovery = vi.fn();
+    responder = () => ({ status: 500, body: { code: "unreadable", message: "Can’t read rules." } });
+    const first = render(<RuleProposalsInbox project="p-app" name="orbyn-engineering" hideWhenEmpty onEmptyRecovery={onEmptyRecovery} />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    retry.focus();
+    responder = () => ({ status: 200, body: { project_id: "p-app", proposals: [makeRule()] } });
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { name: /Project rules · orbyn-engineering/ })).toHaveFocus();
+    expect(onEmptyRecovery).not.toHaveBeenCalled();
+    first.unmount();
+
+    responder = () => ({ status: 500, body: { code: "unreadable", message: "Can’t read rules." } });
+    render(<RuleProposalsInbox project="p-app" name="orbyn-engineering" hideWhenEmpty onEmptyRecovery={onEmptyRecovery} />);
+    const retryEmpty = await screen.findByRole("button", { name: "Try again" });
+    retryEmpty.focus();
+    responder = () => ({ status: 200, body: { project_id: "p-app", proposals: [] } });
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+    expect(onEmptyRecovery).toHaveBeenCalledTimes(1);
+  });
 });

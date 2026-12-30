@@ -149,6 +149,9 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     }
 
     const prev = profiles.get(profileId) ?? null;
+    if (body.expected_revision !== undefined && body.expected_revision !== (prev?.revision ?? 0)) {
+      return err(409, "rebind_required", "Review the current provider.");
+    }
     const { normalizedRoute } = resolveEndpointUrls(protocol, urlMode, endpointUrl);
     const loopback = isLoopbackUrl(endpointUrl);
     const extraHeaders = parseExtraHeaders(body.extra_headers);
@@ -214,6 +217,8 @@ export function createHarnessMock(deps: HarnessMockDeps) {
       credential_ref: credentialRef,
       credential_revoked: credentialRevoked,
       has_credential: hasCredential,
+      credential_status: credentialRevoked ? "revoked" : hasCredential ? "available" : endpointChanged ? "binding_mismatch" : "missing",
+      legacy_key_possible: prev?.legacy_key_possible,
       model_id: modelId,
       allowed_models: allowedModels,
       model_settings: settings,
@@ -235,7 +240,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
         ? { streaming: "unverified", tools: "unverified", model_listing: "unverified" }
         : structuredClone(prev.endpoint_capabilities),
       tools_permitted: resetVerification ? false : prev.tools_permitted,
-      revision: prev ? (endpointChanged ? prev.revision + 1 : prev.revision) : 1,
+      revision: prev ? (endpointChanged || apiKey ? prev.revision + 1 : prev.revision) : 1,
     };
 
     profiles.set(profileId, next);
@@ -251,13 +256,28 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     }
     if (!isRecord(body)) return err(400, "invalid_input", "Expected { api_key }.");
     const apiKey = asNonEmptyString(body.api_key);
-    if (!apiKey) return err(400, "invalid_input", "Enter an API key.");
+    if (body.expected_revision !== undefined && body.expected_revision !== prev.revision) {
+      return err(409, "rebind_required", "Review the current provider.");
+    }
+    if (body.action !== undefined) {
+      if (body.expected_revision !== prev.revision || apiKey) return err(409, "conflict", "Review the current provider.");
+      if (body.action === "remove_legacy" && prev.legacy_key_possible && prev.credential_status === "available") {
+        const updated = { ...prev, legacy_key_possible: false };
+        profiles.set(id, updated);
+        return { status: 200, body: structuredClone(updated) };
+      }
+      if (body.action !== "import_legacy" || prev.credential_status !== "legacy") {
+        return err(409, "conflict", "No matching Keychain copy.");
+      }
+    } else if (!apiKey) return err(400, "invalid_input", "Enter an API key.");
 
     const updated: ManagedProviderProfile = {
       ...prev,
+      revision: prev.revision + 1,
       credential_ref: prev.credential_ref ?? `harness:${id}/API_KEY`,
       credential_revoked: false,
       has_credential: true,
+      credential_status: "available",
       verification: "configured",
       tools_permitted: false,
       model_evidence: {},
@@ -276,6 +296,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
       ...prev,
       credential_revoked: true,
       has_credential: false,
+      credential_status: "revoked",
       verification: "restricted",
       model_evidence: {},
       tools_permitted: false,
@@ -441,11 +462,15 @@ export function createHarnessMock(deps: HarnessMockDeps) {
 
     if (seg[2] === "profiles") {
       if (seg.length === 3) {
-        if (method === "GET") return { status: 200, body: { profiles: [...profiles.values()].map((p) => structuredClone(p)) } };
+        if (method === "GET") return { status: 200, body: { local_credential_store: true, profiles: [...profiles.values()].map((p) => structuredClone(p)) } };
         if (method === "POST") return handleUpsert(body);
       }
       const id = seg[3];
       if (!id) return null;
+      const expected = query.get("expected_revision");
+      if (expected !== null && expected !== String(profiles.get(id)?.revision)) {
+        return err(409, "rebind_required", "Review the current provider.");
+      }
       if (seg.length === 4 && method === "DELETE") return handleDelete(id);
       if (seg.length === 5 && seg[4] === "secret" && method === "PUT") return handleSetSecret(id, body);
       if (seg.length === 5 && seg[4] === "revoke" && method === "POST") return handleRevoke(id);

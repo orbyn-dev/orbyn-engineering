@@ -106,11 +106,15 @@ including desktop changes without a frame. In **Before / After (UI/UX)** embed
 two distinct screenshots of the running app per row. Use sanitized data and
 match the viewport and theme. For a new screen, show the previous entry point.
 
-The [UI screenshots check](.github/workflows/pr-ui-evidence.yml) looks for the
-checked box, a named frame or a filled comparison section. For nonvisual work
-use `Frames built: none` and `n/a (no UI changes)`. Keep a visible change in
-draft until the images render. Edit the description to retry. Reviewers still
-verify the classification, image contents and coverage.
+The [UI screenshots check](.github/workflows/pr-ui-evidence.yml) checks the
+box, named frames and comparison section. On ready PRs claiming no UI change,
+it also checks production web patches for visible text and layout changes.
+Those require images even if the box is empty. For nonvisual work, use
+`Frames built: none` and `n/a (no UI changes)`. If the check flags an ambiguous
+style or control edit, add a line such as `Nonvisual reason: This class was
+renamed with its rules unchanged.` Keep visible changes in draft until the
+images render. Edit the description to retry. The check cannot see every
+rendered state. Reviewers still verify visibility, image contents and coverage.
 
 For PRs opened before #3657, saving the description automatically triggers
 the [older PR check](.github/workflows/ui-evidence-backfill.yml). It reads the
@@ -373,7 +377,7 @@ Optional Rust tools (none required; every command above works without them):
 `main` accepts changes only through pull requests, for everyone, maintainers
 included. Force pushes and deleting the branch are blocked.
 
-- The required status check is `UI screenshots`. It skips nonvisual work.
+- The required status check is `UI screenshots`. Only visible changes require images.
   See [automatic pull request checks](#automatic-pull-request-checks) and
   [manual CI](#manual-ci) for the scope of each result.
 - One approval from a code owner is required, and a new push dismisses it. Open

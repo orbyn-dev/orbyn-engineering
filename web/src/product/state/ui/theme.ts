@@ -24,7 +24,9 @@ export function applyTheme(choice: ThemeChoice): void {
   }
   root.dataset.contrast = contrast;
   root.dataset.smoothing = fontSmoothing ? "on" : "off";
-  root.style.setProperty("zoom", typography.uiSize === 16 ? "" : String(typography.uiSize / 16));
+  const uiScale = Number.isFinite(typography.uiSize) && typography.uiSize > 0 ? typography.uiSize / 16 : 1;
+  root.style.setProperty("zoom", uiScale === 1 ? "" : String(uiScale));
+  root.style.setProperty("--ui-scale", String(uiScale));
   const set = (name: string, value: string) =>
     value ? root.style.setProperty(name, value) : root.style.removeProperty(name);
   set("--font-sans", typography.uiFont);

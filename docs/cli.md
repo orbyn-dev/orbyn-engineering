@@ -229,8 +229,9 @@ The SSH helper stays out of scope.
 An older service can discard model limits and probe records when it saves a connection.
 The updater does not support downgrades. Before manual compatibility testing, quit the
 desktop app and stop the service. Back up the entire data folder privately with your
-system backup tool. The folder contains private history and launch tokens. Leave
-keychain entries intact.
+system backup tool. The folder contains private history, launch tokens and
+plaintext provider keys in `harness/auth.json`. Protect the backup like the
+original and keep it out of project folders. Leave keychain entries intact.
 
 Run the older service with `--data-dir` pointing at a new, empty folder. Keep the
 original folder untouched. Use disposable local profiles with distinct IDs since

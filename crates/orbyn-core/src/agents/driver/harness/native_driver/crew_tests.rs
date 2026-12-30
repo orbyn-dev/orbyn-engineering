@@ -246,7 +246,12 @@ async fn temp_checkout_prepare_and_cleanup_run_off_tokio_worker() {
     let src = dir.path().join("src-repo");
     std::fs::create_dir_all(src.join("nested")).unwrap();
     std::fs::write(src.join("nested/file.txt"), b"hello crew").unwrap();
-    let run_dir = dir.path().join("run");
+    let service = src.join("service");
+    for dir in [src.join("harness"), service.join("harness")] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("auth.json"), b"fixture").unwrap();
+    }
+    let run_dir = service.join("runs/run-1");
 
     let _ = super::crew_worker::take_checkout_threads();
     let guard = super::crew_worker::TempCheckoutGuard::prepare_async(
@@ -254,6 +259,7 @@ async fn temp_checkout_prepare_and_cleanup_run_off_tokio_worker() {
         "run-1".into(),
         "task-1".into(),
         src,
+        Some(service),
     )
     .await
     .expect("prepare_async");
@@ -261,6 +267,16 @@ async fn temp_checkout_prepare_and_cleanup_run_off_tokio_worker() {
     assert_eq!(
         std::fs::read(isolated_path.join("nested/file.txt")).unwrap(),
         b"hello crew"
+    );
+    assert!(!isolated_path.join("service/harness").exists());
+    assert!(
+        !isolated_path
+            .join("service/runs/run-1/crew-workers")
+            .exists()
+    );
+    assert_eq!(
+        std::fs::read(isolated_path.join("harness/auth.json")).unwrap(),
+        b"fixture"
     );
     guard.cleanup().await;
     assert!(

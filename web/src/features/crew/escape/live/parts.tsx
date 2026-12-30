@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import type { Project } from "../../../../api/types";
 import type { EscapeGap } from "../../../../generated/EscapeGap";
@@ -6,8 +6,9 @@ import type { EscapeRow } from "../../../../generated/EscapeRow";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
 import { Ic } from "../../shared/parts";
+import "./escape-live.css";
 import { dayMoment, gapText, nameOf, sourceLabel, stateLabel } from "./model";
-import type { LoadMoreResult } from "./useEscapes";
+import type { EscapeReturnTarget, LoadMoreResult } from "./useEscapes";
 
 /** The state chip: a possible escape is neutral, a confirmed one strong, a dismissed one plain. */
 export function StateChip({ row }: { row: Pick<EscapeRow, "state"> }) {
@@ -204,4 +205,62 @@ export function EscapeLogPager({
       </button>
     </div>
   );
+}
+
+function focusRestoredElement(target: HTMLElement) {
+  target.setAttribute("data-focus-kept", "true");
+  target.addEventListener("blur", () => target.removeAttribute("data-focus-kept"), { once: true });
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+/** Restores focus to the previously opened escape row on history Back, falling back to a nearby row or list heading if gone. */
+export function useEscapeReturnFocus(opts: {
+  returnTarget: EscapeReturnTarget | null;
+  ready: boolean;
+  settling: boolean;
+  rows: readonly EscapeRow[];
+  listRootRef: RefObject<HTMLElement | null>;
+  hidden?: boolean;
+  layoutKey?: unknown;
+}) {
+  const { returnTarget, ready, settling, rows, listRootRef, hidden = false, layoutKey } = opts;
+  const prevTargetRef = useRef<EscapeReturnTarget | null>(returnTarget);
+  const doneRef = useRef(false);
+  const restoredBtnRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (prevTargetRef.current !== returnTarget) {
+      prevTargetRef.current = returnTarget;
+      doneRef.current = false;
+      restoredBtnRef.current = null;
+    }
+    const root = listRootRef.current;
+    if (!returnTarget || !ready || doneRef.current || !root) return;
+    const active = document.activeElement;
+    const canMove =
+      !active || active === document.body || active === document.documentElement || !active.isConnected ||
+      active === restoredBtnRef.current || (active instanceof HTMLElement && active.hasAttribute("data-page-title"));
+    if (!canMove) {
+      if (!settling) doneRef.current = true;
+      return;
+    }
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>("button[data-escape-id]")];
+    const exact = hidden ? undefined : buttons.find((btn) => btn.dataset.escapeId === returnTarget.id);
+    if (exact) {
+      restoredBtnRef.current = exact;
+      if (document.activeElement !== exact) focusRestoredElement(exact);
+      else exact.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      if (!settling) doneRef.current = true;
+      return;
+    }
+    if (settling) return;
+    doneRef.current = true;
+    const fallbackRow = !hidden && rows.length > 0 ? rows[Math.min(returnTarget.index, rows.length - 1)] : undefined;
+    const target =
+      (fallbackRow ? buttons.find((btn) => btn.dataset.escapeId === fallbackRow.id) : undefined) ??
+      root.querySelector<HTMLElement>('[data-escape-heading="list"]') ??
+      root.querySelector<HTMLElement>('[data-escape-heading="head"]');
+    if (target) focusRestoredElement(target);
+  }, [returnTarget, ready, settling, rows, listRootRef, hidden, layoutKey]);
 }
