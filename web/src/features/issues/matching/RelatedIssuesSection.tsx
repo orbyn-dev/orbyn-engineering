@@ -7,6 +7,7 @@ import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { issuesApi, useApiVersion } from "../api";
 import type { IssueDetail, IssueMatchCandidate, IssueMatchConfidence, IssueMatchResult } from "../contract";
 import { reasonOf } from "../model/model";
+import { useRelatedFocus } from "./useRelatedFocus";
 
 const CONFIDENCE_TONE: Record<IssueMatchConfidence, StatusPillTone> = {
   high: "working",
@@ -25,6 +26,10 @@ function isSameIssueSnapshot(
   b: { tracker: string; scope: string; key: string; updated_at: string },
 ): boolean {
   return a.tracker === b.tracker && a.scope === b.scope && a.key === b.key && a.updated_at === b.updated_at;
+}
+
+function candidateKeyOf(issue: { tracker: string; scope: string; key: string }): string {
+  return `${issue.tracker}\0${issue.scope}\0${issue.key}`;
 }
 
 function isFlagOff404(error: unknown): boolean {
@@ -72,21 +77,42 @@ export function RelatedIssuesSection({
   currentRef.current = snapshot;
   const genRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const checkingRef = useRef(false);
+  const busyKeyRef = useRef<string | null>(null);
+
+  const allCandidates = state.kind === "ready" ? state.result.candidates : [];
+  const shownCandidates = allCandidates.slice(0, 3);
+  const focus = useRelatedFocus({
+    phase: state.kind,
+    dismissBusy: busyKey !== null,
+    shownKeys: shownCandidates.map((cand) => candidateKeyOf(cand.issue)),
+    allKeys: allCandidates.map((cand) => candidateKeyOf(cand.issue)),
+  });
+  const { cancel: cancelFocus } = focus;
 
   useEffect(() => {
     genRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
+    checkingRef.current = false;
+    busyKeyRef.current = null;
+    cancelFocus();
     setState({ kind: "idle" });
     setBusyKey(null);
     setDismissError(null);
     return () => {
       genRef.current += 1;
       abortRef.current?.abort();
+      checkingRef.current = false;
+      busyKeyRef.current = null;
+      cancelFocus();
     };
-  }, [version, issue.tracker, issue.scope, issue.key, issue.updated_at]);
+  }, [version, issue.tracker, issue.scope, issue.key, issue.updated_at, cancelFocus]);
 
-  const checkMatches = async () => {
+  const checkMatches = async (source: "check" | "retry" = "check") => {
+    if (checkingRef.current || busyKeyRef.current !== null) return;
+    checkingRef.current = true;
+    focus.beginCheck(source);
     const gen = ++genRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -103,6 +129,7 @@ export function RelatedIssuesSection({
       const result = await issuesApi().matches(expected, controller.signal);
       if (gen !== genRef.current || !isSameIssueSnapshot(currentRef.current, expected)) return;
       if (result === null) {
+        focus.prepareNotOffered();
         setState({ kind: "not_offered" });
         return;
       }
@@ -129,17 +156,22 @@ export function RelatedIssuesSection({
       if (controller.signal.aborted) return;
       if (gen !== genRef.current || !isSameIssueSnapshot(currentRef.current, expected)) return;
       if (isFlagOff404(error)) {
+        focus.prepareNotOffered();
         setState({ kind: "not_offered" });
         return;
       }
       setState({ kind: "error", message: reasonOf(error) });
+    } finally {
+      if (gen === genRef.current) checkingRef.current = false;
     }
   };
 
-  const dismiss = async (candidate: IssueMatchCandidate["issue"]) => {
+  const dismiss = async (candidate: IssueMatchCandidate["issue"], rowIndex: number) => {
     if (state.kind !== "ready") return;
-    const candKey = `${candidate.tracker}\0${candidate.scope}\0${candidate.key}`;
-    if (busyKey !== null) return;
+    const candKey = candidateKeyOf(candidate);
+    if (busyKeyRef.current !== null || checkingRef.current) return;
+    busyKeyRef.current = candKey;
+    focus.beginDismiss(candKey, rowIndex);
     const gen = genRef.current;
     const expected = currentRef.current;
     setBusyKey(candKey);
@@ -168,20 +200,29 @@ export function RelatedIssuesSection({
       }
       setDismissError(reasonOf(error));
     } finally {
-      if (gen === genRef.current) setBusyKey(null);
+      if (gen === genRef.current) {
+        busyKeyRef.current = null;
+        setBusyKey(null);
+      }
     }
   };
 
   if (state.kind === "not_offered") return null;
 
-  const shownCandidates = state.kind === "ready" ? state.result.candidates.slice(0, 3) : [];
+  const triggerBusy = state.kind === "loading" || busyKey !== null;
   const heading = "Related investigations";
 
   return (
-    <section className={compact ? "iss-related iss-related-compact" : "iss-card iss-related"} role="group" aria-label={heading}>
+    <section ref={focus.sectionRef} className={compact ? "iss-related iss-related-compact" : "iss-card iss-related"} role="group" aria-label={heading}>
       <div className="iss-related-head">
         {compact ? <strong>{heading}</strong> : <h2>{heading}</h2>}
-        <Button small disabled={state.kind === "loading" || busyKey !== null} onClick={() => void checkMatches()}>
+        <Button
+          ref={focus.triggerRef}
+          small
+          aria-disabled={triggerBusy || undefined}
+          aria-busy={state.kind === "loading" || undefined}
+          onClick={() => void checkMatches("check")}
+        >
           {state.kind === "loading"
             ? "Checking…"
             : state.kind === "ready"
@@ -201,7 +242,7 @@ export function RelatedIssuesSection({
       {state.kind === "error" ? (
         <div className="iss-start-fail" role="alert">
           <span className="iss-quiet">Couldn’t check related investigations. {state.message}</span>
-          <Button small onClick={() => void checkMatches()}>Retry</Button>
+          <Button ref={focus.retryRef} small onClick={() => void checkMatches("retry")}>Retry</Button>
         </div>
       ) : null}
 
@@ -222,7 +263,7 @@ export function RelatedIssuesSection({
           ) : null}
 
           {shownCandidates.length === 0 ? (
-            <p className="iss-quiet">
+            <p className="iss-quiet" role="status">
               {state.result.coverage.status === "partial"
                 ? "The check was incomplete. Try again to check the remaining issues"
                 : "No likely related investigations found"}
@@ -230,8 +271,8 @@ export function RelatedIssuesSection({
             </p>
           ) : (
             <ul className="iss-related-list">
-              {shownCandidates.map((cand) => {
-                const candKey = `${cand.issue.tracker}\0${cand.issue.scope}\0${cand.issue.key}`;
+              {shownCandidates.map((cand, index) => {
+                const candKey = candidateKeyOf(cand.issue);
                 const href = routeHref({
                   name: "issues",
                   tracker: cand.issue.tracker,
@@ -239,7 +280,7 @@ export function RelatedIssuesSection({
                   key: cand.issue.key,
                 });
                 return (
-                  <li key={candKey} className="iss-related-item">
+                  <li key={candKey} ref={focus.bindRow(candKey)} className="iss-related-item">
                     <div className="iss-related-title">
                       <StatusPill tone={CONFIDENCE_TONE[cand.confidence]} label={CONFIDENCE_LABEL[cand.confidence]} />
                       <span className="iss-related-name">{cand.issue.display_key} {cand.issue.title}</span>
@@ -280,7 +321,13 @@ export function RelatedIssuesSection({
                       >
                         Open issue
                       </a>
-                      <Button small disabled={busyKey !== null} onClick={() => void dismiss(cand.issue)}>
+                      <Button
+                        small
+                        ref={focus.bindDismiss(candKey)}
+                        aria-disabled={busyKey !== null || undefined}
+                        aria-busy={busyKey === candKey || undefined}
+                        onClick={() => void dismiss(cand.issue, index)}
+                      >
                         {busyKey === candKey ? "Dismissing…" : "Dismiss"}
                       </Button>
                     </div>

@@ -265,12 +265,16 @@ it("prevents refresh during dismissal and hides results on revoked access", asyn
   const source = detailOf();
   let reject!: (reason: Error) => void;
   const pending = new Promise<void>((_, fail) => { reject = fail; });
-  setIssuesApi({ ...createIssuesMock(), matches: async () => matchResultOf(source), dismissMatch: () => pending });
+  const matchesSpy = vi.fn(async () => matchResultOf(source));
+  setIssuesApi({ ...createIssuesMock(), matches: matchesSpy, dismissMatch: () => pending });
   const user = userEvent.setup();
   render(<RelatedIssuesSection issue={source} />);
   await user.click(screen.getByRole("button", { name: "Check related investigations" }));
   await user.click((await screen.findAllByRole("button", { name: "Dismiss" }))[0]!);
-  expect(screen.getByRole("button", { name: "Refresh matches" })).toBeDisabled();
+  const refresh = screen.getByRole("button", { name: "Refresh matches" });
+  expect(refresh).toHaveAttribute("aria-disabled", "true");
+  await user.click(refresh);
+  expect(matchesSpy).toHaveBeenCalledTimes(1);
   await act(async () => reject(new ApiFailure("forbidden", "Access revoked.", 403)));
   expect(await screen.findByRole("alert")).toHaveTextContent("Access revoked.");
   expect(screen.queryByText("High match")).toBeNull();
