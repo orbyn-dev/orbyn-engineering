@@ -168,3 +168,65 @@ it("UX-520: does not steal focus when the user deliberately moves elsewhere whil
   expect(await screen.findByText("Oldest question.")).toBeInTheDocument();
   expect(outside).toHaveFocus();
 });
+
+it("UX-704: uses singular wording for 1 earlier message in the separator and completion announcement", async () => {
+  const user = userEvent.setup();
+  const singlePage = page({
+    source: "Codex",
+    total: 1,
+    next_before: null,
+    messages: [{ role: "user", text: "Only earlier question." }],
+  });
+  const read = vi.fn()
+    .mockRejectedValueOnce(new ApiFailure("history_unreadable", "gone", 422))
+    .mockResolvedValueOnce(singlePage);
+  install(read);
+
+  render(<EarlierMessages threadId="t" imported />);
+  await user.click(await screen.findByRole("button", { name: "Try again" }));
+
+  expect(await screen.findByText("Only earlier question.")).toBeInTheDocument();
+  expect(screen.getAllByRole("separator")[0]).toHaveTextContent(/^Codex · 1 earlier message$/);
+  expect(screen.queryByText(/1 earlier messages/)).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent(/^Loaded all 1 earlier message\.$/);
+  expect(screen.queryByRole("button", { name: "Show earlier" })).toBeNull();
+});
+
+it("UX-704: preserves source, locale number formatting, and paging for multiple earlier messages", async () => {
+  const user = userEvent.setup();
+  const total = 1234;
+  const formattedTotal = total.toLocaleString();
+  const read = vi.fn()
+    .mockResolvedValueOnce(page({ source: "Claude Code", total, next_before: "c2" }))
+    .mockResolvedValueOnce(page({
+      source: "Claude Code",
+      total,
+      next_before: "c1",
+      messages: [
+        { role: "user", text: "Second older." },
+        { role: "assistant", text: "Second reply." },
+      ],
+    }))
+    .mockResolvedValueOnce(page({
+      source: "Claude Code",
+      total,
+      next_before: null,
+      messages: [{ role: "user", text: "Oldest message." }],
+    }));
+  install(read);
+
+  render(<EarlierMessages threadId="t" imported />);
+  expect(await screen.findByText("The logout page loops.")).toBeInTheDocument();
+  expect(screen.getAllByRole("separator")[0]).toHaveTextContent(`Claude Code · ${formattedTotal} earlier messages`);
+
+  await user.click(screen.getByRole("button", { name: "Show earlier" }));
+  expect(await screen.findByText("Second older.")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent(/^Loaded 2 earlier messages\.$/);
+  expect(screen.getAllByRole("separator")[0]).toHaveTextContent(`Claude Code · ${formattedTotal} earlier messages`);
+
+  await user.click(screen.getByRole("button", { name: "Show earlier" }));
+  expect(await screen.findByText("Oldest message.")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent(`Loaded all ${formattedTotal} earlier messages.`);
+  expect(screen.getAllByRole("separator")[0]).toHaveTextContent(`Claude Code · ${formattedTotal} earlier messages`);
+  expect(screen.queryByRole("button", { name: "Show earlier" })).toBeNull();
+});
