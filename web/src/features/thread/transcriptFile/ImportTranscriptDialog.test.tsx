@@ -548,3 +548,35 @@ it("UX-711: exposes loading and unavailable engine states with aria-describedby,
   expect(trigger).toHaveFocus();
   expect(transcriptApi.importTranscript).not.toHaveBeenCalledWith(expect.objectContaining({ dryRun: false }));
 });
+
+it("links engine combobox aria-controls to the dialog-portaled listbox while open and omits it when closed", async () => {
+  const user = userEvent.setup();
+  vi.mocked(transcriptApi.importTranscript).mockResolvedValue(answer() as never);
+  open();
+
+  const combo = await screen.findByRole("combobox", { name: "Engine: Claude Code" });
+  const dialog = screen.getByRole("dialog");
+  expect(combo).toHaveAttribute("aria-expanded", "false");
+  expect(combo.getAttribute("aria-controls")).toBeNull();
+
+  await user.click(combo);
+  const pointerControlsId = combo.getAttribute("aria-controls");
+  expect(pointerControlsId).toBeTruthy();
+  const pointerMenu = screen.getByRole("listbox", { name: "Engine" });
+  expect(dialog.contains(pointerMenu)).toBe(true);
+  expect(pointerMenu).toHaveAttribute("id", pointerControlsId);
+
+  await user.keyboard("{Escape}");
+  expect(combo).toHaveFocus();
+  expect(combo.getAttribute("aria-controls")).toBeNull();
+  expect(screen.queryByRole("listbox")).toBeNull();
+
+  await user.keyboard("{ArrowDown}");
+  const keyboardControlsId = combo.getAttribute("aria-controls");
+  expect(keyboardControlsId).toBe(pointerControlsId);
+  expect(screen.getByRole("listbox", { name: "Engine" })).toHaveAttribute("id", keyboardControlsId);
+
+  await user.click(screen.getByRole("option", { name: /Codex/ }));
+  expect(screen.getByRole("combobox", { name: "Engine: Codex" }).getAttribute("aria-controls")).toBeNull();
+  expect(screen.queryByRole("listbox")).toBeNull();
+});

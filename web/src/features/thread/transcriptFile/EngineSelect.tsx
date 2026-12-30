@@ -48,6 +48,7 @@ export function EngineSelect({
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const pendingFocusIndex = useRef<number | null>(null);
   const baseId = useId();
+  const listboxId = `${baseId}-listbox`;
   const statusId = `${baseId}-status`;
   const noteId = `${baseId}-note`;
   const empty = engines.length === 0;
@@ -187,6 +188,7 @@ export function EngineSelect({
             aria-label={`Engine: ${chosenLabel}`}
             aria-haspopup="listbox"
             aria-expanded={menuOpen}
+            aria-controls={menuOpen && portalHost ? listboxId : undefined}
             aria-disabled={!disabled && empty ? true : undefined}
             aria-describedby={describedBy}
             data-empty={empty ? "true" : undefined}
@@ -203,6 +205,7 @@ export function EngineSelect({
             ? createPortal(
                 <div
                   ref={menuRef}
+                  id={listboxId}
                   className="transcript-engine-menu"
                   role="listbox"
                   aria-label="Engine"
