@@ -2,14 +2,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Component, Path};
 
+use orbyn_contracts::TimeMachineCheckOutcome;
 use orbyn_crew::time_machine::{
-    HistoryCommit, MAX_REPLAY_COMMITS, ReplayStep, ReplayStepOutcome, TimeMachineReport,
-    TimeMachineRequest, TimeMachineStatus, analyze_alternative_history,
+    BaselineComparison, BaselineDiff, DependencyEdge, HistoryCommit, MAX_REPLAY_COMMITS,
+    ReplayStep, ReplayStepOutcome, TimeMachineReport, TimeMachineRequest, TimeMachineStatus,
+    analyze_alternative_history,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::DisposableReplayReport;
+use super::verify::VerificationResult;
 use crate::error::{CoreError, Result};
 use crate::redaction::Redactor;
 use crate::source_control::git::{git_hardened_capped, git_hardened_output_capped, text};
@@ -61,16 +64,33 @@ pub(super) fn parse_log(raw: &str, stop: bool) -> Result<Vec<HistoryCommit>> {
         return Err(inv("No commits found."));
     }
     let cl = |s: &str| Redactor::locked().dotted(&s.trim().replace(char::is_control, " "));
-    blks.into_iter().take(MAX_REPLAY_COMMITS).enumerate().map(|(i, b)| {
-        let mut ls = b.lines();
-        let (sha, _) = (ls.next().unwrap_or_default().trim(), ls.next());
-        let t = cl(ls.next().unwrap_or_default());
-        let title = if t.is_empty() { sha } else { &t };
-        let paths: Vec<_> = ls.map(cl).filter(|s| !s.is_empty()).collect();
-        let cap = format!("commit:{}", &sha[..sha.len().min(12)]);
-        let j = serde_json::json!({"commitId": sha, "title": title, "capabilityId": cap, "touchedPaths": paths, "providedSymbols": [], "requiredSymbols": [], "ambiguousResolution": stop && i == 1});
-        serde_json::from_value(j).map_err(|e| inv(&e.to_string()))
-    }).collect()
+    Ok(blks
+        .into_iter()
+        .take(MAX_REPLAY_COMMITS)
+        .enumerate()
+        .map(|(i, b)| {
+            let mut ls = b.lines();
+            let (sha, _) = (ls.next().unwrap_or_default().trim(), ls.next());
+            let t = cl(ls.next().unwrap_or_default());
+            let title = if t.is_empty() { sha } else { &t };
+            let paths: Vec<_> = ls.map(cl).filter(|s| !s.is_empty()).collect();
+            let cap = format!("commit:{}", &sha[..sha.len().min(12)]);
+            HistoryCommit {
+                commit_id: sha.to_owned(),
+                title: title.to_owned(),
+                capability_id: cap,
+                touched_paths: paths,
+                provided_symbols: vec![],
+                required_symbols: vec![],
+                check_id: None,
+                build_status: TimeMachineCheckOutcome::NotRun,
+                test_status: TimeMachineCheckOutcome::NotRun,
+                ambiguous_resolution: stop && i == 1,
+                complexity_delta: 0,
+                latency_delta_ms: 0,
+            }
+        })
+        .collect())
 }
 pub(super) async fn probe_revert(
     d: &Path,
@@ -143,12 +163,52 @@ pub(super) fn ambig(hc: &HistoryCommit, reason: &str) -> ReplayStep {
     )
 }
 pub(super) fn aborted(target: &str, dir: &Path, why: &str) -> Result<DisposableReplayReport> {
-    let e = serde_json::json!({"fromCommit": target, "toCommit": target, "reason": why, "sharedPaths": [], "sharedSymbols": []});
-    let st = serde_json::json!({"commitId": target, "capabilityId": "replay", "checkId": null, "outcome": {"ambiguousStopped": {"reason": why, "dependencyTrace": [e]}}});
-    let d = serde_json::json!({"survivingCapabilities": [], "lostCapabilities": [], "preservedOverBaseline": [], "checkDifferences": [], "complexityDelta": 0, "latencyDeltaMs": 0});
-    let sum = serde_json::json!({"status": "stoppedAmbiguous", "omittedCommitId": target, "sourceHistoryMutated": false, "steps": [st], "survivingCapabilities": [], "firstIncompatibleCommit": null, "readOnlyDependencyTrace": [e], "baselineComparison": {"currentTip": d, "directRevert": d}});
+    let edge = DependencyEdge {
+        from_commit: target.into(),
+        to_commit: target.into(),
+        reason: why.into(),
+        shared_paths: vec![],
+        shared_symbols: vec![],
+    };
+    let st = ReplayStep {
+        commit_id: target.into(),
+        capability_id: "replay".into(),
+        check_id: None,
+        outcome: ReplayStepOutcome::AmbiguousStopped {
+            reason: why.into(),
+            dependency_trace: vec![edge.clone()],
+        },
+    };
+    let empty_diff = BaselineDiff {
+        surviving_capabilities: vec![],
+        lost_capabilities: vec![],
+        preserved_over_baseline: vec![],
+        check_differences: vec![],
+        complexity_delta: 0,
+        latency_delta_ms: 0,
+    };
     Ok(DisposableReplayReport {
-        summary: serde_json::from_value(sum).map_err(|e| inv(&e.to_string()))?,
+        summary: TimeMachineReport {
+            status: TimeMachineStatus::StoppedAmbiguous,
+            omitted_commit_id: target.into(),
+            source_history_mutated: false,
+            git_replay_ok: false,
+            build_status: TimeMachineCheckOutcome::NotRun,
+            test_status: TimeMachineCheckOutcome::NotRun,
+            behaviorally_verified: false,
+            git_replayed_capabilities: vec![],
+            preserved_independent_features: vec![],
+            unresolved_dependencies: vec![],
+            verification_commands: vec![],
+            steps: vec![st],
+            surviving_capabilities: vec![],
+            first_incompatible_commit: None,
+            read_only_dependency_trace: vec![edge],
+            baseline_comparison: BaselineComparison {
+                current_tip: empty_diff.clone(),
+                direct_revert: empty_diff,
+            },
+        },
         head_commit_id: String::new(),
         temp_checkout_path: dir.to_path_buf(),
         replayed_clean_files: vec![],
@@ -171,7 +231,7 @@ pub(super) fn finalize(
     head: String,
     dir: &Path,
     mut acc: Acc,
-    tree: Vec<String>,
+    (tree, verify): (Vec<String>, VerificationResult),
     (rev_ok, rev_conf): (bool, Vec<String>),
 ) -> Result<DisposableReplayReport> {
     let mut rep = eng(&h, target)?;
@@ -186,11 +246,24 @@ pub(super) fn finalize(
         rep = eng(&h, target)?;
     }
     for s in &mut acc.steps {
-        if let ReplayStepOutcome::AmbiguousStopped {
-            dependency_trace, ..
-        } = &mut s.outcome
-        {
-            *dependency_trace = rep.read_only_dependency_trace.clone();
+        match &mut s.outcome {
+            ReplayStepOutcome::AmbiguousStopped {
+                dependency_trace, ..
+            } => {
+                *dependency_trace = rep.read_only_dependency_trace.clone();
+            }
+            ReplayStepOutcome::ReplayedClean {
+                git_replay_ok,
+                build_status,
+                test_status,
+                behaviorally_verified,
+            } => {
+                *git_replay_ok = true;
+                *build_status = verify.build_status;
+                *test_status = verify.test_status;
+                *behaviorally_verified = verify.behaviorally_verified;
+            }
+            _ => {}
         }
     }
     rep.surviving_capabilities = acc
@@ -199,6 +272,34 @@ pub(super) fn finalize(
         .filter(|s| matches!(s.outcome, ReplayStepOutcome::ReplayedClean { .. }))
         .cloned()
         .collect();
+    rep.git_replayed_capabilities = rep
+        .surviving_capabilities
+        .iter()
+        .map(|s| s.capability_id.clone())
+        .collect();
+    rep.preserved_independent_features = if verify.behaviorally_verified {
+        rep.git_replayed_capabilities.clone()
+    } else {
+        vec![]
+    };
+    rep.git_replay_ok = acc.status == TimeMachineStatus::CompletedClean && !acc.early;
+    rep.build_status = verify.build_status;
+    rep.test_status = verify.test_status;
+    rep.behaviorally_verified = verify.behaviorally_verified;
+    rep.verification_commands = verify.verification_commands;
+    let mut unresolved: Vec<String> = verify.unresolved_dependencies;
+    if let Some(ref first) = acc.first
+        && let ReplayStepOutcome::IncompatibleConflict {
+            missing_symbols, ..
+        } = &first.outcome
+    {
+        for sym in missing_symbols {
+            if !unresolved.contains(sym) {
+                unresolved.push(sym.clone());
+            }
+        }
+    }
+    rep.unresolved_dependencies = unresolved;
     (rep.status, rep.steps, rep.first_incompatible_commit) = (acc.status, acc.steps, acc.first);
     Ok(DisposableReplayReport {
         summary: rep,
