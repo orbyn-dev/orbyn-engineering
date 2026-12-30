@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { useState } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -348,4 +350,195 @@ describe("the lessons list on the real route", () => {
     expect(screen.getByText(/Second/)).toBeInTheDocument();
     expect(retry).toHaveFocus();
   });
+
+  it.each(["skills", "rules"] as const)(
+    "UX-618: reveals clipped Add a lesson and outline under zoom 1.25 after empty %s retry",
+    async (kind) => {
+      await withZoomViewport(1.25, 844, async () => {
+        const ctl = mockProposalRetry(kind);
+        const user = userEvent.setup();
+        const { container } = renderScrollableLessons();
+        const scroller = mockScroller(container, { initialTop: 100, clientHeight: 704, scrollHeight: 900, top: 175, height: 880 });
+        const addBtn = await screen.findByRole("button", { name: "Add a lesson" });
+        addBtn.getBoundingClientRect = () => rectOf(45, 800 - (scroller.getTop() - 100) * 1.25, 130, 55);
+
+        const retry = await screen.findByRole("button", { name: "Try again" });
+        retry.focus();
+        ctl.setFail(false);
+        await user.keyboard("{Enter}");
+
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+        expect(addBtn).toHaveFocus();
+        expect(scroller.getTop()).toBeCloseTo(120.8, 2);
+        expect(addBtn.getBoundingClientRect().bottom).toBeCloseTo(829, 1);
+      });
+    },
+  );
+
+  it("UX-618: skips scrolling when Add a lesson is already visible and reveals when clipped above scroller", async () => {
+    await withZoomViewport(1.25, 844, async () => {
+      const ctl = mockProposalRetry("skills");
+      const user = userEvent.setup();
+      const first = renderScrollableLessons();
+      const scroller = mockScroller(first.container, { initialTop: 100, clientHeight: 704, scrollHeight: 900, top: 175, height: 669 });
+      const addBtn = await screen.findByRole("button", { name: "Add a lesson" });
+      addBtn.getBoundingClientRect = () => rectOf(45, 589, 130, 55);
+      (await screen.findByRole("button", { name: "Try again" })).focus();
+      ctl.setFail(false);
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+      expect(addBtn).toHaveFocus();
+      expect(scroller.getTop()).toBe(100);
+      first.unmount();
+
+      ctl.setFail(true);
+      const second = renderScrollableLessons();
+      const scrollerAbove = mockScroller(second.container, { initialTop: 200, clientHeight: 535, scrollHeight: 900, top: 175, height: 669 });
+      const addAbove = await screen.findByRole("button", { name: "Add a lesson" });
+      addAbove.getBoundingClientRect = () => rectOf(45, 130 - (scrollerAbove.getTop() - 200) * 1.25, 130, 55);
+      (await screen.findByRole("button", { name: "Try again" })).focus();
+      ctl.setFail(false);
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+      expect(addAbove).toHaveFocus();
+      expect(scrollerAbove.getTop()).toBeCloseTo(152, 2);
+      expect(addAbove.getBoundingClientRect().top).toBeCloseTo(190, 1);
+    });
+  });
+
+  it("UX-618: preserves scroll and focus when moving focus away while retry is pending and falls back to scrollIntoView when scroller is maxed", async () => {
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      await withZoomViewport(1.25, 844, async () => {
+        const ctl = mockDelayedProposalRetry();
+        const user = userEvent.setup();
+        const first = renderScrollableLessons();
+        const scroller = mockScroller(first.container, { initialTop: 100, clientHeight: 704, scrollHeight: 900, top: 175, height: 880 });
+        const addBtn = await screen.findByRole("button", { name: "Add a lesson" });
+        addBtn.getBoundingClientRect = () => rectOf(45, 800, 130, 55);
+        (await screen.findByRole("button", { name: "Try again" })).focus();
+        ctl.arm();
+        await user.keyboard("{Enter}");
+        await waitFor(() => expect(ctl.hasPending()).toBe(true));
+
+        const allLessonsBtn = screen.getByRole("button", { name: "All lessons" });
+        allLessonsBtn.focus();
+        await act(async () => ctl.resolveEmpty());
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+        expect(allLessonsBtn).toHaveFocus();
+        expect(scroller.getTop()).toBe(100);
+        expect(scrollIntoView).not.toHaveBeenCalled();
+        first.unmount();
+        ctl.disarm();
+
+        const maxed = renderScrollableLessons();
+        mockScroller(maxed.container, { initialTop: 196, clientHeight: 704, scrollHeight: 900, top: 175, height: 880 });
+        const addMaxed = await screen.findByRole("button", { name: "Add a lesson" });
+        addMaxed.getBoundingClientRect = () => rectOf(45, 800, 130, 55);
+        (await screen.findByRole("button", { name: "Try again" })).focus();
+        ctl.arm();
+        await user.keyboard("{Enter}");
+        await waitFor(() => expect(ctl.hasPending()).toBe(true));
+        await act(async () => ctl.resolveEmpty());
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+        expect(addMaxed).toHaveFocus();
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+        expect(readFileSync(join(import.meta.dirname, "lessons.css"), "utf8")).toMatch(
+          /\.cx-lspage :is\(button, a, \[tabindex="-1"\]\)\s*\{\s*scroll-margin-block:\s*12px;/,
+        );
+      });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
 });
+
+function rectOf(left: number, top: number, width: number, height: number): DOMRect {
+  return { x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON: () => ({}) } as DOMRect;
+}
+
+async function withZoomViewport(scale: number, innerHeight: number, run: () => Promise<void>) {
+  const prevZoom = document.documentElement.style.getPropertyValue("zoom");
+  const prevHeight = window.innerHeight;
+  document.documentElement.style.setProperty("zoom", String(scale));
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: innerHeight });
+  try {
+    await run();
+  } finally {
+    document.documentElement.style.setProperty("zoom", prevZoom);
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: prevHeight });
+  }
+}
+
+function renderScrollableLessons() {
+  return render(
+    <div className="settings-scroll" style={{ overflowY: "auto" }}>
+      <LiveLessons view="list" initial="p-app" />
+    </div>,
+  );
+}
+
+function mockScroller(
+  container: HTMLElement,
+  opts: { initialTop: number; clientHeight: number; scrollHeight: number; top: number; height: number },
+) {
+  const el = container.querySelector<HTMLElement>(".settings-scroll")!;
+  let scrollTop = opts.initialTop;
+  Object.defineProperty(el, "clientHeight", { configurable: true, value: opts.clientHeight });
+  Object.defineProperty(el, "scrollHeight", { configurable: true, value: opts.scrollHeight });
+  Object.defineProperty(el, "scrollTop", {
+    configurable: true,
+    get: () => scrollTop,
+    set: (next: number) => { scrollTop = next; },
+  });
+  el.getBoundingClientRect = () => rectOf(0, opts.top, 320, opts.height);
+  return { getTop: () => scrollTop };
+}
+
+function requestUrl(input: RequestInfo | URL): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+}
+
+function mockProposalRetry(kind: "skills" | "rules") {
+  answers.list = { status: 200, body: list({ counts: { active: 0, disabled: 0, hidden: 0 }, lessons: [] }) };
+  let shouldFail = true;
+  const realFetch = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    const url = requestUrl(input);
+    const match = kind === "skills" ? url.includes("/api/crew/skill-proposals") : url.includes("/rule-proposals");
+    if (match) {
+      if (shouldFail) return Promise.resolve(new Response(JSON.stringify({ code: "temporarily_unavailable", message: "Unavailable." }), { status: 503 }));
+      return Promise.resolve(new Response(JSON.stringify(kind === "skills" ? { proposals: [] } : { project_id: "p-app", proposals: [] }), { status: 200 }));
+    }
+    return realFetch(input, init);
+  });
+  return { setFail: (next: boolean) => { shouldFail = next; } };
+}
+
+function mockDelayedProposalRetry() {
+  answers.list = { status: 200, body: list({ counts: { active: 0, disabled: 0, hidden: 0 }, lessons: [] }) };
+  let armed = false;
+  let resolveDelayed: ((response: Response) => void) | null = null;
+  const realFetch = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    if (requestUrl(input).includes("/api/crew/skill-proposals")) {
+      if (!armed) {
+        return Promise.resolve(new Response(JSON.stringify({ code: "temporarily_unavailable", message: "Unavailable." }), { status: 503 }));
+      }
+      return new Promise<Response>((resolve) => { resolveDelayed = resolve; });
+    }
+    return realFetch(input, init);
+  });
+  return {
+    arm: () => { armed = true; },
+    disarm: () => { armed = false; resolveDelayed = null; },
+    hasPending: () => typeof resolveDelayed === "function",
+    resolveEmpty: () => {
+      const resolve = resolveDelayed;
+      resolveDelayed = null;
+      resolve?.(new Response(JSON.stringify({ proposals: [] }), { status: 200 }));
+    },
+  };
+}
