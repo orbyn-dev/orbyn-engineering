@@ -264,3 +264,21 @@ fn request_rejects_arbitrary_command_fields_and_unknown_profiles() {
         serde_json::from_str(r#"{"targetCommit":"abc123","verifyProfile":"nodeTest"}"#).unwrap();
     assert_eq!(ok.verify_profile, Some(TimeMachineVerifyProfile::NodeTest));
 }
+
+#[tokio::test]
+async fn complexity_empty_node_file_does_not_verify_replay() {
+    let dir = TempDir::new();
+    std::fs::write(dir.path().join("empty.test.mjs"), "export const value = 1;").unwrap();
+    let (_tx, mut cancel) = watch::channel(false);
+    let result = super::verify::run_verification(
+        TimeMachineVerifyProfile::NodeTest,
+        dir.path(),
+        &["empty.test.mjs".into()],
+        tokio::time::Instant::now() + std::time::Duration::from_secs(30),
+        &mut cancel,
+    )
+    .await;
+    assert_eq!(result.build_status, TimeMachineCheckOutcome::Passed);
+    assert_eq!(result.test_status, TimeMachineCheckOutcome::Unsupported);
+    assert!(!result.behaviorally_verified);
+}
