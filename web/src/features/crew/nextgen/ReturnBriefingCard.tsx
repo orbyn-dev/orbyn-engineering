@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
@@ -312,6 +312,7 @@ export function ProjectReturnBriefing({
   maintenance,
   maintenanceFetcher,
   onBriefingChanged,
+  onSettled,
 }: {
   projectId: string;
   proofRows?: readonly ProofRow[];
@@ -320,6 +321,7 @@ export function ProjectReturnBriefing({
   maintenance?: CrewMaintenanceState | null;
   maintenanceFetcher?: (projectId: string, signal: AbortSignal) => Promise<CrewMaintenanceState>;
   onBriefingChanged?: () => void;
+  onSettled?: () => void;
 }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const [briefing, setBriefing] = useState<CrewReturnBriefing | null>(null);
@@ -365,6 +367,10 @@ export function ProjectReturnBriefing({
     const droppedOrInside = !active || active === document.body || active === document.documentElement || Boolean(containerRef.current?.contains(active));
     if (droppedOrInside) statusRef.current?.focus({ preventScroll: true });
   }, [loadedVersion, version, statusMessage, pending]);
+  const settled = Boolean(briefing) || error;
+  useLayoutEffect(() => {
+    if (settled) onSettled?.();
+  }, [settled, projectId, onSettled]);
   const retry = () => { setError(false); setWriteError(null); setStatusMessage(null); setVersion((count) => count + 1); };
   const write = (action: () => Promise<unknown>, errorMessage: string, successMessage: string) => {
     restoreFocusRef.current = true;
