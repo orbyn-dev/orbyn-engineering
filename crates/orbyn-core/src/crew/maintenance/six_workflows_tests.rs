@@ -17,7 +17,7 @@ use super::is_revision_evidence_current;
 use super::six_workflows_support::{
     BridgeDriver, MockImmunityEval, assert_briefing_six_workflows,
     assert_continuous_mode_and_holds, complexity_checks, configure_all_workflows, immunity_event,
-    immunity_rule, late_write_rehearsal_req, setup_cache_history_and_decision,
+    immunity_rule, late_write_rehearsal_req, seed_broken_billing, setup_cache_history_and_decision,
     setup_complexity_run,
 };
 use crate::error::CoreError;
@@ -283,30 +283,35 @@ async fn finish_bridge_job_distinguishes_cancelled_and_settles_on_ok_error() {
 #[tokio::test]
 async fn bug_immunity_to_future_state_cross_feature_replay_and_revision_invalidation() {
     let mut env = PilotEnv::open_with(false, false, |r| Arc::new(BridgeDriver(r))).await;
-    let head = env.head.clone();
+    let head = seed_broken_billing(&env);
+    env.head = head.clone();
     configure_all_workflows(&env, AutonomousMaintenanceMode::Autonomous);
-
+    let voice_fix = "09b225ae81";
     env.core
-        .crew_immunity_propose_rule(&env.project, immunity_rule("rule-handoff", &head))
+        .crew_immunity_propose_rule(&env.project, immunity_rule("rule-handoff", voice_fix))
         .unwrap();
-    let failing_eval = MockImmunityEval {
-        reproduce_failure: true,
-    };
+    let mut event = immunity_event("rule-handoff", &head, voice_fix);
+    event.candidate_targets[0].component_id = "billing".into();
+    event.candidate_targets[0].owner_token_kind = "session_gen".into();
     let imm_res = env
         .core
-        .dispatch_autonomous_bug_immunity(
-            &env.project,
-            &immunity_event("rule-handoff", &head, &head),
-            Some(&failing_eval),
-        )
+        .dispatch_autonomous_bug_immunity(&env.project, &event, None)
         .await
         .unwrap();
     let imm_rep = imm_res[0].1.as_ref().unwrap();
     assert_eq!(imm_rep.verdict, ImmunityVerdict::FailureReproducedTwice);
-    assert!(imm_rep.attack_reproduced_twice && imm_rep.minimized_steps.is_some());
-
-    // Translate OwnershipHandoff late-write boundary to a disposable SQLite profile migration rehearsal.
-    let late_write_req = late_write_rehearsal_req(&head);
+    assert!(
+        imm_rep.attack_reproduced_twice
+            && imm_rep.positive_control_passed
+            && imm_rep.negative_control_passed
+    );
+    let steps = imm_rep.minimized_steps.as_deref().unwrap();
+    let late_write_req = late_write_rehearsal_req(&head, steps);
+    let completion = steps
+        .iter()
+        .position(|s| s.kind == orbyn_contracts::ImmunityStepOp::DeliverCompletion)
+        .unwrap();
+    let boundary = late_write_req.operations[completion].clone();
     let (_tx1, rx1) = watch::channel(false);
     let (_tx2, rx2) = watch::channel(false);
     let r1 = env
@@ -321,6 +326,22 @@ async fn bug_immunity_to_future_state_cross_feature_replay_and_revision_invalida
         .unwrap();
     assert!(r1.valid_for_revision && r2.valid_for_revision && r1.first_divergent_write.is_some());
     assert_eq!(r1.first_divergent_write, r2.first_divergent_write);
+    assert!(r1.clean_control_passed && r2.clean_control_passed);
+    let loss = r1.first_divergent_write.as_ref().unwrap();
+    assert_eq!(
+        loss.class,
+        orbyn_contracts::FutureStateDivergenceClass::LostUpdate
+    );
+    assert_eq!(loss.step_index as usize, completion);
+    assert_eq!(loss.operation, boundary);
+    assert_eq!(
+        loss.actual_durable,
+        format!("{:?}", steps[completion].owner)
+    );
+    assert_eq!(
+        loss.expected_durable,
+        format!("{:?}", steps[completion - 1].owner)
+    );
 
     // Advance real Git HEAD -> invalidates earlier rehearsal evidence & blocks stale trigger.
     let new_head = env.git_commit("advance-head-after-rehearsal");
@@ -359,14 +380,12 @@ async fn intent_debugger_time_machine_and_complexity_reality_cross_feature() {
             Some(IntentDebugRequest::default()),
         )
         .unwrap();
-    assert!(id_res[0].1.as_ref().unwrap().human_amendment_required);
-
-    let (_tm_out, tm_rep) = env
-        .core
-        .dispatch_autonomous_time_machine(&env.project, &head, &cache_commit, Some("HEAD"), true)
-        .await
-        .unwrap();
-    let tm_rep = tm_rep.unwrap();
+    let intent = id_res[0].1.as_ref().unwrap();
+    assert!(intent.human_amendment_required);
+    assert_eq!(intent.decision_id, decision_id);
+    let tm_rep =
+        super::six_workflows_support::replay_cited_cache_decision(&env, intent, &cache_commit)
+            .await;
     assert!(tm_rep.source_repo_untouched && tm_rep.first_incompatible_commit.is_some());
     assert_eq!(tm_rep.status, TimeMachineReplayStatus::StoppedIncompatible);
     assert!(tm_rep.surviving_tree_paths.iter().any(|p| p == "search.rs"));
