@@ -4,6 +4,7 @@ import { api } from "../../../api/client";
 import type { VoiceModelPackStatus } from "../../../api/types";
 import { Button } from "../../../ui/controls";
 import { StatusPill } from "../../../ui/native";
+import { useRetryRecoveryFocus } from "../ui/useRetryRecoveryFocus";
 
 const SMART_TURN_PACK_ID = "smart-turn-v3-int8";
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
@@ -12,22 +13,30 @@ export function VoiceModelPacksSection() {
   const [packs, setPacks] = useState<VoiceModelPackStatus[] | null>(null);
   const [detector, setDetector] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [packsRefreshing, setPacksRefreshing] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const downloadBtnRefs = useRef(new Map<string, HTMLButtonElement>());
   const pendingFocusRef = useRef<{ fallbackIds: string[] } | null>(null);
 
   const loadPacks = useCallback(async (signal?: AbortSignal) => {
-    setLoadError(null);
+    setPacksRefreshing(true);
     try {
       const res = await api.voiceModels(signal);
       if (signal?.aborted) return;
+      setLoadError(null);
       setPacks(res.packs);
       setDetector(res.active_turn_detector);
     } catch (e) {
       if (!signal?.aborted) setLoadError(errMsg(e, "Couldn’t load local voice packs."));
+    } finally {
+      if (!signal?.aborted) setPacksRefreshing(false);
     }
   }, []);
+
+  const packsRetry = useRetryRecoveryFocus({ isError: Boolean(loadError), refreshing: packsRefreshing, containerRef: sectionRef, fallbackRef: headingRef });
 
   useEffect(() => {
     const ac = new AbortController();
@@ -86,9 +95,9 @@ export function VoiceModelPacksSection() {
   const detectorTone = detector === "smart_turn_v3_onnx" ? "done" : loadError && detector === null ? "failed" : "idle";
 
   return (
-    <section className="plugins-detail-card" aria-label="Optional local voice packs">
-      <div className="plugins-card-head"><h2>Optional local voice packs</h2><StatusPill tone={detectorTone} label={detectorLabel} /></div>
-      {loadError ? <div className="plugins-banner plugins-banner-err" role="alert"><span>{loadError}</span><Button small onClick={() => void loadPacks()}>Retry</Button></div> : null}
+    <section ref={sectionRef} className="plugins-detail-card" aria-label="Optional local voice packs">
+      <div className="plugins-card-head"><h2 ref={headingRef} tabIndex={-1}>Optional local voice packs</h2><StatusPill tone={detectorTone} label={detectorLabel} /></div>
+      {loadError ? <div className="plugins-banner plugins-banner-err" role="alert"><span>{loadError}</span><Button small {...packsRetry.buttonProps("local voice packs", loadPacks)} /></div> : null}
       {downloadError ? <div className="plugins-banner plugins-banner-err" role="alert"><span>{downloadError}</span></div> : null}
       {packs === null && !loadError ? <p className="field-hint">Checking installed voice packs…</p> : null}
       {optionalPacks.map((pack) => {

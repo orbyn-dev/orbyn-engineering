@@ -1,7 +1,7 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiFailure } from "../../../api/client";
+import { api, ApiFailure } from "../../../api/client";
 import { installMockFetch } from "../../../test-support";
 import { requireChiefChat, useLiveVoiceCallStore } from "../../voice";
 import { PluginsPage } from "../PluginsPage";
@@ -232,7 +232,7 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
       });
     });
     expect(screen.getByText("Local · Check failed")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry speech recognizer" })).toBeEnabled();
   });
 
   it("renders OS-appropriate voice engine labels on macOS, Windows, and Linux", async () => {
@@ -278,7 +278,6 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     expect(await screen.findByText("Installed")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Download Smart Turn v3 (~9 MB)" })).toBeNull();
     remount();
-    const { api } = await import("../../../api/client");
     vi.spyOn(api, "downloadVoiceModel").mockRejectedValueOnce(new Error("Checksum mismatch"));
     render(<PluginsPage plugin="streaming_voice" />);
     await user.click(await screen.findByRole("button", { name: "Download Smart Turn v3 (~9 MB)" }));
@@ -290,5 +289,74 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     render(<PluginsPage plugin="streaming_voice" />);
     expect(await screen.findByText("Turn detector: Unavailable")).toBeVisible();
     expect(screen.queryByText("Turn detector: Checking…")).toBeNull();
+  });
+
+  it("UX-669: avoids false dictation reassurance on project load failure when recognizer is unavailable, exposes distinct Retry buttons, and recovers focus", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "projects").mockRejectedValueOnce(new Error("projects offline")).mockRejectedValueOnce(new Error("projects offline"))
+      .mockResolvedValueOnce([{ id: "atlas", name: "Atlas", path: "/atlas", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01" }]);
+    vi.spyOn(api, "voiceModels").mockRejectedValueOnce(new Error("packs offline"))
+      .mockResolvedValueOnce({ active_turn_detector: "heuristic", packs: [] });
+
+    render(<PluginsPage plugin="streaming_voice" />);
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+    await waitFor(() => expect(usePluginsStore.getState().voiceStatus).not.toBeNull());
+    const overview = usePluginsStore.getState().overview!;
+    const baseStatus = { engine: "builtin_sherpa" as const, listening: false, capabilities: ["smart_dictation"] };
+
+    act(() => usePluginsStore.setState({
+      overview: { ...overview, voice: { ...overview.voice, enabled: true } },
+      voiceStatus: { ...baseStatus, ready: false, model_installed: false, error: "The built-in speech recognizer is unavailable in this build." },
+      voiceStatusError: null,
+    }));
+
+    const smartRegion = await screen.findByRole("region", { name: "Smart Dictation" });
+    const projectAlert = await within(smartRegion).findByRole("alert");
+    expect(projectAlert).toHaveTextContent("Couldn’t load projects. Speech recognition is unavailable.");
+    expect(screen.queryByText(/Dictation is still available/i)).toBeNull();
+    expect(screen.getAllByText("The built-in speech recognizer is unavailable in this build.")[0]).toBeVisible();
+
+    const projectRetry = within(smartRegion).getByRole("button", { name: "Retry loading projects" });
+    const packsRetry = screen.getByRole("button", { name: "Retry local voice packs" });
+    expect(projectRetry).toHaveTextContent("Retry");
+    expect(packsRetry).toHaveTextContent("Retry");
+    expect(projectRetry).not.toBe(packsRetry);
+
+    act(() => usePluginsStore.setState({ voiceStatus: { ...baseStatus, ready: true, model_installed: true }, voiceStatusError: null }));
+    expect(projectAlert).toHaveTextContent("Couldn’t load projects. Dictation is still available.");
+
+    projectRetry.focus();
+    await user.keyboard("{Enter}");
+    expect(within(smartRegion).getByRole("button", { name: "Retry loading projects" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(await within(smartRegion).findByRole("button", { name: "Project" })).toHaveFocus();
+  });
+
+  it("UX-669: keeps Retry speech recognizer mounted with focus across pending retry and repeated failure, then focuses Refresh status on recovery", async () => {
+    const user = userEvent.setup();
+    let rejectRetry!: (err: unknown) => void;
+    let resolveRecovery!: (v: Awaited<ReturnType<typeof api.voiceStatus>>) => void;
+    vi.spyOn(api, "voiceStatus")
+      .mockRejectedValueOnce(new ApiFailure("internal", "Voice daemon offline.", 503))
+      .mockImplementationOnce(() => new Promise((_, rej) => { rejectRetry = rej; }))
+      .mockImplementationOnce(() => new Promise((res) => { resolveRecovery = res; }));
+    render(<PluginsPage plugin="streaming_voice" />);
+    const retryStatus = await screen.findByRole("button", { name: "Retry speech recognizer" });
+    expect(retryStatus).toHaveTextContent("Retry");
+    retryStatus.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Voice daemon offline.");
+    const busyRetry = screen.getByRole("button", { name: "Retrying speech recognizer" });
+    expect(busyRetry).toHaveTextContent("Retrying…");
+    expect(busyRetry).toHaveFocus();
+    await act(async () => { rejectRetry(new ApiFailure("internal", "Still offline.", 503)); });
+    expect(screen.getByRole("alert")).toHaveTextContent("Still offline.");
+    expect(screen.getByRole("button", { name: "Retry speech recognizer" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Retrying speech recognizer" })).toHaveFocus();
+    await act(async () => { resolveRecovery({ ready: true, engine: "builtin_sherpa", model_installed: true, listening: false, capabilities: ["smart_dictation"] }); });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry speech recognizer" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Refresh status" })).toHaveFocus();
   });
 });

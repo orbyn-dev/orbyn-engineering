@@ -1,7 +1,7 @@
 import { supportsVoiceFeature } from "../../voice";
 import { SmartDictationSettings } from "./SmartDictationSettings";
 import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   LiveTalkerProvider,
   PluginDescriptor,
@@ -17,6 +17,7 @@ import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { usePluginsStore } from "../state/pluginsStore";
 import { PluginDetailChrome, PluginErrorBanner } from "../ui/PluginDetailChrome";
+import { useRetryRecoveryFocus } from "../ui/useRetryRecoveryFocus";
 import { VoiceModelPacksSection } from "./VoiceModelPacksSection";
 
 const DEFAULT_VOICE: VoiceConfig = {
@@ -153,19 +154,24 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
   const [fastModelDraft, setFastModelDraft] = useState(voice.fast_talker_model ?? "");
   const [fastModelError, setFastModelError] = useState<string | null>(null);
-  const [statusCheckFailed, setStatusCheckFailed] = useState(false);
+  const [retainedFailure, setRetainedFailure] = useState<string | null>(null);
+  const [statusRefreshing, setStatusRefreshing] = useState(false);
+  const statusSectionRef = useRef<HTMLElement>(null), statusHeadingRef = useRef<HTMLHeadingElement>(null), refreshStatusRef = useRef<HTMLButtonElement>(null);
+  const liveFailureRef = useRef<string | null>(null);
   const hotkeyInputId = useId();
   const hotkeyHintId = useId();
   const fastModelInputId = useId();
   const fastModelHintId = useId();
 
   const refreshStatus = useCallback(async () => {
-    setStatusCheckFailed(false);
+    setRetainedFailure(liveFailureRef.current);
+    setStatusRefreshing(true);
     const result = await loadVoiceStatus();
     // A superseded check (StrictMode's first effect or a newer Refresh) resolves undefined and owns no
     // status; only the latest call may mark failure, and a success clears any earlier failure.
     if (result === undefined) return;
-    setStatusCheckFailed(result === null);
+    setStatusRefreshing(false);
+    setRetainedFailure(result === null ? "Couldn’t check voice readiness." : null);
   }, [loadVoiceStatus]);
 
   useEffect(() => {
@@ -232,7 +238,9 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   };
 
   const statusFailureMessage =
-    voiceStatusError?.message ?? (statusCheckFailed && !voiceStatus ? "Couldn’t check voice readiness." : null);
+    voiceStatusError?.message ?? (statusRefreshing || !voiceStatus ? retainedFailure : null);
+  useLayoutEffect(() => { liveFailureRef.current = statusFailureMessage; }, [statusFailureMessage]);
+  const statusRetry = useRetryRecoveryFocus({ isError: Boolean(statusFailureMessage), refreshing: statusRefreshing, containerRef: statusSectionRef, fallbackRef: statusHeadingRef, recoveryTargetRef: refreshStatusRef });
 
   const readinessTone = statusFailureMessage
     ? "failed"
@@ -324,13 +332,13 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
     >
       <PluginErrorBanner message={storeError?.message} onRetry={() => void loadOverview()} />
 
-      <section className="plugins-detail-card" aria-label="Speech engine and readiness">
+      <section ref={statusSectionRef} className="plugins-detail-card" aria-label="Speech engine and readiness">
         <div className="plugins-card-head">
-          <h2>Speech engine &amp; readiness</h2>
+          <h2 ref={statusHeadingRef} tabIndex={-1}>Speech engine &amp; readiness</h2>
           <div className="plugins-grant-actions">
             <StatusPill tone={readinessTone} label={readinessLabel} />
             <Button
-              small
+              ref={refreshStatusRef} small
               icon={<RefreshCw size={13} aria-hidden />}
               onClick={() => void refreshStatus()}
             >
@@ -403,9 +411,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         {statusFailureMessage ? (
           <div className="plugins-banner plugins-banner-err" role="alert">
             <span>{statusFailureMessage}</span>
-            <Button small onClick={() => void refreshStatus()}>
-              Retry
-            </Button>
+            <Button small {...statusRetry.buttonProps("speech recognizer", refreshStatus)} />
           </div>
         ) : voiceStatus?.error ? (
           <div className="plugins-banner plugins-banner-err" role="alert">
