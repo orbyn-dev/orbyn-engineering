@@ -131,6 +131,7 @@ function PluginCard({
 
 export function PluginsHubView() {
   const overview = usePluginsStore((state) => state.overview);
+  const overviewStale = usePluginsStore((state) => state.overviewStale);
   const loading = usePluginsStore((state) => state.loading);
   const error = usePluginsStore((state) => state.error);
   const loadOverview = usePluginsStore((state) => state.loadOverview);
@@ -142,6 +143,8 @@ export function PluginsHubView() {
   const baseId = useId();
   const panelId = `${baseId}-panel`;
 
+  const hasOverview = overview !== null;
+  const isCatalogStale = hasOverview && overviewStale;
   const catalog = useMemo(
     () =>
       (overview?.plugins ?? []).filter(
@@ -175,11 +178,11 @@ export function PluginsHubView() {
   const betaItems = filtered.filter((p) => p.group === "beta");
   const installedItems = filtered.filter((p) => p.group === "installed");
 
-  const tabs: { id: FilterTab; label: string; count: number }[] = [
-    { id: "all", label: "All", count: counts.all },
-    { id: "builtin", label: "Built-in", count: counts.builtin },
-    { id: "beta", label: "Beta", count: counts.beta },
-    { id: "installed", label: "Installed", count: counts.installed },
+  const tabs: { id: FilterTab; label: string; count: number | null }[] = [
+    { id: "all", label: "All", count: hasOverview ? counts.all : null },
+    { id: "builtin", label: "Built-in", count: hasOverview ? counts.builtin : null },
+    { id: "beta", label: "Beta", count: hasOverview ? counts.beta : null },
+    { id: "installed", label: "Installed", count: hasOverview ? counts.installed : null },
   ];
 
   const installedGroups = useMemo(() => {
@@ -222,7 +225,7 @@ export function PluginsHubView() {
   }, [installedItems]);
 
   const showInstalledSection =
-    installedItems.length > 0 || (Boolean(overview) && tab === "installed" && !normalizedQuery);
+    installedItems.length > 0 || (hasOverview && tab === "installed" && !normalizedQuery);
 
   const go = (event: React.MouseEvent<HTMLAnchorElement>, target: Route) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -246,8 +249,11 @@ export function PluginsHubView() {
           <Button
             small
             icon={<RefreshCw size={13} aria-hidden />}
-            disabled={loading}
-            onClick={() => void loadOverview()}
+            aria-disabled={loading || undefined}
+            aria-busy={loading || undefined}
+            onClick={() => {
+              if (!loading) void loadOverview();
+            }}
           >
             Refresh
           </Button>
@@ -282,7 +288,12 @@ export function PluginsHubView() {
               onClick={() => setTab(item.id)}
             >
               <span>{item.label}</span>
-              <span className="plugins-tab-count">{item.count}</span>
+              {item.count !== null ? (
+                <>
+                  {" "}
+                  <span className="plugins-tab-count">{item.count}</span>
+                </>
+              ) : null}
             </button>
           ))}
         </div>
@@ -306,8 +317,20 @@ export function PluginsHubView() {
       >
         <div className="plugins-stack">
           {error ? (
-            <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="overview">
-              <span>{error.message}</span>
+            <div
+              className="plugins-banner plugins-banner-err"
+              role="alert"
+              data-plugins-error="overview"
+              data-plugins-stale={isCatalogStale ? "true" : undefined}
+            >
+              <div className="plugins-banner-copy">
+                <span>{error.message}</span>
+                {isCatalogStale ? (
+                  <span className="plugins-banner-note">
+                    Showing last loaded catalog — counts may be stale.
+                  </span>
+                ) : null}
+              </div>
               <Button
                 small
                 onClick={(event) => {
@@ -406,7 +429,7 @@ export function PluginsHubView() {
             </section>
           ) : null}
 
-          {!overview && !error ? (
+          {!hasOverview && !error ? (
             <div className="loading" role="status" aria-busy="true">
               <span className="muted">Loading plugins…</span>
               <div className="skeleton" aria-hidden="true" />
@@ -415,7 +438,7 @@ export function PluginsHubView() {
             </div>
           ) : null}
 
-          {overview && !loading && filtered.length === 0 && !showInstalledSection ? (
+          {hasOverview && filtered.length === 0 && !showInstalledSection ? (
             <div className="plugins-empty" role="status">
               <strong>No matching plugins</strong>
               <span>
