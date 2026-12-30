@@ -194,7 +194,27 @@ pub(super) fn compute_recommendation(
     let ss = find_pair(pairs, CompatPairKind::CandidateCandidate);
 
     let (rollout_order, rollout_reason) = plan_rollout(cc, cur_cand, cand_cur, ss);
-    let (rollback_order, rollback_reason) = plan_rollback(cc, cur_cand, cand_cur);
+    let (rollback_order, rollback_reason) = if !is_verified_pass(ss) {
+        (
+            if is_explicit_fail(ss) {
+                CompatOrder::Blocked
+            } else {
+                CompatOrder::Unknown
+            },
+            format!(
+                "Rollback order unverified because Candidate+Candidate is {}.",
+                status_phrase(ss)
+            ),
+        )
+    } else if stateful_changes {
+        (
+            CompatOrder::Unknown,
+            "Verify data and schema recovery prerequisites before choosing a rollback order."
+                .to_owned(),
+        )
+    } else {
+        plan_rollback(cc, cur_cand, cand_cur)
+    };
 
     let stateful_caveat = if stateful_changes {
         "WARNING: This check declares stateful or schema changes. Passing compatibility checks verify code interfaces only and CANNOT prove that data, database schemas, or persisted state can be rolled back safely."

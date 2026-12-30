@@ -408,7 +408,7 @@
 
 /* NativeSelect */
 .native-select-trigger {
-  display: inline-flex; align-items: center; gap: 8px; min-width: 140px; height: 32px;
+  display: inline-flex; align-items: center; gap: 8px; min-width: min(140px, 100%); max-width: 100%; height: 32px;
   padding: 0 10px 0 12px; border-radius: var(--radius-10);
   border: 1px solid var(--color-btn-border, var(--color-borderStrong));
   background: var(--color-surface); color: var(--color-text);
@@ -417,7 +417,8 @@
 .native-select-trigger:hover:not(:disabled) { background: var(--color-hover); }
 .native-select-trigger:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .native-select-trigger:disabled { opacity: 0.48; cursor: not-allowed; }
-.native-select-value { flex: 1 1 auto; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-select-value { flex: 1 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-select-suffix { flex: 0 0 auto; white-space: nowrap; }
 .native-select-placeholder { color: var(--color-muted); font-weight: 400; }
 .native-select-icon { display: inline-flex; align-items: center; color: var(--color-muted); flex: 0 0 auto; }
 .native-select-chevron { flex: 0 0 auto; color: var(--color-muted); transition: transform var(--m-fast) var(--spring-snappy, var(--m-out)); }

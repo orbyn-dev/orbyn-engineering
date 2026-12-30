@@ -2,7 +2,7 @@ import { Check, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { LimitsOverview } from "../../api/types";
-import { readLimits } from "../../lib/limitsStore";
+import { limitsFailedAt, readLimits } from "../../lib/limitsStore";
 import { useUi } from "../../product/state/ui";
 import { useWaitingThreadIds } from "../../product/state/waitingThreads";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
@@ -139,14 +139,20 @@ export function MenubarPopover({
   const retryBtnRef = useRef<HTMLButtonElement | null>(null);
   const openOrbynRef = useRef<HTMLButtonElement | null>(null);
   const pendingRecoveryFocusRef = useRef(false);
+  const retryingRef = useRef(false);
 
   const refreshLimits = useCallback((force = false) => {
     if (usageTextOverride !== undefined) {
+      retryingRef.current = false;
       setRetrying(false);
       setUsage(parsePlanUsageText(usageTextOverride));
       return;
     }
-    if (force) setRetrying(true);
+    if (!force && retryingRef.current) return;
+    if (force) {
+      retryingRef.current = true;
+      setRetrying(true);
+    }
     limitsAbortRef.current?.abort();
     const controller = new AbortController();
     limitsAbortRef.current = controller;
@@ -156,15 +162,18 @@ export function MenubarPopover({
     void fetchLimits()
       .then((overview) => {
         if (controller.signal.aborted) return;
-        const next = extractPlanUsage(overview, now ?? Date.now());
+        const failed = !loadLimits && limitsFailedAt("overview") !== null;
+        const next = failed ? PLAN_USAGE_UNAVAILABLE : extractPlanUsage(overview, now ?? Date.now());
         if (document.activeElement === retryBtnRef.current && !next.unavailable) {
           pendingRecoveryFocusRef.current = true;
         }
+        retryingRef.current = false;
         setRetrying(false);
         setUsage(next);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
+        retryingRef.current = false;
         setRetrying(false);
         setUsage(PLAN_USAGE_UNAVAILABLE);
       });
@@ -196,6 +205,7 @@ export function MenubarPopover({
     }
     return () => {
       active = false;
+      retryingRef.current = false;
       window.removeEventListener("focus", onFocus);
       stopOpened?.();
       limitsAbortRef.current?.abort();

@@ -1,6 +1,5 @@
 //! Isolated disposable worktrees, cross-platform process execution, and startup cleanup (#6090).
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -11,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
 use crate::host::process::ManagedChild;
-use crate::source_control::git::git;
+use crate::source_control::git::git_hardened;
 
 const MAX_READ_BYTES_PER_STREAM: usize = 32 * 1024;
 const MAX_EVIDENCE_BYTES: usize = 16 * 1024;
@@ -31,57 +30,58 @@ pub(super) fn compat_root(data_dir: &Path) -> PathBuf {
     data_dir.join("compat")
 }
 
-/// Removes one worktree synchronously via `git worktree remove --force` + `prune`, routing through `for_tool`.
-fn prune_worktree_sync(repo: &Path, worktree: &Path) {
-    if !repo.is_dir() {
+/// Remove just this registration. A repository-wide prune could retire unrelated worktrees.
+fn remove_worktree_sync(repo: &Path, worktree: &Path) {
+    if !repo.is_dir() || worktree.is_symlink() {
         return;
     }
     let wt_str = worktree.to_string_lossy().into_owned();
-    let mut remove = std::process::Command::new("git");
-    crate::host::child_env::for_tool(&mut remove);
+    let mut remove = crate::source_control::git::command(repo).into_std();
     let _ = remove
-        .current_dir(repo)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+        ])
         .args(["worktree", "remove", "--force", "--", &wt_str])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
-    let mut prune = std::process::Command::new("git");
-    crate::host::child_env::for_tool(&mut prune);
-    let _ = prune
-        .current_dir(repo)
-        .args(["worktree", "prune"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
 }
 
-/// Runs `git worktree prune` on each accessible parent repo during startup recovery.
-pub(super) fn recover_worktrees_and_prune(data_dir: &Path, git_repos: &[PathBuf]) {
-    let root = compat_root(data_dir);
-    if root.exists()
-        && let Err(error) = std::fs::remove_dir_all(&root)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(%error, path = %root.display(), "could not remove leaked compat worktrees");
+/// Startup only touches known pair directories. A missing or untrusted repository
+/// is never used as a Git command working directory.
+pub(super) fn recover_matrix(
+    root: &Path,
+    id: &str,
+    service: Option<&super::spec::RepoTarget>,
+    client: Option<&super::spec::RepoTarget>,
+) {
+    let matrix = root.join(id);
+    if !safe_id(id) || matrix.is_symlink() || !matrix.is_dir() {
+        return;
     }
-    let mut seen = HashSet::new();
-    for repo in git_repos {
-        if !seen.insert(repo.clone()) || !repo.join(".git").exists() {
+    for pair in crate::store::repo_compat::ALL_PAIRS {
+        let dir = matrix.join(pair_slug(pair));
+        if !dir.is_dir() || dir.is_symlink() {
             continue;
         }
-        let mut prune = std::process::Command::new("git");
-        crate::host::child_env::for_tool(&mut prune);
-        let _ = prune
-            .current_dir(repo)
-            .args(["worktree", "prune"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        for (repo, name) in [(service, "service"), (client, "client")] {
+            if let Some(repo) = repo {
+                remove_worktree_sync(&repo.path, &dir.join(name));
+            }
+        }
+        if let Err(error) = std::fs::remove_dir_all(&dir) {
+            tracing::warn!(%error, "could not remove interrupted compatibility workspace");
+        }
     }
+    let _ = std::fs::remove_dir(matrix);
+}
+
+fn safe_id(id: &str) -> bool {
+    id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// RAII guard that guarantees both disposable worktrees and their staging folder are removed on drop.
@@ -96,8 +96,8 @@ struct CompatWorktreeGuard {
 
 impl Drop for CompatWorktreeGuard {
     fn drop(&mut self) {
-        prune_worktree_sync(&self.service_repo, &self.service_wt);
-        prune_worktree_sync(&self.client_repo, &self.client_wt);
+        remove_worktree_sync(&self.service_repo, &self.service_wt);
+        remove_worktree_sync(&self.client_repo, &self.client_wt);
         let _ = std::fs::remove_dir_all(&self.pair_dir);
         let _ = std::fs::remove_dir(&self.matrix_dir);
     }
@@ -105,7 +105,7 @@ impl Drop for CompatWorktreeGuard {
 
 async fn create_detached_worktree(repo: &Path, target: &Path, sha: &str) -> Result<()> {
     let target_str = target.to_string_lossy().into_owned();
-    git(
+    git_hardened(
         repo,
         &["worktree", "add", "--detach", "--", &target_str, sha],
     )
@@ -121,7 +121,10 @@ fn spawn_check_command(
     client_sha: &str,
     pair: CompatPairKind,
 ) -> std::io::Result<ManagedChild> {
-    let mut std_cmd = std::process::Command::new(&check.command[0]);
+    let tool = crate::host::process::resolve(&check.command[0])
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+    let mut std_cmd = std::process::Command::new(tool.program);
+    std_cmd.args(tool.prefix);
     crate::host::child_env::for_tool(&mut std_cmd);
     std_cmd
         .args(&check.command[1..])
@@ -262,12 +265,6 @@ pub(super) async fn execute_pair(
     let service_wt = pair_dir.join("service");
     let client_wt = pair_dir.join("client");
 
-    if pair_dir.exists() {
-        prune_worktree_sync(input.service_repo, &service_wt);
-        prune_worktree_sync(input.client_repo, &client_wt);
-        let _ = std::fs::remove_dir_all(&pair_dir);
-    }
-
     let make_result =
         |outcome: CompatPairOutcome, exit_code: Option<i32>, evidence: Option<String>| {
             CompatPairResult {
@@ -285,6 +282,23 @@ pub(super) async fn execute_pair(
                 finished_at: Some(crate::util::now()),
             }
         };
+
+    if !safe_id(input.matrix_id)
+        || compat_root(input.data_dir).is_symlink()
+        || matrix_dir.is_symlink()
+        || pair_dir.is_symlink()
+    {
+        return make_result(
+            CompatPairOutcome::Error,
+            None,
+            Some("Unsafe compatibility workspace.".into()),
+        );
+    }
+    if pair_dir.exists() {
+        remove_worktree_sync(input.service_repo, &service_wt);
+        remove_worktree_sync(input.client_repo, &client_wt);
+        let _ = std::fs::remove_dir_all(&pair_dir);
+    }
 
     if let Err(error) = std::fs::create_dir_all(&pair_dir) {
         return make_result(
@@ -433,10 +447,10 @@ pub(super) async fn execute_pair(
         ),
         WaitState::Exited(Ok(status)) => {
             let code = status.code();
-            let outcome = if status.success() {
-                CompatPairOutcome::Pass
-            } else {
-                CompatPairOutcome::ContractFail
+            let outcome = match code {
+                Some(0) => CompatPairOutcome::Pass,
+                Some(1) => CompatPairOutcome::ContractFail,
+                _ => CompatPairOutcome::Error,
             };
             make_result(
                 outcome,
