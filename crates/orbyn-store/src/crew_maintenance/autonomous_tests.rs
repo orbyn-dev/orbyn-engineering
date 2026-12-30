@@ -480,3 +480,119 @@ fn repair_claim_requires_mutation_permission_and_charges_only_the_winner() {
         Status::Cancelled
     );
 }
+
+#[test]
+fn resolve_interrupted_effect_is_exact_atomic_and_never_verifies_or_replays() {
+    use AutonomousJobStatus as Status;
+    let dir = TempDir::new();
+    let (store, id) = open_trusted_store(&dir, "e1");
+    let other = add_project(&store, "/other", "other", true);
+    let mut policy = sample_policy(&id, AutonomousMaintenanceMode::Continuous);
+    policy.paused = true;
+    store
+        .upsert_maintenance_policy(&id, &policy, "person")
+        .unwrap();
+    for (project, key, status) in [
+        (&id, "confirm", Status::PausedUncertainEffect),
+        (&id, "discard", Status::PausedUncertainEffect),
+        (&id, "unrelated", Status::PausedUncertainEffect),
+        (&other, "foreign", Status::PausedUncertainEffect),
+        (&id, "running", Status::Running),
+    ] {
+        let mut job = sample_job(project, key, status, None);
+        job.had_external_side_effect = true;
+        job.spent_cost_cents = 7;
+        store.insert_or_coalesce_maintenance_job(&job).unwrap();
+    }
+    let read = |key: &str| {
+        store
+            .list_maintenance_jobs(&id)
+            .unwrap()
+            .into_iter()
+            .find(|j| j.job_key == key)
+            .unwrap()
+    };
+    let untouched = read("unrelated");
+    assert!(
+        store
+            .settle_maintenance_job(
+                &id,
+                "unrelated",
+                Status::Completed,
+                true,
+                0,
+                0,
+                "late",
+                None,
+                "now"
+            )
+            .is_err()
+    );
+    for key in ["foreign", "running", "missing"] {
+        assert!(
+            store
+                .resolve_maintenance_effect(&policy, key, false, "bad", "now")
+                .is_err()
+        );
+        assert_eq!(
+            store.get_maintenance_policy(&id).unwrap().as_ref(),
+            Some(&policy)
+        );
+    }
+    let resumed = store
+        .resolve_maintenance_effect(&policy, "confirm", false, "v2", "now")
+        .unwrap();
+    assert!(!resumed.paused);
+    let confirmed = read("confirm");
+    assert_eq!(confirmed.status, Status::Cancelled);
+    assert!(confirmed.receipt_confirmed);
+    assert_eq!(confirmed.spent_cost_cents, 7);
+    assert!(confirmed.summary.ends_with("initial"));
+    assert!(
+        store
+            .update_maintenance_job_state(
+                &id,
+                "confirm",
+                Status::Queued,
+                false,
+                false,
+                0,
+                0,
+                "late",
+                None,
+                "now"
+            )
+            .is_err()
+    );
+    assert_eq!(read("running").status, Status::Running);
+    assert_eq!(read("unrelated"), untouched);
+    assert!(
+        store
+            .resolve_maintenance_effect(&resumed, "confirm", true, "bad", "now")
+            .is_err()
+    );
+    assert!(
+        store
+            .resolve_maintenance_effect(&policy, "discard", true, "bad", "now")
+            .is_err()
+    );
+    assert_eq!(
+        store.get_maintenance_policy(&id).unwrap().as_ref(),
+        Some(&resumed)
+    );
+    let revoked = store
+        .resolve_maintenance_effect(&resumed, "discard", true, "v3", "later")
+        .unwrap();
+    assert!(revoked.revoked);
+    assert_eq!(read("discard").status, Status::Cancelled);
+    assert!(!read("discard").receipt_confirmed);
+    assert_eq!(read("running").status, Status::Cancelled);
+    assert_eq!(read("unrelated"), untouched);
+    assert_eq!(
+        store
+            .reconcile_maintenance_jobs_on_startup("again")
+            .unwrap(),
+        0
+    );
+    assert_eq!(read("confirm"), confirmed);
+}

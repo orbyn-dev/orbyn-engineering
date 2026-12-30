@@ -2823,6 +2823,12 @@ The worker claims pending work only while its saved policy version, trust,
 quota, quiet hours and remaining budget allow it. Time spent on failed and
 blocked attempts counts toward that budget.
 
+After restart a person can acknowledge an uncertain effect with the job key on
+the resume request, or discard it with the job key on revoke. The policy change,
+audit and selected receipt commit together. Both choices retire the interrupted
+attempt as cancelled. Only acknowledgement confirms its receipt. Neither action
+verifies behavior, replays work or resolves other uncertain receipts.
+
 In the trusted local Activity view, All keeps the run list mounted. Each of the
 five supporting records loads on expansion. Closing a record or changing projects
 cancels its read. The [Activity frame](https://github.com/orbyn-dev/orbyn-designs/blob/05e41efa/artifacts/engineer-designs.html#crew-activity)

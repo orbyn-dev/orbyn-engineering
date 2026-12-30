@@ -126,6 +126,13 @@ async fn record_design_frames(
 struct PauseMaintenanceBody {
     #[serde(default = "default_paused")]
     paused: bool,
+    job_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RevokeMaintenanceBody {
+    job_key: Option<String>,
 }
 
 fn default_paused() -> bool {
@@ -149,6 +156,19 @@ async fn pause_policy(
 ) -> ApiResult<Json<wire::AutonomousMaintenancePolicy>> {
     let paused = if request.headers().contains_key(header::CONTENT_TYPE) {
         let ApiJson(body) = ApiJson::<PauseMaintenanceBody>::from_request(request, &state).await?;
+        if let Some(key) = body.job_key {
+            if body.paused {
+                return Err(orbyn_core::CoreError::Invalid(
+                    "confirming an effect requires resume".into(),
+                )
+                .into());
+            }
+            return Ok(Json(
+                state
+                    .core
+                    .resolve_autonomous_effect(&project, &key, false)?,
+            ));
+        }
         body.paused
     } else {
         true
@@ -161,7 +181,16 @@ async fn pause_policy(
 async fn revoke_policy(
     State(state): State<AppState>,
     Path(project): Path<String>,
+    request: Request,
 ) -> ApiResult<Json<wire::AutonomousMaintenancePolicy>> {
+    if request.headers().contains_key(header::CONTENT_TYPE) {
+        let ApiJson(body) = ApiJson::<RevokeMaintenanceBody>::from_request(request, &state).await?;
+        if let Some(key) = body.job_key {
+            return Ok(Json(
+                state.core.resolve_autonomous_effect(&project, &key, true)?,
+            ));
+        }
+    }
     Ok(Json(
         state
             .core

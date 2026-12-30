@@ -396,6 +396,20 @@ async fn autonomous_maintenance_http_policy_pause_revoke_and_trigger() {
     assert_eq!(triggered["decision"], json!("block"));
     assert_eq!(triggered["status"], json!("blocked"));
 
+    // A stale decision must never fall back to an ordinary policy change.
+    for (url, body) in [
+        (&pause_url, json!({ "paused": false, "jobKey": "missing" })),
+        (&revoke_url, json!({ "jobKey": "missing" })),
+    ] {
+        assert_eq!(
+            served.call("POST", url, false, Some(body.clone())).await.0,
+            403
+        );
+        assert_eq!(served.call("POST", url, true, Some(body)).await.0, 400);
+    }
+    let (_, unchanged) = served.call("GET", &base, false, None).await;
+    assert_eq!(unchanged["policy"], saved);
+
     // Pause and revoke update policy state cleanly.
     for (p, exp) in [(true, true), (false, false)] {
         let (s, v) = served

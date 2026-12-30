@@ -117,6 +117,31 @@ describe("Engineering Futures UI — Maintenance, Immunity, and Future State Reh
     expect(await screen.findByText("Autonomous maintenance revoked and active runs halted.")).toBeVisible();
   });
 
+  it("targets one uncertain receipt, including on retry, and refreshes after resolution", async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    const req = vi.spyOn(client, "request")
+      .mockRejectedValueOnce(new Error("Receipt unavailable"))
+      .mockResolvedValueOnce(samplePolicy)
+      .mockResolvedValueOnce({ ...samplePolicy, revoked: true });
+    const job = sampleJobs[1]!;
+    const jobs = [job, { ...job, jobKey: "job-4" }, { ...job, jobKey: "discarded", status: "cancelled" as const }];
+    render(<AutonomousMaintenancePanel projectId="p1" initialPolicy={samplePolicy} initialJobs={jobs} onPolicyUpdated={refresh} />);
+    const confirm = () => screen.getAllByRole("button", { name: "Confirm effect & resume" });
+    expect(confirm()).toHaveLength(2);
+    await user.click(confirm()[0]!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Receipt unavailable");
+    expect(refresh).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(req).toHaveBeenNthCalledWith(2, "POST", "/api/crew/projects/p1/maintenance/pause", { paused: false, jobKey: "job-2" });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(confirm()).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Discard & revoke" }));
+    expect(req).toHaveBeenLastCalledWith("POST", "/api/crew/projects/p1/maintenance/revoke", { jobKey: "job-4" });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("PausedUncertainEffect")).toBeNull();
+  });
+
   it("retries failed Revoke without falling back to Save and loads maintenance in while-away ReturnBriefing", async () => {
     const user = userEvent.setup();
     let failRevoke = true;
