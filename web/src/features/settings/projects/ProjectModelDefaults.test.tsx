@@ -174,21 +174,101 @@ it("saves effort and options with the default model and clears them when the mod
   saveFor("p-app", { default_effort: "low", default_model_options: { service_tier: "fast" } });
   const user = userEvent.setup(); render(<ProjectModelDefaults query={checkout} />);
   const effort = await screen.findByRole("button", { name: "Default Effort" });
-  expect(effort).toHaveTextContent("Effort: Low");
-  expect(screen.getByRole("button", { name: "Default Speed" })).toHaveTextContent("Speed: Fast");
+  expect(effort).toHaveTextContent("Low");
+  expect(screen.getByRole("button", { name: "Default Speed" })).toHaveTextContent("Fast");
+  expect(screen.getByText("Effort")).toBeVisible();
+  expect(screen.getByText("Speed")).toBeVisible();
   await user.click(effort);
-  await user.click(screen.getByRole("option", { name: "Effort: High" }));
+  await user.click(screen.getByRole("option", { name: "High" }));
   await waitFor(() => expect(saves()).toHaveLength(1));
   expect(saves()[0]?.edits).toEqual(tuple("codex", "old", "high", { service_tier: "fast" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Default Speed" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Default Speed" }));
-  await user.click(screen.getByRole("option", { name: "Speed: automatic" }));
+  await user.click(screen.getByRole("option", { name: "Automatic" }));
   await waitFor(() => expect(saves()).toHaveLength(2));
   expect(saves()[1]?.edits).toEqual(tuple("codex", "old", "high", {}));
   await waitFor(() => expect(screen.getByRole("button", { name: "old" })).toBeEnabled());
   await pick(user, "old", "chosen");
   await waitFor(() => expect(saves()).toHaveLength(3));
   expect(saves()[2]?.edits).toEqual(tuple("codex", "chosen"));
+});
+
+it("renders the Reasoning label outside the trigger and displays values directly across keyboard, pointer, and Escape", async () => {
+  const claude = { id: "claude", name: "Claude", tier: "native", installed: true, capabilities: { managed: true, approvals: true } } as unknown as EngineStatus;
+  mock.setEngines([codex, claude]);
+  mock.setEngineModels("claude", [
+    model("reasoner", [
+      {
+        id: "effort",
+        label: "Reasoning",
+        values: [
+          { id: "low", label: "Low", default: false },
+          { id: "medium", label: "Medium", default: false },
+          { id: "high", label: "High", default: true },
+        ],
+      },
+    ]),
+  ]);
+  await useWorkspace.getState().refreshEngines();
+  saveFor("p-app", { default_engine: "claude", default_model: "reasoner", default_effort: "", default_model_options: {} });
+  const user = userEvent.setup();
+  render(<ProjectModelDefaults query={checkout} />);
+
+  const trigger = await screen.findByRole("button", { name: "Default Reasoning" });
+  const fieldLabel = screen.getByText("Reasoning");
+  expect(fieldLabel).toBeVisible();
+  expect(trigger.contains(fieldLabel)).toBe(false);
+  expect(trigger).toHaveTextContent("Automatic");
+  expect(trigger).not.toHaveTextContent("Reasoning");
+
+  trigger.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("listbox", { name: "Default Reasoning" })).toBeVisible();
+  await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+  await waitFor(() => expect(saves()).toHaveLength(1));
+  expect(saves()[0]?.edits).toEqual(tuple("claude", "reasoner", "medium"));
+  await waitFor(() => expect(trigger).toBeEnabled());
+  expect(trigger).toHaveTextContent("Medium");
+  expect(trigger).not.toHaveTextContent("Reasoning");
+
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("listbox", { name: "Default Reasoning" })).toBeVisible();
+  await user.keyboard("{ArrowDown}{Escape}");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveTextContent("Medium");
+  expect(saves()).toHaveLength(1);
+
+  trigger.focus();
+  await user.keyboard("{ArrowDown}{End}{Enter}");
+  await waitFor(() => expect(saves()).toHaveLength(2));
+  expect(saves()[1]?.edits).toEqual(tuple("claude", "reasoner", "high"));
+  await waitFor(() => expect(trigger).toBeEnabled());
+  expect(trigger).toHaveTextContent("High");
+  expect(trigger).not.toHaveTextContent("Reasoning");
+
+  await user.click(trigger);
+  await user.click(screen.getByRole("option", { name: "Medium" }));
+  await waitFor(() => expect(saves()).toHaveLength(3));
+  await waitFor(() => expect(trigger).toBeEnabled());
+  expect(trigger).toHaveTextContent("Medium");
+
+  await user.click(trigger);
+  await user.click(screen.getByRole("option", { name: "High" }));
+  await waitFor(() => expect(saves()).toHaveLength(4));
+  expect(saves()[3]?.edits).toEqual(tuple("claude", "reasoner", "high"));
+  await waitFor(() => expect(trigger).toBeEnabled());
+  expect(trigger).toHaveTextContent("High");
+  expect(trigger).not.toHaveTextContent("Reasoning");
+
+  await user.click(trigger);
+  expect(screen.getByRole("listbox", { name: "Default Reasoning" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveTextContent("High");
+  expect(saves()).toHaveLength(4);
 });
 
 it("offers no effort or options until a model is chosen, and shows Mixed effort without writing", async () => {
