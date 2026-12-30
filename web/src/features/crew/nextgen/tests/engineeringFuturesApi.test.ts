@@ -60,11 +60,7 @@ describe("engineeringFuturesApi", () => {
       provisional: true,
     });
     await api.runFutureStateRehearsal({ seed: 6030, scenarioKind: "profileMigration" });
-    await api.runIntentDebug("dec-1", {
-      premises: [],
-      consumerObligations: [],
-      observations: [],
-    });
+    await api.runIntentDebug("dec-1", {});
     await api.evaluateRealityComplexity("run-1", { minDecisionReductionPct: 20 });
     await api.runTimeMachineReplay({ targetCommit: "abc123", maxCommits: 16 });
 

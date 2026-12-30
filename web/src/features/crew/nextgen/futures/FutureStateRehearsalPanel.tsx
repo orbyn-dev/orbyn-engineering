@@ -23,17 +23,12 @@ function formatOperation(op: FutureStateOperation): string {
 }
 
 export interface FutureStateRehearsalPanelProps {
-  projectId: string;
-  currentHeadRevision?: string;
-  initialResult?: FutureStateRehearsalResponse | null;
-  disabled?: boolean;
+  projectId: string; currentHeadRevision?: string; initialResult?: FutureStateRehearsalResponse | null; disabled?: boolean;
 }
 
-export function FutureStateRehearsalPanel({
-  projectId, currentHeadRevision, initialResult = null, disabled = false,
-}: FutureStateRehearsalPanelProps): JSX.Element {
+export function FutureStateRehearsalPanel({ projectId, currentHeadRevision, initialResult = null, disabled = false }: FutureStateRehearsalPanelProps): JSX.Element {
   const headingId = useId();
-  const [scenarioKind, setScenarioKind] = useState<FutureStateScenarioKind>("profileMigration");
+  const [scenarioKind, setScenarioKind] = useState<FutureStateScenarioKind>("realSchemaUpgradeCrash");
   const [faultMode, setFaultMode] = useState<FutureStateFaultMode>("clean");
   const [sourceRevision, setSourceRevision] = useState("v1");
   const [targetRevision, setTargetRevision] = useState(currentHeadRevision ?? "v2");
@@ -46,8 +41,7 @@ export function FutureStateRehearsalPanel({
 
   useEffect(() => {
     runTokenRef.current += 1;
-    setResult(initialResult);
-    setSelectedStep(initialResult?.firstDivergentWrite?.stepIndex ?? 0);
+    setResult(initialResult); setSelectedStep(initialResult?.firstDivergentWrite?.stepIndex ?? 0);
     setRunning(false); setCancelledLocally(false); setError(null);
     return () => { runTokenRef.current += 1; };
   }, [projectId, initialResult]);
@@ -63,22 +57,13 @@ export function FutureStateRehearsalPanel({
         ...(targetRevision.trim() ? { targetRevision: targetRevision.trim() } : {}),
       });
       if (runTokenRef.current !== token) return;
-      setResult(response);
-      setSelectedStep(response.firstDivergentWrite?.stepIndex ?? 0);
+      setResult(response); setSelectedStep(response.firstDivergentWrite?.stepIndex ?? 0);
     } catch (err) {
-      if (runTokenRef.current !== token) return;
-      setError(err instanceof Error ? err.message : "Rehearsal blocked — no files modified.");
-    } finally {
-      if (runTokenRef.current === token) setRunning(false);
-    }
+      if (runTokenRef.current === token) setError(err instanceof Error ? err.message : "Rehearsal blocked — no files modified.");
+    } finally { if (runTokenRef.current === token) setRunning(false); }
   };
 
-  const cancelRun = () => {
-    runTokenRef.current += 1;
-    setRunning(false);
-    setCancelledLocally(true);
-  };
-
+  const cancelRun = () => { runTokenRef.current += 1; setRunning(false); setCancelledLocally(true); };
   const steps = (result?.minimizedSteps ?? []).slice(0, 5);
   const isStale = Boolean(result && (!result.validForRevision || (currentHeadRevision && result.revision && currentHeadRevision !== result.revision)));
   const isCancelled = cancelledLocally || Boolean(result?.cancelled);
@@ -92,12 +77,14 @@ export function FutureStateRehearsalPanel({
     <section className="ef-panel" aria-labelledby={headingId} aria-busy={running || undefined}>
       <div className="cng-line">
         <h3 id={headingId} className="cng-title">Future state upgrade rehearsal</h3>
-        <span className="ef-pill ef-pill-good">Disposable SQLite store · Live store untouched</span>
+        <span className="ef-pill ef-pill-good">Disposable SQLite store · Live profile untouched</span>
       </div>
-
       <form className="cng-form" aria-label="Configure future state rehearsal" onSubmit={(e) => void executeRun(e)}>
         <label className="cng-field">Scenario
           <select className="cng-input" value={scenarioKind} disabled={disabled || running} onChange={(e) => setScenarioKind(e.target.value as FutureStateScenarioKind)}>
+            <option value="realSchemaUpgradeCrash">Real SQLite schema upgrade &amp; crash</option>
+            <option value="longLivedAgedState">Long-lived aged SQLite state</option>
+            <option value="offlineReconnect">Offline edit &amp; reconnect</option>
             <option value="profileMigration">Profile migration</option>
             <option value="synthetic">Synthetic fault replay</option>
             <option value="customOperations">Custom operations</option>
@@ -114,50 +101,39 @@ export function FutureStateRehearsalPanel({
         <label className="cng-field">Source revision<input className="cng-input" value={sourceRevision} disabled={disabled || running} onChange={(e) => setSourceRevision(e.target.value)} /></label>
         <label className="cng-field">Target revision<input className="cng-input" value={targetRevision} disabled={disabled || running} onChange={(e) => setTargetRevision(e.target.value)} /></label>
         <div className="cng-actions">
-          <button type="submit" className="cng-btn cng-btn-primary" disabled={disabled || running}>
-            {running ? "Rehearsing…" : "Run rehearsal"}
-          </button>
-          {running ? (
-            <button type="button" className="cng-btn cng-btn-danger" onClick={cancelRun}>Cancel rehearsal</button>
-          ) : null}
+          <button type="submit" className="cng-btn cng-btn-primary" disabled={disabled || running}>{running ? "Rehearsing…" : "Run rehearsal"}</button>
+          {running ? <button type="button" className="cng-btn cng-btn-danger" onClick={cancelRun}>Cancel rehearsal</button> : null}
         </div>
       </form>
-
-      {running ? (
-        <div className="cng-card cng-card-surface" role="status">
-          <div className="ef-skel" />
-          <div className="ef-skel ef-skel-short" />
-        </div>
-      ) : null}
-
-      {error ? (
-        <div className="ef-banner ef-banner-bad" role="alert">
-          <span>{error}</span>
-          <button type="button" className="cng-btn" disabled={disabled} onClick={() => void executeRun()}>Retry</button>
-        </div>
-      ) : null}
-
-      {isCancelled ? (
-        <div className="ef-banner ef-banner-warn" role="status">
-          <span><strong>Active cancellation</strong> · Stopped before completion — not a verdict.</span>
-        </div>
-      ) : null}
-
-      {!running && !result && !error && !isCancelled ? (
-        <p className="cng-muted">No upgrade rehearsals for this revision yet.</p>
-      ) : null}
-
+      {running ? <div className="cng-card cng-card-surface" role="status"><div className="ef-skel" /><div className="ef-skel ef-skel-short" /></div> : null}
+      {error ? <div className="ef-banner ef-banner-bad" role="alert"><span>{error}</span><button type="button" className="cng-btn" disabled={disabled} onClick={() => void executeRun()}>Retry</button></div> : null}
+      {isCancelled ? <div className="ef-banner ef-banner-warn" role="status"><span><strong>Active cancellation</strong> · Stopped before completion — not a verdict.</span></div> : null}
+      {!running && !result && !error && !isCancelled ? <p className="cng-muted">No upgrade rehearsals for this revision yet.</p> : null}
       {result && !isCancelled ? (
         <div className="cng-stack">
           {isStale ? (
             <div className="ef-banner ef-banner-warn" role="status">
-              <span>
-                <strong>Stale revision</strong> — Git HEAD moved{currentHeadRevision ? ` to ${currentHeadRevision}` : ""} since this rehearsal ({result.revision}). Rerun before recording a decision.
-              </span>
+              <span><strong>Stale revision</strong> — Git HEAD moved{currentHeadRevision ? ` to ${currentHeadRevision}` : ""} since this rehearsal ({result.revision}). Rerun before recording a decision.</span>
               <span className="ef-pill ef-pill-warn">Record locked</span>
             </div>
           ) : null}
-
+          <div className={result.binaryCompatibilityStatus === "storeFixturesOnlyUnverified" ? "ef-banner ef-banner-warn" : "ef-banner ef-banner-good"} role="status">
+            <span>
+              Schema <span className="cng-mono">v{result.schemaFromVersion} → v{result.schemaToVersion}</span> ·{" "}
+              {result.binaryCompatibilityStatus === "storeFixturesOnlyUnverified"
+                ? "Store fixtures only — desktop binaries unverified"
+                : "Verified with desktop binaries"}
+            </span>
+            <div className="cng-row">
+              <span className={result.crashRecoveryVerified ? "ef-pill ef-pill-good" : "ef-pill ef-pill-warn"}>
+                Crash recovery: {result.crashRecoveryVerified ? "Verified" : "Not verified"}
+              </span>
+              <span className="ef-pill">Aged records: {result.agedRecordCount}</span>
+              <span className={result.offlineDivergenceDetected ? "ef-pill ef-pill-bad" : "ef-pill ef-pill-good"}>
+                {result.offlineDivergenceDetected ? "Offline divergence detected" : "No offline divergence"}
+              </span>
+            </div>
+          </div>
           {result.downgradeRefusedBeforeWrite ? (
             <div className="ef-banner ef-banner-good" role="status">
               <span><strong>Fail-closed downgrade verified</strong> · Unsupported downgrade refused before mutating durable storage.</span>
@@ -169,7 +145,6 @@ export function FutureStateRehearsalPanel({
               <span className="ef-pill ef-pill-bad">Downgrade not refused</span>
             </div>
           ) : null}
-
           {steps.length > 0 ? (
             <ol className="ef-stepper" aria-label="Upgrade rehearsal timeline">
               {steps.map((step, index) => {
@@ -179,17 +154,14 @@ export function FutureStateRehearsalPanel({
                     <button type="button" className={isDiv ? "ef-step ef-step-diverged" : "ef-step"}
                       aria-current={selectedStep === index ? "step" : undefined} onClick={() => setSelectedStep(index)}>
                       <strong>{index + 1}. {formatOperation(step)}</strong>
-                      <span className={isDiv ? "ef-pill ef-pill-bad" : controlCls}>
-                        {isDiv ? `firstDivergentWrite · ${div.class}` : controlLabel}
-                      </span>
+                      <span className={isDiv ? "ef-pill ef-pill-bad" : controlCls}>{isDiv ? `firstDivergentWrite · ${div.class}` : controlLabel}</span>
                     </button>
                   </li>
                 );
               })}
               {div && divOutOfWindow ? (
                 <li key="divergent-step">
-                  <button type="button" className="ef-step ef-step-diverged"
-                    aria-current={selectedStep === div.stepIndex ? "step" : undefined} onClick={() => setSelectedStep(div.stepIndex)}>
+                  <button type="button" className="ef-step ef-step-diverged" aria-current={selectedStep === div.stepIndex ? "step" : undefined} onClick={() => setSelectedStep(div.stepIndex)}>
                     <strong>{div.stepIndex + 1}. {formatOperation(div.operation)}</strong>
                     <span className="ef-pill ef-pill-bad">firstDivergentWrite · {div.class}</span>
                   </button>
@@ -197,28 +169,15 @@ export function FutureStateRehearsalPanel({
               ) : null}
             </ol>
           ) : null}
-
           {div ? (
             <div className="ef-banner ef-banner-bad" role="status">
-              <div>
-                <strong>firstDivergentWrite at step {div.stepIndex + 1}</strong> ({div.class}) · expected{" "}
-                <code className="cng-mono">{div.expectedDurable}</code> vs actual <code className="cng-mono">{div.actualDurable}</code>
-              </div>
-              <span className={result.cleanControlPassed ? "ef-pill ef-pill-good" : "ef-pill ef-pill-warn"}>
-                {result.cleanControlPassed ? "Clean control passed" : "Clean control failed"}
-              </span>
+              <div><strong>firstDivergentWrite at step {div.stepIndex + 1}</strong> ({div.class}) · expected <code className="cng-mono">{div.expectedDurable}</code> vs actual <code className="cng-mono">{div.actualDurable}</code></div>
+              <span className={result.cleanControlPassed ? "ef-pill ef-pill-good" : "ef-pill ef-pill-warn"}>{result.cleanControlPassed ? "Clean control passed" : "Clean control failed"}</span>
             </div>
           ) : (
-            <div className="ef-banner ef-banner-good" role="status">
-              <span>No durable divergence detected · {result.cleanControlPassed ? "Clean control passed" : "Control unverified"}</span>
-            </div>
+            <div className="ef-banner ef-banner-good" role="status"><span>No durable divergence detected · {result.cleanControlPassed ? "Clean control passed" : "Control unverified"}</span></div>
           )}
-
-          {activeStepOp ? (
-            <p className="cng-muted" role="status">
-              Selected step {selectedStep + 1}: <strong>{formatOperation(activeStepOp)}</strong>
-            </p>
-          ) : null}
+          {activeStepOp ? <p className="cng-muted" role="status">Selected step {selectedStep + 1}: <strong>{formatOperation(activeStepOp)}</strong></p> : null}
         </div>
       ) : null}
     </section>

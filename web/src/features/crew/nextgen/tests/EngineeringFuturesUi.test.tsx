@@ -212,10 +212,9 @@ describe("Engineering Futures UI — Maintenance, Immunity, and Future State Reh
     let resolveRun!: (v: FutureStateRehearsalResponse) => void;
     const rehearsalResult: FutureStateRehearsalResponse = {
       revision: "a41c9e2", validForRevision: false, downgradeRefusedBeforeWrite: true, cleanControlPassed: true, cancelled: false,
-      firstDivergentWrite: {
-        stepIndex: 3, operation: { op: "reopen", asVersion: { version: 1, minCompatibleVersion: 1 } },
-        class: "lostUpdate", expectedDurable: "off", actualDurable: "team_default",
-      },
+      schemaFromVersion: 1, schemaToVersion: 2, binaryCompatibilityStatus: "storeFixturesOnlyUnverified",
+      crashRecoveryVerified: true, agedRecordCount: 250, offlineDivergenceDetected: true,
+      firstDivergentWrite: { stepIndex: 3, operation: { op: "reopen", asVersion: { version: 1, minCompatibleVersion: 1 } }, class: "lostUpdate", expectedDurable: "off", actualDurable: "team_default" },
       minimizedSteps: [
         { op: "seedProfile", version: { version: 1, minCompatibleVersion: 1 }, choice: "off" },
         { op: "upgrade", toVersion: { version: 2, minCompatibleVersion: 2 } },
@@ -224,12 +223,13 @@ describe("Engineering Futures UI — Maintenance, Immunity, and Future State Reh
         { op: "reconnect" },
       ],
     };
-    vi.spyOn(client, "request").mockImplementation(() => new Promise((resolve) => { resolveRun = resolve; }));
+    const req = vi.spyOn(client, "request").mockImplementation(() => new Promise((resolve) => { resolveRun = resolve; }));
 
     render(<FutureStateRehearsalPanel projectId="p1" currentHeadRevision="f92b014" />);
-    expect(screen.getByText("Disposable SQLite store · Live store untouched")).toBeVisible();
-    expect(screen.getByText("No upgrade rehearsals for this revision yet.")).toBeVisible();
-
+    expect(screen.getByText("Disposable SQLite store · Live profile untouched")).toBeVisible();
+    await user.selectOptions(screen.getByLabelText("Scenario"), "longLivedAgedState");
+    await user.selectOptions(screen.getByLabelText("Scenario"), "offlineReconnect");
+    await user.selectOptions(screen.getByLabelText("Scenario"), "realSchemaUpgradeCrash");
     await user.click(screen.getByRole("button", { name: "Run rehearsal" }));
     const section = screen.getByRole("heading", { name: "Future state upgrade rehearsal" }).closest("section")!;
     expect(section).toHaveAttribute("aria-busy", "true");
@@ -239,8 +239,13 @@ describe("Engineering Futures UI — Maintenance, Immunity, and Future State Reh
     expect(screen.queryByText(/Fail-closed downgrade verified/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Run rehearsal" }));
+    expect(req).toHaveBeenLastCalledWith("POST", "/api/crew/projects/p1/futures/rehearsal", expect.objectContaining({ scenarioKind: "realSchemaUpgradeCrash" }));
     await act(async () => { resolveRun(rehearsalResult); });
     expect(await screen.findByText(/Stale revision/)).toBeVisible();
+    expect(screen.getByText(/Store fixtures only — desktop binaries unverified/)).toBeVisible();
+    expect(screen.getByText("Crash recovery: Verified")).toBeVisible();
+    expect(screen.getByText("Aged records: 250")).toBeVisible();
+    expect(screen.getByText("Offline divergence detected")).toBeVisible();
     expect(screen.getByText(/Fail-closed downgrade verified/)).toBeVisible();
     expect(screen.getByText(/firstDivergentWrite at step 4/)).toBeVisible();
 

@@ -98,7 +98,7 @@ export function runFutureStateRehearsal(
 export function runIntentDebug(
   projectId: string,
   decisionId: string,
-  body: IntentDebugRequest,
+  body: Partial<IntentDebugRequest> = {},
 ): Promise<IntentDebugReport> {
   const id = validatePathSegment(decisionId);
   return request<IntentDebugReport>(
@@ -147,7 +147,7 @@ export function engineeringFuturesApi(projectId: string) {
       decideImmunityRule(projectId, ruleId, body),
     evaluateBugImmunity: (body: ImmunityEvaluationRequest) => evaluateBugImmunity(projectId, body),
     runFutureStateRehearsal: (body: FutureStateRehearsalRequest) => runFutureStateRehearsal(projectId, body),
-    runIntentDebug: (decisionId: string, body: IntentDebugRequest) =>
+    runIntentDebug: (decisionId: string, body: Partial<IntentDebugRequest> = {}) =>
       runIntentDebug(projectId, decisionId, body),
     evaluateRealityComplexity: (runId: string, body: RealityComplexityRequest) =>
       evaluateRealityComplexity(projectId, runId, body),
