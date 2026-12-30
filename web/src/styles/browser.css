@@ -5,7 +5,7 @@
 .browser-tab-icon { object-fit: contain; flex-shrink: 0; }
 .browser-tabs button[role="tab"] { display: inline-flex; align-items: center; gap: 6px; transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io); }
 .browser-tabs button[role="tab"]:hover:not([aria-selected="true"]) { background: var(--color-rowHover); color: var(--color-text); }
-.preview-window { height: 100dvh; min-height: 0; }
+.preview-window { height: calc(100dvh / var(--ui-scale, 1)); min-height: 0; }
 .browser-panel {
   display: flex;
   flex-direction: column;
