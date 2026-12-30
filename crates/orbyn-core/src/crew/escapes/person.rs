@@ -81,6 +81,7 @@ impl Core {
                 tracing::warn!(%error, escape_id = %record.id, "area breaker failed after escape confirm");
                 self.area_breaker_failed(&record.merge_task_id, "escape", None, &error);
             }
+            self.notify_autonomous_escape_confirmed(&record, "crew_escape_confirm");
         }
         Ok(row_wire(&record))
     }
@@ -103,6 +104,7 @@ impl Core {
             tracing::warn!(%error, escape_id = %record.id, "area breaker failed after escape mark");
             self.area_breaker_failed(&record.merge_task_id, "escape", None, &error);
         }
+        self.notify_autonomous_escape_confirmed(&record, "crew_escape_mark");
         Ok(row_wire(&record))
     }
 

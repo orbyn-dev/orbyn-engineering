@@ -39,7 +39,7 @@ mod runtime_tests;
 mod samples;
 mod scenario;
 #[cfg(test)]
-mod test_support;
+pub(in crate::crew) mod test_support;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -47,7 +47,8 @@ mod tools;
 pub use finding::{MAX_FAILED_REPAIRS, finding_digest, finding_from_run, finding_summary};
 pub use runner::{CounterexampleRunnerConfig, ProcessRunner, RunnerFailure, ScenarioRunner};
 pub use scenario::{
-    fixture_digest, fixture_name, fixture_version, normalize_spec, scenario_digest,
+    CounterexampleCreateOutcome, fixture_digest, fixture_name, fixture_version, normalize_spec,
+    scenario_digest,
 };
 pub use tools::{COUNTEREXAMPLE_DISPATCH_TOOL, COUNTEREXAMPLE_DRAFT_TOOL};
 pub(crate) use tools::{is_tool, tool_specs};

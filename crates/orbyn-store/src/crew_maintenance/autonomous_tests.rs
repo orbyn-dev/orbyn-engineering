@@ -289,22 +289,48 @@ fn count_repairs_for_feature_rev_persists_across_reopen() {
     }
     assert_eq!(
         store
-            .count_autonomous_repairs_for_feature_rev(&project_id, "auth", "rev-1")
+            .count_autonomous_repairs_for_feature_rev(
+                &project_id,
+                AutonomousWorkflow::BugImmunity,
+                "auth",
+                "rev-1"
+            )
             .unwrap(),
         2
+    );
+    assert_eq!(
+        store
+            .count_autonomous_repairs_for_feature_rev(
+                &project_id,
+                AutonomousWorkflow::Counterexamples,
+                "auth",
+                "rev-1"
+            )
+            .unwrap(),
+        0
     );
     drop(store);
 
     let reopened = Store::open(&path, "e2").unwrap();
     assert_eq!(
         reopened
-            .count_autonomous_repairs_for_feature_rev(&project_id, "auth", "rev-1")
+            .count_autonomous_repairs_for_feature_rev(
+                &project_id,
+                AutonomousWorkflow::BugImmunity,
+                "auth",
+                "rev-1"
+            )
             .unwrap(),
         2
     );
     assert_eq!(
         reopened
-            .count_autonomous_repairs_for_feature_rev(&project_id, "auth", "rev-2")
+            .count_autonomous_repairs_for_feature_rev(
+                &project_id,
+                AutonomousWorkflow::BugImmunity,
+                "auth",
+                "rev-2"
+            )
             .unwrap(),
         1
     );

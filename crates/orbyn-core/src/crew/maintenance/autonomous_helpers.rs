@@ -1,6 +1,5 @@
 //! Pure conversions, context assembly, and dispatch-outcome persistence for autonomous maintenance.
 
-use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orbyn_contracts::{
@@ -48,10 +47,12 @@ pub(super) fn policy_to_engine(
         (None, None) => None,
         _ => return Err(CoreError::Invalid("quiet hours start/end mismatch".into())),
     };
-    let mut enabled_workflows = BTreeSet::new();
-    for w in &p.enabled_workflows {
-        enabled_workflows.insert(workflow_to_engine(*w));
-    }
+    let enabled_workflows = p
+        .enabled_workflows
+        .iter()
+        .copied()
+        .map(workflow_to_engine)
+        .collect();
     Ok(MaintenancePolicy {
         project_trusted: trusted,
         mode: mode_to_engine(p.mode),
@@ -77,7 +78,9 @@ pub(super) fn parse_origin(raw: &str, parent: Option<&str>) -> Result<TriggerOri
         | "UserCorrection"
         | "permanent_policy_change"
         | "PermanentPolicyChange" => Ok(TriggerOrigin::UserCorrection),
-        "confirmed_fix" | "ConfirmedFix" => Ok(TriggerOrigin::ConfirmedFix),
+        "confirmed_fix" | "ConfirmedFix" | "confirmed_bug_fix" | "confirmed_behavioral_failure" => {
+            Ok(TriggerOrigin::ConfirmedFix)
+        }
         "storage_change" | "StorageChange" => Ok(TriggerOrigin::StorageChange),
         "dependency_change" | "DependencyChange" => Ok(TriggerOrigin::DependencyChange),
         "feature_completed" | "FeatureCompleted" => Ok(TriggerOrigin::FeatureCompleted),
@@ -138,10 +141,9 @@ pub(super) fn build_ctx(
     let active_jobs = jobs
         .iter()
         .filter(|j| {
-            matches!(
-                j.status,
-                AutonomousJobStatus::Queued | AutonomousJobStatus::Running
-            )
+            j.status == AutonomousJobStatus::Running
+                || (j.status == AutonomousJobStatus::Queued
+                    && j.workflow == AutonomousWorkflow::Counterexamples)
         })
         .count() as u32;
     let sum = |f: fn(&AutonomousMaintenanceJob) -> u32| {
@@ -149,19 +151,13 @@ pub(super) fn build_ctx(
     };
     let existing_job_keys = jobs
         .iter()
-        .filter(|j| {
-            !matches!(
-                j.status,
-                AutonomousJobStatus::Blocked
-                    | AutonomousJobStatus::Deferred
-                    | AutonomousJobStatus::Cancelled
-            )
-        })
+        .filter(|j| j.status != AutonomousJobStatus::Deferred)
         .map(|j| j.job_key.clone())
         .collect();
     let repairs = match req.feature_key.as_deref() {
         Some(fk) => core.store.count_autonomous_repairs_for_feature_rev(
             project_id,
+            req.workflow,
             fk,
             &req.source_revision,
         )?,
@@ -172,13 +168,15 @@ pub(super) fn build_ctx(
         None if owner_is_git => core.scenario_revision_blocking(project_id, None)?,
         None => req.source_revision.clone(),
     };
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let secs = ov.now_unix.unwrap_or_else(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    });
     let quota_held = !core
         .store
-        .list_active_crew_provider_holds(project_id, None)?
+        .list_active_crew_provider_holds(project_id, ov.now_unix)?
         .is_empty();
     let runner_available = ov.runner_available.unwrap_or(match req.workflow {
         AutonomousWorkflow::Counterexamples => core.crew.counterexamples.runner().is_some(),
@@ -193,7 +191,7 @@ pub(super) fn build_ctx(
         active_jobs,
         spent_time_secs: sum(|j| j.spent_time_secs),
         spent_cost_cents: sum(|j| j.spent_cost_cents),
-        current_hour_utc: ((secs / 3600) % 24) as u8,
+        current_hour_utc: secs.div_euclid(3600).rem_euclid(24) as u8,
         quota_held,
         runner_available,
         existing_job_keys,
@@ -281,6 +279,26 @@ pub(super) fn persist_outcome(
                 None,
             );
             let (stored, created) = core.store.insert_or_coalesce_maintenance_job(&job)?;
+            if !created && stored.status == AutonomousJobStatus::Deferred {
+                let updated = core.store.update_maintenance_job_state(
+                    project_id,
+                    &stored.job_key,
+                    AutonomousJobStatus::Queued,
+                    false,
+                    false,
+                    stored.spent_time_secs,
+                    stored.spent_cost_cents,
+                    &job.summary,
+                    None,
+                    &ts,
+                )?;
+                return Ok(out(
+                    "admit",
+                    Some(updated.job_key),
+                    updated.status,
+                    updated.provisional_only,
+                ));
+            }
             let d = if created {
                 "admit"
             } else {

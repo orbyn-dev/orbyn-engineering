@@ -33,6 +33,7 @@ impl Core {
             frames,
             &event.affected_decision_ids,
         )?;
+        self.hook_observation_routed(event);
         let trigger = match event.kind {
             AlwaysOnObservationKind::CiFailure => RoutineTriggerKind::CiFailure,
             AlwaysOnObservationKind::DesignDrift => RoutineTriggerKind::DesignChange,

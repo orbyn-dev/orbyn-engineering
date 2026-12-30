@@ -196,6 +196,11 @@ impl Core {
         // Last: a watch's command runs in the project and may take minutes, so it must not delay the other events in this
         // pass. Its own bucket claim keeps the next pass from repeating it.
         self.crew_background_watch_tick(now, stop).await;
+        if stop.is_cancelled() {
+            return Ok(());
+        }
+        self.crew_background_autonomous_maintenance_tick(now, stop)
+            .await;
         Ok(())
     }
 
