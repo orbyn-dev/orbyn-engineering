@@ -7,13 +7,14 @@ import { DevicesPanel } from "../DevicesPanel";
 import { setDevicesApi } from "../api";
 import { setDevicesPlannedApi } from "../planned";
 import { setDeviceToolsApi } from "../toolsApi";
-import { DeviceToolsDrawer, DeviceToolsPlatforms } from "./DeviceTools";
+import { DeviceToolsButton, DeviceToolsDrawer, DeviceToolsPlatforms } from "./DeviceTools";
 
 afterEach(() => {
   cleanup();
   setDevicesApi(null);
   setDevicesPlannedApi(null);
   setDeviceToolsApi(null);
+  useUi.setState({ devices: { open: [], active: null, names: {}, float: null } });
   vi.unstubAllGlobals();
 });
 
@@ -134,6 +135,232 @@ it("restores focus to the Device tools trigger on Close tools and moves focus ac
 
   await user.click(back);
   expect(within(drawer).getByRole("button", { name: "What each platform can do" })).toHaveFocus();
+
+  await user.click(within(drawer).getByRole("button", { name: "Close tools" }));
+  expect(screen.queryByRole("region", { name: "Device tools" })).toBeNull();
+  expect(trigger).toHaveFocus();
+});
+
+const TOOL_NAMES = ["Appearance", "Text", "Accessibility", "Location", "Permissions", "Push"] as const;
+
+function getToolTabs(drawer: HTMLElement) {
+  const tablist = within(drawer).getByRole("tablist", { name: "Device tools tabs" });
+  const tabs = within(tablist).getAllByRole("tab");
+  expect(tabs).toHaveLength(TOOL_NAMES.length);
+  for (const [index, name] of TOOL_NAMES.entries()) {
+    expect(tabs[index]).toHaveAccessibleName(name);
+  }
+  expect(tablist.contains(within(drawer).getByRole("button", { name: "What each platform can do" }))).toBe(false);
+  expect(tablist.contains(within(drawer).getByRole("button", { name: "Close tools" }))).toBe(false);
+  return { tablist, tabs };
+}
+
+function assertToolPaneAndSelection(drawer: HTMLElement, tabs: HTMLElement[], activeIndex: number) {
+  for (const [index, tab] of tabs.entries()) {
+    const selected = index === activeIndex;
+    expect(tab).toHaveAttribute("aria-selected", selected ? "true" : "false");
+    expect(tab.tabIndex).toBe(selected ? 0 : -1);
+  }
+  const activeName = TOOL_NAMES[activeIndex];
+  if (activeName === "Appearance") {
+    expect(within(drawer).getByRole("group", { name: "Appearance" })).toBeVisible();
+  } else if (activeName === "Text") {
+    expect(within(drawer).getByRole("group", { name: "Text size" })).toBeVisible();
+  } else if (activeName === "Accessibility") {
+    expect(within(drawer).getByRole("switch", { name: "Show elements" })).toBeInTheDocument();
+  } else if (activeName === "Location") {
+    expect(within(drawer).getByRole("button", { name: "Place" })).toBeVisible();
+  } else if (activeName === "Permissions") {
+    expect(within(drawer).getByRole("group", { name: "Photos" })).toBeVisible();
+  } else {
+    expect(within(drawer).getByRole("textbox", { name: "Notification payload" })).toBeVisible();
+  }
+}
+
+it("supports roving tabindex, arrow wrapping, Home/End, and Enter/click activation across all six tool tabs", async () => {
+  const tools = createDeviceToolsApiMock({ platform: "ios" });
+  setDeviceToolsApi(tools);
+  render(<DeviceToolsDrawer device={iphone()} onClose={() => {}} />);
+  const drawer = await screen.findByRole("region", { name: "Device tools" });
+  await within(drawer).findByRole("group", { name: "Appearance" });
+
+  const { tabs } = getToolTabs(drawer);
+  assertToolPaneAndSelection(drawer, tabs, 0);
+
+  const user = userEvent.setup();
+  tabs[0]!.focus();
+  expect(tabs[0]).toHaveFocus();
+
+  for (let step = 0; step < TOOL_NAMES.length; step++) {
+    const target = (step + 1) % TOOL_NAMES.length;
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[target]).toHaveFocus();
+    assertToolPaneAndSelection(drawer, tabs, target);
+    await user.keyboard("{Enter}");
+    expect(tabs[target]).toHaveFocus();
+    assertToolPaneAndSelection(drawer, tabs, target);
+  }
+
+  for (let step = TOOL_NAMES.length; step > 0; step--) {
+    const target = (step - 1 + TOOL_NAMES.length) % TOOL_NAMES.length;
+    await user.keyboard("{ArrowLeft}");
+    expect(tabs[target]).toHaveFocus();
+    assertToolPaneAndSelection(drawer, tabs, target);
+  }
+
+  await user.click(tabs[3]!);
+  expect(tabs[3]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 3);
+
+  await user.keyboard("{Home}");
+  expect(tabs[0]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 0);
+
+  await user.keyboard("{Home}");
+  expect(tabs[0]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 0);
+
+  await user.keyboard("{End}");
+  expect(tabs[5]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 5);
+
+  await user.keyboard("{End}");
+  expect(tabs[5]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 5);
+
+  await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+  expect(tabs[5]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 5);
+
+  await user.keyboard("{Control>}{ArrowRight}{/Control}");
+  expect(tabs[5]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 5);
+
+  expect(tools.writes).toEqual([]);
+});
+
+it("exposes a single sequential Tab stop in forward and reverse Tab and removes the tablist on Platforms in a docked drawer", async () => {
+  const { tools } = openPanel();
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "Device tools" });
+  await user.click(trigger);
+
+  const drawer = await screen.findByRole("region", { name: "Device tools" });
+  expect(drawer).toHaveClass("dt-drawer");
+  expect(drawer).not.toHaveClass("dt-drawer-floating");
+  await within(drawer).findByRole("group", { name: "Appearance" });
+
+  const { tabs } = getToolTabs(drawer);
+  await user.click(tabs[3]!);
+  assertToolPaneAndSelection(drawer, tabs, 3);
+
+  trigger.focus();
+  await user.tab();
+  expect(tabs[3]).toHaveFocus();
+  await user.tab();
+  const info = within(drawer).getByRole("button", { name: "What each platform can do" });
+  expect(info).toHaveFocus();
+  await user.tab();
+  const close = within(drawer).getByRole("button", { name: "Close tools" });
+  expect(close).toHaveFocus();
+
+  await user.tab({ shift: true });
+  expect(info).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(tabs[3]).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(tabs.includes(document.activeElement as HTMLElement)).toBe(false);
+  expect(trigger).toHaveFocus();
+
+  await user.click(info);
+  expect(within(drawer).getByRole("heading", { name: "Device tools by platform" })).toBeVisible();
+  expect(within(drawer).queryAllByRole("tablist")).toHaveLength(0);
+  expect(within(drawer).queryAllByRole("tab")).toHaveLength(0);
+  const back = within(drawer).getByRole("button", { name: "Back to tools" });
+  expect(back).toHaveFocus();
+
+  await user.click(back);
+  expect(within(drawer).getByRole("button", { name: "What each platform can do" })).toHaveFocus();
+  const restored = getToolTabs(drawer);
+  assertToolPaneAndSelection(drawer, restored.tabs, 3);
+  expect(tools.writes).toEqual([]);
+});
+
+it("scopes the tablist with single Tab stop, arrow/Home/End navigation, and Platforms focus handoff in a floating drawer", async () => {
+  const tools = createDeviceToolsApiMock({ platform: "ios" });
+  setDeviceToolsApi(tools);
+  render(
+    <>
+      <button type="button">Before tools</button>
+      <DeviceToolsButton device={iphone()} />
+      <button type="button">After tools</button>
+    </>,
+  );
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Device tools" });
+  await user.click(trigger);
+
+  const drawer = await screen.findByRole("region", { name: "Device tools" });
+  expect(drawer).toHaveClass("dt-drawer", "dt-drawer-floating");
+  expect(drawer.parentElement).toBe(document.body);
+  await within(drawer).findByRole("group", { name: "Appearance" });
+
+  const { tabs } = getToolTabs(drawer);
+  tabs[0]!.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(tabs[1]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 1);
+
+  const after = screen.getByRole("button", { name: "After tools" });
+  after.focus();
+  await user.tab();
+  expect(tabs[1]).toHaveFocus();
+  await user.tab();
+  const info = within(drawer).getByRole("button", { name: "What each platform can do" });
+  expect(info).toHaveFocus();
+  await user.tab();
+  const close = within(drawer).getByRole("button", { name: "Close tools" });
+  expect(close).toHaveFocus();
+
+  await user.tab({ shift: true });
+  expect(info).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(tabs[1]).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(after).toHaveFocus();
+
+  tabs[1]!.focus();
+  await user.keyboard("{ArrowLeft}");
+  expect(tabs[0]).toHaveFocus();
+  await user.keyboard("{ArrowLeft}");
+  expect(tabs[5]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 5);
+  await user.keyboard("{ArrowRight}");
+  expect(tabs[0]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 0);
+  await user.keyboard("{End}");
+  expect(tabs[5]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 5);
+  await user.keyboard("{Home}");
+  expect(tabs[0]).toHaveFocus();
+  assertToolPaneAndSelection(drawer, tabs, 0);
+
+  await user.click(tabs[1]!);
+  assertToolPaneAndSelection(drawer, tabs, 1);
+
+  info.focus();
+  await user.keyboard("{Enter}");
+  expect(within(drawer).getByRole("heading", { name: "Device tools by platform" })).toBeVisible();
+  expect(within(drawer).queryAllByRole("tablist")).toHaveLength(0);
+  expect(within(drawer).queryAllByRole("tab")).toHaveLength(0);
+  const back = within(drawer).getByRole("button", { name: "Back to tools" });
+  expect(back).toHaveFocus();
+
+  await user.keyboard("{Enter}");
+  expect(within(drawer).getByRole("button", { name: "What each platform can do" })).toHaveFocus();
+  const restored = getToolTabs(drawer);
+  assertToolPaneAndSelection(drawer, restored.tabs, 1);
+  expect(tools.writes).toEqual([]);
 
   await user.click(within(drawer).getByRole("button", { name: "Close tools" }));
   expect(screen.queryByRole("region", { name: "Device tools" })).toBeNull();
