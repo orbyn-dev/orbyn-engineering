@@ -1,5 +1,6 @@
 //! Pure, deterministic, IO-free Engineering Time Machine engine.
 
+use orbyn_contracts::TimeMachineCheckOutcome;
 use serde::{Deserialize, Serialize};
 
 mod engine;
@@ -22,13 +23,22 @@ pub struct HistoryCommit {
     pub required_symbols: Vec<String>,
     pub check_id: Option<String>,
     #[serde(default)]
-    pub check_passed: bool,
+    pub build_status: TimeMachineCheckOutcome,
+    #[serde(default)]
+    pub test_status: TimeMachineCheckOutcome,
     #[serde(default)]
     pub ambiguous_resolution: bool,
     #[serde(default)]
     pub complexity_delta: i64,
     #[serde(default)]
     pub latency_delta_ms: i64,
+}
+
+impl HistoryCommit {
+    pub fn behaviorally_verified(&self) -> bool {
+        self.build_status == TimeMachineCheckOutcome::Passed
+            && self.test_status == TimeMachineCheckOutcome::Passed
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +101,10 @@ pub struct DependencyEdge {
 pub enum ReplayStepOutcome {
     OmittedTarget,
     ReplayedClean {
-        check_passed: bool,
+        git_replay_ok: bool,
+        build_status: TimeMachineCheckOutcome,
+        test_status: TimeMachineCheckOutcome,
+        behaviorally_verified: bool,
     },
     IncompatibleConflict {
         conflicting_paths: Vec<String>,
@@ -146,6 +159,22 @@ pub struct TimeMachineReport {
     pub status: TimeMachineStatus,
     pub omitted_commit_id: String,
     pub source_history_mutated: bool,
+    #[serde(default)]
+    pub git_replay_ok: bool,
+    #[serde(default)]
+    pub build_status: TimeMachineCheckOutcome,
+    #[serde(default)]
+    pub test_status: TimeMachineCheckOutcome,
+    #[serde(default)]
+    pub behaviorally_verified: bool,
+    #[serde(default)]
+    pub git_replayed_capabilities: Vec<String>,
+    #[serde(default)]
+    pub preserved_independent_features: Vec<String>,
+    #[serde(default)]
+    pub unresolved_dependencies: Vec<String>,
+    #[serde(default)]
+    pub verification_commands: Vec<String>,
     pub steps: Vec<ReplayStep>,
     pub surviving_capabilities: Vec<ReplayStep>,
     pub first_incompatible_commit: Option<ReplayStep>,
