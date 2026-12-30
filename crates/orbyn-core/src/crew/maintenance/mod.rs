@@ -39,6 +39,7 @@ mod six_workflows_production_e2e_tests;
 #[cfg(test)]
 mod six_workflows_support;
 #[cfg(test)]
+#[path = "tests/six_workflows_target_tests.rs"]
 mod six_workflows_target_tests;
 #[cfg(test)]
 mod six_workflows_tests;
