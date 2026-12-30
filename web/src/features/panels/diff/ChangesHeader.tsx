@@ -2,8 +2,10 @@ import { ArrowRight, ChevronDown, GitBranch, RefreshCw, SlidersHorizontal } from
 import { useState, type ReactNode } from "react";
 import { defaultPrefs, useUi } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
-import { Menu, type MenuItem } from "../../../ui/Menu";
+import type { MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
+import { viewportBounds } from "../../../ui/usePopover";
+import { CappedMenu, clampMenuWidth } from "./sections/DiffHelpers";
 
 import type { DiffSource } from "../../../product/diff";
 
@@ -36,6 +38,7 @@ export function MenuButton({ items, menuLabel, width, align = "start", disabled,
   children(props: { onClick(event: React.MouseEvent<HTMLElement>): void; "aria-expanded": boolean; "aria-haspopup": "menu"; "aria-disabled"?: true }): ReactNode;
 }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const menuWidth = width === undefined ? undefined : clampMenuWidth(width);
   return (
     <>
       {children({
@@ -45,10 +48,15 @@ export function MenuButton({ items, menuLabel, width, align = "start", disabled,
         onClick: (event) => {
           if (disabled) return;
           const rect = event.currentTarget.getBoundingClientRect();
-          setAt(at ? null : { x: align === "end" ? rect.right - (width ?? 160) : rect.left, y: rect.bottom + 4 });
+          const { scale } = viewportBounds();
+          const targetWidth = clampMenuWidth(width ?? 160);
+          setAt(at ? null : {
+            x: align === "end" ? rect.right - targetWidth * scale : rect.left,
+            y: rect.bottom + 4 * scale,
+          });
         },
       })}
-      <Presence>{at ? <Menu x={at.x} y={at.y} label={menuLabel} items={items} minWidth={width} onClose={() => setAt(null)} /> : null}</Presence>
+      <Presence>{at ? <CappedMenu x={at.x} y={at.y} label={menuLabel} items={items} minWidth={menuWidth} onClose={() => setAt(null)} /> : null}</Presence>
     </>
   );
 }
