@@ -201,6 +201,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
   padding: 20px 22px 0;
 }
 .dialog-head:has(.dialog-head-copy) {
@@ -213,6 +214,8 @@
   gap: 4px;
 }
 .dialog-head h2 {
+  min-width: 0;
+  max-width: 100%;
   font-size: 16px;
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -222,6 +225,7 @@
 }
 .dialog-body {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -267,10 +271,13 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   padding: 12px 22px 20px;
 }
 /* Dialog actions: Cancel is a quiet ghost, the confirm is solid, only danger is red. */
 .dialog-foot .btn {
+  max-width: 100%;
   min-height: 30px;
   padding: 0 12px;
   border-color: transparent;
