@@ -17,6 +17,7 @@ pub mod escapes;
 pub mod flow;
 pub mod futures;
 pub mod goal;
+pub mod maintenance;
 pub mod oracle;
 pub mod review;
 pub mod routing;
