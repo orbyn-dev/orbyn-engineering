@@ -25,32 +25,33 @@ export function TimeMachinePanel({ projectId, initialResponse = null, disabled =
   const [running, setRunning] = useState(false);
   const [cancelled, setCancelled] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const tokenRef = useRef(0);
+  const requestRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    tokenRef.current += 1;
     setResponse(initialResponse); setRunning(false); setCancelled(false); setError(null);
-    return () => { tokenRef.current += 1; };
+    return () => { requestRef.current?.abort(); };
   }, [projectId, initialResponse]);
 
   const executeReplay = async (event?: FormEvent) => {
     event?.preventDefault();
     const target = targetCommit.trim();
     if (!target) return;
-    const token = ++tokenRef.current;
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
     setRunning(true); setCancelled(false); setError(null);
     try {
       const next = await runTimeMachineReplay(projectId, {
         targetCommit: target, ...(tipRef.trim() ? { tipRef: tipRef.trim() } : {}),
         maxCommits: Math.max(1, Number(maxCommits) || 16), verifyProfile,
-      });
-      if (tokenRef.current === token) setResponse(next);
+      }, controller.signal);
+      if (!controller.signal.aborted) setResponse(next);
     } catch (err) {
-      if (tokenRef.current === token) setError(err instanceof Error ? err.message : "Replay stopped — disposable workspace cleaned up.");
-    } finally { if (tokenRef.current === token) setRunning(false); }
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not load replay results.");
+    } finally { if (!controller.signal.aborted) setRunning(false); }
   };
 
-  const cancelReplay = () => { tokenRef.current += 1; setRunning(false); setCancelled(true); };
+  const cancelReplay = () => { requestRef.current?.abort(); setRunning(false); setCancelled(true); };
   const incompatible = response?.firstIncompatibleCommit ?? null;
 
   return (
@@ -72,12 +73,12 @@ export function TimeMachinePanel({ projectId, initialResponse = null, disabled =
         </label>
         <div className="cng-actions">
           <button type="submit" className="cng-btn cng-btn-primary" disabled={disabled || running || !targetCommit.trim()}>{running ? "Replaying…" : "Run bounded replay"}</button>
-          {running ? <button type="button" className="cng-btn cng-btn-danger" onClick={cancelReplay}>Cancel replay</button> : null}
+          {running ? <button type="button" className="cng-btn cng-btn-danger" onClick={cancelReplay}>Stop waiting</button> : null}
         </div>
       </form>
       {running ? <><div className="ef-skel" role="status" aria-label="Replaying commits" /><div className="ef-skel ef-skel-short" /></> : null}
       {error ? <div className="ef-banner ef-banner-bad" role="alert"><span>{error}</span><button type="button" className="cng-btn" disabled={disabled || !targetCommit.trim()} onClick={() => void executeReplay()}>Retry</button></div> : null}
-      {cancelled ? <div className="ef-banner ef-banner-warn" role="status"><strong>Replay cancelled</strong><span>Completed capabilities kept; remaining commits not verified.</span></div> : null}
+      {cancelled ? <div className="ef-banner ef-banner-warn" role="status">Stopped waiting. The replay may still be running.</div> : null}
       {!running && !response && !error && !cancelled ? <p className="cng-muted">No regression replay active. Enter a target commit to replay capabilities in a disposable checkout.</p> : null}
       {response && !cancelled ? (
         <div className="cng-stack">

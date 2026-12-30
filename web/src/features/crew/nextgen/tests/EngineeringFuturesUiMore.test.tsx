@@ -124,13 +124,18 @@ describe("Engineering Futures UI — Intent Debugger, Complexity Reduction, and 
       dependencyTrace: [{ fromCommit: "a19f02d", toCommit: "b7e310c", reason: "Export depends on removed cache", sharedPaths: ["src/export/cache.ts"], sharedSymbols: ["exportCsv"] }],
       directRevertComparison: { clean: false, conflictFiles: ["src/export/cache.ts"], preservedOverDirectRevert: ["Search index", "Prefs save"], lostCapabilities: ["Search index", "Prefs save"] },
     };
-    const req = vi.spyOn(client, "request").mockResolvedValue(conflictResponse);
+    const req = vi.spyOn(client, "request").mockResolvedValue(conflictResponse)
+      .mockImplementationOnce(() => new Promise(() => {}));
     render(<WorkspacesCard state={{ projectId: "p1", workspaces: [], grants: [], takeovers: [] } satisfies CrewWorkspacesState} />);
     await user.selectOptions(screen.getByLabelText("Verify profile"), "nodeTest");
     await user.type(screen.getByLabelText("Target commit"), "a19f02d");
     await user.click(screen.getByRole("button", { name: "Run bounded replay" }));
 
-    await waitFor(() => expect(req).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/time-machine/replay", expect.objectContaining({ targetCommit: "a19f02d", verifyProfile: "nodeTest" })));
+    await user.click(screen.getByRole("button", { name: "Stop waiting" }));
+    expect(req.mock.calls.at(-1)?.[3]?.aborted).toBe(true);
+    expect(screen.getByText(/The replay may still be running/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Run bounded replay" }));
+    await waitFor(() => expect(req).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/time-machine/replay", expect.objectContaining({ targetCommit: "a19f02d", verifyProfile: "nodeTest" }), expect.any(AbortSignal)));
     expect(await screen.findByText(/Halted at firstIncompatibleCommit/)).toBeVisible();
     expect(screen.getByText("Git replay: Conflict / Halted")).toBeVisible();
     expect(screen.getByText("Not behaviorally verified (Git replay only)")).toBeVisible();

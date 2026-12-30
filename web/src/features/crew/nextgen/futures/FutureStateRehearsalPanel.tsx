@@ -30,40 +30,41 @@ export function FutureStateRehearsalPanel({ projectId, currentHeadRevision, init
   const headingId = useId();
   const [scenarioKind, setScenarioKind] = useState<FutureStateScenarioKind>("realSchemaUpgradeCrash");
   const [faultMode, setFaultMode] = useState<FutureStateFaultMode>("clean");
-  const [sourceRevision, setSourceRevision] = useState("v1");
-  const [targetRevision, setTargetRevision] = useState(currentHeadRevision ?? "v2");
+  const [sourceRevision, setSourceRevision] = useState("");
+  const [targetRevision, setTargetRevision] = useState(currentHeadRevision ?? "");
   const [result, setResult] = useState<FutureStateRehearsalResponse | null>(initialResult);
   const [selectedStep, setSelectedStep] = useState<number>(initialResult?.firstDivergentWrite?.stepIndex ?? 0);
   const [running, setRunning] = useState(false);
   const [cancelledLocally, setCancelledLocally] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const runTokenRef = useRef(0);
+  const requestRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    runTokenRef.current += 1;
     setResult(initialResult); setSelectedStep(initialResult?.firstDivergentWrite?.stepIndex ?? 0);
     setRunning(false); setCancelledLocally(false); setError(null);
-    return () => { runTokenRef.current += 1; };
+    return () => { requestRef.current?.abort(); };
   }, [projectId, initialResult]);
 
   const executeRun = async (event?: FormEvent) => {
     event?.preventDefault();
-    const token = ++runTokenRef.current;
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
     setRunning(true); setCancelledLocally(false); setError(null);
     try {
       const response = await runFutureStateRehearsal(projectId, {
         seed: 6030, scenarioKind, faultMode,
         ...(sourceRevision.trim() ? { sourceRevision: sourceRevision.trim() } : {}),
         ...(targetRevision.trim() ? { targetRevision: targetRevision.trim() } : {}),
-      });
-      if (runTokenRef.current !== token) return;
+      }, controller.signal);
+      if (controller.signal.aborted) return;
       setResult(response); setSelectedStep(response.firstDivergentWrite?.stepIndex ?? 0);
     } catch (err) {
-      if (runTokenRef.current === token) setError(err instanceof Error ? err.message : "Rehearsal blocked — no files modified.");
-    } finally { if (runTokenRef.current === token) setRunning(false); }
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not load rehearsal results.");
+    } finally { if (!controller.signal.aborted) setRunning(false); }
   };
 
-  const cancelRun = () => { runTokenRef.current += 1; setRunning(false); setCancelledLocally(true); };
+  const cancelRun = () => { requestRef.current?.abort(); setRunning(false); setCancelledLocally(true); };
   const steps = (result?.minimizedSteps ?? []).slice(0, 5);
   const isStale = Boolean(result && (!result.validForRevision || (currentHeadRevision && result.revision && currentHeadRevision !== result.revision)));
   const isCancelled = cancelledLocally || Boolean(result?.cancelled);
@@ -102,12 +103,12 @@ export function FutureStateRehearsalPanel({ projectId, currentHeadRevision, init
         <label className="cng-field">Target revision<input className="cng-input" value={targetRevision} disabled={disabled || running} onChange={(e) => setTargetRevision(e.target.value)} /></label>
         <div className="cng-actions">
           <button type="submit" className="cng-btn cng-btn-primary" disabled={disabled || running}>{running ? "Rehearsing…" : "Run rehearsal"}</button>
-          {running ? <button type="button" className="cng-btn cng-btn-danger" onClick={cancelRun}>Cancel rehearsal</button> : null}
+          {running ? <button type="button" className="cng-btn cng-btn-danger" onClick={cancelRun}>Stop waiting</button> : null}
         </div>
       </form>
       {running ? <div className="cng-card cng-card-surface" role="status"><div className="ef-skel" /><div className="ef-skel ef-skel-short" /></div> : null}
       {error ? <div className="ef-banner ef-banner-bad" role="alert"><span>{error}</span><button type="button" className="cng-btn" disabled={disabled} onClick={() => void executeRun()}>Retry</button></div> : null}
-      {isCancelled ? <div className="ef-banner ef-banner-warn" role="status"><span><strong>Active cancellation</strong> · Stopped before completion — not a verdict.</span></div> : null}
+      {isCancelled ? <div className="ef-banner ef-banner-warn" role="status">{cancelledLocally ? "Stopped waiting. The rehearsal may still be running." : "Rehearsal cancelled before completion. No verdict is available."}</div> : null}
       {!running && !result && !error && !isCancelled ? <p className="cng-muted">No upgrade rehearsals for this revision yet.</p> : null}
       {result && !isCancelled ? (
         <div className="cng-stack">

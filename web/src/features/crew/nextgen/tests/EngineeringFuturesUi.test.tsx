@@ -233,13 +233,14 @@ describe("Engineering Futures UI — Maintenance, Immunity, and Future State Reh
     await user.click(screen.getByRole("button", { name: "Run rehearsal" }));
     const section = screen.getByRole("heading", { name: "Future state upgrade rehearsal" }).closest("section")!;
     expect(section).toHaveAttribute("aria-busy", "true");
-    await user.click(screen.getByRole("button", { name: "Cancel rehearsal" }));
-    expect(screen.getByText(/Active cancellation/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Stop waiting" }));
+    expect(req.mock.calls.at(-1)?.[3]?.aborted).toBe(true);
+    expect(screen.getByText(/The rehearsal may still be running/)).toBeVisible();
     await act(async () => { resolveRun(rehearsalResult); });
     expect(screen.queryByText(/Fail-closed downgrade verified/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Run rehearsal" }));
-    expect(req).toHaveBeenLastCalledWith("POST", "/api/crew/projects/p1/futures/rehearsal", expect.objectContaining({ scenarioKind: "realSchemaUpgradeCrash" }));
+    expect(req).toHaveBeenLastCalledWith("POST", "/api/crew/projects/p1/futures/rehearsal", expect.objectContaining({ scenarioKind: "realSchemaUpgradeCrash", targetRevision: "f92b014" }), expect.any(AbortSignal));
     await act(async () => { resolveRun(rehearsalResult); });
     expect(await screen.findByText(/Stale revision/)).toBeVisible();
     expect(screen.getByText(/Store fixtures only — desktop binaries unverified/)).toBeVisible();
@@ -277,7 +278,13 @@ describe("Engineering Futures UI — Maintenance, Immunity, and Future State Reh
     expect(await screen.findByRole("heading", { name: "Bug immunity rules" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Upgrade rehearsal" }));
     expect(screen.getByRole("heading", { name: "Future state upgrade rehearsal" })).toBeVisible();
+    // With no expected revision, core resolves the current Git HEAD at run time.
+    vi.mocked(client.request).mockImplementationOnce(() => new Promise(() => {}));
+    await user.click(screen.getByRole("button", { name: "Run rehearsal" }));
+    const call = vi.mocked(client.request).mock.calls.find(([, path]) => path.endsWith("/futures/rehearsal"));
+    expect(call?.[2]).toEqual({ seed: 6030, scenarioKind: "realSchemaUpgradeCrash", faultMode: "clean" });
     await user.click(screen.getByRole("button", { name: "Intent debugger" }));
+    expect(call?.[3]?.aborted).toBe(true);
     expect(screen.getByRole("heading", { name: /Architectural intent debugger/ })).toBeVisible();
   });
 });

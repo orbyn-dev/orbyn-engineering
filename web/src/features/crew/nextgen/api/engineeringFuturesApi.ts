@@ -86,11 +86,13 @@ export function evaluateBugImmunity(
 export function runFutureStateRehearsal(
   projectId: string,
   body: FutureStateRehearsalRequest,
+  signal?: AbortSignal,
 ): Promise<FutureStateRehearsalResponse> {
   return request<FutureStateRehearsalResponse>(
     "POST",
     `${projectBase(projectId)}/futures/rehearsal`,
     body,
+    signal,
   );
 }
 
@@ -126,11 +128,13 @@ export function evaluateRealityComplexity(
 export function runTimeMachineReplay(
   projectId: string,
   body: TimeMachineReplayRequest,
+  signal?: AbortSignal,
 ): Promise<TimeMachineReplayResponse> {
   return request<TimeMachineReplayResponse>(
     "POST",
     `${projectBase(projectId)}/time-machine/replay`,
     body,
+    signal,
   );
 }
 
