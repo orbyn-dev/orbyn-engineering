@@ -1,5 +1,4 @@
 //! Ordered, forward-only schema; each entry applies once in `schema_migrations` and never changes.
-
 use super::crew_schema::*;
 use super::store_sql as sql;
 pub const MIGRATIONS: &[(i64, &str)] = &[
@@ -195,6 +194,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (168, sql!("threads/composer/run_mode.sql")),
     (169, sql!("crew_planning/direct/removed_snapshot.sql")),
     (170, sql!("threads/composer/recovered_inputs.sql")),
+    (171, sql!("integrations/repo_compat.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
