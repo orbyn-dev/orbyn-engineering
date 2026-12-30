@@ -528,20 +528,29 @@ fn resolve_interrupted_effect_is_exact_atomic_and_never_verifies_or_replays() {
             )
             .is_err()
     );
-    for key in ["foreign", "running", "missing"] {
+    let audit_count = || {
+        store
+            .list_audit_by_action("crew.maintenance.resolve_interrupted_effect", None, 10)
+            .unwrap()
+            .len()
+    };
+    let reject = |snapshot, key: &str, discard| {
         assert!(
             store
-                .resolve_maintenance_effect(&policy, key, false, "bad", "now")
+                .resolve_maintenance_effect(snapshot, key, discard, "bad", "now")
                 .is_err()
         );
-        assert_eq!(
-            store.get_maintenance_policy(&id).unwrap().as_ref(),
-            Some(&policy)
-        );
+    };
+    let current = || store.get_maintenance_policy(&id).unwrap().unwrap();
+    for key in ["foreign", "running", "missing"] {
+        reject(&policy, key, false);
+        assert_eq!(current(), policy);
+        assert_eq!(audit_count(), 0);
     }
     let resumed = store
         .resolve_maintenance_effect(&policy, "confirm", false, "v2", "now")
         .unwrap();
+    assert_eq!(audit_count(), 1);
     assert!(!resumed.paused);
     let confirmed = read("confirm");
     assert_eq!(confirmed.status, Status::Cancelled);
@@ -566,23 +575,14 @@ fn resolve_interrupted_effect_is_exact_atomic_and_never_verifies_or_replays() {
     );
     assert_eq!(read("running").status, Status::Running);
     assert_eq!(read("unrelated"), untouched);
-    assert!(
-        store
-            .resolve_maintenance_effect(&resumed, "confirm", true, "bad", "now")
-            .is_err()
-    );
-    assert!(
-        store
-            .resolve_maintenance_effect(&policy, "discard", true, "bad", "now")
-            .is_err()
-    );
-    assert_eq!(
-        store.get_maintenance_policy(&id).unwrap().as_ref(),
-        Some(&resumed)
-    );
+    reject(&resumed, "confirm", true);
+    reject(&policy, "discard", true);
+    assert_eq!(current(), resumed);
+    assert_eq!(audit_count(), 1);
     let revoked = store
         .resolve_maintenance_effect(&resumed, "discard", true, "v3", "later")
         .unwrap();
+    assert_eq!(audit_count(), 2);
     assert!(revoked.revoked);
     assert_eq!(read("discard").status, Status::Cancelled);
     assert!(!read("discard").receipt_confirmed);

@@ -175,7 +175,7 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
       "Could not update pause state.", jobKey);
   };
   const handleRevoke = (jobKey?: string) => void runAction("revoke", () => revokeAutonomousMaintenance(projectId, jobKey),
-    () => "Autonomous maintenance revoked and active runs halted.", "Could not revoke maintenance.", jobKey);
+    () => "Maintenance revoked. Active workers may take time to stop.", "Could not revoke maintenance.", jobKey);
   const retryFailed = () => {
     if (lastFailedAction === "revoke") { handleRevoke(lastJobKey); return; }
     if (lastFailedAction === "pause") { handlePause(lastPauseTarget, lastJobKey); return; }
@@ -196,7 +196,7 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
         <div key={job.jobKey} className="ef-banner ef-banner-warn" role="status" aria-live="polite">
           <div>
             <strong>Paused — prior effect uncertain after restart</strong> <span className="ef-pill ef-pill-warn">PausedUncertainEffect</span>
-            <p className="cng-muted">Job <span className="cng-mono">{job.jobKey}</span> ({job.workflow} · rev <span className="cng-mono">{job.sourceRevision}</span>) requires human reconciliation before dispatch resumes.</p>
+            <p className="cng-muted">Job <span className="cng-mono">{job.jobKey}</span> ({job.workflow} · rev <span className="cng-mono">{job.sourceRevision}</span>) needs your decision about the prior effect. Other jobs can still run.</p>
           </div>
           <div className="cng-actions">
             <button type="button" className="cng-btn cng-btn-primary" disabled={locked} onClick={() => handlePause(false, job.jobKey)}>Confirm effect &amp; resume</button>
@@ -243,7 +243,7 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
       {confirmKind ? (
         <div className="ef-alertdialog" role="alertdialog" aria-label={confirmKind === "revoke" ? "Confirm revoke autonomous maintenance" : "Confirm continuous autonomous maintenance"}>
           <strong className="cng-lead">{confirmKind === "revoke" ? "Pause & Revoke autonomous maintenance?" : "Enable continuous scheduled maintenance?"}</strong>
-          <p className="cng-body">{confirmKind === "revoke" ? "Cancels queued runs, stops active workers, and locks dispatch until a person re-enables maintenance." : `Scheduled rechecks will run every ${Math.max(1, Number(continuousInterval) || 3600)}s within your budget caps; charges apply.`}</p>
+          <p className="cng-body">{confirmKind === "revoke" ? "Marks queued and active runs cancelled and blocks new dispatch. Active workers may take time to stop." : `Scheduled rechecks will run every ${Math.max(1, Number(continuousInterval) || 3600)}s within your budget caps; charges apply.`}</p>
           <div className="cng-actions">
             <button type="button" className="cng-btn" disabled={locked} onClick={() => setConfirmKind(null)}>{confirmKind === "revoke" ? "Keep paused" : "Cancel"}</button>
             <button type="button" className={confirmKind === "revoke" ? "cng-btn cng-btn-danger" : "cng-btn cng-btn-primary"} disabled={locked} onClick={confirmKind === "revoke" ? () => handleRevoke() : executeSave}>

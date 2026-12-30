@@ -114,7 +114,7 @@ describe("Engineering Futures UI — Maintenance, Immunity, and Future State Reh
     await user.click(screen.getByRole("button", { name: "Pause & Revoke" }));
     await user.click(within(screen.getByRole("alertdialog", { name: "Confirm revoke autonomous maintenance" })).getByRole("button", { name: "Confirm revoke" }));
     await waitFor(() => expect(req).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/maintenance/revoke"));
-    expect(await screen.findByText("Autonomous maintenance revoked and active runs halted.")).toBeVisible();
+    expect(await screen.findByText("Maintenance revoked. Active workers may take time to stop.")).toBeVisible();
   });
 
   it("targets one uncertain receipt, including on retry, and refreshes after resolution", async () => {
