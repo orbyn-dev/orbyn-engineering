@@ -9,6 +9,7 @@
 
 mod compare;
 mod explore;
+pub mod immunity;
 mod judge;
 mod scenario;
 mod shrink;

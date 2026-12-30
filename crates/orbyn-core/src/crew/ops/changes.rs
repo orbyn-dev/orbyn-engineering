@@ -101,6 +101,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ),
     ("PUT", "/api/crew/projects/{id}/futures"),
     ("POST", "/api/crew/projects/{id}/futures/preview"),
+    ("POST", "/api/crew/projects/{id}/futures/rehearsal"),
     ("POST", "/api/crew/projects/{id}/futures/{experiment}/start"),
     (
         "POST",
@@ -111,6 +112,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/futures/{experiment}/cancel",
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("POST", "/api/crew/projects/{id}/time-machine/replay"),
     (
         "POST",
         "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
@@ -208,6 +210,14 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/rules/{rule_id}/decide",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/evaluate",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",
@@ -216,6 +226,11 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     (
         "POST",
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
+    ),
+    // Read-only intent analysis in a POST: marked so an agent cannot call it and local only.
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
     ),
     ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
     ("POST", "/api/crew/projects/{id}/reality"),
@@ -403,6 +418,7 @@ pub const READS: &[(&str, &str)] = &[
         "GET",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
     ),
+    ("GET", "/api/crew/projects/{id}/counterexamples/immunity"),
     ("GET", "/api/crew/projects/{id}/decisions"),
     ("GET", "/api/crew/projects/{id}/maintenance"),
     ("GET", "/api/crew/projects/{id}/outcome-digest"),

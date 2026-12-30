@@ -36,6 +36,9 @@ enum Command {
 }
 
 fn main() -> std::process::ExitCode {
+    if let Some(code) = orbyn_core::crew::futures::maybe_run_crash_helper_from_args() {
+        return code;
+    }
     #[cfg(target_os = "linux")]
     if let Some(code) = orbyn_core::host::terminal::browser::helper() {
         return code;

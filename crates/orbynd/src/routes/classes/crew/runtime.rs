@@ -149,6 +149,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/complexity",
+        "Crew Reality: person key, local only, Preview, evaluate read-only complexity reduction candidates for a reality run",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/reality/{run_id}/import",
         "Crew Reality: person key, local only, Preview, verify independent gates and import bound comparison measurements",
     ),
@@ -246,5 +251,10 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/maintenance/trigger",
         "Crew Maintenance: person key, local only, Preview, evaluate and dispatch a bounded autonomous maintenance trigger",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/time-machine/replay",
+        "Crew Time Machine: person key, local only, Preview, replay alternative history in a disposable clone without mutating source",
     ),
 ];

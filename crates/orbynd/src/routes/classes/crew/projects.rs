@@ -69,6 +69,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/futures/rehearsal",
+        "Crew Futures: person key, local only, Preview, run a bounded disposable SQLite future-state rehearsal without touching live user profiles",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/futures/{experiment}/start",
         "Crew Futures: person key, local only, Preview, start only the matching frozen input",
     ),
@@ -174,6 +179,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/rules/{rule_id}/decide",
+        "Crew Counterexamples: person key, local only, Preview, accept, reject or retire a Bug Immunity rule",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/evaluate",
+        "Crew Counterexamples: person key, local only, Preview, evaluate a Bug Immunity rule against a target capability",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/decisions",
         "Crew Decisions: person key, local only, Preview, record a versioned project decision in a trusted project",
     ),
@@ -186,6 +201,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
         "Crew Decisions: person key, local only, Preview, attach revision-bound verification evidence to a decision",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
+        "Crew Decisions: person key, local only, Preview, run a strictly read-only architectural intent investigation on a project decision",
     ),
     (
         "DELETE",

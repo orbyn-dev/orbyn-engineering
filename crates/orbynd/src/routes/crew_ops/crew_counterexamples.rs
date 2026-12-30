@@ -80,6 +80,18 @@ pub fn routes() -> Router<AppState> {
             "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
             post(decide),
         )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/immunity",
+            get(immunity_list),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/immunity/rules/{rule_id}/decide",
+            post(immunity_decide_rule),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/immunity/evaluate",
+            post(immunity_evaluate),
+        )
 }
 
 async fn project_view(
@@ -324,5 +336,34 @@ async fn compare_cancel(
             .core
             .crew_counterexample_cancel_comparison(&project, &comparison)
             .await?,
+    ))
+}
+
+async fn immunity_list(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<wire::ImmunityProjectView>> {
+    Ok(Json(state.core.crew_immunity_list(&project)?))
+}
+
+async fn immunity_decide_rule(
+    State(state): State<AppState>,
+    Path((project, rule_id)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ImmunityRuleDecisionRequest>,
+) -> ApiResult<Json<wire::ImmunityRuleRecord>> {
+    Ok(Json(
+        state
+            .core
+            .crew_immunity_decide_rule(&project, &rule_id, input)?,
+    ))
+}
+
+async fn immunity_evaluate(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(input): ApiJson<wire::ImmunityEvaluationRequest>,
+) -> ApiResult<Json<wire::ImmunityEvaluationReport>> {
+    Ok(Json(
+        state.core.crew_immunity_evaluate(&project, input).await?,
     ))
 }

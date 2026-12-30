@@ -11,6 +11,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/crew/projects/{id}/futures", get(list).put(configure))
         .route("/api/crew/projects/{id}/futures/preview", post(preview))
+        .route("/api/crew/projects/{id}/futures/rehearsal", post(rehearsal))
         .route(
             "/api/crew/projects/{id}/futures/{experiment}",
             get(inspect).delete(delete),
@@ -55,6 +56,20 @@ async fn preview(
 ) -> ApiResult<Json<wire::FuturesExperiment>> {
     Ok(Json(
         state.core.crew_futures_preview(&project, input).await?,
+    ))
+}
+
+async fn rehearsal(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(input): ApiJson<wire::FutureStateRehearsalRequest>,
+) -> ApiResult<Json<wire::FutureStateRehearsalResponse>> {
+    let (_tx, cancel) = tokio::sync::watch::channel(false);
+    Ok(Json(
+        state
+            .core
+            .crew_futures_run_rehearsal(&project, input, cancel)
+            .await?,
     ))
 }
 
