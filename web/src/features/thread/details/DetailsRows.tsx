@@ -1,6 +1,6 @@
 import { Activity, FileDiff, Gauge, Globe, Play, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, listThreadScripts, listThreadServers, stopThreadServer } from "../api";
+import { api, listThreadScripts, listThreadServers } from "../api";
 import type { FileDiff as DiffFile, LocalServer } from "../../../api/types";
 import type { ProjectFileView } from "../../../generated/ProjectFileView";
 import type { ProjectScript } from "../../../generated/ProjectScript";
@@ -10,12 +10,11 @@ import { toFailure, useAsync, type AsyncState } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { DRow } from "../../../product/ui/DetailRows";
-import { copyText } from "../../../product/ui/copyText";
 import { runProjectAction } from "../../../product/composer/runProjectAction";
-import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { IconButton } from "../../../ui/controls";
 import { useDismissDetails as useDismiss } from "./DetailsDismiss";
+import { ServersMenu, serverAddress } from "./ServersMenu";
 import { usageShare } from "../composer/view/ComposerExtras";
 import { pluralize } from "../tools/toolCalls";
 import { limitsKey, limitsRefreshOn, readLimits } from "../../../lib/limitsStore";
@@ -111,7 +110,6 @@ export function ChangesRow({ diff, untrusted = false }: { diff: Read<DiffFile[]>
   );
 }
 
-const address = (server: LocalServer) => `localhost:${server.port}`;
 /** More than this many servers read as a count with the first few addresses, and the list opens in a menu. */
 const SERVERS_SHOWN = 3;
 
@@ -126,30 +124,9 @@ export function ServersRow({ threadId, servers }: { threadId: string; servers: R
   const only = list.length === 1 ? list[0] : undefined;
   const many = list.length > SERVERS_SHOWN;
   const open = (server: LocalServer) => {
-    showInBrowser(`http://${address(server)}`);
+    showInBrowser(`http://${serverAddress(server)}`);
     dismiss();
   };
-  const items: MenuItem[] = list.map((server) => ({
-    label: address(server),
-    children: [
-      { label: "Open", onSelect: () => open(server) },
-      { label: "Copy", onSelect: () => void copyText(address(server), "Copied address") },
-      ...(server.in_checkout
-        ? [
-            {
-              label: "Stop",
-              destructive: true,
-              onSelect: () => {
-                stopThreadServer(threadId, server.pid).then(
-                  () => servers.reload(),
-                  (failure: unknown) => pushToast(`Couldn’t stop it. ${toFailure(failure).message}`),
-                );
-              },
-            },
-          ]
-        : []),
-    ],
-  }));
   const aloneOrFew = list.length > 1 && !many;
   return (
     <div ref={host}>
@@ -163,7 +140,7 @@ export function ServersRow({ threadId, servers }: { threadId: string; servers: R
           list.length === 0 ? (
             <span className="t3">None running</span>
           ) : only ? (
-            <span className="mono">{address(only)}</span>
+            <span className="mono">{serverAddress(only)}</span>
           ) : many ? (
             <span className="t2">{list.length} running</span>
           ) : (
@@ -173,7 +150,7 @@ export function ServersRow({ threadId, servers }: { threadId: string; servers: R
         sub={
           many ? (
             <span className="mono">
-              {[address(list[0]!), ...list.slice(1, SERVERS_SHOWN).map((server) => `:${server.port}`), `+${list.length - SERVERS_SHOWN} more`].join(" · ")}
+              {[serverAddress(list[0]!), ...list.slice(1, SERVERS_SHOWN).map((server) => `:${server.port}`), `+${list.length - SERVERS_SHOWN} more`].join(" · ")}
             </span>
           ) : undefined
         }
@@ -181,7 +158,7 @@ export function ServersRow({ threadId, servers }: { threadId: string; servers: R
           aloneOrFew
             ? list.map((server) => (
                 <button key={server.port} type="button" className="dlink mono" onClick={() => open(server)}>
-                  {address(server)}
+                  {serverAddress(server)}
                 </button>
               ))
             : undefined
@@ -198,7 +175,19 @@ export function ServersRow({ threadId, servers }: { threadId: string; servers: R
               : undefined
         }
       />
-      <Presence>{menu ? <Menu {...menu} label="Local servers" items={items} onClose={() => setMenu(null)} /> : null}</Presence>
+      <Presence>
+        {menu ? (
+          <ServersMenu
+            {...menu}
+            threadId={threadId}
+            servers={list}
+            onOpen={open}
+            onReload={servers.reload}
+            onError={pushToast}
+            onClose={() => setMenu(null)}
+          />
+        ) : null}
+      </Presence>
     </div>
   );
 }
