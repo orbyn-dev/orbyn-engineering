@@ -143,6 +143,7 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
     config.issues = env_flag_default_on("ORBYN_ISSUES");
     config.issue_matching = env_flag_default_on("ORBYN_ISSUE_MATCHING");
     config.multi_repo = env_flag_default_on("ORBYN_MULTI_REPO");
+    config.repo_compatibility = env_flag_default_on("ORBYN_REPO_COMPATIBILITY");
     apply_kernel_env(&mut config)?;
     (
         config.crew_merge_required_checks,

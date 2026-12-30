@@ -4,6 +4,8 @@ mod freshness;
 mod plan;
 mod runner;
 mod spec;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
