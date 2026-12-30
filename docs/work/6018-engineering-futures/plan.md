@@ -6,11 +6,19 @@ Can a fix teach us where the next failure will occur? Can a maintainer remove an
 
 ## Delivery status
 
-The six workflows, project policy, scheduler, Crew panels and recovery controls are on [main](https://github.com/orbyn-dev/orbyn-engineering/tree/f796774874b1b2d1f4ba6e8fc44788d1275eb2bf). The [tracker](https://github.com/orbyn-dev/orbyn-engineering/issues/6018) lists the merged changes. Migration 173 preserves existing steps 171 and 172.
+The six workflows, project policy, scheduler, Crew panels and recovery controls are on [main](https://github.com/orbyn-dev/orbyn-engineering/tree/54bb1e893a8c06f6afc8d5477526bc110d6e9d59). The [tracker](https://github.com/orbyn-dev/orbyn-engineering/issues/6018) lists the merged changes. Migration 173 preserves existing steps 171 and 172.
 
 Follow the [setup guide](https://github.com/orbyn-dev/orbyn-engineering/blob/main/docs/crew-autonomous-maintenance.md) once per trusted project. Select all six workflows and grant the required paths, tools and budgets. Time Machine needs one explicit test profile. Existing projects remain off. Production rollout and adoption of proposed changes are separate decisions.
 
-The macOS integration checks passed 31 maintenance tests, 62 feature tests including the historical transfer benchmark, eight store recovery tests and three daemon route tests. The web integration suite passed 102 tests. These are fixture and integration results. They do not establish compatibility with historical packaged desktop binaries.
+All 37 maintenance tests passed on macOS and Windows. The combined macOS maintenance and Counterexamples suite passed 167 tests with two optional tests skipped. The historical rule transfer benchmark passed separately. The [merged CI run](https://github.com/orbyn-dev/orbyn-engineering/actions/runs/52757801635) passed 14,435 web tests and both Linux Rust shards. See [#6018](https://github.com/orbyn-dev/orbyn-engineering/issues/6018) for the Windows timeout, macOS runner availability and later Explorer test correction.
+
+The cross-feature tests now check the same stale completion across an upgrade and follow a decision citation into replay (#6152). Bug Immunity recognizes a supported voice ownership change with its redial regression test and proposes a provisional rule (#6155). Unknown patterns still need evidence.
+
+Provisional repairs use an isolated writer, a read-only Reviewer and two observations of the same repair commit (#6157). The pilot used scripted drivers and disposable Git checkouts. A live project must provide a trusted runner and build pipeline for stamped repair variants. Scheduled checks of active scenarios report findings only. Compatibility with historical packaged binaries remains unverified.
+
+## Original pilot criteria
+
+The following sections describe the starting assumptions and acceptance tests for the pilots. Use the setup guide above for current behavior.
 
 ## Autonomous Engineering Maintenance
 
