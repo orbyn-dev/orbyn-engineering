@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { App } from "../../../../app/App";
 import { forgetKept, writeKept } from "../../../../lib/keptData";
 import { needsApi } from "../../needsyou/api";
 import { renderPreviewFrame } from "../../shared/test-support";
@@ -411,5 +412,157 @@ describe("UX-513: merge queue provisional conflict forecast", () => {
     expect(css).toMatch(/\.crew-mq-fc\s*\{[^}]*min-width:\s*0;/);
     expect(css).toMatch(/\.crew-mq-paths\s*\{[^}]*overflow-wrap:\s*anywhere;/);
     expect(css).toMatch(/\.crew-mq-path\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+  });
+});
+
+describe("UX-628: preview review queue keyboard return focus", () => {
+  it("restores focus to an available batch entry on keyboard return and supports Tab/Shift+Tab without leaking scrollIntoView", async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    try {
+      const view = await route("review-queue");
+      const openBatch = screen.getByRole("button", { name: /^Open the 4:/ });
+      openBatch.focus();
+      await user.keyboard("{Enter}");
+      expect(window.location.hash).toBe("#/preview/crew/review-batch?entry=low-batch");
+      expect(await screen.findByText("Batch review · 4 low-risk changes")).toBeInTheDocument();
+
+      const back = await screen.findByRole("button", { name: "Review queue" });
+      back.focus();
+      scrollIntoView.mockClear();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(window.location.hash).toBe("#/preview/crew/review-queue"));
+
+      const returnedTitle = await screen.findByRole("button", { name: "4 low-risk changes: docs and tests" });
+      await waitFor(() => expect(returnedTitle).toHaveFocus());
+      expect(document.activeElement).not.toBe(document.body);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.instances[0]).toBe(returnedTitle);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+
+      await user.tab();
+      expect(screen.getByRole("button", { name: "Open the 4: 4 low-risk changes: docs and tests" })).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(returnedTitle).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(screen.getByRole("button", { name: "Revert: Add a rate limit to the login route" })).toHaveFocus();
+
+      const css = readFileSync(join(__dirname, "review.css"), "utf8");
+      expect(css).toMatch(/\.crew-ph h2\[tabindex="-1"\]/);
+      expect(css).toMatch(/scroll-margin-block:\s*12px;/);
+      view.unmount();
+    } finally {
+      scrollIntoView.mockRestore();
+    }
+    expect(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView")).toBeUndefined();
+  });
+
+  it("falls back cleanly to the focusable queue heading when returning from a reverted item absent from the default queue", async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    try {
+      const view = await route("review-reverted");
+      const revertedFilter = screen.getByRole("button", { name: "Reverted 1" });
+      revertedFilter.focus();
+      await user.keyboard("{Enter}");
+      const revertedLink = await screen.findByRole("button", { name: "Rename the legacy returnTo helper" });
+      revertedLink.focus();
+      await user.keyboard("{Enter}");
+      expect(window.location.hash).toBe("#/preview/crew/review-item?entry=returnto-rename");
+      expect(await screen.findByRole("region", { name: "Rename the legacy returnTo helper" })).toBeInTheDocument();
+
+      const back = await screen.findByRole("button", { name: "Review queue" });
+      back.focus();
+      scrollIntoView.mockClear();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(window.location.hash).toBe("#/preview/crew/review-queue"));
+
+      const heading = await screen.findByRole("heading", { name: /Crew/ });
+      expect(screen.queryByRole("button", { name: "Rename the legacy returnTo helper" })).toBeNull();
+      expect(heading).toHaveAttribute("tabindex", "-1");
+      await waitFor(() => expect(heading).toHaveFocus());
+      expect(document.activeElement).not.toBe(document.body);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.instances[0]).toBe(heading);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+
+      await user.tab();
+      const reviewTab = screen.getByRole("tab", { name: "Review · 7" });
+      expect(reviewTab).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole("tab", { name: "Review queue · 7" })).toHaveFocus();
+      expect(document.activeElement).not.toBe(document.body);
+      await user.tab({ shift: true });
+      expect(reviewTab).toHaveFocus();
+      view.unmount();
+    } finally {
+      scrollIntoView.mockRestore();
+    }
+    expect(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView")).toBeUndefined();
+  });
+
+  it("does not steal focus on direct deep links or when focus moves deliberately during return load", async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    try {
+      window.location.hash = "#/preview/crew/review-queue";
+      const directView = render(
+        <>
+          <button type="button">Outside before direct</button>
+          <App />
+        </>,
+      );
+      const outsideDirect = screen.getByRole("button", { name: "Outside before direct" });
+      outsideDirect.focus();
+      expect(outsideDirect).toHaveFocus();
+      await screen.findByRole("list", { name: "Merges to review" }, { timeout: 15_000 });
+      expect(outsideDirect).toHaveFocus();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      directView.unmount();
+
+      window.location.hash = "#/preview/crew/review-queue";
+      const returnView = render(
+        <>
+          <button type="button">External control</button>
+          <App />
+        </>,
+      );
+      await screen.findByRole("list", { name: "Merges to review" }, { timeout: 15_000 });
+      const openBatch = screen.getByRole("button", { name: /^Open the 4:/ });
+      openBatch.focus();
+      await user.keyboard("{Enter}");
+      expect(await screen.findByText("Batch review · 4 low-risk changes")).toBeInTheDocument();
+
+      const back = await screen.findByRole("button", { name: "Review queue" });
+      const external = screen.getByRole("button", { name: "External control" });
+      scrollIntoView.mockClear();
+      back.focus();
+      fireEvent.click(back);
+      external.focus();
+
+      await screen.findByRole("list", { name: "Merges to review" });
+      await act(async () => {});
+      expect(external).toHaveFocus();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      // Aborted return transition leaving #/preview/crew/* clears pending state before a later deep link.
+      await user.click(screen.getByRole("button", { name: /^Open the 4:/ }));
+      expect(await screen.findByText("Batch review · 4 low-risk changes")).toBeInTheDocument();
+      const abortBack = await screen.findByRole("button", { name: "Review queue" });
+      abortBack.focus();
+      fireEvent.click(abortBack);
+      window.location.hash = "#/preview/devices";
+      await waitFor(() => expect(screen.queryByText("Batch review · 4 low-risk changes")).toBeNull());
+      external.focus();
+      window.location.hash = "#/preview/crew/review-queue";
+      await screen.findByRole("list", { name: "Merges to review" });
+      await act(async () => {});
+      expect(external).toHaveFocus();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      returnView.unmount();
+    } finally {
+      scrollIntoView.mockRestore();
+    }
+    expect(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView")).toBeUndefined();
   });
 });
