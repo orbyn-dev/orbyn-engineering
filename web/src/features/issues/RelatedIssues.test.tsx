@@ -189,6 +189,8 @@ it("shows partial coverage warning and never claims 'no matches' on error", asyn
   expect(await screen.findByText(/Partial check:/)).toBeVisible();
   expect(screen.getByText(/GitHub rate limited/)).toBeVisible();
 
+  expect(screen.queryByText(/No likely related investigations found/)).toBeNull();
+
   // Error case: must render an alert error, never "No likely related investigations found".
   const updated = detailOf({ updated_at: "2026-12-12T00:00:00Z" });
   setIssuesApi({
@@ -241,4 +243,35 @@ it("transitions out of loading to an error alert when source_updated_at mismatch
   expect(alert).toHaveTextContent(/This issue changed on the tracker; refresh the issue and check again\./);
   expect(screen.getByRole("button", { name: "Check related investigations" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Checking…" })).toBeNull();
+});
+
+it("withholds unrelated scopes and unavailable thread links", async () => {
+  const source = detailOf();
+  const result = matchResultOf(source);
+  result.candidates[0]!.linked_threads.push("inaccessible");
+  setIssuesApi({ ...createIssuesMock(), matches: async () => result });
+  const user = userEvent.setup();
+  render(<RelatedIssuesSection issue={source} />);
+  await user.click(screen.getByRole("button", { name: "Check related investigations" }));
+  expect(await screen.findByText("High match")).toBeVisible();
+  expect(screen.getAllByRole("link", { name: /Open thread/ })).toHaveLength(1);
+  result.candidates[0]!.issue.scope = "other/project";
+  await user.click(screen.getByRole("button", { name: "Refresh matches" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("outside this issue’s scope");
+  expect(screen.queryByText("High match")).toBeNull();
+});
+
+it("prevents refresh during dismissal and hides results on revoked access", async () => {
+  const source = detailOf();
+  let reject!: (reason: Error) => void;
+  const pending = new Promise<void>((_, fail) => { reject = fail; });
+  setIssuesApi({ ...createIssuesMock(), matches: async () => matchResultOf(source), dismissMatch: () => pending });
+  const user = userEvent.setup();
+  render(<RelatedIssuesSection issue={source} />);
+  await user.click(screen.getByRole("button", { name: "Check related investigations" }));
+  await user.click((await screen.findAllByRole("button", { name: "Dismiss" }))[0]!);
+  expect(screen.getByRole("button", { name: "Refresh matches" })).toBeDisabled();
+  await act(async () => reject(new ApiFailure("forbidden", "Access revoked.", 403)));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Access revoked.");
+  expect(screen.queryByText("High match")).toBeNull();
 });

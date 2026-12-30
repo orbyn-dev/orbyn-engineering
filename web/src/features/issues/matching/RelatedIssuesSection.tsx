@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { routeHref } from "../../../product/state/route";
-import { useWorkspace } from "../../../product/state/workspace";
+import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { issuesApi, useApiVersion } from "../api";
@@ -47,13 +47,16 @@ type MatchState =
 export function RelatedIssuesSection({
   issue,
   compact = false,
+  projectId,
   onOpenIssue,
 }: {
   issue: IssueDetail;
   compact?: boolean;
+  projectId?: string;
   onOpenIssue?(candidate: IssueMatchCandidate["issue"]): void;
 }) {
   const version = useApiVersion();
+  const projects = useVisibleProjects();
   const threads = useWorkspace((state) => state.threads);
   const [state, setState] = useState<MatchState>({ kind: "idle" });
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -115,6 +118,12 @@ export function RelatedIssuesSection({
         });
         return;
       }
+      if (result.candidates.some(({ issue: item }) =>
+        item.tracker !== expected.tracker || item.scope !== expected.scope || item.key === expected.key
+      )) {
+        setState({ kind: "error", message: "The tracker returned matches outside this issue’s scope." });
+        return;
+      }
       setState({ kind: "ready", result });
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -153,6 +162,10 @@ export function RelatedIssuesSection({
       });
     } catch (error) {
       if (gen !== genRef.current || !isSameIssueSnapshot(currentRef.current, expected)) return;
+      if (error instanceof ApiFailure && (error.status === 401 || error.status === 403 || error.status === 404)) {
+        setState({ kind: "error", message: reasonOf(error) });
+        return;
+      }
       setDismissError(reasonOf(error));
     } finally {
       if (gen === genRef.current) setBusyKey(null);
@@ -168,7 +181,7 @@ export function RelatedIssuesSection({
     <section className={compact ? "iss-related iss-related-compact" : "iss-card iss-related"} role="group" aria-label={heading}>
       <div className="iss-related-head">
         {compact ? <strong>{heading}</strong> : <h2>{heading}</h2>}
-        <Button small disabled={state.kind === "loading"} onClick={() => void checkMatches()}>
+        <Button small disabled={state.kind === "loading" || busyKey !== null} onClick={() => void checkMatches()}>
           {state.kind === "loading"
             ? "Checking…"
             : state.kind === "ready"
@@ -210,7 +223,9 @@ export function RelatedIssuesSection({
 
           {shownCandidates.length === 0 ? (
             <p className="iss-quiet">
-              No likely related investigations found
+              {state.result.coverage.status === "partial"
+                ? "The check was incomplete. Try again to check the remaining issues"
+                : "No likely related investigations found"}
               {state.result.dismissed_count > 0 ? ` (${state.result.dismissed_count} dismissed locally)` : ""}.
             </p>
           ) : (
@@ -243,9 +258,13 @@ export function RelatedIssuesSection({
                     ) : null}
                     {cand.linked_threads.length > 0 ? (
                       <div className="iss-related-threads">
-                        {cand.linked_threads.map((threadId) => (
+                        {cand.linked_threads.filter((id) => {
+                          const thread = threads[id];
+                          return thread?.id === id && (!projectId || thread.project_id === projectId)
+                            && projects?.some((project) => project.id === thread.project_id);
+                        }).map((threadId) => (
                           <a key={threadId} className="iss-chip-btn" href={routeHref({ name: "thread", id: threadId })}>
-                            Open thread: {threads[threadId]?.title ?? threadId}
+                            Open thread: {threads[threadId]?.title ?? "Untitled thread"}
                           </a>
                         ))}
                       </div>
