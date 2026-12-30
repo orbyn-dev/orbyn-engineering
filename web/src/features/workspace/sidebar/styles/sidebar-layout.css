@@ -436,6 +436,7 @@ input.dialog-field-mono {
 li:hover > .thread-row .row-actions,
 li[data-selected] .thread-row .row-actions,
 .thread-row[data-revealed] .row-actions,
+.thread-row[data-menu-open] .row-actions,
 .thread-row:focus-visible .row-actions,
 .thread-row:has(:focus-visible) .row-actions {
   visibility: visible;
@@ -455,6 +456,7 @@ li[data-selected] .thread-row .row-actions,
   li:hover > .thread-row .row-actions,
   li[data-selected] .thread-row .row-actions,
   .thread-row[data-revealed] .row-actions,
+  .thread-row[data-menu-open] .row-actions,
   .thread-row:focus-visible .row-actions,
   .thread-row:has(:focus-visible) .row-actions {
     transition-delay: 0s !important;

@@ -39,8 +39,13 @@ export function WorkbenchBanners({
   locked,
   onCompare,
 }: WorkbenchBannersProps) {
+  const showConflict = Boolean(conflict && current && !diffActive);
+  const showDeleted = Boolean(deletedOnDisk && current && !diffActive);
+  if (!browserReadOnly && !agentLocked && !error && !recoveryLimited && !loading && !showConflict && !showDeleted) {
+    return null;
+  }
   return (
-    <>
+    <div className="code-banners">
       {browserReadOnly && (
         <div className="code-banner" data-tone="info" role="status">
           <span>Viewing in browser — editing, Git staging, and terminals require the Orbyn desktop app.</span>
@@ -60,13 +65,13 @@ export function WorkbenchBanners({
       )}
       {error && (
         <div className="code-banner" role="alert">
-          {error}
+          <span>{error}</span>
           <IconButton label="Dismiss error" onClick={() => session.store.setState({ error: "" })}><X size={14} /></IconButton>
         </div>
       )}
-      {recoveryLimited && <div className="code-banner" role="status">Some edits only live in this window. Save before reloading.</div>}
-      {loading && <div className="code-banner" role="status">Opening {loading}…</div>}
-      {conflict && current && !diffActive && (
+      {recoveryLimited && <div className="code-banner" role="status"><span>Some edits only live in this window. Save before reloading.</span></div>}
+      {loading && <div className="code-banner" role="status"><span>Opening {loading}…</span></div>}
+      {showConflict && current && (
         <div className="code-banner" role="alert">
           <span>{nameOf(current.file.path)} changed on disk</span>
           <span className="code-banner-actions">
@@ -74,7 +79,7 @@ export function WorkbenchBanners({
           </span>
         </div>
       )}
-      {deletedOnDisk && current && !diffActive && (
+      {showDeleted && current && (
         <div className="code-banner" data-tone="error" role="alert">
           <span>{nameOf(current.file.path)} was deleted on disk.</span>
           <span className="code-banner-actions">
@@ -85,7 +90,7 @@ export function WorkbenchBanners({
           </span>
         </div>
       )}
-    </>
+    </div>
   );
 }
 

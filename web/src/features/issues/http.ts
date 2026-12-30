@@ -1,6 +1,7 @@
 import { ApiFailure, request } from "../../api/client";
 import type { CommentIssue } from "../../generated/CommentIssue";
 import type { CreateIssue } from "../../generated/CreateIssue";
+import type { DismissIssueMatch } from "../../generated/DismissIssueMatch";
 import type { IssueKey } from "../../generated/IssueKey";
 import type { IssueWatch } from "../../generated/IssueWatch";
 import type { IssueSetStateInput } from "../../generated/IssueSetStateInput";
@@ -10,7 +11,7 @@ import type { ReactIssue } from "../../generated/ReactIssue";
 import type { SetProjectIssueTracker } from "../../generated/SetProjectIssueTracker";
 import type { StartIssueThread } from "../../generated/StartIssueThread";
 import type {
-  CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueQuery, IssueRef, IssueTarget, IssuesApi, ThreadDraft, TrackerKind, TrackerRow, TrackerScopes,
+  CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueMatchResult, IssueQuery, IssueRef, IssueTarget, IssuesApi, ThreadDraft, TrackerKind, TrackerRow, TrackerScopes,
 } from "./contract";
 import { assigneeIdsProblem, commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./model/edit";
 
@@ -38,6 +39,16 @@ const asArray = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T
 
 function target(issue: IssueTarget): URLSearchParams {
   return new URLSearchParams({ tracker: issue.tracker, scope: issue.scope, key: issue.key });
+}
+
+function matchFeatureAbsent(failure: unknown): boolean {
+  if (!(failure instanceof ApiFailure)) return false;
+  if (routeAbsent(failure.status, failure.code, failure.message)) return true;
+  return failure.status === 404 && (
+    failure.message === "issue_matching not found" ||
+    failure.message === "issues not found" ||
+    failure.message === "Not found."
+  );
 }
 
 /**
@@ -177,6 +188,18 @@ export function createHttpIssuesApi(): IssuesApi {
       return readDetail(await request<IssueDetail>("POST", "/api/issues/item/create", body));
     },
     react: async (issue, reaction, on) => readDetail(await request<IssueDetail>("POST", "/api/issues/item/react", { ...named(issue), reaction, on } satisfies ReactIssue)),
+    matches: async (issue, signal) => {
+      try {
+        return await request<IssueMatchResult>("GET", `/api/issues/matches?${target(issue)}`, undefined, signal);
+      } catch (failure) {
+        if (matchFeatureAbsent(failure)) return null;
+        throw failure;
+      }
+    },
+    dismissMatch: (source, candidate) =>
+      request<void>("POST", "/api/issues/matches/dismiss", { source: named(source), candidate: named(candidate) } satisfies DismissIssueMatch),
+    undismissMatch: (source, candidate) =>
+      request<void>("POST", "/api/issues/matches/undismiss", { source: named(source), candidate: named(candidate) } satisfies DismissIssueMatch),
   };
 }
 
@@ -248,5 +271,8 @@ export function createLiveIssuesApi(http: IssuesApi = createHttpIssuesApi()): Is
     templates: quiet(http.templates, []),
     create: strict(http.create),
     react: strict(http.react),
+    matches: quiet(http.matches, null),
+    dismissMatch: strict(http.dismissMatch),
+    undismissMatch: strict(http.undismissMatch),
   };
 }

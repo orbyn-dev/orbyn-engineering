@@ -172,6 +172,11 @@ impl PilotEnv {
         let path = dir.path().join("project");
         std::fs::create_dir_all(&path).unwrap();
         run_git(&path, &["init", "-q", "-b", "main"]);
+        run_git(&path, &["config", "--local", "user.name", "Pilot"]);
+        run_git(
+            &path,
+            &["config", "--local", "user.email", "pilot@example.invalid"],
+        );
         let head = commit_empty(&path, "init");
         let project = fixtures::project(&core, &path.to_string_lossy(), "PilotProj", true);
         core.store.trust_project(&project.id, "test").unwrap();

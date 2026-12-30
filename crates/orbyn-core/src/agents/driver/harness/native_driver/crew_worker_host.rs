@@ -70,6 +70,15 @@ impl ScopedWorkerHost {
         if !target.starts_with(&root) {
             return Err(deny(format!("path '{norm}' escapes isolated checkout")));
         }
+        if self.env.data_dir.as_deref().is_some_and(|data| {
+            crate::governance::protected_files::is_protected(data, &target)
+                || crate::governance::protected_files::is_protected(
+                    data,
+                    &self.env.parent_checkout.join(&norm),
+                )
+        }) {
+            return Err(deny("access to protected files is denied"));
+        }
         Ok((norm, target))
     }
 

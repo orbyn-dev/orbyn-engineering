@@ -90,6 +90,7 @@ pub use hub::EventHub;
 #[cfg(any(test, feature = "test-support"))]
 pub use migrations::MIGRATIONS;
 pub use plugins::StoredPluginState;
+pub use projects::compat as repo_compat;
 pub use projects::issue_trackers as project_issue_trackers;
 pub use projects::library::{
     EnvSetFields, EnvSetRow, MAX_ENV_SETS, MAX_PROMPTS, MAX_WORKFLOWS, PromptFields, PromptRow,

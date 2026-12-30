@@ -24,6 +24,7 @@ import { callKind, callLabel, callMs, callState, commandText, isDroppedOutputNot
 import { crewStartDiskLow } from "../../crew";
 import { Block } from "./blocks/Block";
 import { useRunRow } from "../../codemode";
+import { revealToolRow } from "./toolRowScroll";
 
 const KIND_ICONS: Record<CallKind, LucideIcon> = {
   command: SquareTerminal,
@@ -235,6 +236,10 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
             data-worker-summary={item.callId}
             aria-haspopup="dialog"
             aria-expanded={sheet !== null}
+            onFocus={(event) => {
+              props.onFocus();
+              if (sheet !== null) revealToolRow(event.currentTarget);
+            }}
             onClick={(event) => {
               const target = event.currentTarget;
               const isClosing = sheet !== null && document.querySelector(".pulls-sheet[data-closing]") !== null;
@@ -273,7 +278,11 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
           closeNow={!phone}
           onClose={() => {
             const closedSeq = sheet.seq;
+            const closingAnchor = sheet.anchor;
             setSheet((current) => (current?.seq === closedSeq ? null : current));
+            if (closingAnchor.isConnected && document.activeElement === closingAnchor) {
+              revealToolRow(closingAnchor);
+            }
           }}
         >
           {(dismiss) => (
@@ -440,14 +449,24 @@ export function trailKeys(event: React.KeyboardEvent<HTMLElement>, onCopied?: ()
   const at = rows.indexOf(target as HTMLButtonElement);
   const open = target.getAttribute("aria-expanded") === "true";
   switch (event.key) {
-    case "ArrowDown":
+    case "ArrowDown": {
       event.preventDefault();
-      rows[Math.min(at + 1, rows.length - 1)]?.focus();
+      const next = rows[Math.min(at + 1, rows.length - 1)];
+      if (next) {
+        next.focus({ preventScroll: true });
+        revealToolRow(next);
+      }
       break;
-    case "ArrowUp":
+    }
+    case "ArrowUp": {
       event.preventDefault();
-      rows[Math.max(at - 1, 0)]?.focus();
+      const prev = rows[Math.max(at - 1, 0)];
+      if (prev) {
+        prev.focus({ preventScroll: true });
+        revealToolRow(prev);
+      }
       break;
+    }
     case "ArrowRight":
       if (!open) {
         event.preventDefault();

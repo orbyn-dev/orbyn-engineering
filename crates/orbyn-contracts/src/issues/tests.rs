@@ -167,3 +167,43 @@ fn plain_detail() -> IssueDetail {
     )
     .unwrap()
 }
+
+#[test]
+fn issue_match_types_round_trip_with_snake_case_enums() {
+    let result: IssueMatchResult = serde_json::from_str(
+        r##"{
+            "source":{"tracker":"github","scope":"acme/app","key":"10"},
+            "source_updated_at":"2026-12-01T00:00:00Z",
+            "checked_at":"2026-12-02T00:00:00Z",
+            "candidates":[{
+                "issue":{
+                    "tracker":"github","scope":"acme/app","key":"7","display_key":"#7","title":"T",
+                    "url":"u","author":null,"state":{"category":"open","name":"Open"},
+                    "created_at":"c","updated_at":"u","assignees":[],"labels":[],"comment_count":0
+                },
+                "confidence":"high",
+                "score":85,
+                "reasons":[{"kind":"error_identifier","label":"Error code","evidence":"SQLITE_BUSY"}],
+                "conflicts":[],
+                "linked_threads":["thread-1"]
+            }],
+            "dismissed_count":1,
+            "missing_details":[],
+            "coverage":{"status":"partial","candidates_examined":12,"failed":[{"tracker":"github","message":"rate limited"}],"note":"Some details failed."}
+        }"##,
+    )
+    .unwrap();
+    assert_eq!(result.candidates[0].confidence, IssueMatchConfidence::High);
+    assert_eq!(
+        result.candidates[0].reasons[0].kind,
+        IssueMatchSignalKind::ErrorIdentifier
+    );
+    assert_eq!(result.coverage.status, IssueMatchCoverageStatus::Partial);
+
+    let dismiss: DismissIssueMatch = serde_json::from_str(
+        r#"{"source":{"tracker":"github","scope":"acme/app","key":"10"},"candidate":{"tracker":"github","scope":"acme/app","key":"7"}}"#,
+    )
+    .unwrap();
+    assert_eq!(dismiss.source.key, "10");
+    assert_eq!(dismiss.candidate.key, "7");
+}

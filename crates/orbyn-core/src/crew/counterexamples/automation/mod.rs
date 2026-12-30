@@ -11,8 +11,7 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CounterexampleFinding, CounterexampleFixture, FindingState, PermissionMode, RepairAssignment,
-    ScenarioStatus, Thread,
+    CounterexampleFinding, CounterexampleFixture, FindingState, RepairAssignment, ScenarioStatus,
 };
 use serde_json::json;
 
@@ -20,27 +19,12 @@ use super::tools::{repair_prompt, verifier_prompt};
 use crate::app::Core;
 use crate::crew::channel_runner::CrewDelegateOptions;
 use crate::error::{CoreError, Result};
-use crate::governance::approvals::RunScope;
-use crate::tools::mcp::McpBinding;
 use crate::util::{new_id, now};
 
+mod dispatch;
 mod verify;
 
-fn auto_binding(thread: &Thread, run_id: String) -> McpBinding {
-    McpBinding {
-        scope: RunScope {
-            run_id,
-            thread_id: thread.id.clone(),
-            project_id: thread.project_id.clone(),
-            engine: thread.engine.clone(),
-            family: thread.engine.clone(),
-            mode: PermissionMode::FullAccess,
-            write_scope: None,
-        },
-        permission_prompt: false,
-        skills: Vec::new(),
-    }
-}
+use dispatch::{auto_binding, task_id_of};
 
 fn is_test_scaffolding_fixture(fixture: CounterexampleFixture) -> bool {
     matches!(
@@ -49,14 +33,6 @@ fn is_test_scaffolding_fixture(fixture: CounterexampleFixture) -> bool {
             | CounterexampleFixture::InboxDraftPreservation
             | CounterexampleFixture::ChiefModelInheritance
     )
-}
-
-fn task_id_of(dispatched: &serde_json::Value) -> Result<String> {
-    dispatched
-        .get("task_id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| CoreError::Internal("the repair task was not queued".into()))
 }
 
 impl Core {
@@ -68,18 +44,29 @@ impl Core {
         project: &str,
         finding_id: &str,
     ) -> Result<()> {
+        self.counterexample_auto_dispatch_if(project, finding_id, || Ok(true))
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn counterexample_auto_dispatch_if(
+        self: &Arc<Self>,
+        project: &str,
+        finding_id: &str,
+        claim: impl FnOnce() -> Result<bool> + Send,
+    ) -> Result<bool> {
         self.counterexample_access(project)?;
         let _guard = self.crew.counterexamples.lock_repair_dispatch().await;
         let finding = self.store.counterexample_finding(project, finding_id)?;
         if finding.state != FindingState::Open || finding.assignment.is_some() {
-            return Ok(());
+            return Ok(false);
         }
         let Some(thread_id) = finding.thread_id.clone() else {
-            return Ok(());
+            return Ok(false);
         };
         let thread = self.store.thread(&thread_id)?;
         if thread.project_id != project {
-            return Ok(());
+            return Ok(false);
         }
         if let Ok(scenario) = self.store.counterexample_scenario(
             project,
@@ -89,18 +76,22 @@ impl Core {
             if is_test_scaffolding_fixture(scenario.spec.fixture) {
                 // Calibration and P6 hand-authored pages are test scaffolding, not product defects;
                 // their findings stay for a person and never enter the automatic repair loop.
-                return Ok(());
+                return Ok(false);
             }
             if scenario.status == ScenarioStatus::Draft
                 && !self.allows_provisional_counterexample_repair(project, scenario.spec.fixture)
             {
-                return Ok(());
+                return Ok(false);
             }
         }
         let (owner, verifier) = self
             .counterexample_auto_repair_bots(project)
             .await
             .map_err(|error| CoreError::Invalid(error.message))?;
+        // Claim after waiting for the dispatch lock and roster, before assigning the task.
+        if !claim()? {
+            return Ok(false);
+        }
         let verifier_id = verifier.id.clone();
         let prompt = repair_prompt(&finding, &owner, &verifier_id);
         let task_id = format!("task-{}", new_id());
@@ -194,7 +185,7 @@ impl Core {
                 "the queued repair task id did not match the recorded task".into(),
             ));
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Called for every settled channel bot task. A task linked to a finding advances the loop:

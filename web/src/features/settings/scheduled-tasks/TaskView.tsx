@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, ChevronLeft, CloudOff, Copy, Play, RefreshCw } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type RefObject } from "react";
 import { submitTaskAction, useTaskActions, useTaskRefresh } from "../../../product/tasks/taskActions";
 import { api } from "../api";
 import { serviceUrl } from "../api";
@@ -87,17 +87,182 @@ function RunRow({ run, now, projects }: { run: TaskRun; now: number; projects: r
   );
 }
 
-function Runs({ task }: { task: ScheduledTask }) {
+function isFocusLost(active: Element | null): boolean {
+  return !active || active === document.body || active === document.documentElement || !active.isConnected;
+}
+
+function canFocusControl(el: HTMLElement | null): el is HTMLElement {
+  return Boolean(el && el.isConnected && !(el as HTMLButtonElement).disabled && !el.closest("[hidden], [inert]"));
+}
+
+function focusAndReveal(el: HTMLElement): void {
+  el.focus({ preventScroll: true });
+  if (document.activeElement === el) {
+    el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
+}
+
+/**
+ * Keeps keyboard/pointer focus anchored across history Retry attempts: preserves or restores
+ * focus on Retry when a retry fails, returns focus to the selected history tab when Retry
+ * unmounts on recovery, and never steals focus if the user moved elsewhere while waiting.
+ */
+function useHistoryRetryFocus({
+  resourceKey, isError, refreshing, error, onRetry, selectedTabRef,
+}: {
+  resourceKey: string; isError: boolean; refreshing: boolean; error: unknown;
+  onRetry: () => void; selectedTabRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef(false);
+  const movedAwayRef = useRef(false);
+  const retryOwnedFocusRef = useRef(false);
+  const windowBlurredRef = useRef(false);
+  const prevKeyRef = useRef(resourceKey);
+  const wasErrorRef = useRef(isError);
+  const wasRefreshingRef = useRef(refreshing);
+  const prevErrorRef = useRef(error);
+  const [retrySeq, setRetrySeq] = useState(0);
+  const prevRetrySeqRef = useRef(retrySeq);
+
+  useEffect(() => {
+    if (!isError) return;
+    windowBlurredRef.current = false;
+    const onWindowBlur = () => { windowBlurredRef.current = true; };
+    const onWindowFocus = () => { windowBlurredRef.current = false; };
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      const onRetry = target === retryRef.current;
+      retryOwnedFocusRef.current = onRetry;
+      if (pendingRef.current) movedAwayRef.current = !onRetry;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || event.pointerType === "touch") return;
+      if (document.activeElement === retryRef.current) return;
+      const target = event.target as Node | null;
+      if (!target || !retryRef.current?.contains(target)) {
+        retryOwnedFocusRef.current = false;
+        if (pendingRef.current) movedAwayRef.current = true;
+      }
+    };
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [isError]);
+
+  useLayoutEffect(() => {
+    if (prevKeyRef.current !== resourceKey) {
+      prevKeyRef.current = resourceKey;
+      pendingRef.current = false;
+      movedAwayRef.current = false;
+      retryOwnedFocusRef.current = false;
+      wasErrorRef.current = isError;
+      wasRefreshingRef.current = refreshing;
+      prevErrorRef.current = error;
+      prevRetrySeqRef.current = retrySeq;
+      return;
+    }
+
+    const wasError = wasErrorRef.current;
+    const wasRefreshing = wasRefreshingRef.current;
+    const prevError = prevErrorRef.current;
+    const prevRetrySeq = prevRetrySeqRef.current;
+    wasErrorRef.current = isError;
+    wasRefreshingRef.current = refreshing;
+    prevErrorRef.current = error;
+    prevRetrySeqRef.current = retrySeq;
+
+    if (isError && refreshing) return;
+
+    const active = document.activeElement;
+    const lost = isFocusLost(active);
+
+    if (wasError && !isError) {
+      const shouldRestore = (pendingRef.current && !movedAwayRef.current) || retryOwnedFocusRef.current;
+      pendingRef.current = false;
+      movedAwayRef.current = false;
+      retryOwnedFocusRef.current = false;
+      if (shouldRestore && lost && canFocusControl(selectedTabRef.current)) {
+        focusAndReveal(selectedTabRef.current);
+      }
+      return;
+    }
+
+    if (isError && pendingRef.current && ((wasRefreshing && !refreshing) || error !== prevError || retrySeq !== prevRetrySeq)) {
+      const moved = movedAwayRef.current;
+      pendingRef.current = false;
+      movedAwayRef.current = false;
+      const retry = retryRef.current;
+      if (!moved && canFocusControl(retry) && (lost || active === retry)) {
+        if (lost) focusAndReveal(retry);
+      }
+    }
+  }, [resourceKey, isError, refreshing, error, retrySeq, selectedTabRef]);
+
+  return {
+    ref: retryRef,
+    onClick: () => {
+      const active = document.activeElement;
+      const retry = retryRef.current;
+      pendingRef.current = (retry !== null && active === retry) || isFocusLost(active);
+      movedAwayRef.current = false;
+      setRetrySeq((seq) => seq + 1);
+      onRetry();
+    },
+    onFocus: () => {
+      retryOwnedFocusRef.current = true;
+    },
+    onBlur: (event: ReactFocusEvent<HTMLButtonElement>) => {
+      const target = event.currentTarget;
+      const related = event.relatedTarget;
+      if (related instanceof Node && related !== target) {
+        retryOwnedFocusRef.current = false;
+        if (pendingRef.current) movedAwayRef.current = true;
+        return;
+      }
+      if (related === null) {
+        queueMicrotask(() => {
+          if (!windowBlurredRef.current && target.isConnected && document.activeElement !== target) {
+            retryOwnedFocusRef.current = false;
+            if (pendingRef.current) movedAwayRef.current = true;
+          }
+        });
+      }
+    },
+  };
+}
+
+function HistoryError({ message, retryButtonProps }: { message: string; retryButtonProps: ReturnType<typeof useHistoryRetryFocus> }) {
+  return (
+    <p className="banner banner-err" role="alert">
+      <AlertTriangle size={14} aria-hidden />{message}
+      <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} {...retryButtonProps}>Retry</NativeButton>
+    </p>
+  );
+}
+
+function Runs({ task, selectedTabRef }: { task: ScheduledTask; selectedTabRef: RefObject<HTMLButtonElement | null> }) {
   const runs = useAsync(`task-runs:${task.id}`, (signal) => api.taskRuns(task.id, signal), { keep: true });
   const projects = useVisibleProjects();
   useTaskRefresh(runs.reload);
+  const retryButtonProps = useHistoryRetryFocus({
+    resourceKey: `task-runs:${task.id}`,
+    isError: runs.status === "error",
+    refreshing: runs.refreshing,
+    error: runs.error,
+    onRetry: () => { void runs.reload(); },
+    selectedTabRef,
+  });
   if (runs.status === "loading") return <Loading label="Loading runs" rows={3} />;
-  if (runs.status === "error") {
-    return (
-      <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />Couldn't load runs.
-        <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={runs.reload}>Retry</NativeButton></p>
-    );
-  }
+  if (runs.status === "error") return <HistoryError message="Couldn't load runs." retryButtonProps={retryButtonProps} />;
   if (runs.data.length === 0) return <Empty title="No runs yet."><p>Runs appear here once the task has run.</p></Empty>;
   const now = Date.now();
   return (
@@ -140,17 +305,20 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
   );
 }
 
-function Deliveries({ task }: { task: ScheduledTask }) {
+function Deliveries({ task, selectedTabRef }: { task: ScheduledTask; selectedTabRef: RefObject<HTMLButtonElement | null> }) {
   const address = useAsync(`webhook:${task.id}`, (signal) => api.taskWebhook(task.id, signal), { keep: true });
   const deliveries = useAsync(`deliveries:${task.id}`, (signal) => api.taskDeliveries(task.id, signal), { keep: true });
   useTaskRefresh(deliveries.reload);
+  const retryButtonProps = useHistoryRetryFocus({
+    resourceKey: `deliveries:${task.id}`,
+    isError: deliveries.status === "error",
+    refreshing: deliveries.refreshing,
+    error: deliveries.error,
+    onRetry: () => { void deliveries.reload(); },
+    selectedTabRef,
+  });
   if (deliveries.status === "loading") return <Loading label="Loading deliveries" rows={3} />;
-  if (deliveries.status === "error") {
-    return (
-      <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />Couldn't load deliveries.
-        <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={deliveries.reload}>Retry</NativeButton></p>
-    );
-  }
+  if (deliveries.status === "error") return <HistoryError message="Couldn't load deliveries." retryButtonProps={retryButtonProps} />;
   if (deliveries.data.length === 0) {
     const none = task.schedule.kind !== "webhook" || (address.status === "ready" && !address.data.configured);
     return <Empty title="No deliveries yet."><p>{none ? "Create an address to receive them." : "When a service calls the address, each call shows here."}</p></Empty>;
@@ -340,6 +508,7 @@ export function TaskView({ task, refreshing = false, onBack, onEdit }: { task: S
     ? [{ id: "runs", label: "Runs" }, { id: "deliveries", label: "Webhook deliveries" }]
     : [{ id: "runs", label: "Runs" }];
   const activeTab: Tab = hook ? tab : "runs";
+  const activeTabRef = useRef<HTMLButtonElement>(null);
   const [runsVersion, setRunsVersion] = useState(0);
   useLayoutEffect(() => useTaskActions.subscribe((now, before) => {
     if (before.get(task.id) === "run" && !now.has(task.id)) setRunsVersion((version) => version + 1);
@@ -372,12 +541,12 @@ export function TaskView({ task, refreshing = false, onBack, onEdit }: { task: S
       {hook ? <WebhookAddressRow task={task} offline={offline} /> : null}
       <div role="tablist" aria-label="History" className="set-tabs" onKeyDown={(event) => tabKeys(event, (at) => setTab(tabs[at]?.id ?? "runs"))}>
         {tabs.map((entry) => (
-          <button key={entry.id} type="button" role="tab" id={`task-tab-${entry.id}`} aria-selected={activeTab === entry.id} aria-controls={`task-panel-${entry.id}`}
+          <button key={entry.id} ref={activeTab === entry.id ? activeTabRef : undefined} type="button" role="tab" id={`task-tab-${entry.id}`} aria-selected={activeTab === entry.id} aria-controls={`task-panel-${entry.id}`}
             tabIndex={activeTab === entry.id ? 0 : -1} onClick={() => setTab(entry.id)}>{entry.label}</button>
         ))}
       </div>
       <div role="tabpanel" id={`task-panel-${activeTab}`} aria-labelledby={`task-tab-${activeTab}`}>
-        {activeTab === "runs" ? <Runs key={runsVersion} task={task} /> : <Deliveries task={task} />}
+        {activeTab === "runs" ? <Runs key={runsVersion} task={task} selectedTabRef={activeTabRef} /> : <Deliveries task={task} selectedTabRef={activeTabRef} />}
       </div>
     </>
   );

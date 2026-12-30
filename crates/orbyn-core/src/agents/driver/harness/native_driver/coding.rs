@@ -399,6 +399,7 @@ impl CodingHostPort {
             checkout.clone(),
             edit_gate,
         )
+        .with_data_dir(data_dir.clone())
         .with_edit_enabled(policy.edit_enabled);
 
         let cmd_gate: Arc<dyn CommandApprovalGate> =
