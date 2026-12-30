@@ -3,6 +3,32 @@ import type { ProviderConfigPreview } from "../../../../../../generated/Provider
 import { useDraftValue } from "../../state/providerDrafts";
 import type { ConfigMcpEdit } from "./providerConfigMcpUi";
 
+/** Drops only the exact MCP edit objects included in an acknowledged write, preserving any newer edits. */
+export function withoutAcknowledgedMcpEdits(
+  current: readonly ConfigMcpEdit[],
+  acknowledged: readonly ConfigMcpEdit[],
+): ConfigMcpEdit[] {
+  if (current === acknowledged) return [];
+  if (acknowledged.length === 0) return [...current];
+  const acked = new Set(acknowledged);
+  return current.filter((item) => !acked.has(item));
+}
+
+/** Drops only draft keys whose current values still match the acknowledged write snapshot. */
+export function withoutAcknowledgedDrafts(
+  current: Record<string, string>,
+  acknowledged: Record<string, string>,
+): Record<string, string> {
+  if (current === acknowledged) return {};
+  const remaining: Record<string, string> = {};
+  for (const [key, value] of Object.entries(current)) {
+    if (!Object.hasOwn(acknowledged, key) || acknowledged[key] !== value) {
+      remaining[key] = value;
+    }
+  }
+  return remaining;
+}
+
 export function useConfigPreview(slot: string, mcpEdits: ConfigMcpEdit[]) {
   const [storedPreview, storePreview] = useDraftValue<ProviderConfigPreview | null>(`${slot}:preview`, null);
   // Write-only MCP fields never enter the shared draft cache. Their preview must
@@ -14,5 +40,9 @@ export function useConfigPreview(slot: string, mcpEdits: ConfigMcpEdit[]) {
     setMcpPreview(transient);
     storePreview(transient ? null : result);
   };
-  return { preview, setPreview };
+  const clearAcknowledgedPreview = (acknowledged: ProviderConfigPreview) => {
+    setMcpPreview((current) => (current?.result === acknowledged ? null : current));
+    storePreview((current) => (current === acknowledged ? null : current));
+  };
+  return { preview, setPreview, clearAcknowledgedPreview };
 }

@@ -11,7 +11,7 @@ import { NativeButton } from "../../../../../ui/native";
 import { ApiFailure, api } from "../../../api";
 import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
-import { useConfigPreview } from "./mcp/useConfigPreview";
+import { useConfigPreview, withoutAcknowledgedDrafts, withoutAcknowledgedMcpEdits } from "./mcp/useConfigPreview";
 import { useDraftValue } from "../state/providerDrafts";
 import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, resetBlockedReasonOf, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
 import { ConfigMcpSection, McpPreviewTable, configMcpOf, type ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
@@ -43,12 +43,14 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
   const [ownership, setOwnership] = useDraftValue<"orbyn" | "edit">(`${slot}:ownership`, "orbyn");
   const [drafts, setDrafts] = useDraftValue<Record<string, string>>(`${slot}:drafts`, {});
   const [mcpEdits, setMcpEdits] = useState<ConfigMcpEdit[]>([]);
-  const { preview, setPreview } = useConfigPreview(slot, mcpEdits);
+  const { preview, setPreview, clearAcknowledgedPreview } = useConfigPreview(slot, mcpEdits);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ConfigConflict | null>(null);
   const [notice, setConfigNotice] = useState<ConfigNotice | null>(null);
   const [edits, setEdits] = useDraftValue<ConfigEdit[] | null>(`${slot}:edits`, null);
-  const [busy, setBusy] = useState<"preview" | "apply" | "reset" | "keep" | "restore" | null>(null);
+  const [busy, setBusyState] = useState<"preview" | "apply" | "reset" | "keep" | "restore" | null>(null);
+  const busyRef = useRef(busy);
+  const setBusy = (next: "preview" | "apply" | "reset" | "keep" | "restore" | null) => { busyRef.current = next; setBusyState(next); };
   const [confirmReset, setConfirmReset] = useState(false);
   const conflictRecoveryRef = useRef<HTMLButtonElement | null>(null);
   const focusConflictRef = useRef(false);
@@ -137,48 +139,44 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
     return apiFailure;
   };
   const applyPreview = async (edits: ConfigEdit[], previewed: ProviderConfigPreview) => {
+    if (busyRef.current !== null) return;
     captureTrigger();
     setBusy("apply");
+    const sentDrafts = drafts;
+    const sentMcpEdits = mcpEdits;
     try {
-      const result = await api.writeProviderConfig(target, {
-        edits,
-        expected_generation: previewed.config.generation ?? "",
-        ...configMcp(mcpEdits),
-      });
+      const result = await api.writeProviderConfig(target, { edits, expected_generation: previewed.config.generation ?? "", ...configMcp(sentMcpEdits) });
       config.setData(result.config);
-      setDrafts({});
-      clearMcp();
-      setPreview(null);
-      setEdits(null);
+      setDrafts((current) => withoutAcknowledgedDrafts(current, sentDrafts));
+      setMcpEdits((current) => withoutAcknowledgedMcpEdits(current, sentMcpEdits));
+      if (sentMcpEdits.length > 0) setMcpError(null);
+      clearAcknowledgedPreview(previewed);
+      setEdits((current) => (current === edits ? null : current));
       setConflict(null);
       const totalChanges = result.changes.length + (result.mcp_changes?.length ?? 0);
-      setConfigNotice({
-        tone: "ok",
-        title: result.unchanged ? "Nothing changed" : `Written · ${totalChanges} change${totalChanges === 1 ? "" : "s"}`,
-        text: writeSuccessText(result),
-      });
+      setConfigNotice({ tone: "ok", title: result.unchanged ? "Nothing changed" : `Written · ${totalChanges} change${totalChanges === 1 ? "" : "s"}`, text: writeSuccessText(result) });
     } catch (failure) {
       const apiFailure = describeFailure(failure);
-      if (apiFailure.code === "config_conflict") await enterConflict(apiFailure, edits, false);
-      else {
-        reportFailure(apiFailure, "Couldn't write the profile");
-        void config.reload();
-      }
+      if (apiFailure.code === "config_conflict") await enterConflict(apiFailure, edits, false, sentMcpEdits);
+      else { reportFailure(apiFailure, "Couldn't write the profile"); void config.reload(); }
     } finally {
       setBusy(null);
     }
   };
   const runPreview = async () => {
+    if (busyRef.current !== null) return;
     if (!view || totalPending === 0 || blocked) {
       setConfigNotice({ tone: "warn", title: invalid || mcpError ? "Fix the highlighted value" : "Nothing to preview", text: invalid || mcpError ? "Fix the highlighted value before previewing. Nothing is written." : "Change at least one managed value or stage an MCP server change first." });
       return;
     }
     setBusy("preview");
     setConfigNotice(null);
+    const submittedEdits = pendingEdits;
+    const submittedMcp = mcpEdits;
     try {
-      const result = await api.previewProviderConfig(target, { edits: pendingEdits, reset: false, ...configMcp(mcpEdits) });
-      setPreview(result);
-      setEdits(pendingEdits);
+      const result = await api.previewProviderConfig(target, { edits: submittedEdits, reset: false, ...configMcp(submittedMcp) });
+      setPreview(result, submittedMcp);
+      setEdits(submittedEdits);
       setConflict(null);
     } catch (failure) {
       reportFailure(failure, "Couldn't preview the change");
@@ -187,7 +185,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
     }
   };
   const captureTrigger = () => { conflictTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; };
-  const openResetConfirm = () => { captureTrigger(); setConfirmReset(true); };
+  const openResetConfirm = () => { if (busyRef.current !== null) return; captureTrigger(); setConfirmReset(true); };
   const runReset = async (expected: string): Promise<void> => {
     setBusy("reset");
     try {
@@ -212,7 +210,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
     }
   };
   const reReadAndCompare = async () => {
-    if (!conflict) return;
+    if (!conflict || busyRef.current !== null) return;
     setBusy("keep");
     try {
       const fresh = await api.providerConfig(target);
@@ -237,7 +235,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
     }
   };
   const keepMyVersion = async () => {
-    if (!conflict) return;
+    if (!conflict || busyRef.current !== null) return;
     captureTrigger();
     setBusy("keep");
     try {
@@ -288,12 +286,10 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
     setBusy: (next) => setBusy(next),
   });
 
-  const discardPreview = () => {
-    clearDrafts();
-    setConfigNotice(null);
-  };
+  const discardPreview = () => { if (busyRef.current !== null) return; clearDrafts(); setConfigNotice(null); };
 
   const changeOwnership = (next: "orbyn" | "edit") => {
+    if (busyRef.current !== null) return;
     if (next === "edit" && readOnlyConfig) return;
     setOwnership(next);
     if (next === "orbyn") clearDrafts();
@@ -301,13 +297,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
     setConflict(null);
   };
 
-  if (config.status === "loading" && !view) {
-    return (
-      <div className="pw-config">
-        <p className="pw-muted" role="status">Reading configuration…</p>
-      </div>
-    );
-  }
+  if (config.status === "loading" && !view) return <div className="pw-config"><p className="pw-muted" role="status">Reading configuration…</p></div>;
   if (!view) {
     return (
       <div className="pw-config">
@@ -377,14 +367,14 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
           <fieldset className="pw-radio-group" aria-describedby="pw-config-ownership-note">
             <legend className="pw-sr-only">Config ownership</legend>
             <label className={ownership === "orbyn" ? "pw-radio is-selected" : "pw-radio"}>
-              <input type="radio" name="pw-config-ownership" value="orbyn" aria-label="Orbyn-only defaults" checked={ownership === "orbyn"} onChange={() => changeOwnership("orbyn")} />
+              <input type="radio" name="pw-config-ownership" value="orbyn" aria-label="Orbyn-only defaults" disabled={busy !== null} checked={ownership === "orbyn"} onChange={() => changeOwnership("orbyn")} />
               <span>
                 <b>Orbyn-only defaults</b>
                 <small>Provider files stay untouched; Orbyn applies the saved values itself.</small>
               </span>
             </label>
             <label className={ownership === "edit" ? "pw-radio is-selected" : "pw-radio"}>
-              <input type="radio" name="pw-config-ownership" value="edit" aria-label="Edit supported profile" checked={ownership === "edit"} onChange={() => changeOwnership("edit")} />
+              <input type="radio" name="pw-config-ownership" value="edit" aria-label="Edit supported profile" disabled={busy !== null} checked={ownership === "edit"} onChange={() => changeOwnership("edit")} />
               <span>
                 <b>Edit supported profile</b>
                 <small>{view.exists ? `${fileLabel} · supported · preview, validate, write atomically.` : `${fileLabel} · does not exist yet; a write creates it.`}</small>
@@ -440,7 +430,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
           mcpPendingCount={mcpEdits.length}
           mcpBlocked={mcpError !== null}
           errors={validation}
-          onDraft={(key, value) => { setDrafts({ ...drafts, [key]: value }); if (preview) clearPreview(); }}
+          onDraft={(key, value) => { if (busyRef.current !== null) return; setDrafts({ ...drafts, [key]: value }); if (preview) clearPreview(); }}
           onPreview={() => void runPreview()}
           onReset={openResetConfirm}
         />
@@ -450,8 +440,9 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
           mcp={configMcpOf(view)}
           editing={editing}
           readOnly={readOnly}
+          busy={busy !== null}
           edits={mcpEdits}
-          onEdits={(next) => { setMcpEdits(next); setMcpError(null); if (preview) clearPreview(); }}
+          onEdits={(next) => { if (busyRef.current !== null) return; setMcpEdits(next); setMcpError(null); if (preview) clearPreview(); }}
           onError={setMcpError}
         />
       ) : null}
@@ -549,7 +540,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       {!editing && supported && !readOnly ? (
         <>
           <div className="pw-controls">
-            <NativeButton size="sm" variant="primary" data-config-edit onClick={() => changeOwnership("edit")}>Edit supported profile</NativeButton>
+            <NativeButton size="sm" variant="primary" data-config-edit disabled={busy !== null} onClick={() => changeOwnership("edit")}>Edit supported profile</NativeButton>
             <NativeButton size="sm" data-config-reset disabled={!view.generation || busy !== null || resetBlockedReason !== null} aria-describedby={resetBlockedReason ? "pw-config-reset-reason" : undefined} onClick={openResetConfirm}>Reset to Orbyn defaults</NativeButton>
           </div>
           {resetBlockedReason ? <p id="pw-config-reset-reason" className="pw-muted" data-config-reset-blocked>{resetBlockedReason}</p> : null}

@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../../mock/api";
 import { useConnection } from "../../../../../product/state/connection";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { installMockFetch } from "../../../../../test-support";
-import { wireWrites } from "../../../../../wire.test-support";
+import { holdFetch, wireWrites } from "../../../../../wire.test-support";
+import { withoutAcknowledgedDrafts, withoutAcknowledgedMcpEdits } from "../areas/mcp/useConfigPreview";
 import { ProvidersSection } from "../../Providers";
 
 /** Round-28: Codex MCP server editing in Config — names/transports only; command/args/url are write-only and never echoed. */
@@ -323,5 +324,197 @@ describe("Codex MCP server editing in Config (Round-28)", () => {
 
     const css = readFileSync(join(process.cwd(), "src/features/settings/providers/workspace/providerAreas.css"), "utf8");
     expect(css).toMatch(/\.pw-table\.pw-preview-table tbody td:last-child:nth-child\(even\)\s*\{\s*grid-column:\s*1 \/ -1;\s*\}/);
+  });
+
+  it("reserves names with pending removals against conflicting renames and adds while keeping the removal queued", async () => {
+    const user = await openMcp("providers-codex-mcp");
+    await user.click(screen.getByRole("button", { name: "Remove linear" }));
+    const pendingItems = () => [...document.querySelectorAll("[data-mcp-pending] li")].map((li) => `${li.getAttribute("data-mcp-pending-action")}:${li.getAttribute("data-mcp-pending-name")}`);
+    expect(pendingItems()).toEqual(["remove:linear"]);
+
+    // Attempt to rename notion -> linear while Remove linear is pending.
+    const editForm = await editRow(user, "notion");
+    await user.type(within(editForm).getByLabelText("New name (optional)"), "linear");
+    await user.click(within(editForm).getByRole("button", { name: "Save server" }));
+    const renameAlert = document.querySelector("[data-mcp-error]") as HTMLElement;
+    expect(renameAlert).toHaveAttribute("role", "alert");
+    expect(renameAlert).toHaveTextContent("MCP server `linear` is reserved while its removal is pending.");
+    expect(screen.getByRole("button", { name: "Preview changes" })).toBeDisabled();
+    expect(pendingItems()).toEqual(["remove:linear"]);
+    expect(document.querySelector("[data-mcp-pending]")?.textContent).not.toContain("notion → linear");
+    await user.click(within(editForm).getByRole("button", { name: "Cancel" }));
+
+    // Attempt to add a server with the reserved name (with surrounding spaces).
+    const addForm = await fillAdd(user, { name: " linear ", command: "linear-cli" });
+    const addAlert = document.querySelector("[data-mcp-error]") as HTMLElement;
+    expect(addAlert).toHaveAttribute("role", "alert");
+    expect(addAlert).toHaveTextContent("MCP server `linear` is reserved while its removal is pending.");
+    expect(pendingItems()).toEqual(["remove:linear"]);
+    await user.click(within(addForm).getByRole("button", { name: "Cancel" }));
+
+    // Preview still contains only the intact removal.
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    const table = await screen.findByRole("table", { name: "MCP server changes" });
+    const previewRows = [...table.querySelectorAll("tbody tr")];
+    expect(previewRows).toHaveLength(1);
+    expect(previewRows[0]).toHaveAttribute("data-mcp-change-action", "remove");
+    expect(previewRows[0]).toHaveAttribute("data-mcp-change-name", "linear");
+  });
+
+  it("preserves both a queued removal and a subsequent non-conflicting rename in order", async () => {
+    const user = await openMcp("providers-codex-mcp");
+    await user.click(screen.getByRole("button", { name: "Remove linear" }));
+    const editForm = await editRow(user, "notion");
+    await user.type(within(editForm).getByLabelText("New name (optional)"), "notion-web");
+    await user.click(within(editForm).getByRole("button", { name: "Save server" }));
+
+    const pendingRows = [...document.querySelectorAll("[data-mcp-pending] li")];
+    expect(pendingRows.map((row) => [row.getAttribute("data-mcp-pending-action"), row.getAttribute("data-mcp-pending-name"), row.querySelector("b")?.textContent])).toEqual([
+      ["remove", "linear", "Remove linear"],
+      ["update", "notion", "Update notion → notion-web"],
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    const table = await screen.findByRole("table", { name: "MCP server changes" });
+    const previewRows = [...table.querySelectorAll("tbody tr")];
+    expect(previewRows.map((row) => [row.getAttribute("data-mcp-change-action"), row.getAttribute("data-mcp-change-name"), row.querySelector("th")?.textContent])).toEqual([
+      ["remove", "linear", "linear"],
+      ["update", "notion", "notion → notion-web"],
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    expect(await screen.findByText("Written · 2 changes")).toBeVisible();
+    expect(puts()[0]?.body).toEqual({
+      edits: [],
+      mcp_edits: [
+        { action: "remove", name: "linear" },
+        { action: "update", name: "notion", rename_to: "notion-web" },
+      ],
+      expected_generation: "sha256:codex-7f3a",
+    });
+    expect(rows()).toEqual(["filesystem:stdio", "notion-web:http"]);
+  });
+
+  it("disables MCP controls during a delayed Apply, ignores concurrent mutations, and keeps unacknowledged edits intact", async () => {
+    const user = await openMcp("providers-codex-mcp");
+    await user.click(screen.getByRole("button", { name: "Remove linear" }));
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("table", { name: "MCP server changes" });
+
+    const held = holdFetch("PUT", "/api/engines/codex/config", { times: 1 });
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0]?.body).toEqual({
+      edits: [],
+      mcp_edits: [{ action: "remove", name: "linear" }],
+      expected_generation: "sha256:codex-7f3a",
+    });
+
+    // All add/edit/remove/discard/apply controls must be disabled while Apply is in flight.
+    for (const label of [
+      "Add MCP server",
+      "Edit filesystem",
+      "Remove filesystem",
+      "Edit linear",
+      "Remove linear",
+      "Edit notion",
+      "Remove notion",
+      "Discard Remove linear",
+      "Apply changes",
+      "Discard preview",
+    ]) {
+      expect(screen.getByRole("button", { name: label })).toBeDisabled();
+    }
+
+    // Even if triggered programmatically while applying, mutations are ignored.
+    fireEvent.click(screen.getByRole("button", { name: "Remove notion" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit notion" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard Remove linear" }));
+    expect([...document.querySelectorAll("[data-mcp-pending] li")]).toHaveLength(1);
+    expect(screen.queryByRole("group", { name: "Edit MCP server notion" })).toBeNull();
+
+    held.release();
+    expect(await screen.findByText("Written · 1 change")).toBeVisible();
+    expect(rows()).toEqual(["filesystem:stdio", "notion:http"]);
+    expect(document.querySelector("[data-mcp-pending]")).toBeNull();
+
+    // Snapshot reconciliation preserves any unacknowledged edits alongside acknowledged ones.
+    const removeLinear = { action: "remove" as const, name: "linear" };
+    const removeNotion = { action: "remove" as const, name: "notion" };
+    expect(withoutAcknowledgedMcpEdits([removeLinear, removeNotion], [removeLinear])).toEqual([removeNotion]);
+    expect(withoutAcknowledgedMcpEdits([removeLinear], [removeLinear])).toEqual([]);
+    const ackedDrafts = { model: "model-a" };
+    expect(withoutAcknowledgedDrafts(ackedDrafts, ackedDrafts)).toEqual({});
+    expect(withoutAcknowledgedDrafts({ model: "model-a", effort: "high" }, ackedDrafts)).toEqual({ effort: "high" });
+    expect(withoutAcknowledgedDrafts({ model: "model-b" }, ackedDrafts)).toEqual({ model: "model-b" });
+  });
+
+  it("reserves pending-rename source names against other servers while allowing re-editing the same server's queued rename", async () => {
+    const user = await openMcp("providers-codex-mcp");
+    const linearForm = await editRow(user, "linear");
+    await user.type(within(linearForm).getByLabelText("New name (optional)"), "linear-old");
+    await user.click(within(linearForm).getByRole("button", { name: "Save server" }));
+
+    // Another server cannot reuse the original name while the rename is pending.
+    const notionConflict = await editRow(user, "notion");
+    await user.type(within(notionConflict).getByLabelText("New name (optional)"), "linear");
+    await user.click(within(notionConflict).getByRole("button", { name: "Save server" }));
+    expect(document.querySelector("[data-mcp-error]")).toHaveTextContent("MCP server `linear` is reserved while its rename is pending.");
+    await user.click(within(notionConflict).getByRole("button", { name: "Cancel" }));
+
+    const addConflict = await fillAdd(user, { name: "linear", command: "linear-cli" });
+    expect(document.querySelector("[data-mcp-error]")).toHaveTextContent("MCP server `linear` is reserved while its rename is pending.");
+    await user.click(within(addConflict).getByRole("button", { name: "Cancel" }));
+
+    // Re-editing a server with a queued rename to the same target name + updated connection succeeds.
+    const notionFirst = await editRow(user, "notion");
+    await user.type(within(notionFirst).getByLabelText("New name (optional)"), "notion-v2");
+    await user.click(within(notionFirst).getByRole("button", { name: "Save server" }));
+
+    const notionSecond = await editRow(user, "notion");
+    await user.type(within(notionSecond).getByLabelText("New name (optional)"), "notion-v2");
+    await user.type(within(notionSecond).getByLabelText("URL"), "https://notion-v2.example/mcp");
+    await user.click(within(notionSecond).getByRole("button", { name: "Save server" }));
+    expect(document.querySelector("[data-mcp-error]")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("table", { name: "MCP server changes" });
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    expect(await screen.findByText("Written · 2 changes")).toBeVisible();
+    expect(puts()[0]?.body).toEqual({
+      edits: [],
+      mcp_edits: [
+        { action: "update", name: "linear", rename_to: "linear-old" },
+        { action: "update", name: "notion", rename_to: "notion-v2", url: "https://notion-v2.example/mcp" },
+      ],
+      expected_generation: "sha256:codex-7f3a",
+    });
+  });
+
+  it("keeps pending MCP edits intact for retry when Apply fails", async () => {
+    const user = await openMcp("providers-codex-mcp");
+    await user.click(screen.getByRole("button", { name: "Remove linear" }));
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("table", { name: "MCP server changes" });
+
+    const prevFetch = globalThis.fetch;
+    let failNextPut = true;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (failNextPut && String(url) === "/api/engines/codex/config" && (init?.method ?? "GET") === "PUT") {
+        failNextPut = false;
+        return new Response(JSON.stringify({ code: "internal_error", message: "Temporary write failure" }), { status: 500 });
+      }
+      return prevFetch(url, init);
+    }));
+
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    expect(await screen.findByText("Couldn't write the profile")).toBeVisible();
+    expect(document.querySelector("[data-mcp-pending]")).toHaveTextContent("Remove linear");
+    expect(screen.getByRole("button", { name: "Apply changes" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Remove notion" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    expect(await screen.findByText("Written · 1 change")).toBeVisible();
+    expect(rows()).toEqual(["filesystem:stdio", "notion:http"]);
   });
 });
