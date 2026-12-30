@@ -46,6 +46,38 @@ async fn snapshot(path: &str) -> Result<(String, String)> {
 }
 
 impl Core {
+    pub(super) fn repair_guard(
+        &self,
+        finding: &CounterexampleFinding,
+    ) -> Result<Option<(String, String)>> {
+        use orbyn_crew::maintenance::{JobIdentityInput, MaintenanceWorkflow, compute_job_key};
+        if !guarded(finding) {
+            return Ok(None);
+        }
+        let policy = self
+            .store
+            .get_maintenance_policy(&finding.project_id)?
+            .ok_or_else(|| stale("Repair policy unavailable."))?;
+        let digest = if finding.attempts == 0 {
+            finding.digest.clone()
+        } else {
+            format!(
+                "{}:attempt:{}",
+                finding.digest,
+                finding.attempts.saturating_add(1)
+            )
+        };
+        let key = compute_job_key(&JobIdentityInput {
+            project_id: finding.project_id.clone(),
+            workflow: MaintenanceWorkflow::Counterexamples,
+            source_revision: finding.source_revision.clone(),
+            trigger_evidence_digest: digest,
+            policy_version: policy.policy_version.clone(),
+            schedule_bucket: None,
+        });
+        Ok(Some((key, policy.policy_version)))
+    }
+
     /// Called for every settled channel bot task. A task linked to a finding advances the loop:
     /// the owner's task queues the independent verifier; the verifier's task claims and runs the
     /// fresh verification. Unrelated tasks are ignored.
@@ -139,10 +171,11 @@ impl Core {
                 "The repair checkout does not include the finding revision.",
             ));
         }
-        self.store.counterexample_transition_finding(
+        self.store.counterexample_transition_for_repair(
             &finding.project_id,
             &finding.id,
             "freeze-repair-base",
+            self.repair_guard(&finding)?,
             |row| {
                 let a = row
                     .assignment
@@ -186,10 +219,11 @@ impl Core {
         {
             return Err(stale("No new repair tree in the source repository."));
         }
-        self.store.counterexample_transition_finding(
+        self.store.counterexample_transition_for_repair(
             &finding.project_id,
             &finding.id,
             "capture-repair-commit",
+            self.repair_guard(&finding)?,
             |row| {
                 let a = row
                     .assignment

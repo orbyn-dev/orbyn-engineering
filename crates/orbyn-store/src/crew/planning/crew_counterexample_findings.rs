@@ -159,9 +159,39 @@ impl Store {
         action: &str,
         change: impl FnOnce(&mut CounterexampleFinding) -> Result<()>,
     ) -> Result<CounterexampleFinding> {
+        self.counterexample_transition_for_repair(project, id, action, None, change)
+    }
+
+    /// Keep job cancellation and policy changes ordered with the finding transition.
+    /// The key binds the finding, revision, attempt and exact policy that authorized the task.
+    pub fn counterexample_transition_for_repair(
+        &self,
+        project: &str,
+        id: &str,
+        action: &str,
+        guard: Option<(String, String)>,
+        change: impl FnOnce(&mut CounterexampleFinding) -> Result<()>,
+    ) -> Result<CounterexampleFinding> {
         self.commit(|tx, _| {
             check(tx, project)?;
             let mut record = finding_record(tx, project, id)?;
+            if let Some((key, version)) = guard {
+                let authorized: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM crew_maintenance_jobs j
+                       JOIN crew_maintenance_policies p ON j.project_id=p.project_id
+                      WHERE j.project_id=?1 AND j.job_key=?2 AND p.policy_version=?3
+                        AND j.feature_key=?4 AND j.source_revision=?5 AND j.status='running'
+                        AND j.trigger_origin='reproducible_regression'
+                        AND json_extract(p.policy_json, '$.mode') IN ('autonomous', 'continuous')
+                        AND json_extract(p.policy_json, '$.paused')=0
+                        AND json_extract(p.policy_json, '$.revoked')=0)",
+                    params![project, key, version, record.scenario_id, record.source_revision],
+                    |row| row.get(0),
+                )?;
+                if !authorized {
+                    return Err(CoreError::Stale("Repair job cancelled or authorization changed.".into()));
+                }
+            }
             let before = record.clone();
             change(&mut record)?;
             if record != before {

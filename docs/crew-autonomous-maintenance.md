@@ -39,6 +39,12 @@ The panel preserves the policy’s tool and role lists. It has no editor for the
 
 These profiles apply in Autonomous and Continuous. Both grants together, neither grant, or generic tools such as `cargo_test` and `vitest` leave verification unselected. Only authorize execution for trusted code.
 
+### Counterexamples repairs
+
+Scheduled checks of active scenarios record findings only. An eligible provisional repair needs a writer with an isolated Git worktree and a different verifier. The writer must commit the change and leave its checkout clean. A failed task or a cancelled job cannot verify the repair.
+
+Configure a trusted runner that advertises `supportsVariants` and supplies a clean, stamped build of that commit in slot A. The bundled browser runner reads a preconfigured variant map. Your build pipeline must supply the matching candidate. Crew checks the original scenario and an unseen timing variation against the same build. Missing or mismatched evidence goes to **Needs You**.
+
 ## Read the result and stop work
 
 Check **Autonomous outcomes** for recent summaries, revisions, spend and status. A completed investigation can report a failure. Read the underlying result before relying on the **Verified** count. Feature restoration requires passing evidence for all bound checks on the relevant revision. Repairs are limited to two attempts per feature and revision and require independent review. Maintenance grants no authority to merge or publish code.

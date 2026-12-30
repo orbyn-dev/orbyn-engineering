@@ -5668,6 +5668,9 @@ new clean descendant with a changed tree. The assignment note holds the starting
 then the repair commit when the independent verifier is dispatched. Both tasks must finish
 successfully. Both checks must observe that exact commit and tree with the same build stamp
 through a variant-aware runner. Missing or inconsistent proof escalates without a verdict.
+Acquisition, capture and verdict each check the running job and its policy version inside
+the finding transaction. A scheduled check of an active scenario records any finding
+without delegating repair under the check-only grant.
 A queue failure restores the finding to Open, and a failed redispatch after clearing a task link
 escalates with the previous link and a Needs-you row instead of leaving an assigned finding without
 a task. When the owner task settles, the core dispatches the verifier bot;

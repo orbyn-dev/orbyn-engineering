@@ -30,6 +30,9 @@ pub(super) struct PilotRunner {
     pub(super) hold_cancel: AtomicBool,
     pub(super) fail_err: AtomicBool,
     pub(super) wrong_build: AtomicBool,
+    pub(super) hold_verification: AtomicBool,
+    pub(super) verification_entered: tokio::sync::Notify,
+    pub(super) verification_release: tokio::sync::Notify,
     checkout: std::sync::Mutex<Option<PathBuf>>,
 }
 
@@ -117,6 +120,10 @@ impl ScenarioRunner for PilotRunner {
                 reason: "cancelled".into(),
                 timed_out: false,
             });
+        }
+        if req.variant.is_some() && self.hold_verification.swap(false, Ordering::SeqCst) {
+            self.verification_entered.notify_one();
+            self.verification_release.notified().await;
         }
         let pass = self.pass.load(Ordering::SeqCst);
         let tgt = req
@@ -221,6 +228,9 @@ impl PilotEnv {
             hold_cancel: AtomicBool::new(false),
             fail_err: AtomicBool::new(false),
             wrong_build: AtomicBool::new(false),
+            hold_verification: AtomicBool::new(false),
+            verification_entered: tokio::sync::Notify::new(),
+            verification_release: tokio::sync::Notify::new(),
             checkout: std::sync::Mutex::new(None),
         });
         let core = Self::wire(dir.path(), watch, &runner, mk_driver);

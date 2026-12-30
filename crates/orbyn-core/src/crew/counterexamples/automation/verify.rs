@@ -363,7 +363,7 @@ impl Core {
             .and_then(|assignment| assignment.verifier_task_id.clone());
         let mut just_escalated = false;
         let mut redispatch = false;
-        let updated = self.store.counterexample_transition_finding(
+        let updated = self.store.counterexample_transition_for_repair(
             &project,
             &finding.id,
             if passed {
@@ -371,6 +371,7 @@ impl Core {
             } else {
                 "verify-auto-fail"
             },
+            self.repair_guard(finding)?,
             |row| {
                 if row.state != FindingState::Verifying {
                     return Ok(());
@@ -404,7 +405,13 @@ impl Core {
                 }
                 Ok(())
             },
-        )?;
+        );
+        let updated = match updated {
+            Err(crate::error::CoreError::Stale(_)) if super::proof::guarded(finding) => {
+                return self.block_repair_task(finding, verifier_task_id);
+            }
+            other => other?,
+        };
         if updated.state == FindingState::Verified {
             self.settle_autonomous_counterexample_job(
                 &project,

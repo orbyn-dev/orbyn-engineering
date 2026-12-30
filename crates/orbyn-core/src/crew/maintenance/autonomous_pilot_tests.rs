@@ -363,3 +363,139 @@ async fn passing_observations_from_an_unrelated_commit_cannot_verify_a_repair() 
     assert!(finding.assignment.unwrap().note.is_some());
     env.core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn cancelled_repair_cannot_resume_after_the_same_policy_is_restored() {
+    let env = PilotEnv::open_with(false, true, |r| Arc::new(PilotDriver(r))).await;
+    env.set_mode(AutonomousMaintenanceMode::Autonomous);
+    env.runner.hold_verification.store(true, Ordering::SeqCst);
+    let scenario = env.draft("Policy withdrawn during verification");
+    let run = env.start_provisional(&scenario).await.unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        env.runner.verification_entered.notified(),
+    )
+    .await
+    .unwrap();
+    let repair = || {
+        env.jobs()
+            .into_iter()
+            .find(|j| {
+                j.trigger_origin == "reproducible_regression"
+                    && j.feature_key.as_deref() == Some(&scenario.id)
+            })
+            .unwrap()
+    };
+    assert_eq!(repair().status, AutonomousJobStatus::Running);
+    for paused in [true, false] {
+        env.core
+            .pause_autonomous_maintenance(&env.project, paused, "person")
+            .unwrap();
+    }
+    assert_eq!(repair().status, AutonomousJobStatus::Cancelled);
+    env.runner.verification_release.notify_one();
+    wait_until(
+        || {
+            env.core
+                .store
+                .counterexample_finding_for_run(&env.project, &run.id)
+                .unwrap()
+                .is_some_and(|f| f.state == FindingState::Escalated)
+        },
+        "cancelled verification",
+    )
+    .await;
+    assert!(env.wait_finding(&run.id).await.verification.is_none());
+    assert_eq!(repair().status, AutonomousJobStatus::Cancelled);
+    env.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn revoked_then_reenabled_job_cannot_acquire_a_writer() {
+    let env = PilotEnv::open_with(false, false, |r| Arc::new(PilotDriver(r))).await;
+    env.set_mode(AutonomousMaintenanceMode::Observe);
+    let scenario = env.draft("Revocation before worker launch");
+    let run = env.start_provisional(&scenario).await.unwrap();
+    let finding = env.wait_finding(&run.id).await;
+    env.set_mode(AutonomousMaintenanceMode::Autonomous);
+    let key = env.reg(&finding.digest, &scenario.id).job_key.unwrap();
+    env.mark_running(&key, true, false);
+    let task = "task-repair-revoked";
+    env.core
+        .store
+        .counterexample_transition_finding(&env.project, &finding.id, "test-owner", |f| {
+            f.state = FindingState::Assigned;
+            f.assignment = Some(orbyn_contracts::RepairAssignment {
+                owner_bot_id: "builder".into(),
+                verifier_bot_id: Some("reviewer".into()),
+                task_id: Some(task.into()),
+                verifier_task_id: None,
+                verification_started: false,
+                note: None,
+                assigned_at: crate::util::now(),
+            });
+            Ok(())
+        })
+        .unwrap();
+    env.core
+        .revoke_autonomous_maintenance(&env.project, "person")
+        .unwrap();
+    env.set_mode(AutonomousMaintenanceMode::Autonomous);
+    let result = env
+        .core
+        .freeze_repair_checkout(task, "builder", &env.project_dir.to_string_lossy())
+        .await;
+    assert!(
+        matches!(result, Err(crate::error::CoreError::Stale(ref text)) if text.contains("cancelled"))
+    );
+    assert!(
+        env.wait_finding(&run.id)
+            .await
+            .assignment
+            .unwrap()
+            .note
+            .is_none()
+    );
+    env.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn scheduled_active_failure_records_a_finding_without_launching_a_writer() {
+    let env = PilotEnv::open_with(false, true, |r| Arc::new(PilotDriver(r))).await;
+    env.set_mode(AutonomousMaintenanceMode::Continuous);
+    let spec = env.draft("Spec source").spec;
+    let scenario = env
+        .core
+        .crew_counterexample_create(
+            &env.project,
+            orbyn_contracts::ScenarioDraft {
+                title: "Scheduled check only".into(),
+                spec,
+                thread_id: Some(env.thread_id.clone()),
+                message_id: None,
+                decision_id: None,
+            },
+            true,
+        )
+        .unwrap();
+    let guard = env.core.crew.counterexamples.lock_repair_dispatch().await;
+    let run = env
+        .core
+        .counterexample_run_continuous_revalidation(
+            &env.project,
+            &scenario,
+            Some("pilot-digest".into()),
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Failed);
+    tokio::task::yield_now().await;
+    drop(guard);
+    let guard = env.core.crew.counterexamples.lock_repair_dispatch().await;
+    let finding = env.wait_finding(&run.id).await;
+    assert_eq!(finding.thread_id.as_deref(), Some(env.thread_id.as_str()));
+    assert!(finding.assignment.is_none());
+    drop(guard);
+    env.core.runs.shutdown().await;
+}
