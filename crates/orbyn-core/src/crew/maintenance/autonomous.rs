@@ -25,6 +25,7 @@ use crate::util::now;
 #[derive(Debug, Clone, Default)]
 pub struct MaintenanceContextOverrides {
     pub current_revision: Option<String>,
+    pub runner_available: Option<bool>,
     pub now_unix: Option<i64>,
 }
 
@@ -215,6 +216,7 @@ impl Core {
         };
         let ov = MaintenanceContextOverrides {
             current_revision: Some("provisional".into()),
+            runner_available: None,
             now_unix: None,
         };
         let (engine, _, id, ctx) =
