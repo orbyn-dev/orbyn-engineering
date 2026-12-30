@@ -163,7 +163,9 @@ export function useDirectAttachments({
   const alertRole: "alert" | "status" = !alert && !blockReason && pending ? "status" : "alert";
 
   const pick = (files: FileList | File[] | null) => {
-    if (!files || files.length === 0) return;
+    const selected = files ? Array.from(files) : [];
+    if (filePicker.current) filePicker.current.value = "";
+    if (selected.length === 0) return;
     if (pickerDisabled) {
       setAlert(pickerDisabledReason ?? CONVERSATION_UNAVAILABLE);
       return;
@@ -172,7 +174,7 @@ export function useDirectAttachments({
     const refusals: string[] = [];
     let count = ready.length;
     let total = currentTotal;
-    for (const file of Array.from(files)) {
+    for (const file of selected) {
       const kind = attachmentKindOf(file);
       if (capability !== null) {
         if (!attachmentKindAllowed(capability, kind)) {

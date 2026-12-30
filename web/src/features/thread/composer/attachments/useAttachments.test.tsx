@@ -1,4 +1,5 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../../api/client";
 import type { Thread } from "../../../../api/types";
@@ -139,4 +140,36 @@ it("restores unsent files after Code without leaking them to another session or 
   expect(back.result.current.attachments[0]?.name).toBe("draft.txt");
   expect(upload).toHaveBeenCalledTimes(1);
   act(() => back.result.current.setAttachments([]));
+});
+
+it("resets the mounted file picker on empty selection and upload errors so the same file can be retried", async () => {
+  const user = userEvent.setup();
+  const upload = vi.spyOn(api, "uploadAttachment")
+    .mockRejectedValueOnce(new ApiFailure("file_too_large", "Too large.", 413))
+    .mockResolvedValueOnce({ id: "kept-retry", name: "retry.txt", mime: "text/plain", size: 4 } as never);
+  const { result } = renderHook(() => useAttachments(thread, vi.fn()));
+  render(
+    <input
+      ref={result.current.filePicker}
+      type="file"
+      aria-label="Test file picker"
+      onChange={(event) => result.current.upload(event.currentTarget.files)}
+    />,
+  );
+  const picker = screen.getByLabelText("Test file picker") as HTMLInputElement;
+  fireEvent.change(picker, { target: { files: [] } });
+  expect(picker.value).toBe("");
+  expect(upload).not.toHaveBeenCalled();
+
+  const file = sized("retry.txt", "text/plain", 4);
+  await user.upload(picker, file);
+  await waitFor(() => expect(result.current.attachments[0]?.failure).toBe("Too large."));
+  expect(picker.value).toBe("");
+  expect(upload).toHaveBeenCalledTimes(1);
+
+  act(() => result.current.setAttachments([]));
+  await user.upload(picker, file);
+  await waitFor(() => expect(result.current.attachments[0]?.id).toBe("kept-retry"));
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(picker.value).toBe("");
 });
