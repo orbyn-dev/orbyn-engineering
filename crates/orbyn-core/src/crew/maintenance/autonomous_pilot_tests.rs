@@ -268,3 +268,70 @@ async fn adversarial_controls_all_nine_hold_end_to_end() {
     assert!(env.start_provisional(&cancel_draft).await.is_err());
     env.core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn skipped_repair_without_thread_releases_capacity_without_charging_an_attempt() {
+    let env = PilotEnv::open_with(false, false, |r| Arc::new(PilotDriver(r))).await;
+    env.set_mode(AutonomousMaintenanceMode::Autonomous);
+    let scenario = env.draft("A threadless repair must not keep a slot");
+    let run = env
+        .core
+        .crew_counterexample_start_provisional(
+            &env.project,
+            &scenario.id,
+            orbyn_contracts::ScenarioRunStart {
+                digest: scenario.digest.clone(),
+                thread_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(env.wait_run(&run.id).await.status, RunStatus::Failed);
+    let repair = || {
+        env.jobs().into_iter().find(|j| {
+            j.trigger_origin == "reproducible_regression"
+                && j.feature_key.as_deref() == Some(&scenario.id)
+        })
+    };
+    wait_until(
+        || repair().is_some_and(|j| j.status == AutonomousJobStatus::Blocked),
+        "skipped repair to settle",
+    )
+    .await;
+    let job = repair().unwrap();
+    assert!(!job.had_external_side_effect && !job.receipt_confirmed);
+    assert_eq!((job.spent_time_secs, job.spent_cost_cents), (0, 0));
+    assert!(env.wait_finding(&run.id).await.assignment.is_none());
+    env.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancellation_while_waiting_for_repair_dispatch_prevents_assignment() {
+    let env = PilotEnv::open_with(false, false, |r| Arc::new(PilotDriver(r))).await;
+    env.set_mode(AutonomousMaintenanceMode::Autonomous);
+    let scenario = env.draft("A cancelled repair must not be assigned");
+    let guard = env.core.crew.counterexamples.lock_repair_dispatch().await;
+    let run = env.start_provisional(&scenario).await.unwrap();
+    assert_eq!(env.wait_run(&run.id).await.status, RunStatus::Failed);
+    let repair = || {
+        env.jobs().into_iter().find(|j| {
+            j.trigger_origin == "reproducible_regression"
+                && j.feature_key.as_deref() == Some(&scenario.id)
+        })
+    };
+    wait_until(|| repair().is_some(), "repair to reach dispatch lock").await;
+    assert_eq!(repair().unwrap().status, AutonomousJobStatus::Queued);
+    env.core
+        .store
+        .cancel_active_maintenance_jobs(&env.project, "stop", &crate::util::now())
+        .unwrap();
+    drop(guard);
+    // The lock is FIFO, so the queued dispatch has finished when this guard is acquired.
+    let guard = env.core.crew.counterexamples.lock_repair_dispatch().await;
+    let job = repair().unwrap();
+    assert_eq!(job.status, AutonomousJobStatus::Cancelled);
+    assert!(!job.had_external_side_effect);
+    assert!(env.wait_finding(&run.id).await.assignment.is_none());
+    drop(guard);
+    env.core.runs.shutdown().await;
+}
