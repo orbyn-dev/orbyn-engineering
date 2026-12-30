@@ -62,6 +62,9 @@ write is, and goes in `ENFORCED` and `PERSON_ROUTES` (`personKey.ts`).
 | `GET /api/issues/item` | no | `IssueDetail`. Query: `tracker`, `scope`, `key` |
 | `GET /api/issues/links` | no | `Record<thread_id, IssueRef[]>`, oldest link first |
 | `GET /api/issues/find` | no | `IssueRef[]`. Query `q`: a number, words or a pasted issue link. With `detail=1` the answer is `IssueFind`: `issues` (the same list) and `failed` (`IssueListFailure[]`, one per tracker that could not be read while others answered; "no such issue" is an answer, not a failure) |
+| `GET /api/issues/matches` | no | `IssueMatchResult`. Query: `tracker`, `scope`, `key`. On-demand related investigations (behind `ORBYN_ISSUE_MATCHING`) |
+| `POST /api/issues/matches/dismiss` | **yes** | `204`. Body `{ source, candidate }` (`IssueKey`s). Locally hides a match without writing to the tracker |
+| `POST /api/issues/matches/undismiss` | **yes** | `204`. Body `{ source, candidate }` (`IssueKey`s). Restores a locally dismissed match |
 | `GET /api/issues/draft` | no | `{ message }`. Query: `tracker`, `scope`, `key` (see "Issue text") |
 | `POST /api/threads/{id}/issue-links` | **yes** | `204`. Body `{ tracker, scope, key }` |
 | `POST /api/threads/{id}/issue-links/remove` | **yes** | `204`. Removes this thread's link only |
@@ -1125,6 +1128,16 @@ this row they were list, read, link, unlink and thread list; now `orbyn_issue_cr
 - **Not built.** React is not in this row. No real tracker was contacted: the tool tests use a local fake issue reader
   over a fake project remote, and a Unix-only real-service run keeps a stand-in `gh` and observes the GitHub state
   write's `PATCH` arguments.
+
+## Issue matching
+
+On-demand matching (`GET /api/issues/matches`, `crates/orbyn-core/src/issues/matching.rs`) helps find up to 3 related investigations in the same connected `(tracker, scope)` before starting a new thread:
+
+- **Feature flag & recovery:** Controlled independently by `ORBYN_ISSUE_MATCHING` (default on; `=0` or `=false` opts out). When off, match routes answer `404` (`issue_matching not found`) while issue list, detail, write, and thread flows stay active. When `ORBYN_ISSUES=0`, all issue routes answer `404` (`issues not found`).
+- **On-demand & zero LLM calls:** Never runs during routine issue list browsing and makes zero model calls. Uses deterministic extraction of concrete signals (`error_identifier`, `component`, `version`, `repro_steps`) and bounded lexical overlap, surfacing explicit conflicts so lookalike titles with different causes are demoted to `weak`.
+- **Untrusted text:** Candidate titles, bodies, and up to 3 comments are strictly byte-capped before scanning, framing markers are stripped, and match reasons emit only short bounded labels/tokens—never raw tracker bodies.
+- **No tracker writes on dismiss:** `POST /api/issues/matches/dismiss` and `/undismiss` (`Person` routes) write only to local SQLite (`issue_match_dismissals`, migration 171), keyed by full `(tracker, scope, key)` so separate scopes never collide.
+- **Error & partial-coverage honesty:** Target-read, authorization, or candidate-list failures return the underlying error (never an empty match list). Partial candidate-detail failures return `coverage.status: "partial"` with `coverage.failed`.
 
 ## Not done
 

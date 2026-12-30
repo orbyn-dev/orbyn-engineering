@@ -228,6 +228,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/issues/matches/dismiss",
+        "the person dismisses a suggested related issue locally",
+    ),
+    (
+        "POST",
+        "/api/issues/matches/undismiss",
+        "the person restores a dismissed related issue locally",
+    ),
+    (
+        "POST",
         "/api/projects/{id}/repos/add-folder",
         "the person adds a folder to a project in place; nothing is copied and it starts untrusted",
     ),

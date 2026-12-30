@@ -247,6 +247,8 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/issues/item/react"),
     ("POST", "/api/issues/item/update"),
     ("POST", "/api/issues/item/state"),
+    ("POST", "/api/issues/matches/dismiss"),
+    ("POST", "/api/issues/matches/undismiss"),
     ("POST", "/api/issues/start-thread"),
     ("POST", "/api/threads/{id}/issue-links"),
     ("POST", "/api/threads/{id}/issue-links/remove"),
