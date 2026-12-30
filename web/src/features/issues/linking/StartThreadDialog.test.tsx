@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createIssuesMock, issueFixtures } from "../../../../mock/issues";
+import { ApiFailure } from "../../../api/client";
 import type { Project, Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { setIssuesApi } from "../api";
@@ -127,13 +128,33 @@ it("restores focus to First message after pointer Try again and stays inside the
   expect(opener).toHaveFocus();
 });
 
+function setupDelayedRetry(mock: ReturnType<typeof createIssuesMock>) {
+  const realDraft = mock.draft.bind(mock);
+  let calls = 0;
+  let release!: () => Promise<void>;
+  mock.draft = (target, signal) => {
+    calls += 1;
+    if (calls === 1) return Promise.reject(new ApiFailure("tracker_unavailable", "Initial failure.", 502));
+    return new Promise((resolve) => {
+      release = async () => {
+        resolve(await realDraft(target, signal));
+      };
+    });
+  };
+  return {
+    resetCalls: () => { calls = 0; },
+    release: () => release(),
+  };
+}
+
 it("keeps focus on Try again across a repeated failure and moves focus to First message when a subsequent retry succeeds", async () => {
   const mock = createIssuesMock();
   const realDraft = mock.draft.bind(mock);
   let calls = 0;
   mock.draft = (target, signal) => {
     calls += 1;
-    if (calls <= 2) return Promise.reject(new Error("still unavailable"));
+    if (calls === 1) return Promise.reject(new ApiFailure("tracker_unavailable", "First draft failure.", 502));
+    if (calls === 2) return Promise.reject(new ApiFailure("tracker_unavailable", "Second draft failure.", 502));
     return realDraft(target, signal);
   };
   setIssuesApi(mock);
@@ -141,12 +162,14 @@ it("keeps focus on Try again across a repeated failure and moves focus to First 
   const user = userEvent.setup();
 
   const { dialog } = await openFromTrigger(user, issue);
-  const retry = await within(dialog).findByRole("button", { name: "Try again" });
+  expect(await within(dialog).findByText(/First draft failure\./)).toBeVisible();
+  const retry = within(dialog).getByRole("button", { name: "Try again" });
 
   retry.focus();
   await user.keyboard("{Enter}");
 
-  await waitFor(() => expect(calls).toBe(2));
+  expect(await within(dialog).findByText(/Second draft failure\./)).toBeVisible();
+  expect(calls).toBe(2);
   expect(within(dialog).getByRole("button", { name: "Try again" })).toHaveFocus();
 
   await user.keyboard("{Enter}");
@@ -157,18 +180,7 @@ it("keeps focus on Try again across a repeated failure and moves focus to First 
 
 it("respects a deliberate focus move to Cancel or Investigation brief while a retry request is in flight", async () => {
   const mock = createIssuesMock();
-  const realDraft = mock.draft.bind(mock);
-  let calls = 0;
-  let release!: () => void;
-  mock.draft = (target, signal) => {
-    calls += 1;
-    if (calls === 1) return Promise.reject(new Error("initial failure"));
-    return new Promise((resolve) => {
-      release = () => {
-        void realDraft(target, signal).then(resolve);
-      };
-    });
-  };
+  const delayed = setupDelayedRetry(mock);
   setIssuesApi(mock);
   const issue = await mock.get(issueFixtures()[0]!);
   const user = userEvent.setup();
@@ -182,12 +194,12 @@ it("respects a deliberate focus move to Cancel or Investigation brief while a re
   cancel.focus();
   expect(cancel).toHaveFocus();
 
-  await act(async () => { release(); });
+  await act(async () => { await delayed.release(); });
   await waitFor(() => expect(within(dialog).queryByRole("button", { name: "Try again" })).toBeNull());
   expect(cancel).toHaveFocus();
 
   // Also check moving focus to Investigation brief checkbox during a second slow retry.
-  calls = 0;
+  delayed.resetCalls();
   await user.click(cancel);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
@@ -201,25 +213,14 @@ it("respects a deliberate focus move to Cancel or Investigation brief while a re
   await user.click(briefToggle);
   expect(briefToggle).toHaveFocus();
 
-  await act(async () => { release(); });
+  await act(async () => { await delayed.release(); });
   await waitFor(() => expect(within(reopened).queryByRole("button", { name: "Try again" })).toBeNull());
   expect(briefToggle).toHaveFocus();
 });
 
 it("returns focus to the opener without stray focus if closed while a retry request is in flight", async () => {
   const mock = createIssuesMock();
-  const realDraft = mock.draft.bind(mock);
-  let calls = 0;
-  let release!: () => void;
-  mock.draft = (target, signal) => {
-    calls += 1;
-    if (calls === 1) return Promise.reject(new Error("initial failure"));
-    return new Promise((resolve) => {
-      release = () => {
-        void realDraft(target, signal).then(resolve);
-      };
-    });
-  };
+  const delayed = setupDelayedRetry(mock);
   setIssuesApi(mock);
   const issue = await mock.get(issueFixtures()[0]!);
   const user = userEvent.setup();
@@ -233,7 +234,8 @@ it("returns focus to the opener without stray focus if closed while a retry requ
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(opener).toHaveFocus();
 
-  await act(async () => { release(); });
+  await act(async () => { await delayed.release(); });
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(opener).toHaveFocus();
   expect(mock.writes).toEqual([]);
 });
