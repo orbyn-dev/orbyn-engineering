@@ -139,6 +139,206 @@ it("scrolls restored focus cleanly into view after shortcut reset (UX-275)", asy
   expect(readFileSync(join(import.meta.dirname, "keybindings.css"), "utf8")).toMatch(/\.kb-table \.set-tr\s*\{[^}]*scroll-margin-block:\s*88px/);
 });
 
+/** Mounts Keybindings inside `.settings-scroll` with mocked viewport geometry for scroll-clearance assertions. */
+function renderKeybindingsWithScrollGeometry(opts: {
+  scale?: number;
+  btnTopAtBaseScroll: (btn: HTMLElement) => number | null;
+  toastTop?: number;
+  toastTranslateY?: number;
+}) {
+  const scale = opts.scale ?? 1;
+  const toastTop = opts.toastTop ?? 745.8;
+  const { container } = render(<><div className="settings-scroll"><KeybindingsSection /></div><Toasts /></>);
+  const scroller = container.querySelector(".settings-scroll") as HTMLElement;
+  let scrollTop = 200;
+  Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => scrollTop, set: (v) => { scrollTop = Number(v); } });
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1200 });
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 703 });
+  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+
+  const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this === scroller) return new DOMRect(0, 141 * scale, 390 * scale, 703 * scale);
+    if (this.classList.contains("kb-conflicts")) return new DOMRect(16 * scale, 141 * scale, 358 * scale, 79 * scale);
+    if (this.classList.contains("toast")) return new DOMRect(79 * scale, toastTop * scale, 295 * scale, 82.2 * scale);
+    const baseTop = opts.btnTopAtBaseScroll(this);
+    if (baseTop !== null) return new DOMRect(330 * scale, (baseTop - (scrollTop - 200)) * scale, 44 * scale, 44 * scale);
+    return new DOMRect(0, 0, 0, 0);
+  });
+
+  let styleSpy: ReturnType<typeof vi.spyOn> | null = null;
+  if (opts.toastTranslateY) {
+    const realGetComputedStyle = window.getComputedStyle.bind(window);
+    styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = realGetComputedStyle(el, pseudo);
+      if (el instanceof HTMLElement && el.classList.contains("toast")) {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === "translate") return `0px ${opts.toastTranslateY}px`;
+            if (prop === "transform") return "none";
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }) as CSSStyleDeclaration;
+      }
+      return style;
+    });
+  }
+
+  return {
+    getScrollTop: () => scrollTop,
+    cleanup: () => {
+      styleSpy?.mockRestore();
+      rectSpy.mockRestore();
+    },
+  };
+}
+
+it("scrolls restored row action clearly above remaining floating toast after burst reset and Undo (UX-275)", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [
+      ruleOf("mod+k", "sidebar.toggle", true, ["mod+b"]),
+      ruleOf("mod+shift+p", "commandPalette.toggle", true, ["mod+k"], "!terminalFocus"),
+    ],
+  });
+
+  const geo = renderKeybindingsWithScrollGeometry({
+    btnTopAtBaseScroll: (el) => {
+      if (el.getAttribute("aria-label") !== "More for Toggle sidebar") return null;
+      const isCustomRow = el.closest('[role="row"]')?.textContent?.includes("Custom") ?? false;
+      return isCustomRow ? 731.8 : 240;
+    },
+  });
+
+  try {
+    await resetRow("Search chats");
+    await resetRow("Toggle sidebar");
+    await waitFor(() => expect(screen.getByText("Reset Toggle sidebar to default")).toBeVisible());
+    const scrollTopBeforeUndo = geo.getScrollTop();
+    expect(scrollTopBeforeUndo).toBe(200);
+
+    const undoReset = within(await openRowMenu("Toggle sidebar")).getByRole("menuitem", { name: /Undo reset/ });
+    fireEvent.click(undoReset);
+
+    const moreBtn = await screen.findByRole("button", { name: "More for Toggle sidebar" });
+    await waitFor(() => expect(moreBtn).toHaveFocus());
+    await waitFor(() => expect(geo.getScrollTop()).toBeGreaterThan(scrollTopBeforeUndo));
+
+    const table = screen.getByRole("table", { name: "Keybindings" });
+    expect(Number.parseInt(table.style.getPropertyValue("--kb-toast-clearance"), 10)).toBeGreaterThanOrEqual(111);
+    const btnRect = moreBtn.getBoundingClientRect();
+    const toastRect = document.querySelector(".toasts .toast")!.getBoundingClientRect();
+    expect(btnRect.bottom).toBeLessThanOrEqual(toastRect.top - 12);
+    expect(btnRect.top).toBeGreaterThanOrEqual(141 + 79 + 12);
+
+    const css = readFileSync(join(import.meta.dirname, "keybindings.css"), "utf8");
+    expect(css).toMatch(/\.kb-actions button\s*\{[^}]*var\(--kb-toast-clearance/);
+    expect(css).toMatch(/\.kb-scroll ~ \.set-stored\s*\{[^}]*padding-bottom:\s*64px;/);
+  } finally {
+    geo.cleanup();
+  }
+});
+
+it("converts viewport rects to local CSS pixels under root zoom when clearing floating toasts (UX-275)", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [ruleOf("mod+shift+p", "commandPalette.toggle", true, ["mod+k"], "!terminalFocus")],
+  });
+  document.documentElement.style.setProperty("zoom", "1.25");
+  const geo = renderKeybindingsWithScrollGeometry({
+    scale: 1.25,
+    btnTopAtBaseScroll: (el) => (el.getAttribute("aria-label") === "More for Search chats" ? 731.8 : null),
+  });
+
+  try {
+    await resetRow("Search chats");
+    const moreBtn = await screen.findByRole("button", { name: "More for Search chats" });
+    await waitFor(() => expect(moreBtn).toHaveFocus());
+    await waitFor(() => expect(geo.getScrollTop()).toBeCloseTo(242, 1));
+
+    const table = screen.getByRole("table", { name: "Keybindings" });
+    expect(Number.parseInt(table.style.getPropertyValue("--kb-toast-clearance"), 10)).toBe(112);
+    const btnRect = moreBtn.getBoundingClientRect();
+    const toastRect = document.querySelector(".toasts .toast")!.getBoundingClientRect();
+    expect(btnRect.bottom / 1.25).toBeLessThanOrEqual(toastRect.top / 1.25 - 12);
+  } finally {
+    document.documentElement.style.removeProperty("zoom");
+    geo.cleanup();
+  }
+});
+
+it("accounts for @starting-style toast entrance translate when computing resting clearance (UX-275)", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [ruleOf("mod+shift+p", "commandPalette.toggle", true, ["mod+k"], "!terminalFocus")],
+  });
+  // Simulated toast mid-entrance: resting top is 745.8, plus 12px entrance translate -> rect.top 757.8.
+  const geo = renderKeybindingsWithScrollGeometry({
+    toastTop: 757.8,
+    toastTranslateY: 12,
+    btnTopAtBaseScroll: (el) => (el.getAttribute("aria-label") === "More for Search chats" ? 731.8 : null),
+  });
+
+  try {
+    await resetRow("Search chats");
+    await waitFor(() => expect(geo.getScrollTop()).toBeCloseTo(242, 1));
+    const table = screen.getByRole("table", { name: "Keybindings" });
+    expect(Number.parseInt(table.style.getPropertyValue("--kb-toast-clearance"), 10)).toBe(112);
+  } finally {
+    geo.cleanup();
+  }
+});
+
+it("does not steal focus or scroll when the user moves focus elsewhere while Undo/Reset/Remove is in flight", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const initialRules = [
+    ruleOf("mod+k", "sidebar.toggle", true, ["mod+b"]),
+    ruleOf("mod+shift+p", "commandPalette.toggle", true, ["mod+k"], "!terminalFocus"),
+  ];
+  mock.setKeybindings({ path: "keys.json", issues: [], conflicts: [], rules: initialRules });
+
+  const pendingSave: { resolve: ((res: Response) => void) | null } = { resolve: null };
+  const realFetch = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (String(input) === "/api/keybindings" && init?.method === "POST") {
+      const payload = JSON.parse(String(init.body)) as { remove: boolean };
+      if (!payload.remove) {
+        return new Promise<Response>((resolve) => { pendingSave.resolve = resolve; });
+      }
+    }
+    return realFetch(input, init);
+  });
+
+  const geo = renderKeybindingsWithScrollGeometry({
+    btnTopAtBaseScroll: (el) => (el.getAttribute("aria-label") === "More for Toggle sidebar" ? 731.8 : null),
+  });
+
+  try {
+    await resetRow("Toggle sidebar");
+    await waitFor(() => expect(screen.getByText("Reset Toggle sidebar to default")).toBeVisible());
+    const scrollBeforeUndo = geo.getScrollTop();
+
+    const undoReset = within(await openRowMenu("Toggle sidebar")).getByRole("menuitem", { name: /Undo reset/ });
+    fireEvent.click(undoReset);
+
+    const filterInput = screen.getByLabelText("Filter keybindings");
+    filterInput.focus();
+    expect(filterInput).toHaveFocus();
+
+    const body = JSON.stringify({ path: "keys.json", issues: [], conflicts: [], rules: initialRules });
+    pendingSave.resolve?.(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+
+    await waitFor(() => expect(screen.queryByText("Reset Toggle sidebar to default")).toBeNull());
+    expect(filterInput).toHaveFocus();
+    expect(geo.getScrollTop()).toBe(scrollBeforeUndo);
+  } finally {
+    geo.cleanup();
+  }
+});
+
 it("keeps distinct named Undo notices and persistent row-menu Undo reset across bursts and expired toasts (UX-556 & UX-562)", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   mock.setKeybindings({
