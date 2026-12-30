@@ -195,6 +195,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (168, sql!("threads/composer/run_mode.sql")),
     (169, sql!("crew_planning/direct/removed_snapshot.sql")),
     (170, sql!("threads/composer/recovered_inputs.sql")),
+    (171, sql!("integrations/issue_match_dismissals.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -452,7 +453,6 @@ CREATE TABLE webhook_deliveries (
 );
 CREATE INDEX deliveries_by_task ON webhook_deliveries(task_id, received_unix);
 "#;
-
 const PROJECT_PREFERENCES: &str = r#"
 CREATE TABLE project_preferences (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
