@@ -286,3 +286,209 @@ describe("UX-610: PullCode Revision bounds and truncation with long commit title
     expect(nativeCss).toMatch(/\.native-select-suffix\s*\{[^}]*flex:\s*0 0 auto;\s*white-space:\s*nowrap;/s);
   });
 });
+
+describe("UX-627: PullCode commit files retry focus recovery", () => {
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+
+  async function openFailedCommit(user: ReturnType<typeof userEvent.setup>, message = "Commit lookup failed.") {
+    await screen.findByText("auth/login.ts");
+    const select = await screen.findByRole("button", { name: "Revision" });
+    select.focus();
+    await user.keyboard("{Enter}{ArrowDown}{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    return select;
+  }
+
+  async function tabToRetry(user: ReturnType<typeof userEvent.setup>) {
+    const retry = screen.getByRole("button", { name: "Retry" });
+    for (let i = 0; i < 4 && document.activeElement !== retry; i += 1) {
+      await user.tab();
+    }
+    expect(retry).toHaveFocus();
+    return retry;
+  }
+
+  it("returns focus to Revision on keyboard Enter and Space retry and Tab advances to Filter files", async () => {
+    const firstRetry = deferred<PullFile[]>();
+    const secondRetry = deferred<PullFile[]>();
+    vi.spyOn(pullsApi, "commitFiles")
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "First fail.", 503))
+      .mockImplementationOnce(() => firstRetry.promise)
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Second fail.", 503))
+      .mockImplementationOnce(() => secondRetry.promise);
+
+    const user = userEvent.setup();
+    render(<Shared load={async () => files()} />);
+    const select = await openFailedCommit(user, "First fail.");
+
+    await tabToRetry(user);
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading files");
+    await act(async () => firstRetry.resolve([file({ path: "commit-one.ts" })]));
+    expect(await screen.findByText("commit-one.ts")).toBeInTheDocument();
+    expect(select).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveFocus();
+
+    select.focus();
+    await user.keyboard("{Enter}{ArrowDown}{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Second fail.");
+    await tabToRetry(user);
+    await user.keyboard(" ");
+    await act(async () => secondRetry.resolve([file({ path: "commit-two.ts" })]));
+    expect(await screen.findByText("commit-two.ts")).toBeInTheDocument();
+    expect(select).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveFocus();
+  });
+
+  it("returns focus to Revision on pointer retry without manual focus reset", async () => {
+    const retryLoad = deferred<PullFile[]>();
+    vi.spyOn(pullsApi, "commitFiles")
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Pointer fail.", 503))
+      .mockImplementationOnce(() => retryLoad.promise);
+
+    const user = userEvent.setup();
+    render(<Shared load={async () => files()} />);
+    const select = await openFailedCommit(user, "Pointer fail.");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Loading files");
+    await act(async () => retryLoad.resolve([file({ path: "pointer-ok.ts" })]));
+    expect(await screen.findByText("pointer-ok.ts")).toBeInTheDocument();
+    expect(select).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveFocus();
+  });
+
+  it("keeps focus on Retry across repeated failures and restores Revision on eventual recovery", async () => {
+    const sharedFailure = new ApiFailure("unavailable", "Repeated failure.", 503);
+    const secondAttempt = deferred<PullFile[]>();
+    const thirdAttempt = deferred<PullFile[]>();
+    vi.spyOn(pullsApi, "commitFiles")
+      .mockRejectedValueOnce(sharedFailure)
+      .mockImplementationOnce(() => secondAttempt.promise)
+      .mockImplementationOnce(() => thirdAttempt.promise);
+
+    const user = userEvent.setup();
+    render(<Shared load={async () => files()} />);
+    const select = await openFailedCommit(user, "Repeated failure.");
+
+    await tabToRetry(user);
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading files");
+
+    await act(async () => secondAttempt.reject(sharedFailure));
+    const remountedRetry = await screen.findByRole("button", { name: "Retry" });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(remountedRetry).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await act(async () => thirdAttempt.resolve([file({ path: "recovered.ts" })]));
+    expect(await screen.findByText("recovered.ts")).toBeInTheDocument();
+    expect(select).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveFocus();
+  });
+
+  it("does not steal focus when the user deliberately moves focus during delayed retry loading", async () => {
+    const firstRetry = deferred<PullFile[]>();
+    const secondRetry = deferred<PullFile[]>();
+    vi.spyOn(pullsApi, "commitFiles")
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Initial fail.", 503))
+      .mockImplementationOnce(() => firstRetry.promise)
+      .mockImplementationOnce(() => secondRetry.promise);
+
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Before control</button>
+        <Shared load={async () => files()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+    await openFailedCommit(user, "Initial fail.");
+    await tabToRetry(user);
+
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading files");
+    await user.tab({ shift: true });
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    expect(outside).toHaveFocus();
+    await act(async () => firstRetry.reject(new ApiFailure("unavailable", "Still failing.", 503)));
+    expect(await screen.findByText("Still failing.")).toBeInTheDocument();
+    expect(outside).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const before = screen.getByRole("button", { name: "Before control" });
+    before.focus();
+    await act(async () => secondRetry.resolve([file({ path: "commit-one.ts" })]));
+    expect(await screen.findByText("commit-one.ts")).toBeInTheDocument();
+    expect(before).toHaveFocus();
+  });
+
+  it("preserves retry focus restoration across OS window blur and refocus while pending", async () => {
+    const retryLoad = deferred<PullFile[]>();
+    vi.spyOn(pullsApi, "commitFiles")
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Window blur fail.", 503))
+      .mockImplementationOnce(() => retryLoad.promise);
+
+    const user = userEvent.setup();
+    render(<Shared load={async () => files()} />);
+    const select = await openFailedCommit(user, "Window blur fail.");
+
+    await tabToRetry(user);
+    await user.keyboard("{Enter}");
+    await act(async () => {
+      window.dispatchEvent(new FocusEvent("blur"));
+      window.dispatchEvent(new FocusEvent("focus"));
+      document.body.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    await act(async () => retryLoad.resolve([file({ path: "refocused.ts" })]));
+    expect(await screen.findByText("refocused.ts")).toBeInTheDocument();
+    expect(select).toHaveFocus();
+  });
+
+  it("reveals an offscreen Revision trigger under zoom without leaking scrollIntoView spies", async () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const prevZoom = document.documentElement.style.getPropertyValue("zoom");
+    const prevHeightDesc = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    document.documentElement.style.setProperty("zoom", "1.25");
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+
+    try {
+      const retryLoad = deferred<PullFile[]>();
+      vi.spyOn(pullsApi, "commitFiles")
+        .mockRejectedValueOnce(new ApiFailure("unavailable", "Offscreen fail.", 503))
+        .mockImplementationOnce(() => retryLoad.promise);
+
+      const user = userEvent.setup();
+      render(<Shared load={async () => files()} />);
+      const select = await openFailedCommit(user, "Offscreen fail.");
+      select.getBoundingClientRect = () =>
+        ({ x: 24, y: -60, left: 24, top: -60, width: 140, height: 32, right: 164, bottom: -28, toJSON: () => ({}) }) as DOMRect;
+
+      await tabToRetry(user);
+      await user.keyboard("{Enter}");
+      scrollIntoView.mockClear();
+
+      await act(async () => retryLoad.resolve([file({ path: "revealed.ts" })]));
+      expect(await screen.findByText("revealed.ts")).toBeInTheDocument();
+      expect(select).toHaveFocus();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.instances[0]).toBe(select);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+      expect(readFileSync(resolve(__dirname, "../../styles/pulls-code.css"), "utf8")).toMatch(/scroll-margin-block:\s*12px;/);
+    } finally {
+      if (prevZoom) document.documentElement.style.setProperty("zoom", prevZoom);
+      else document.documentElement.style.removeProperty("zoom");
+      if (prevHeightDesc) Object.defineProperty(window, "innerHeight", prevHeightDesc);
+      scrollIntoView.mockRestore();
+    }
+  });
+});

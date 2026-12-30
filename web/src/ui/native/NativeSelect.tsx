@@ -1,5 +1,6 @@
 import { Check, ChevronDown } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -8,6 +9,7 @@ import {
   type JSX,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import { usePopover, viewportBounds } from "../usePopover";
@@ -36,6 +38,7 @@ export interface NativeSelectProps {
   title?: string;
   className?: string;
   id?: string;
+  triggerRef?: Ref<HTMLButtonElement>;
 }
 
 const EDGE_MARGIN = 8;
@@ -221,6 +224,7 @@ export function NativeSelect({
   title,
   className,
   id,
+  triggerRef: externalTriggerRef,
 }: NativeSelectProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
@@ -228,6 +232,14 @@ export function NativeSelect({
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const setTriggerRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      triggerRef.current = node;
+      if (typeof externalTriggerRef === "function") externalTriggerRef(node);
+      else if (externalTriggerRef) externalTriggerRef.current = node;
+    },
+    [externalTriggerRef],
+  );
   const popoverRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const pointerGuardRef = useRef<PointerGuardState>({ guarded: false, origin: null });
@@ -396,7 +408,7 @@ export function NativeSelect({
   return (
     <>
       <button
-        ref={triggerRef}
+        ref={setTriggerRef}
         id={id}
         type="button"
         className={triggerClasses}
