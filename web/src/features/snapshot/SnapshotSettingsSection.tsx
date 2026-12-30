@@ -113,6 +113,7 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
   const [value, setValue] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const errorId = useId();
+  const hintId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const removeRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const pendingFocusRef = useRef<string | "input" | null>(null);
@@ -150,7 +151,10 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
       <p className="snapshot-excluded-intro">Point and Chat skips these apps. It says so and keeps nothing.</p>
       <ul className="snapshot-excluded-list">
         {BUILT_IN_EXCLUDED_APPS.map((name) => (
-          <li key={name}><span><b>{name}</b><small>Built in. Cannot be removed.</small></span><span aria-hidden>Built in</span></li>
+          <li key={name}>
+            <span><b>{name}</b><small>Built in. Cannot be removed.</small></span>
+            <span className="snapshot-excluded-badge" aria-hidden>Built in</span>
+          </li>
         ))}
       </ul>
       <div className="snapshot-excluded-added">Added by you</div>
@@ -165,19 +169,30 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
                   else removeRefs.current.delete(id);
                 }}
                 size="sm"
+                aria-label={`Remove ${id}`}
                 onClick={() => remove(id, index)}
-              >Remove {id}</NativeButton>
+              >Remove</NativeButton>
             </li>
           ))}
         </ul>
       )}
-      <form className="snapshot-excluded-add" onSubmit={(event) => { event.preventDefault(); add(); }}>
-        <input ref={inputRef} aria-label="App id" aria-invalid={problem ? true : undefined} aria-describedby={problem ? errorId : undefined} placeholder="App id, for example com.example.app" value={value}
-          onChange={(event) => { setValue(event.target.value); setProblem(null); }} />
-        <NativeButton type="submit">Add</NativeButton>
-      </form>
-      <p className="snapshot-excluded-count">{excluded.length} of {MAX_EXCLUDED_APPS} added. The built-in apps stay on the list.</p>
+      <div className="snapshot-excluded-field">
+        <form className="snapshot-excluded-add" onSubmit={(event) => { event.preventDefault(); add(); }}>
+          <input
+            ref={inputRef}
+            aria-label="App id"
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? `${errorId} ${hintId}` : hintId}
+            placeholder="App id"
+            value={value}
+            onChange={(event) => { setValue(event.target.value); setProblem(null); }}
+          />
+          <NativeButton type="submit">Add</NativeButton>
+        </form>
+        <p id={hintId} className="snapshot-excluded-hint">For example, com.example.app.</p>
+      </div>
       {problem ? <p id={errorId} className="snapshot-excluded-error" role="alert">{problem}</p> : null}
+      <p className="snapshot-excluded-count">{excluded.length} of {MAX_EXCLUDED_APPS} added. The built-in apps stay on the list.</p>
     </Dialog>
   );
 }

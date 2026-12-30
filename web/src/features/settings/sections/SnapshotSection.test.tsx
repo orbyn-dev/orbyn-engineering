@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -296,6 +298,92 @@ describe("the exclusion list", () => {
     fireEvent.change(input, { target: { value: "a".repeat(256) } });
     await user.click(within(dialog).getByRole("button", { name: "Add" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("An app id can be at most 255 characters.");
+  });
+
+  it("UX-708: keeps saved identifiers complete with short visible Remove labels, distinguishable accessible names, and return focus", async () => {
+    const shortId = "app";
+    const longId = "com.example.enterprise.internal.super-long-bundle-identifier.workspace";
+    useUi.getState().setPrefs({ snapshotEnabled: true, snapshotExcludedApps: [shortId, longId] });
+    mock.setState(macState({ supported: true, enabled: true }));
+    const user = userEvent.setup();
+    view();
+
+    const opener = await screen.findByRole("button", { name: "Edit list…" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Apps to skip" });
+
+    expect(within(dialog).getByText(shortId)).toBeVisible();
+    expect(within(dialog).getByText(longId)).toBeVisible();
+
+    const removeShort = within(dialog).getByRole("button", { name: `Remove ${shortId}` });
+    const removeLong = within(dialog).getByRole("button", { name: `Remove ${longId}` });
+    expect(removeShort).toHaveTextContent(/^Remove$/);
+    expect(removeLong).toHaveTextContent(/^Remove$/);
+
+    // Native <dialog> cancel on Escape returns focus to the opener button.
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Apps to skip" })).toBeNull());
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    // Re-open, navigate to Done, and close cleanly with return focus.
+    await user.click(opener);
+    const reopened = await screen.findByRole("dialog", { name: "Apps to skip" });
+    await user.click(within(reopened).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Apps to skip" })).toBeNull());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it.each([
+    ["empty", [] as string[]],
+    ["populated", ["com.example.vault", "com.example.notes-secure"]],
+  ])("UX-707 (%s list): links the complete App id example via aria-describedby while keeping name and keyboard focus", async (_label, entries) => {
+    useUi.getState().setPrefs({ snapshotEnabled: true, snapshotExcludedApps: entries });
+    mock.setState(macState({ supported: true, enabled: true }));
+    const user = userEvent.setup();
+    view();
+
+    const opener = await screen.findByRole("button", { name: "Edit list…" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Apps to skip" });
+
+    const input = within(dialog).getByRole("textbox", { name: "App id" });
+    expect(input).toHaveAttribute("placeholder", "App id");
+    const describedByIds = (input.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+    expect(describedByIds).toHaveLength(1);
+    const hint = document.getElementById(describedByIds[0]!);
+    expect(hint).not.toBeNull();
+    expect(hint).toBeVisible();
+    expect(hint).toHaveTextContent("com.example.app");
+
+    // Validation alert appends to aria-describedby without dropping the example helper text.
+    await user.click(within(dialog).getByRole("button", { name: "Add" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect((input.getAttribute("aria-describedby") ?? "").split(/\s+/)).toEqual([alert.id, hint!.id]);
+    expect(hint).toBeVisible();
+
+    // Keyboard reachability and focus return.
+    input.focus();
+    expect(input).toHaveFocus();
+    await user.tab();
+    expect(within(dialog).getByRole("button", { name: "Add" })).toHaveFocus();
+    await user.tab();
+    expect(within(dialog).getByRole("button", { name: "Done" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Apps to skip" })).toBeNull());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it("enforces wrapping and non-squeezing CSS rules for exclusion rows and the App id form", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/snapshot/snapshot.css"), "utf8");
+    expect(css).toMatch(/\.snapshot-excluded-list li\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    expect(css).toMatch(/\.snapshot-excluded-list li > span:first-child\s*\{[^}]*flex:\s*1 1 140px;[^}]*min-width:\s*0;/s);
+    expect(css).toMatch(/\.snapshot-excluded-list b\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(css).toMatch(/\.snapshot-excluded-list small\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(css).toMatch(/\.snapshot-excluded-list li > :last-child\s*\{[^}]*max-width:\s*100%;/s);
+    expect(css).toMatch(/\.snapshot-excluded-add\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    expect(css).toMatch(/\.snapshot-excluded-add input\s*\{[^}]*flex:\s*1 1 160px;[^}]*min-width:\s*0;/s);
+    expect(css).toMatch(/\.snapshot-excluded-hint\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
   });
 });
 
