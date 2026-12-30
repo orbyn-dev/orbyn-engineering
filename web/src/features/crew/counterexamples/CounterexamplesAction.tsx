@@ -1,5 +1,5 @@
 import { Activity } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { createPortal } from "react-dom";
 import { ApiFailure } from "../../../api/client";
 import type { CounterexampleRun } from "../../../generated/CounterexampleRun";
@@ -10,33 +10,19 @@ import { useConnection } from "../../../product/state/connection";
 import { Button, IconButton } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { counterexamplesApi } from "./api";
+import {
+  clearUntouchedCompare,
+  emptyCompare,
+  splitList,
+  type CandidateField,
+  type CompareFieldKey,
+  type CompareForm,
+} from "./comparisonDraft";
 import { comparisonPill, fixtureName } from "./comparisonText";
+import { useSubmitButtonFocus } from "./useSubmitButtonFocus";
 import "./counterexamples.css";
 
 const POLL_MS = 900;
-
-interface CandidateForm {
-  label: string;
-  revision: string;
-  paths: string;
-  behaviors: string;
-}
-
-interface CompareForm {
-  scenarioId: string;
-  a: CandidateForm;
-  b: CandidateForm;
-}
-
-const emptyCandidate = (): CandidateForm => ({ label: "", revision: "", paths: "", behaviors: "" });
-const emptyCompare = (): CompareForm => ({ scenarioId: "", a: emptyCandidate(), b: emptyCandidate() });
-
-function splitList(text: string): string[] {
-  return text
-    .split(/[,\n]/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-}
 
 function scopeFor(status: string): string {
   if (status === "verified") return "is-ok";
@@ -108,6 +94,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
   const [authCleared, setAuthCleared] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [compare, setCompare] = useState<CompareForm>(emptyCompare);
+  const touchedSinceSubmitRef = useRef<Set<CompareFieldKey>>(new Set());
   const read = useAsync(`counterexamples:${projectId}`, (signal) => api.list(signal), { keep: true });
   const { reload } = read;
   const authFailed = read.status === "error" && (read.error.status === 401 || read.error.status === 403);
@@ -116,6 +103,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
   const actionsDisabled = disconnected || read.status === "error" || busy !== null;
   const liveRun = project?.runs.find((run) => run.status === "running" || run.status === "proposed") ?? null;
   const liveComparison = project?.comparisons.find((view) => view.comparison.state === "running") ?? null;
+  const submitComparisonDisabled = actionsDisabled || !!liveRun || !!liveComparison;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -161,6 +149,20 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
   const titleOf = (id: string) => project?.scenarios.find((scenario) => scenario.id === id)?.title ?? id;
   const activeScenarios = scenarios.filter((scenario) => scenario.status === "active");
   const selectedScenarioId = compare.scenarioId || activeScenarios[0]?.id || "";
+  const showComparisonForm =
+    project !== null &&
+    activeScenarios.length > 0 &&
+    project.runner.available &&
+    Boolean(project.runner.capabilities?.supportsVariants);
+  const {
+    buttonRef: submitButtonRef,
+    markActivated: markSubmitActivated,
+    markSubmissionStarted: markSubmitStarted,
+  } = useSubmitButtonFocus(submitComparisonDisabled, showComparisonForm);
+  const handleScenarioChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    touchedSinceSubmitRef.current.add("scenarioId");
+    setCompare((current) => ({ ...current, scenarioId: event.target.value }));
+  };
 
   const acceptScenario = async (scenario: CounterexampleScenario) => {
     if (busyRef.current || actionsDisabled) return;
@@ -227,6 +229,13 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
       setError("Each candidate needs a label and a frozen revision.");
       return;
     }
+    const submitted: CompareForm = {
+      scenarioId: compare.scenarioId,
+      a: { ...compare.a },
+      b: { ...compare.b },
+    };
+    touchedSinceSubmitRef.current.clear();
+    markSubmitStarted();
     busyRef.current = true;
     setBusy("compare");
     setError(null);
@@ -237,23 +246,24 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
         candidates: [
           {
             id: "candidate-a",
-            label: compare.a.label.trim(),
-            paths: splitList(compare.a.paths),
-            behaviors: splitList(compare.a.behaviors),
-            revision: compare.a.revision.trim(),
+            label: submitted.a.label.trim(),
+            paths: splitList(submitted.a.paths),
+            behaviors: splitList(submitted.a.behaviors),
+            revision: submitted.a.revision.trim(),
           },
           {
             id: "candidate-b",
-            label: compare.b.label.trim(),
-            paths: splitList(compare.b.paths),
-            behaviors: splitList(compare.b.behaviors),
-            revision: compare.b.revision.trim(),
+            label: submitted.b.label.trim(),
+            paths: splitList(submitted.b.paths),
+            behaviors: splitList(submitted.b.behaviors),
+            revision: submitted.b.revision.trim(),
           },
         ],
         threadId,
       });
       if (mountedRef.current) {
-        setCompare(emptyCompare());
+        const touched = new Set(touchedSinceSubmitRef.current);
+        setCompare((current) => clearUntouchedCompare(current, submitted, touched));
         void reload();
       }
     } catch (failure) {
@@ -446,10 +456,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
               >
                 <label>
                   Scenario
-                  <select
-                    value={selectedScenarioId}
-                    onChange={(event) => setCompare((current) => ({ ...current, scenarioId: event.target.value }))}
-                  >
+                  <select value={selectedScenarioId} onChange={handleScenarioChange}>
                     {activeScenarios.map((one) => (
                       <option key={one.id} value={one.id}>{`v${one.version} · ${one.title}`}</option>
                     ))}
@@ -458,8 +465,10 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                 <div className="ce-form-row">
                   {(["a", "b"] as const).map((side) => {
                     const candidate = compare[side];
-                    const update = (field: keyof CandidateForm, value: string) =>
+                    const update = (field: CandidateField, value: string) => {
+                      touchedSinceSubmitRef.current.add(`${side}.${field}`);
                       setCompare((current) => ({ ...current, [side]: { ...current[side], [field]: value } }));
+                    };
                     return (
                       <fieldset key={side}>
                         <legend>{side === "a" ? "Candidate A" : "Candidate B"}</legend>
@@ -497,7 +506,14 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                   })}
                 </div>
                 <div>
-                  <Button small tone="secondary" type="submit" disabled={actionsDisabled || !!liveRun || !!liveComparison}>
+                  <Button
+                    ref={submitButtonRef}
+                    small
+                    tone="secondary"
+                    type="submit"
+                    disabled={submitComparisonDisabled}
+                    onClick={markSubmitActivated}
+                  >
                     {busy === "compare" ? "Starting…" : "Start comparison"}
                   </Button>
                 </div>
