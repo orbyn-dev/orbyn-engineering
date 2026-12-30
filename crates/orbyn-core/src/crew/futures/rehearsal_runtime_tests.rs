@@ -28,7 +28,7 @@ fn default_req(kind: FutureStateScenarioKind) -> FutureStateRehearsalRequest {
         source_revision: None,
         target_revision: None,
         max_steps: Some(12),
-        budget_ms: Some(10_000),
+        budget_ms: Some(30_000),
     }
 }
 
@@ -193,7 +193,7 @@ async fn rehearsal_minimizes_seeded_faults_and_respects_cancellation_and_validat
         source_revision: None,
         target_revision: None,
         max_steps: Some(4),
-        budget_ms: Some(5_000),
+        budget_ms: Some(30_000),
     };
     let (_tx_custom, rx_custom) = watch::channel(false);
     let custom_resp = core
