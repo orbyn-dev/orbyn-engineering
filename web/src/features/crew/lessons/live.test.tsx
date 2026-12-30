@@ -407,9 +407,7 @@ describe("the lessons list on the real route", () => {
   });
 
   it("UX-618: preserves scroll and focus when moving focus away while retry is pending and falls back to scrollIntoView when scroller is maxed", async () => {
-    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
-    const scrollIntoView = vi.fn();
-    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
     try {
       await withZoomViewport(1.25, 844, async () => {
         const ctl = mockDelayedProposalRetry();
@@ -444,13 +442,15 @@ describe("the lessons list on the real route", () => {
         await act(async () => ctl.resolveEmpty());
         await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
         expect(addMaxed).toHaveFocus();
+        expect(scrollIntoView).toHaveBeenCalledTimes(1);
+        expect(scrollIntoView.mock.instances[0]).toBe(addMaxed);
         expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
         expect(readFileSync(join(import.meta.dirname, "lessons.css"), "utf8")).toMatch(
           /\.cx-lspage :is\(button, a, \[tabindex="-1"\]\)\s*\{\s*scroll-margin-block:\s*12px;/,
         );
       });
     } finally {
-      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+      scrollIntoView.mockRestore();
     }
   });
 });
