@@ -29,6 +29,7 @@ import { PullRows, PullsHead, PullsSkeleton } from "./PullRows";
 import { DetailsBanner, NoPulls, NoRepoPulls, OfflineBanner, RateLimitBanner, RepoReadFailedBanner, SignedOut, Unreachable } from "./PullStates";
 import { useProjectRepoPulls } from "./useProjectRepoPulls";
 import { usePullsViewFocus } from "../rail/usePullsViewFocus";
+import { useDetailsRetryFocus } from "../rail/useDetailsRetryFocus";
 import { usePullDetails } from "../model/usePullDetails";
 import { usePullRuns } from "../model/usePullRuns";
 import {
@@ -311,8 +312,9 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
     setText("");
     setSubmitted("");
   };
+  const refreshRef = useRef<HTMLButtonElement>(null);
   const refreshButton = (
-    <IconButton label="Refresh" aria-busy={loading || refreshing || undefined} onClick={refreshByPerson}>
+    <IconButton ref={refreshRef} label="Refresh" aria-busy={loading || refreshing || undefined} onClick={refreshByPerson}>
       {loading || refreshing ? <i className="pull-spin spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}
     </IconButton>
   );
@@ -343,6 +345,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   const selected = addressed ?? (first ? { project: first.project_id, number: first.pull.number, repo: first.repo_id } : null);
   const showingTable = !isBranchNoPull && !selected && table;
   const { backToReviewsRef, moreOptionsRef, reviewsRootRef, tableRootRef, schedule } = usePullsViewFocus(showingTable, isBranchNoPull);
+  const retryDetailsProps = useDetailsRetryFocus({ active: showingTable && !(phone && signedOut), status: details.status, phone, targetRef: refreshRef, fallbackTargetRef: backToReviewsRef, onRetry: details.retry });
   const switchToTable = () => { place.row.current = null; schedule("table"); setTable(true); if (open) setSelected(null); };
   const switchToReviews = () => { schedule("reviews"); setTable(false); };
   if (isBranchNoPull) return <div className="pulls-page"><BranchNoPull key={`${route.project}:${route.branch}`} projectId={route.project!} branch={route.branch!} /></div>;
@@ -377,7 +380,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
               {details.status === "failed" ? (
                 <span className="pulls-upd pulls-upd-details">
                   Details unavailable {"\u00b7"}{" "}
-                  <button type="button" className="pulls-retry" aria-label="Retry loading details" onClick={details.retry}>
+                  <button type="button" className="pulls-retry" aria-label="Retry loading details" {...retryDetailsProps}>
                     Retry
                   </button>
                 </span>
@@ -441,7 +444,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
           {phone && details.status === "failed" ? (
             <p className="pulls-upd pulls-upd-details pulls-upd-phone">
               Details unavailable {"\u00b7"}{" "}
-              <button type="button" className="pulls-retry" aria-label="Retry loading details" onClick={details.retry}>
+              <button type="button" className="pulls-retry" aria-label="Retry loading details" {...retryDetailsProps}>
                 Retry
               </button>
             </p>
