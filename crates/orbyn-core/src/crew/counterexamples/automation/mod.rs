@@ -260,8 +260,8 @@ impl Core {
                 {
                     return Ok(());
                 }
-                if commit.is_some() {
-                    assignment.note = commit.clone();
+                if commit.is_some() && assignment.note != commit {
+                    return Err(CoreError::Stale("Repair revision changed.".into()));
                 }
                 assignment.verifier_task_id = Some(verifier_task.clone());
                 assignment.verification_started = false;

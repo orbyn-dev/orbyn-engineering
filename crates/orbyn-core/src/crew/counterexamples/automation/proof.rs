@@ -49,19 +49,13 @@ impl Core {
     /// Called for every settled channel bot task. A task linked to a finding advances the loop:
     /// the owner's task queues the independent verifier; the verifier's task claims and runs the
     /// fresh verification. Unrelated tasks are ignored.
-    pub(crate) fn counterexample_task_settled(
-        self: &Arc<Self>,
-        task_id: &str,
-        success: bool,
-        path: Option<&str>,
-    ) {
-        let path = path.map(str::to_owned);
+    pub(crate) fn counterexample_task_settled(self: &Arc<Self>, task_id: &str, success: bool) {
         let task_id = task_id.to_owned();
         let core = self.clone();
         tokio::spawn(async move {
             for attempt in 0..16 {
                 match core
-                    .counterexample_handle_task_settled(&task_id, success, path.as_deref())
+                    .counterexample_handle_task_settled(&task_id, success)
                     .await
                 {
                     Ok(true) => return,
@@ -80,7 +74,6 @@ impl Core {
         self: &Arc<Self>,
         task_id: &str,
         success: bool,
-        path: Option<&str>,
     ) -> Result<bool> {
         let Some(finding) = self.store.counterexample_finding_by_task(task_id)? else {
             return Ok(false);
@@ -95,10 +88,7 @@ impl Core {
         if assignment.task_id.as_deref() == Some(task_id) && finding.state == FindingState::Assigned
         {
             let commit = if guarded(&finding) {
-                let Ok(commit) = self
-                    .repaired_commit(&finding, path.unwrap_or_default())
-                    .await
-                else {
+                let Some(commit) = assignment.note.clone().filter(|id| object_id(id)) else {
                     self.block_repair_task(&finding, task_id)?;
                     return Ok(true);
                 };
@@ -127,6 +117,20 @@ impl Core {
             .store
             .counterexample_finding_by_task(task)?
             .ok_or_else(|| stale("Missing repair assignment."))?;
+        let scenario = self.store.counterexample_scenario(
+            &finding.project_id,
+            &finding.scenario_id,
+            Some(finding.scenario_version),
+        )?;
+        if !self
+            .allows_provisional_counterexample_repair(&finding.project_id, scenario.spec.fixture)
+            || self
+                .scenario_revision(&finding.project_id, finding.thread_id.as_deref())
+                .await?
+                != finding.source_revision
+        {
+            return Err(stale("The repair policy or source revision has changed."));
+        }
         let (commit, _) = snapshot(path).await?;
         if !object_id(&finding.source_revision)
             || !is_ancestor(Path::new(path), &finding.source_revision, &commit).await?
@@ -151,22 +155,25 @@ impl Core {
                 {
                     return Err(stale("Stale repair assignment."));
                 }
-                a.note = Some(commit.clone());
+                a.note = Some(format!("base:{commit}"));
                 Ok(())
             },
         )?;
         Ok(())
     }
 
-    pub(super) async fn repaired_commit(
-        &self,
-        finding: &CounterexampleFinding,
-        path: &str,
-    ) -> Result<String> {
+    // Freeze before the bot slot is released. A subsequent task may reuse the same checkout.
+    pub(crate) async fn seal_repair_checkout(&self, task: &str, path: Option<&str>) -> Result<()> {
+        let path = path.ok_or_else(|| stale("Missing repair worktree."))?;
+        let finding = self
+            .store
+            .counterexample_finding_by_task(task)?
+            .ok_or_else(|| stale("Missing repair assignment."))?;
         let before = finding
             .assignment
             .as_ref()
             .and_then(|a| a.note.as_deref())
+            .and_then(|note| note.strip_prefix("base:"))
             .filter(|id| object_id(id))
             .ok_or_else(|| stale("Missing repair base."))?;
         let (commit, tree) = snapshot(path).await?;
@@ -179,7 +186,29 @@ impl Core {
         {
             return Err(stale("No new repair tree in the source repository."));
         }
-        Ok(commit)
+        self.store.counterexample_transition_finding(
+            &finding.project_id,
+            &finding.id,
+            "capture-repair-commit",
+            |row| {
+                let a = row
+                    .assignment
+                    .as_mut()
+                    .ok_or_else(|| stale("Missing repair assignment."))?;
+                if row.state != FindingState::Assigned
+                    || a.task_id.as_deref() != Some(task)
+                    || a.note
+                        .as_deref()
+                        .and_then(|note| note.strip_prefix("base:"))
+                        != Some(before)
+                {
+                    return Err(stale("Stale repair assignment."));
+                }
+                a.note = Some(commit.clone());
+                Ok(())
+            },
+        )?;
+        Ok(())
     }
 
     pub(super) async fn repair_variant(

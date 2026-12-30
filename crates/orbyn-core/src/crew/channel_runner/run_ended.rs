@@ -206,6 +206,16 @@ impl Core {
             return;
         }
 
+        if run_state == RunState::Completed
+            && crate::crew::counterexamples::isolated_repair(&active.task_id)
+            && let Err(error) = self
+                .seal_repair_checkout(&active.task_id, active.worktree.as_deref())
+                .await
+        {
+            run_state = RunState::Failed;
+            run_error = Some(error.public_message());
+        }
+
         // Freeze the reported revision before releasing this bot's execution slot.
         let is_builder = !goal_step
             && !is_read_only_bot_role(active.role)

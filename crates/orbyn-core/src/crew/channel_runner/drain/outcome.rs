@@ -319,7 +319,6 @@ impl Core {
             self.counterexample_task_settled(
                 task_id,
                 status == "Done" && child_run.is_some_and(|run| run.state == RunState::Completed),
-                worktree,
             );
             return;
         }
@@ -364,7 +363,6 @@ impl Core {
         self.counterexample_task_settled(
             task_id,
             status == "Done" && child_run.is_some_and(|run| run.state == RunState::Completed),
-            worktree,
         );
     }
 
