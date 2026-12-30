@@ -185,3 +185,63 @@ pub struct NewProject<'a> {
     pub managed: bool,
     pub scratch: bool,
 }
+
+/// Highest SQLite schema migration version compiled into this build.
+pub fn latest_schema_version() -> i64 {
+    migrations::MIGRATIONS.last().map_or(0, |(v, _)| *v)
+}
+
+/// Creates a brand-new disposable SQLite database at `path` with migrations replayed only
+/// through `through_version` (inclusive), returning the highest applied version.
+/// Refuses to overwrite an existing database file, symlink, or sidecar so live stores are never modified.
+pub fn create_rehearsal_baseline(path: &std::path::Path, through_version: i64) -> Result<i64> {
+    if through_version < 1 {
+        return Err(CoreError::Invalid(
+            "rehearsal baseline requires through_version >= 1".into(),
+        ));
+    }
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(CoreError::Invalid(
+            "rehearsal baseline refuses to overwrite an existing database or symlink".into(),
+        ));
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut os = path.as_os_str().to_owned();
+        os.push(suffix);
+        if std::fs::symlink_metadata(std::path::PathBuf::from(os)).is_ok() {
+            return Err(CoreError::Invalid(
+                "rehearsal baseline refuses when SQLite sidecars already exist".into(),
+            ));
+        }
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let claimed = opts.open(path)?;
+    drop(claimed);
+    let mut conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    let tx = conn.transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL, checksum TEXT)",
+    )?;
+    let mut applied = 0i64;
+    for (version, sql) in migrations::MIGRATIONS
+        .iter()
+        .filter(|(version, _)| *version <= through_version)
+    {
+        tx.execute_batch(sql)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (?1, 'rehearsal-baseline', ?2)",
+            rusqlite::params![version, db::migration_checksum::checksum(sql)],
+        )?;
+        applied = *version;
+    }
+    tx.commit()?;
+    db::pragmas::set_user_version(&conn, applied)?;
+    Ok(applied)
+}
