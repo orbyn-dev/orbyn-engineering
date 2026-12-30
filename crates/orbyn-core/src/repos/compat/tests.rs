@@ -102,7 +102,9 @@ async fn run_and_wait(
     matrix_id: &str,
 ) -> orbyn_contracts::CompatMatrix {
     let _started = core.run_compat_matrix(project_id, matrix_id).await.unwrap();
+    let mut ticker = tokio::time::interval(Duration::from_millis(25));
     for _ in 0..200 {
+        ticker.tick().await;
         let matrix = core.get_compat_matrix(project_id, matrix_id).unwrap();
         let active = matrix.pairs.iter().any(|p| {
             matches!(
@@ -113,7 +115,6 @@ async fn run_and_wait(
         if !active {
             return matrix;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("compatibility matrix run did not finish in time");
 }
@@ -498,7 +499,7 @@ async fn timeout_missing_tool_cancelled_and_redaction_leave_zero_leaked_worktree
             .iter()
             .any(|p| p.outcome == CompatPairOutcome::Running)
     );
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    tokio::task::yield_now().await;
     let cancelled = core
         .cancel_compat_matrix(&project_id, &slow_m.id)
         .await

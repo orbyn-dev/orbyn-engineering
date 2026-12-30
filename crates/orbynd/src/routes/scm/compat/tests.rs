@@ -209,7 +209,9 @@ async fn compat_routes_enforce_person_key_and_round_trip_two_repos() {
     assert_eq!(status, 200, "{running}");
 
     let mut finished = Value::Null;
+    let mut ticker = tokio::time::interval(Duration::from_millis(25));
     for _ in 0..200 {
+        ticker.tick().await;
         let (st, got) = app
             .call_person(
                 "GET",
@@ -228,7 +230,6 @@ async fn compat_routes_enforce_person_key_and_round_trip_two_repos() {
             finished = got;
             break;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(
         finished["recommendation"]["rollout_order"], "either_order",
