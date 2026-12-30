@@ -1,5 +1,5 @@
 import { AlertTriangle, CloudOff, Copy, ExternalLink, KeyRound, LogOut, RefreshCw, Search } from "lucide-react";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import {
   acpAgentAuthLogin,
@@ -22,11 +22,9 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 import { Empty, Loading } from "../../../product/ui/states";
 import { NativeButton, StatusPill } from "../../../ui/native";
 import { useEngineUpdates } from "./engineUpdates";
-import { BackBar } from "./ProviderViews";
+import { BackBar, formatRegistryClock, staleRegistryAlert, staleRegistryCaption, useRegistryRetryFocus } from "./ProviderViews";
 import "../engineHost/engineHost.css";
 import "./providersUnified.css";
-
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
 /** How an entry installs, as the row says it: what runs, and when anything is downloaded. */
 const HOW: Record<string, { pill: string; line: string }> = {
@@ -377,12 +375,25 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
       mounted.current = false;
     };
   }, []);
+  const staleNoteId = useId();
+  const reloadingRef = useRef(false);
   const loadedAt = useRef<number | null>(null);
   const found = useAsync("acp-registry", async (signal) => {
     const entries = await listRegistry("", signal);
     loadedAt.current = Date.now();
     return entries;
   }, { keep: true });
+  const { reload: reloadFound, refreshing: foundRefreshing } = found;
+  const triggerReload = useCallback(() => {
+    if (reloadingRef.current || foundRefreshing) return;
+    reloadingRef.current = true;
+    void reloadFound().finally(() => { reloadingRef.current = false; });
+  }, [reloadFound, foundRefreshing]);
+  const isRegistryError = !offline && found.status === "error";
+  const hasStaleRegistry = isRegistryError && found.data !== null;
+  const { refreshProps, retryProps } = useRegistryRetryFocus({
+    isError: isRegistryError, busy: found.refreshing, error: found.error, onRetry: triggerReload, onRefresh: triggerReload,
+  });
   const needle = text.trim().toLowerCase();
   const rows = (found.data ?? []).filter((entry) => `${entry.name} ${entry.description}`.toLowerCase().includes(needle));
   const install = async (entry: AcpRegistryEntry) => {
@@ -444,24 +455,39 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
   return (
     <>
       <BackBar title="ACP registry" backLabel={backLabel} onBack={onBack}>
-        <NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={found.refreshing && found.status === "ready"} onClick={found.reload}>Refresh</NativeButton>
+        <NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={found.refreshing} {...refreshProps}>Refresh</NativeButton>
       </BackBar>
       <label className="set-find">
         <Search size={13} aria-hidden />
         <input aria-label="Search the registry" placeholder="Search the registry" value={text} onChange={(event) => setText(event.target.value)} />
       </label>
       {offline ? (
-        <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline.{loadedAt.current !== null ? ` Showing the list from ${clock(loadedAt.current)}.` : ""}</p>
+        <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline.{loadedAt.current !== null ? ` Showing the list from ${formatRegistryClock(loadedAt.current)}.` : ""}</p>
       ) : null}
-      {found.status === "loading" ? <Loading label="Loading the registry" rows={4} /> : found.status === "error" && !found.data ? (
-        offline ? null : (
-          <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />Couldn't load the registry. The server answered with an error.
-            <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={found.reload}>Retry</NativeButton></p>
+      {isRegistryError ? (
+        <p className="banner banner-err" role="alert">
+          <AlertTriangle size={14} aria-hidden />
+          {hasStaleRegistry
+            ? staleRegistryAlert("Couldn't refresh the registry.", found.error?.message, loadedAt.current)
+            : "Couldn't load the registry. The server answered with an error."}
+          <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={found.refreshing} {...retryProps}>Retry</NativeButton>
+        </p>
+      ) : null}
+      {found.status === "loading" ? <Loading label="Loading the registry" rows={4} /> : found.status === "error" && found.data === null ? null : rows.length === 0 ? (
+        needle ? (
+          <Empty title={`No agent matches “${text.trim()}”`}>
+            <p>Check the spelling or clear the search.</p>
+            {hasStaleRegistry ? <p className="t3">{staleRegistryCaption(loadedAt.current)}</p> : null}
+          </Empty>
+        ) : (
+          <Empty title="The registry is empty">
+            {hasStaleRegistry ? <p className="t3">{staleRegistryCaption(loadedAt.current, true)}</p> : null}
+          </Empty>
         )
-      ) : rows.length === 0 ? (
-        needle ? <Empty title={`No agent matches “${text.trim()}”`}><p>Check the spelling or clear the search.</p></Empty> : <Empty title="The registry is empty" />
       ) : (
-        <div className="set-tbl eh-table" role="table" aria-label="ACP registry">
+        <>
+          {hasStaleRegistry ? <p id={staleNoteId} className="t3 eh-caption">{staleRegistryCaption(loadedAt.current)}</p> : null}
+          <div className="set-tbl eh-table" role="table" aria-label="ACP registry" aria-describedby={hasStaleRegistry ? staleNoteId : undefined}>
           {rows.map((entry) => {
             const how = HOW[entry.installable[0] ?? ""];
             const version = entry.engine ? engines?.find((engine) => engine.id === entry.engine)?.version : null;
@@ -514,7 +540,8 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
               </Fragment>
             );
           })}
-        </div>
+          </div>
+        </>
       )}
       {removing ? (
         <ConfirmDialog title={`Remove ${removing.name}?`} confirmLabel="Remove" tone="danger" onClose={() => setRemoving(null)}
