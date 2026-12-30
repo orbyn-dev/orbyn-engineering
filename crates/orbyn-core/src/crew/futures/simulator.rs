@@ -72,7 +72,7 @@ pub struct TempRehearsalDir(PathBuf);
 impl TempRehearsalDir {
     pub fn new() -> Result<Self> {
         let p = temp_rehearsal_path();
-        let mut builder = std::fs::DirBuilder::new();
+        let builder = &mut std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
