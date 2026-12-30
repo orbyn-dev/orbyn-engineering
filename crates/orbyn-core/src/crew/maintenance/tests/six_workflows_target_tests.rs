@@ -1,0 +1,145 @@
+use super::autonomous_pilot_support::PilotEnv;
+use super::six_workflows_support::{BridgeDriver, configure_all_workflows};
+use orbyn_contracts::{AutonomousJobStatus, AutonomousMaintenanceMode, AutonomousWorkflow};
+use std::sync::Arc;
+
+#[tokio::test]
+async fn autonomous_tip_replay_requires_explicit_permission_and_passing_tests() {
+    use super::six_workflows_support::commit_file;
+    use orbyn_contracts::{SetMaintenancePolicyRequest, TimeMachineCheckOutcome as Check};
+
+    for (grant, passes, expected) in [
+        (false, true, Check::NotRun),
+        (true, false, Check::Failed),
+        (true, true, Check::Passed),
+    ] {
+        let env = PilotEnv::open_with(true, false, |r| Arc::new(BridgeDriver(r))).await;
+        let test = format!(
+            "import test from 'node:test'; import assert from 'node:assert/strict'; test('parent', () => assert.ok({passes}));"
+        );
+        commit_file(&env.project_dir, "src/parent.test.mjs", &test, "parent");
+        let tip = commit_file(
+            &env.project_dir,
+            "src/parent.test.mjs",
+            "throw Error('wrong revision');",
+            "regression",
+        );
+        let tool = if grant {
+            "time_machine_node_test"
+        } else {
+            "cargo_test"
+        };
+        let policy: SetMaintenancePolicyRequest = serde_json::from_value(serde_json::json!({
+            "mode": "autonomous", "enabledWorkflows": ["time_machine"],
+            "allowedTools": [tool], "allowedPaths": ["src/"], "allowedRoles": ["builder"],
+            "approvedRunnerDigest": "pilot-digest", "maxConcurrency": 1,
+            "timeBudgetSecs": 1200, "costBudgetCents": 1000
+        }))
+        .unwrap();
+        env.core
+            .set_autonomous_maintenance_policy(&env.project, policy, "person")
+            .unwrap();
+        let (job, report) = env
+            .core
+            .dispatch_autonomous_time_machine(&env.project, &tip, &tip, Some("HEAD"), true)
+            .await
+            .unwrap();
+        let report = report.unwrap();
+        assert!(report.git_replay_ok);
+        assert_eq!(report.test_status, expected);
+        assert_eq!(report.behaviorally_verified, grant && passes);
+        assert_eq!(report.verification_commands.is_empty(), !grant);
+        let key = job.unwrap().job_key.unwrap();
+        let saved = env.jobs().into_iter().find(|j| j.job_key == key).unwrap();
+        assert_eq!(saved.receipt_confirmed, grant && passes);
+        assert_eq!(
+            saved.status,
+            if grant && passes {
+                AutonomousJobStatus::Completed
+            } else {
+                AutonomousJobStatus::Blocked
+            }
+        );
+        env.core.runs.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn stale_explicit_targets_never_switch_to_other_eligible_work() {
+    use super::autonomous_helpers::cx_job;
+    use super::six_workflows_support::seed_all_workflow_prereqs;
+    use tokio_util::sync::CancellationToken;
+    let mut env = PilotEnv::open_with(true, false, |r| Arc::new(BridgeDriver(r))).await;
+    let (head, _, _) = seed_all_workflow_prereqs(&mut env);
+    configure_all_workflows(&env, AutonomousMaintenanceMode::Autonomous);
+    for (workflow, target) in [
+        (AutonomousWorkflow::BugImmunity, "missing:billing"),
+        (AutonomousWorkflow::BugImmunity, "escape:unknown"),
+        (AutonomousWorkflow::IntentDebugger, "decision:missing"),
+        (AutonomousWorkflow::IntentDebugger, "dep:missing"),
+        (AutonomousWorkflow::ComplexityReduction, "missing-run"),
+        (AutonomousWorkflow::TimeMachine, "missing-revision"),
+    ] {
+        let mut job = cx_job(
+            "test".into(),
+            &env.project,
+            &head,
+            "dependency_change",
+            "stale".into(),
+        );
+        job.workflow = workflow;
+        job.feature_key = Some(target.to_owned());
+        let result = env
+            .core
+            .execute_autonomous_maintenance_job(
+                &env.project,
+                true,
+                &job,
+                None,
+                &CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, AutonomousJobStatus::Blocked, "{target}");
+        assert!(!result.receipt_confirmed);
+    }
+    env.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn observe_producers_keep_the_bound_reality_run_across_revalidation_and_drift() {
+    let mut env = PilotEnv::open_with(true, false, |r| Arc::new(BridgeDriver(r))).await;
+    let (head, _, watcher) = super::six_workflows_support::seed_all_workflow_prereqs(&mut env);
+    let run = env
+        .core
+        .store
+        .list_reality_runs(&env.project)
+        .unwrap()
+        .remove(0);
+    configure_all_workflows(&env, AutonomousMaintenanceMode::Observe);
+    env.core
+        .record_feature_revalidation(
+            &env.project,
+            &watcher,
+            &head,
+            true,
+            Some("ci://pass/observe"),
+        )
+        .unwrap();
+    let files = ["src/client.rs", "b.rs", "c.rs", "d.rs", "e.rs"].map(String::from);
+    let affected = env
+        .core
+        .record_semantic_impact_drift(&env.project, &files)
+        .unwrap();
+    assert!(affected.iter().any(|feat| feat.id == watcher));
+    let jobs: Vec<_> = env
+        .jobs()
+        .into_iter()
+        .filter(|j| j.workflow == AutonomousWorkflow::ComplexityReduction)
+        .collect();
+    assert_eq!(jobs.len(), 2);
+    for job in jobs {
+        assert_eq!(job.feature_key.as_deref(), Some(run.id.as_str()));
+        assert_eq!(job.status, AutonomousJobStatus::Queued);
+    }
+    env.core.runs.shutdown().await;
+}
