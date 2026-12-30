@@ -46,6 +46,7 @@ pub struct StoredCompatMatrix {
 /// Resolved update payload applied atomically to a stored compatibility matrix.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompatMatrixUpdate {
+    pub expected_generation: u64,
     pub service_current_ref: String,
     pub service_current_sha: String,
     pub service_candidate_ref: String,
