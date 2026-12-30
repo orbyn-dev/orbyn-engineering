@@ -1,17 +1,17 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MockApi } from "../../../../mock/api";
-import type { AcpRegistryEntry } from "../../../api/types";
-import { forgetKept } from "../../../lib/keptData";
-import { useConnection } from "../../../product/state/connection";
-import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
-import { holdFetch, wireWrites } from "../../../wire.test-support";
-import { AcpRegistryView } from "./AcpRegistry";
-import { useEngineUpdates } from "./engineUpdates";
-import { makeEngine } from "./workspace/tests/test-support";
+import type { MockApi } from "../../../../../mock/api";
+import type { AcpRegistryEntry } from "../../../../api/types";
+import { forgetKept } from "../../../../lib/keptData";
+import { useConnection } from "../../../../product/state/connection";
+import { useUi } from "../../../../product/state/ui";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import { holdFetch, wireWrites } from "../../../../wire.test-support";
+import { AcpRegistryView } from "../AcpRegistry";
+import { useEngineUpdates } from "../engineUpdates";
+import { makeEngine } from "../workspace/tests/test-support";
 
 const INITIAL_WORKSPACE = useWorkspace.getState();
 
@@ -299,7 +299,7 @@ describe("UX-668: AcpRegistryView concurrent installs and updates", () => {
     await act(async () => {
       heldKimi.release();
       heldGemini.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
     });
 
     expect(useUi.getState().toasts).toEqual([]);
