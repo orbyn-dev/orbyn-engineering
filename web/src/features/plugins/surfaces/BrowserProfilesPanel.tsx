@@ -17,8 +17,118 @@ import {
 
 const NAME_SHOWN = 80;
 const SAID_SHOWN = 200;
-const cap = (text: string, limit: number) =>
-  text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+const SHORT_ID_LIMIT = 12;
+const MIN_ID_TAG = 6;
+
+const graphemeSegmenter =
+  typeof Intl?.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : null;
+
+const segmentsOf = (text: string): string[] =>
+  graphemeSegmenter
+    ? Array.from(graphemeSegmenter.segment(text), (entry) => entry.segment)
+    : Array.from(text);
+
+const normalizeSpace = (text: string): string => text.trim().replace(/\s+/g, " ");
+
+const cap = (text: string, limit: number) => {
+  const units = segmentsOf(text);
+  return units.length > limit ? `${units.slice(0, Math.max(0, limit - 1)).join("")}…` : text;
+};
+
+type ProfileLabel = { shown: string; title: string };
+
+function uniqueIdTags(ids: string[]): string[] {
+  const unitLists = ids.map((id) => segmentsOf(id));
+  const maxLen = Math.max(0, ...unitLists.map((units) => units.length));
+  if (maxLen <= SHORT_ID_LIMIT && new Set(ids).size === ids.length) {
+    return ids;
+  }
+
+  let suffixMatch: { len: number; tags: string[] } | null = null;
+  let prefixMatch: { len: number; tags: string[] } | null = null;
+
+  for (let len = MIN_ID_TAG; len <= maxLen; len++) {
+    const suffixTags = unitLists.map((units) =>
+      units.length > len + 1 ? `…${units.slice(-len).join("")}` : units.join(""),
+    );
+    if (new Set(suffixTags).size === ids.length) suffixMatch = { len, tags: suffixTags };
+
+    const prefixTags = unitLists.map((units) =>
+      units.length > len + 1 ? `${units.slice(0, len).join("")}…` : units.join(""),
+    );
+    if (new Set(prefixTags).size === ids.length) prefixMatch = { len, tags: prefixTags };
+
+    if (suffixMatch || prefixMatch) break;
+  }
+
+  if (suffixMatch) return suffixMatch.tags;
+  if (prefixMatch) return prefixMatch.tags;
+  if (new Set(ids).size === ids.length) return ids;
+  return ids.map((id, index) => `${id}#${index + 1}`);
+}
+
+function profileLabels(profiles: BrowserProfile[]): Map<string, ProfileLabel> {
+  const entries = profiles.map((profile) => {
+    const full = profile.name.trim() || profile.id;
+    return { profile, full, base: cap(full, NAME_SHOWN) };
+  });
+
+  const byBase = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const key = normalizeSpace(entry.base);
+    const list = byBase.get(key) ?? [];
+    list.push(entry);
+    byBase.set(key, list);
+  }
+
+  const out = new Map<string, ProfileLabel>();
+  const tagged = new Set<string>();
+  const allTags = uniqueIdTags(entries.map((entry) => entry.profile.id));
+
+  for (const group of byBase.values()) {
+    const only = group[0];
+    if (group.length === 1 && only) {
+      out.set(only.profile.id, { shown: only.base, title: only.full });
+      continue;
+    }
+    const tags = uniqueIdTags(group.map((entry) => entry.profile.id));
+    group.forEach((entry, index) => {
+      const tag = tags[index] ?? entry.profile.id;
+      out.set(entry.profile.id, {
+        shown: `${entry.base} (${tag})`,
+        title: `${entry.full} (${tag})`,
+      });
+      tagged.add(entry.profile.id);
+    });
+  }
+
+  for (let pass = 0; pass < entries.length; pass++) {
+    const shownCounts = new Map<string, number>();
+    for (const label of out.values()) {
+      const key = normalizeSpace(label.shown);
+      shownCounts.set(key, (shownCounts.get(key) ?? 0) + 1);
+    }
+
+    let changed = false;
+    entries.forEach((entry, index) => {
+      const current = out.get(entry.profile.id);
+      if (!current || (shownCounts.get(normalizeSpace(current.shown)) ?? 0) <= 1) return;
+      if (tagged.has(entry.profile.id)) return;
+      const tag = allTags[index] ?? entry.profile.id;
+      out.set(entry.profile.id, {
+        shown: `${entry.base} (${tag})`,
+        title: `${entry.full} (${tag})`,
+      });
+      tagged.add(entry.profile.id);
+      changed = true;
+    });
+    if (!changed) break;
+  }
+
+  return out;
+}
 
 function profilesOf(data: unknown): BrowserProfile[] {
   if (!Array.isArray(data)) return [];
@@ -105,10 +215,12 @@ function NewProfileRow({ onDone, onCancel }: { onDone(): void; onCancel(): void 
 
 function RenameDialog({
   profile,
+  shown,
   onClose,
   onRenamed,
 }: {
   profile: BrowserProfile;
+  shown: string;
   onClose(): void;
   onRenamed(name: string): void;
 }) {
@@ -139,7 +251,7 @@ function RenameDialog({
 
   return (
     <Dialog
-      title={`Rename the profile ${cap(profile.name, NAME_SHOWN)}?`}
+      title={`Rename the profile ${shown}?`}
       busy={busy}
       onClose={onClose}
       footer={
@@ -201,6 +313,12 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
   const restoreNewProfileFocusRef = useRef<"immediate" | "after-refresh" | null>(null);
 
   const profiles = read.status === "ready" ? profilesOf(read.data) : [];
+  const labels = profileLabels(profiles);
+  const labelFor = (profile: BrowserProfile): ProfileLabel =>
+    labels.get(profile.id) ?? {
+      shown: cap(profile.name.trim() || profile.id, NAME_SHOWN),
+      title: profile.name.trim() || profile.id,
+    };
   const renaming = step?.kind === "rename" ? step.profile : null;
 
   useEffect(() => {
@@ -215,7 +333,9 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
   }, [adding, read.refreshing, read.status, profiles.length]);
 
   const renamed = (profile: BrowserProfile, name: string) => {
-    pushToast(`Renamed the profile ${cap(profile.name, NAME_SHOWN)} to ${cap(name, NAME_SHOWN)}.`);
+    pushToast(
+      `Renamed the profile ${labelFor(profile).shown} to ${cap(name.trim() || name, NAME_SHOWN)}.`,
+    );
     setStep(null);
     read.reload();
   };
@@ -224,7 +344,7 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
     if (pending.current) return;
     pending.current = true;
     setRefused(null);
-    const shown = cap(profile.name, NAME_SHOWN);
+    const { shown } = labelFor(profile);
     try {
       if (kind === "clear") await clearBrowserProfile(profile.id);
       else await deleteBrowserProfile(profile.id);
@@ -305,11 +425,11 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
             />
           ) : null}
           {profiles.map((profile) => {
-            const shown = cap(profile.name, NAME_SHOWN);
+            const { shown, title } = labelFor(profile);
             return (
               <div role="row" className="set-tr bp-row" key={profile.id}>
                 <span role="cell" className="bp-name">
-                  <b title={profile.name}>{shown}</b>
+                  <b title={title}>{shown}</b>
                 </span>
                 <span role="cell">
                   {profile.in_use ? (
@@ -351,7 +471,7 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
       ) : null}
       {step?.kind === "clear" ? (
         <ConfirmDialog
-          title={`Clear the profile ${cap(step.profile.name, NAME_SHOWN)}?`}
+          title={`Clear the profile ${labelFor(step.profile).shown}?`}
           tone="danger"
           cancelFocus
           confirmLabel="Clear profile"
@@ -363,7 +483,7 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
       ) : null}
       {step?.kind === "delete" ? (
         <ConfirmDialog
-          title={`Delete the profile ${cap(step.profile.name, NAME_SHOWN)}?`}
+          title={`Delete the profile ${labelFor(step.profile).shown}?`}
           tone="danger"
           cancelFocus
           confirmLabel="Delete profile"
@@ -376,6 +496,7 @@ export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
       {renaming ? (
         <RenameDialog
           profile={renaming}
+          shown={labelFor(renaming).shown}
           onClose={() => setStep(null)}
           onRenamed={(name) => renamed(renaming, name)}
         />
