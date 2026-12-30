@@ -428,7 +428,7 @@ async fn revoked_then_reenabled_job_cannot_acquire_a_writer() {
             f.state = FindingState::Assigned;
             f.assignment = Some(orbyn_contracts::RepairAssignment {
                 owner_bot_id: "builder".into(),
-                verifier_bot_id: Some("reviewer".into()),
+                verifier_bot_id: Some("researcher".into()),
                 task_id: Some(task.into()),
                 verifier_task_id: None,
                 verification_started: false,
@@ -465,6 +465,11 @@ async fn scheduled_active_failure_records_a_finding_without_launching_a_writer()
     let env = PilotEnv::open_with(false, true, |r| Arc::new(PilotDriver(r))).await;
     env.set_mode(AutonomousMaintenanceMode::Continuous);
     let spec = env.draft("Spec source").spec;
+    super::production_automation_tests::corr(
+        &env,
+        "scheduled",
+        "Keep the selected review visible.",
+    );
     let scenario = env
         .core
         .crew_counterexample_create(
@@ -473,7 +478,7 @@ async fn scheduled_active_failure_records_a_finding_without_launching_a_writer()
                 title: "Scheduled check only".into(),
                 spec,
                 thread_id: Some(env.thread_id.clone()),
-                message_id: None,
+                message_id: Some("scheduled:prompt".into()),
                 decision_id: None,
             },
             true,
