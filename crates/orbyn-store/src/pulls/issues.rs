@@ -152,6 +152,87 @@ impl Store {
         )?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
+
+    /// Locally records that `candidate` was dismissed as a related issue for `source`. Zero tracker writes.
+    pub fn dismiss_issue_match(&self, source: &IssueKey, candidate: &IssueKey) -> Result<()> {
+        let dismissed_at = crate::util::now();
+        self.commit(|tx, _| {
+            tx.execute(
+                "INSERT INTO issue_match_dismissals (
+                     source_tracker, source_scope, source_key,
+                     candidate_tracker, candidate_scope, candidate_key,
+                     dismissed_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(
+                     source_tracker, source_scope, source_key,
+                     candidate_tracker, candidate_scope, candidate_key
+                 ) DO UPDATE SET dismissed_at = ?7",
+                params![
+                    tracker_text(source.tracker),
+                    source.scope,
+                    source.key,
+                    tracker_text(candidate.tracker),
+                    candidate.scope,
+                    candidate.key,
+                    dismissed_at,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Removes a local dismissal for `(source, candidate)` if present.
+    pub fn undismiss_issue_match(&self, source: &IssueKey, candidate: &IssueKey) -> Result<()> {
+        self.commit(|tx, _| {
+            tx.execute(
+                "DELETE FROM issue_match_dismissals
+                 WHERE source_tracker = ?1 AND source_scope = ?2 AND source_key = ?3
+                   AND candidate_tracker = ?4 AND candidate_scope = ?5 AND candidate_key = ?6",
+                params![
+                    tracker_text(source.tracker),
+                    source.scope,
+                    source.key,
+                    tracker_text(candidate.tracker),
+                    candidate.scope,
+                    candidate.key,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Lists all locally dismissed candidate keys for `source`, scoped by full `(tracker, scope, key)`.
+    pub fn dismissed_issue_matches(&self, source: &IssueKey) -> Result<Vec<IssueKey>> {
+        let reader = self.reader();
+        let mut statement = reader.prepare(
+            "SELECT candidate_tracker, candidate_scope, candidate_key
+             FROM issue_match_dismissals
+             WHERE source_tracker = ?1 AND source_scope = ?2 AND source_key = ?3
+             ORDER BY dismissed_at, rowid",
+        )?;
+        let rows = statement.query_map(
+            params![tracker_text(source.tracker), source.scope, source.key],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (tracker, scope, key) = row?;
+            if let Some(tracker) = tracker_of(&tracker) {
+                out.push(IssueKey {
+                    tracker,
+                    scope,
+                    key,
+                });
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -183,5 +264,47 @@ mod tests {
         assert_eq!(all[0].scopes, ["a/b", "c/d"]);
         store.delete_tracker(TrackerKind::Gitlab).unwrap();
         assert!(store.tracker_connections().unwrap().is_empty());
+    }
+
+    #[test]
+    fn issue_match_dismissals_round_trip_and_isolate_scopes() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("t.sqlite3"), "test").unwrap();
+        let source_a = IssueKey {
+            tracker: TrackerKind::Github,
+            scope: "org/repo-a".into(),
+            key: "42".into(),
+        };
+        let source_b = IssueKey {
+            tracker: TrackerKind::Github,
+            scope: "org/repo-b".into(),
+            key: "42".into(),
+        };
+        let cand_a = IssueKey {
+            tracker: TrackerKind::Github,
+            scope: "org/repo-a".into(),
+            key: "17".into(),
+        };
+        let cand_b = IssueKey {
+            tracker: TrackerKind::Github,
+            scope: "org/repo-b".into(),
+            key: "17".into(),
+        };
+        store.dismiss_issue_match(&source_a, &cand_a).unwrap();
+        // Idempotent re-dismiss keeps one row.
+        store.dismiss_issue_match(&source_a, &cand_a).unwrap();
+        assert_eq!(
+            store.dismissed_issue_matches(&source_a).unwrap(),
+            vec![cand_a.clone()]
+        );
+        assert!(store.dismissed_issue_matches(&source_b).unwrap().is_empty());
+
+        store.dismiss_issue_match(&source_b, &cand_b).unwrap();
+        store.undismiss_issue_match(&source_a, &cand_a).unwrap();
+        assert!(store.dismissed_issue_matches(&source_a).unwrap().is_empty());
+        assert_eq!(
+            store.dismissed_issue_matches(&source_b).unwrap(),
+            vec![cand_b]
+        );
     }
 }
