@@ -165,3 +165,86 @@ it("does not offer a person-only probe in a plain browser tab", () => {
   expect(screen.queryByRole("button")).toBeNull();
   expect(calls).toHaveLength(0);
 });
+
+it("omits aria-disabled when idle, sets aria-disabled=\"true\" only while busy, and completes trusted Git access", async () => {
+  const user = userEvent.setup();
+  let finishCheck!: (res: Response) => void;
+  let finishSave!: (res: Response) => void;
+  const calls = service(
+    new Promise<Response>((resolve) => { finishCheck = resolve; }),
+    new Promise<Response>((resolve) => { finishSave = resolve; }),
+  );
+  render(<RepositoryAccess {...props} />);
+
+  const checkBtn = await check();
+  expect(checkBtn).toBeEnabled();
+  expect(checkBtn).not.toHaveAttribute("aria-disabled");
+
+  await user.click(checkBtn);
+  expect(await screen.findByText("Checking access…")).toBeVisible();
+  expect(checkBtn).not.toHaveAttribute("disabled");
+  expect(checkBtn).toHaveAttribute("aria-disabled", "true");
+  expect(checkBtn).toHaveFocus();
+  await user.click(checkBtn);
+  expect(calls).toHaveLength(1);
+
+  await act(async () => finishCheck(Response.json(custom)));
+  expect(await screen.findByText(custom.problem)).toBeVisible();
+  expect(checkBtn).toBeEnabled();
+  expect(checkBtn).not.toHaveAttribute("aria-disabled");
+
+  const mapBtn = screen.getByRole("button", { name: "Use Forgejo" });
+  expect(mapBtn).toBeEnabled();
+  expect(mapBtn).not.toHaveAttribute("aria-disabled");
+
+  await user.click(mapBtn);
+  expect(await screen.findByText("Saving…")).toBeVisible();
+  expect(checkBtn).not.toHaveAttribute("disabled");
+  expect(checkBtn).toHaveAttribute("aria-disabled", "true");
+  expect(mapBtn).not.toHaveAttribute("disabled");
+  expect(mapBtn).toHaveAttribute("aria-disabled", "true");
+  expect(mapBtn).toHaveFocus();
+  await user.click(mapBtn);
+  expect(calls).toHaveLength(2);
+
+  await act(async () => finishSave(Response.json(mapped)));
+  expect(await screen.findByText("Read access verified")).toBeVisible();
+  expect(checkBtn).toBeEnabled();
+  expect(checkBtn).not.toHaveAttribute("aria-disabled");
+  const autoBtn = screen.getByRole("button", { name: "Use automatic detection" });
+  expect(autoBtn).toBeEnabled();
+  expect(autoBtn).not.toHaveAttribute("aria-disabled");
+});
+
+it("keeps Check access natively disabled without aria-disabled=\"false\" for untrusted or non-Git folders", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ repositories: [{ ...project, trusted: false }] })));
+  const view = render(<RepositoryAccess {...props} />);
+  const untrustedCheck = await check();
+  expect(untrustedCheck).toBeDisabled();
+  expect(untrustedCheck).not.toHaveAttribute("aria-disabled");
+  expect(screen.getByText(/Trust this repository/)).toBeVisible();
+  view.unmount();
+
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ repositories: [{ ...project, id: "p-nongit", trusted: true, is_git: false }] })));
+  render(<RepositoryAccess {...props} project={{ ...project, id: "p-nongit", is_git: false }} />);
+  const nonGitCheck = await check();
+  expect(nonGitCheck).toBeDisabled();
+  expect(nonGitCheck).not.toHaveAttribute("aria-disabled");
+  expect(screen.getByText(/Set up Git in this folder/)).toBeVisible();
+});
+
+it("keeps automatic mapping natively disabled without aria-disabled=\"false\" when Forgejo is off", async () => {
+  const user = userEvent.setup();
+  const off = { ...custom, readable: false, problem: "Forgejo is turned off in Settings > Source control." };
+  service(Response.json(off));
+  render(<RepositoryAccess {...props} forgejoOff />);
+
+  const checkBtn = await check();
+  expect(checkBtn).toBeEnabled();
+  expect(checkBtn).not.toHaveAttribute("aria-disabled");
+  await user.click(checkBtn);
+
+  const mapBtn = await screen.findByRole("button", { name: "Use Forgejo" });
+  expect(mapBtn).toBeDisabled();
+  expect(mapBtn).not.toHaveAttribute("aria-disabled");
+});
