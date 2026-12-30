@@ -321,7 +321,7 @@ pub(super) fn scenario_draft(
 }
 
 /// A Crew protocol task linked to `lead_thread` (so a needs_person escalation shows in its project).
-pub(super) fn crew_task(core: &Arc<Core>, lead_thread: &str, outcome: &str) -> String {
+pub(in crate::crew) fn crew_task(core: &Arc<Core>, lead_thread: &str, outcome: &str) -> String {
     let stamp = Stamper {
         crew_id: CrewId::new(format!("crew-{}", crate::util::new_id())).unwrap(),
         engine: CrewToken::new("alpha").unwrap(),

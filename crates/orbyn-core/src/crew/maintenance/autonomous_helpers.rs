@@ -1,11 +1,11 @@
 //! Pure conversions, context assembly, and dispatch-outcome persistence for autonomous maintenance.
 
-use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orbyn_contracts::{
-    AutonomousJobStatus, AutonomousMaintenanceJob, AutonomousMaintenancePolicy,
-    AutonomousTriggerOutcome, AutonomousTriggerRequest,
+    AutonomousJobStatus, AutonomousMaintenanceJob, AutonomousMaintenanceMode,
+    AutonomousMaintenancePolicy, AutonomousTriggerOutcome, AutonomousTriggerRequest,
+    AutonomousWorkflow,
 };
 use orbyn_crew::maintenance::{
     BlockReason, DispatchDecision, JobIdentityInput, MaintenanceMode, MaintenancePolicy,
@@ -17,8 +17,24 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::util::now;
 
-pub(super) fn serde_conv<A: serde::Serialize, B: serde::de::DeserializeOwned>(v: &A) -> Result<B> {
-    Ok(serde_json::from_value(serde_json::to_value(v)?)?)
+pub(super) fn workflow_to_engine(w: AutonomousWorkflow) -> MaintenanceWorkflow {
+    match w {
+        AutonomousWorkflow::Counterexamples => MaintenanceWorkflow::Counterexamples,
+        AutonomousWorkflow::BugImmunity => MaintenanceWorkflow::BugImmunity,
+        AutonomousWorkflow::FutureStateSimulator => MaintenanceWorkflow::FutureStateSimulator,
+        AutonomousWorkflow::IntentDebugger => MaintenanceWorkflow::IntentDebugger,
+        AutonomousWorkflow::ComplexityReduction => MaintenanceWorkflow::ComplexityReduction,
+        AutonomousWorkflow::TimeMachine => MaintenanceWorkflow::TimeMachine,
+    }
+}
+
+pub(super) fn mode_to_engine(m: AutonomousMaintenanceMode) -> MaintenanceMode {
+    match m {
+        AutonomousMaintenanceMode::Off => MaintenanceMode::Off,
+        AutonomousMaintenanceMode::Observe => MaintenanceMode::Observe,
+        AutonomousMaintenanceMode::Autonomous => MaintenanceMode::Autonomous,
+        AutonomousMaintenanceMode::Continuous => MaintenanceMode::Continuous,
+    }
 }
 
 pub(super) fn policy_to_engine(
@@ -30,13 +46,15 @@ pub(super) fn policy_to_engine(
         (None, None) => None,
         _ => return Err(CoreError::Invalid("quiet hours start/end mismatch".into())),
     };
-    let mut enabled_workflows = BTreeSet::new();
-    for w in &p.enabled_workflows {
-        enabled_workflows.insert(serde_conv::<_, MaintenanceWorkflow>(w)?);
-    }
+    let enabled_workflows = p
+        .enabled_workflows
+        .iter()
+        .copied()
+        .map(workflow_to_engine)
+        .collect();
     Ok(MaintenancePolicy {
         project_trusted: trusted,
-        mode: serde_conv(&p.mode)?,
+        mode: mode_to_engine(p.mode),
         enabled_workflows,
         allowed_paths: p.allowed_paths.iter().cloned().collect(),
         allowed_tools: p.allowed_tools.iter().cloned().collect(),
@@ -59,7 +77,9 @@ pub(super) fn parse_origin(raw: &str, parent: Option<&str>) -> Result<TriggerOri
         | "UserCorrection"
         | "permanent_policy_change"
         | "PermanentPolicyChange" => Ok(TriggerOrigin::UserCorrection),
-        "confirmed_fix" | "ConfirmedFix" => Ok(TriggerOrigin::ConfirmedFix),
+        "confirmed_fix" | "ConfirmedFix" | "confirmed_bug_fix" | "confirmed_behavioral_failure" => {
+            Ok(TriggerOrigin::ConfirmedFix)
+        }
         "storage_change" | "StorageChange" => Ok(TriggerOrigin::StorageChange),
         "dependency_change" | "DependencyChange" => Ok(TriggerOrigin::DependencyChange),
         "feature_completed" | "FeatureCompleted" => Ok(TriggerOrigin::FeatureCompleted),
@@ -119,10 +139,9 @@ pub(super) fn build_ctx(
     let active_jobs = jobs
         .iter()
         .filter(|j| {
-            matches!(
-                j.status,
-                AutonomousJobStatus::Queued | AutonomousJobStatus::Running
-            )
+            j.status == AutonomousJobStatus::Running
+                || (j.status == AutonomousJobStatus::Queued
+                    && j.workflow == AutonomousWorkflow::Counterexamples)
         })
         .count() as u32;
     let sum = |f: fn(&AutonomousMaintenanceJob) -> u32| {
@@ -130,14 +149,7 @@ pub(super) fn build_ctx(
     };
     let existing_job_keys = jobs
         .iter()
-        .filter(|j| {
-            !matches!(
-                j.status,
-                AutonomousJobStatus::Blocked
-                    | AutonomousJobStatus::Deferred
-                    | AutonomousJobStatus::Cancelled
-            )
-        })
+        .filter(|j| j.status != AutonomousJobStatus::Deferred)
         .map(|j| j.job_key.clone())
         .collect();
     let repairs = match req.feature_key.as_deref() {
@@ -154,22 +166,33 @@ pub(super) fn build_ctx(
         None if owner_is_git => core.scenario_revision_blocking(project_id, None)?,
         None => req.source_revision.clone(),
     };
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let secs = ov.now_unix.unwrap_or_else(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    });
     let quota_held = !core
         .store
-        .list_active_crew_provider_holds(project_id, None)?
+        .list_active_crew_provider_holds(project_id, ov.now_unix)?
         .is_empty();
     Ok(RuntimeContext {
         current_revision,
         active_jobs,
         spent_time_secs: sum(|j| j.spent_time_secs),
         spent_cost_cents: sum(|j| j.spent_cost_cents),
-        current_hour_utc: ((secs / 3600) % 24) as u8,
+        current_hour_utc: secs.div_euclid(3600).rem_euclid(24) as u8,
         quota_held,
-        runner_available: core.crew.counterexamples.runner().is_some(),
+        runner_available: match req.workflow {
+            orbyn_contracts::AutonomousWorkflow::Counterexamples
+            | orbyn_contracts::AutonomousWorkflow::TimeMachine => {
+                core.crew.counterexamples.runner().is_some()
+            }
+            orbyn_contracts::AutonomousWorkflow::BugImmunity
+            | orbyn_contracts::AutonomousWorkflow::FutureStateSimulator
+            | orbyn_contracts::AutonomousWorkflow::IntentDebugger
+            | orbyn_contracts::AutonomousWorkflow::ComplexityReduction => true,
+        },
         existing_job_keys,
         repair_attempts_for_feature_rev: repairs,
     })
@@ -252,6 +275,26 @@ pub(super) fn persist_outcome(
                 None,
             );
             let (stored, created) = core.store.insert_or_coalesce_maintenance_job(&job)?;
+            if !created && stored.status == AutonomousJobStatus::Deferred {
+                let updated = core.store.update_maintenance_job_state(
+                    project_id,
+                    &stored.job_key,
+                    AutonomousJobStatus::Queued,
+                    false,
+                    false,
+                    stored.spent_time_secs,
+                    stored.spent_cost_cents,
+                    &job.summary,
+                    None,
+                    &ts,
+                )?;
+                return Ok(out(
+                    "admit",
+                    Some(updated.job_key),
+                    updated.status,
+                    updated.provisional_only,
+                ));
+            }
             let d = if created {
                 "admit"
             } else {

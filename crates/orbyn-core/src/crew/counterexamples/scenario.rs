@@ -3,11 +3,20 @@
 //! correction-derived draft stays provisional until a person accepts it, and a scenario only
 //! becomes binding project policy through the person-owned decision route.
 
+use std::sync::Arc;
+
 use orbyn_contracts::{
     CounterexampleFixture, CounterexampleScenario, ScenarioDecision, ScenarioDraft, ScenarioItem,
-    ScenarioOrigin, ScenarioRevise, ScenarioRule, ScenarioSource, ScenarioSpec, ScenarioStatus,
-    ScenarioStep,
+    ScenarioOrigin, ScenarioRevise, ScenarioRule, ScenarioRunStart, ScenarioSource, ScenarioSpec,
+    ScenarioStatus, ScenarioStep,
 };
+
+/// Result of creating a Counterexamples scenario through production entrypoints.
+pub struct CounterexampleCreateOutcome {
+    pub scenario: CounterexampleScenario,
+    pub run_started: bool,
+    pub provisional_job_key: Option<String>,
+}
 
 use crate::app::Core;
 use crate::crew::guard::find_secret;
@@ -380,6 +389,53 @@ impl Core {
             updated_at: created,
         };
         self.store.counterexample_add_scenario(&record, None)
+    }
+
+    /// Creates a scenario and, for eligible `Draft` proposals bound to an explicit correction or
+    /// decision under an active autonomous policy permitting `Counterexamples`, starts a provisional
+    /// run in the background without promoting the draft to permanent policy.
+    pub async fn crew_counterexample_create_with_autostart(
+        self: &Arc<Self>,
+        project: &str,
+        draft: ScenarioDraft,
+        active: bool,
+    ) -> Result<CounterexampleCreateOutcome> {
+        let scenario = self.crew_counterexample_create(project, draft, active)?;
+        let eligible = scenario.status == ScenarioStatus::Draft
+            && scenario.source.kind != ScenarioOrigin::Manual
+            && ((scenario.source.thread_id.is_some() && scenario.source.message_id.is_some())
+                || scenario.source.decision_id.is_some())
+            && self.allows_provisional_counterexample_start(project, scenario.spec.fixture);
+        if !eligible {
+            return Ok(CounterexampleCreateOutcome {
+                scenario,
+                run_started: false,
+                provisional_job_key: None,
+            });
+        }
+        let body = ScenarioRunStart {
+            digest: scenario.digest.clone(),
+            thread_id: scenario.source.thread_id.clone(),
+        };
+        let (run_started, provisional_job_key) = match self
+            .counterexample_start_provisional_with_job(project, &scenario.id, body)
+            .await
+        {
+            Ok((_, job_key)) => (true, (!job_key.is_empty()).then_some(job_key)),
+            Err(error) => {
+                tracing::debug!(
+                    %error,
+                    scenario = %scenario.id,
+                    "provisional counterexample auto-start skipped or blocked"
+                );
+                (false, None)
+            }
+        };
+        Ok(CounterexampleCreateOutcome {
+            scenario,
+            run_started,
+            provisional_job_key,
+        })
     }
 
     /// Appends one revision. The previous version becomes superseded and its evidence stale.

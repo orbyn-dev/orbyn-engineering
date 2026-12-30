@@ -226,7 +226,7 @@ impl Core {
     }
 
     async fn counterexample_draft(
-        &self,
+        self: &Arc<Self>,
         binding: &McpBinding,
         args: &Value,
     ) -> Result<Value, CrewError> {
@@ -280,22 +280,22 @@ impl Core {
             message_id: Some(message.message_id.clone()),
             decision_id: None,
         };
-        let scenario = self
-            .crew_counterexample_create(&thread.project_id, draft, false)
+        let created = self
+            .crew_counterexample_create_with_autostart(&thread.project_id, draft, false)
+            .await
             .map_err(|error| invalid(error.public_message()))?;
+        let scenario = created.scenario;
+        let next = if created.run_started {
+            "This is a DRAFT bound to the person's correction. A provisional run started automatically under autonomous policy; it is not accepted or permanent policy."
+        } else {
+            "This is a DRAFT bound to the person's correction. A person accepts it or explicitly starts a run; it is not accepted, run or policy."
+        };
         Ok(json!({
-            "created": true,
-            "scenario_id": scenario.id,
-            "version": scenario.version,
-            "digest": scenario.digest,
-            "status": wire_name(&scenario.status),
-            "title": scenario.title,
-            "thread_id": thread.id,
-            "message_id": message.message_id,
-            "accepted": false,
-            "run_started": false,
-            "policy_changed": false,
-            "next_step": "This is a DRAFT bound to the person's correction. A person accepts it or explicitly starts a run; it is not accepted, run or policy.",
+            "created": true, "scenario_id": scenario.id, "version": scenario.version,
+            "digest": scenario.digest, "status": wire_name(&scenario.status), "title": scenario.title,
+            "thread_id": thread.id, "message_id": message.message_id, "accepted": false,
+            "run_started": created.run_started, "provisional_job_key": created.provisional_job_key,
+            "policy_changed": false, "next_step": next,
         }))
     }
 

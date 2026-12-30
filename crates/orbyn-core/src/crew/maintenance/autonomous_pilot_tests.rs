@@ -16,7 +16,7 @@ use crate::agents::driver::{
 };
 use crate::error::{CoreError, Result};
 
-struct PilotDriver(Arc<PilotRunner>);
+pub(super) struct PilotDriver(pub(super) Arc<PilotRunner>);
 
 #[async_trait]
 impl EngineDriver for PilotDriver {
