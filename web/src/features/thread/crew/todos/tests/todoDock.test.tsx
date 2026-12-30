@@ -6,7 +6,7 @@ import type { WireThreadEvent } from "../../../../../api/types";
 import { applyEvents, emptyLog } from "../../../../../product/timeline/projection";
 import { useThreadLogs } from "../../../../../product/state/threadLogs";
 import { ChiefPlanDock, planTodoSteps } from "../ChiefPlanDock";
-import { ToDoDock, todoPillSummary, todoStateOf, todoSummary } from "../ToDoDock";
+import { ToDoDock, todoPillSummary, todoStateOf, todoSummary, type TodoStep } from "../ToDoDock";
 
 const items = [
   { text: "Read the dialog code and keyboard fixture", status: "completed" },
@@ -136,6 +136,38 @@ describe("ToDoDock", () => {
     ]);
     expect(planTodoSteps(null)).toEqual([]);
   });
+
+  it("UX-686: exposes matching accessible names and dot classes for pending, active, stopped, failed and completed to-do items", async () => {
+    const user = userEvent.setup();
+    const cases: Array<{ step: TodoStep; label: string; dot: string }> = [
+      { step: { id: "t-pending", text: "Explicit pending todo", completed: false, status: "pending" }, label: "Pending", dot: "idle" },
+      { step: { id: "t-implicit", text: "Implicit pending todo", completed: false }, label: "Pending", dot: "idle" },
+      { step: { id: "t-active", text: "Active todo", completed: false, status: "active" }, label: "Active", dot: "ongoing" },
+      { step: { id: "t-in-progress", text: "In progress todo", completed: false, status: "in_progress" }, label: "Active", dot: "ongoing" },
+      { step: { id: "t-cancelled", text: "Cancelled todo", completed: false, status: "cancelled" }, label: "Stopped", dot: "idle" },
+      { step: { id: "t-canceled", text: "Canceled todo", completed: false, status: "canceled" }, label: "Stopped", dot: "idle" },
+      { step: { id: "t-stopped", text: "Stopped todo", completed: false, status: "stopped" }, label: "Stopped", dot: "idle" },
+      { step: { id: "t-skipped", text: "Skipped todo", completed: false, status: "skipped" }, label: "Stopped", dot: "idle" },
+      { step: { id: "t-failed", text: "Failed todo", completed: false, status: "failed" }, label: "Failed", dot: "failed" },
+      { step: { id: "t-completed", text: "Completed todo", completed: true, status: "completed" }, label: "Done", dot: "done" },
+      { step: { id: "t-stale-cancelled", text: "Completed stale cancelled todo", completed: true, status: "cancelled" }, label: "Done", dot: "done" },
+      { step: { id: "t-stale-failed", text: "Completed stale failed todo", completed: true, status: "failed" }, label: "Done", dot: "done" },
+    ];
+    render(<ToDoDock steps={cases.map((entry) => entry.step)} />);
+    const head = screen.getByRole("button", { name: "To-dos · 3 done · 2 active · 2 pending · 1 failed · 4 stopped" });
+    await user.click(head);
+    const list = screen.getByRole("list", { name: "To-dos in source order" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(cases.length);
+    for (const item of cases) {
+      const row = within(list).getByText(item.step.text).closest("li");
+      expect(row).not.toBeNull();
+      if (!row) throw new Error(`Missing to-do row for ${item.step.text}`);
+      expect(row).toHaveAttribute("data-status", item.dot);
+      const glyph = within(row).getByRole("img");
+      expect(glyph).toHaveAccessibleName(item.label);
+      expect(glyph.querySelector(`.crew-todo-dot.${item.dot}`)).not.toBeNull();
+    }
+  });
 });
 
 describe("ChiefPlanDock unified source", () => {
@@ -177,5 +209,43 @@ describe("ChiefPlanDock unified source", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ revision: 0, plan: null }), { status: 200 })));
     const { container } = render(<ChiefPlanDock threadId="t-live" />);
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it("UX-686: attached SessionPlan steps in ChiefPlanDock expose identical accessible names to Session", async () => {
+    const user = userEvent.setup();
+    const cases: Array<{ id: string; title: string; completed: boolean; status?: string; label: string; dot: string }> = [
+      { id: "s-pending", title: "Explicit pending plan step", completed: false, status: "pending", label: "Pending", dot: "idle" },
+      { id: "s-implicit", title: "Implicit pending plan step", completed: false, label: "Pending", dot: "idle" },
+      { id: "s-active", title: "Active plan step", completed: false, status: "active", label: "Active", dot: "ongoing" },
+      { id: "s-in-progress", title: "In progress plan step", completed: false, status: "in_progress", label: "Active", dot: "ongoing" },
+      { id: "s-cancelled", title: "Cancelled plan step", completed: false, status: "cancelled", label: "Stopped", dot: "idle" },
+      { id: "s-canceled", title: "Canceled plan step", completed: false, status: "canceled", label: "Stopped", dot: "idle" },
+      { id: "s-stopped", title: "Stopped plan step", completed: false, status: "stopped", label: "Stopped", dot: "idle" },
+      { id: "s-skipped", title: "Skipped plan step", completed: false, status: "skipped", label: "Stopped", dot: "idle" },
+      { id: "s-failed", title: "Failed plan step", completed: false, status: "failed", label: "Failed", dot: "failed" },
+      { id: "s-completed", title: "Completed plan step", completed: true, status: "completed", label: "Done", dot: "done" },
+      { id: "s-stale-cancelled", title: "Completed stale cancelled plan step", completed: true, status: "cancelled", label: "Done", dot: "done" },
+      { id: "s-stale-failed", title: "Completed stale failed plan step", completed: true, status: "failed", label: "Done", dot: "done" },
+    ];
+    const plan: SessionPlan = {
+      id: "plan-ux686",
+      title: "Step statuses",
+      markdown: "",
+      constraints: "",
+      steps: cases.map(({ id, title, completed, status }) => ({ id, title, completed, ...(status !== undefined ? { status } : {}) })),
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ revision: 1, plan }), { status: 200 })));
+    render(<ChiefPlanDock threadId="t-ux686" />);
+    const head = await screen.findByRole("button", { name: "To-dos · 3 done · 2 active · 2 pending · 1 failed · 4 stopped" });
+    await user.click(head);
+    const list = screen.getByRole("list", { name: "To-dos in source order" });
+    for (const item of cases) {
+      const row = within(list).getByText(item.title).closest("li");
+      expect(row).not.toBeNull();
+      if (!row) throw new Error(`Missing to-do row for ${item.title}`);
+      const glyph = within(row).getByRole("img");
+      expect(glyph).toHaveAccessibleName(item.label);
+      expect(glyph.querySelector(`.crew-todo-dot.${item.dot}`)).not.toBeNull();
+    }
   });
 });

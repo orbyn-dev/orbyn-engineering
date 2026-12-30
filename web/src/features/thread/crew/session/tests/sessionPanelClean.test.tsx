@@ -268,4 +268,60 @@ describe("SessionPanel clean Solo and disclosure", () => {
     expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: "activity" });
     expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "lead", section: "worklog" });
   });
+
+  it("UX-686: announces semantic step statuses (including Stopped for cancelled/canceled/stopped/skipped) while keeping dot classes unchanged", async () => {
+    const soloView = {
+      thread_id: "lead",
+      project_id: "p1",
+      generated_at: ago(0),
+      environment: { project_name: "Atlas", trusted: true, branch: "main" },
+      workers: [],
+      shared_tasks: [],
+      background_jobs: [],
+      notices: [],
+      questions: [],
+      deliverables: [],
+      stats: { turns: null, steps_completed: null, cache_hit_percent: null, tokens_per_second: null, effective_model: null, effective_effort: null, measured_zero: false, unknown: true },
+    } as unknown as ThreadSessionView;
+    const cases: Array<{ id: string; title: string; completed: boolean; status?: string; label: string; dot: string }> = [
+      { id: "s-pending", title: "Explicit pending step", completed: false, status: "pending", label: "Pending", dot: "idle" },
+      { id: "s-implicit", title: "Implicit pending step", completed: false, label: "Pending", dot: "idle" },
+      { id: "s-active", title: "Active step", completed: false, status: "active", label: "Active", dot: "ongoing" },
+      { id: "s-in-progress", title: "In progress step", completed: false, status: "in_progress", label: "Active", dot: "ongoing" },
+      { id: "s-cancelled", title: "Cancelled step", completed: false, status: "cancelled", label: "Stopped", dot: "idle" },
+      { id: "s-canceled", title: "Canceled step", completed: false, status: "canceled", label: "Stopped", dot: "idle" },
+      { id: "s-stopped", title: "Stopped step", completed: false, status: "stopped", label: "Stopped", dot: "idle" },
+      { id: "s-skipped", title: "Skipped step", completed: false, status: "skipped", label: "Stopped", dot: "idle" },
+      { id: "s-failed", title: "Failed step", completed: false, status: "failed", label: "Failed", dot: "failed" },
+      { id: "s-completed", title: "Completed step", completed: true, status: "completed", label: "Done", dot: "done" },
+      { id: "s-stale-cancelled", title: "Completed with stale cancelled", completed: true, status: "cancelled", label: "Done", dot: "done" },
+      { id: "s-stale-failed", title: "Completed with stale failed", completed: true, status: "failed", label: "Done", dot: "done" },
+    ];
+    const plan = {
+      revision: 1,
+      plan: {
+        id: "plan-1",
+        title: "Remember notifications",
+        markdown: "Plan notes",
+        constraints: "",
+        steps: cases.map(({ id, title, completed, status }) => ({ id, title, completed, ...(status !== undefined ? { status } : {}) })),
+      },
+    };
+    installFetch((url) => {
+      if (url === "/api/crew/threads/lead/session") return new Response(JSON.stringify(soloView), { status: 200 });
+      if (url === "/api/threads/lead/session-plan") return new Response(JSON.stringify(plan), { status: 200 });
+      return null;
+    });
+    panel();
+    const planSection = await screen.findByRole("region", { name: "Plan" });
+    expect(within(planSection).getAllByRole("img")).toHaveLength(cases.length);
+    for (const item of cases) {
+      const row = within(planSection).getByText(item.title).closest<HTMLElement>(".crew-sp-step");
+      expect(row).not.toBeNull();
+      if (!row) throw new Error(`Missing step row for ${item.title}`);
+      const glyph = within(row).getByRole("img");
+      expect(glyph).toHaveAccessibleName(item.label);
+      expect(glyph.querySelector(`.crew-sp-step-dot.${item.dot}`)).not.toBeNull();
+    }
+  });
 });

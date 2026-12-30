@@ -44,7 +44,7 @@ import {
 import type { SectionKey } from "./sessionTypes";
 import { sessionMonitoringOf, sessionWakeSuppressedOf } from "./sessionTypes";
 import { TaskSection } from "./TaskSection";
-import { todoStateOf } from "../todos/ToDoDock";
+import { TODO_PILL_STATE, todoStateOf } from "../todos/ToDoDock";
 import { sessionStatsOf, sessionStatsStateOf } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
 import { usePendingTaskFocus, useRevealTaskFocus, useThreadSessionView } from "./useThreadSessionView";
@@ -58,27 +58,12 @@ import "./sessionPanel.css";
 
 const EMPTY_TASKS: Readonly<Record<string, BackgroundTaskState>> = {};
 
-const STEP_DOT_STATE: Record<string, "done" | "ongoing" | "idle" | "failed"> = {
-  completed: "done",
-  in_progress: "ongoing",
-  pending: "idle",
-  failed: "failed",
-  stopped: "idle",
-};
-
-const STEP_DOT_LABEL: Record<string, string> = {
-  done: "Done",
-  ongoing: "Active",
-  idle: "Pending",
-  failed: "Failed",
-};
-
 function PlanStepRow({ title, completed, status }: { title: string; completed: boolean; status?: string }) {
-  const state = STEP_DOT_STATE[todoStateOf({ text: title, completed, status })] ?? "idle";
+  const { dot, label } = TODO_PILL_STATE[todoStateOf({ text: title, completed, status })];
   return (
     <div className="crew-sp-step">
-      <span className="crew-sp-step-glyph" role="img" aria-label={STEP_DOT_LABEL[state]}>
-        <i className={"crew-sp-step-dot " + state} />
+      <span className="crew-sp-step-glyph" role="img" aria-label={label}>
+        <i className={"crew-sp-step-dot " + dot} />
       </span>
       <span>{title}</span>
     </div>
