@@ -127,6 +127,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/crew/projects/{id}/continuity/holds/{hold_id}"],
   ["POST", "/api/crew/projects/{id}/reality"],
   ["POST", "/api/crew/projects/{id}/reality/{run_id}/bind"],
+  ["POST", "/api/crew/projects/{id}/reality/{run_id}/complexity"],
   ["POST", "/api/crew/projects/{id}/reality/{run_id}/import"],
   ["POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"],
   ["POST", "/api/crew/projects/{id}/workspaces/grants"],
