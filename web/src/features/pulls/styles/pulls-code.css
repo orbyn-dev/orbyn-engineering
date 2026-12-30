@@ -42,3 +42,8 @@
   min-width: 0;
   max-width: 100%;
 }
+
+.pull-files .pull-revision .native-select-trigger,
+.pull-files .error-state .native-btn {
+  scroll-margin-block: 12px;
+}

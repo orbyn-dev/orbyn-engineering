@@ -16,7 +16,7 @@ import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { openCodeLocation } from "../../../product/state/navigation/codeNavigation";
 import { pullsApi, pullsIn } from "../api";
-import { repoPart, useFileList, useFileReader, usePullRepo } from "./pullRepo";
+import { repoPart, useFileList, useFileReader, useFilesRetryFocus, usePullRepo } from "./pullRepo";
 import "../styles/pulls-code.css";
 
 /** Numbers old and new lines of a unified patch, preserving hunk headers. */
@@ -298,7 +298,7 @@ export function PullCode({
   const readFiles = useFileReader(projectId, number, head, currentHead);
   const own = useFileList(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision ? "commit:" + revision : currentHead || head || ""}`, (signal, how) =>
     revision ? api.commitFiles(projectId, revision, signal) : shared ? Promise.resolve([]) : readFiles(signal, how),
-    { refreshOn: revision ? undefined : changed, fresh: !revision },
+    { refreshOn: revision ? undefined : changed, fresh: true },
   );
   const files = revision || !shared ? own : shared;
   const localLines = useState<ReviewLineComment[]>([]);
@@ -309,6 +309,9 @@ export function PullCode({
   const [find, setFind] = useState("");
   const [openByKey, setOpenByKey] = useState<Record<string, boolean>>({});
   const root = useRef<HTMLDivElement>(null);
+  const revisionRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const handleRetry = useFilesRetryFocus({ files, revision, rootRef: root, revisionRef, retryRef, onStale });
   const revisionHintId = useId();
   const [layout, setLayout] = useState<"unified" | "split">("unified");
   const [busy, setBusy] = state.busy;
@@ -338,6 +341,7 @@ export function PullCode({
   const revisionSelect = revisionOptions ? (
     <div className="pull-revision">
       <NativeSelect
+        triggerRef={revisionRef}
         ariaLabel="Revision"
         aria-describedby={revisionHintId}
         title={selectedRevisionLabel}
@@ -357,7 +361,7 @@ export function PullCode({
         {files.status === "loading" ? (
           <Loading label="Loading files" rows={4} />
         ) : (
-          <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.error.code === "pull_head_changed" && onStale ? onStale : files.reloadNow} />
+          <ErrorState compact title="Couldn't load the files" failure={files.error} retryRef={retryRef} onRetry={handleRetry} />
         )}
       </div>
     );
@@ -398,7 +402,6 @@ export function PullCode({
     );
   };
   const openFile = async (path: string, line: number | null = null) => {
-    const scopedRepo = repoId && repoId !== projectId ? repoId : undefined;
     const route = parseRoute(window.location.hash);
     const activeThread = route.name === "thread" ? useWorkspace.getState().threads[route.id] : undefined;
     const normPath = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");

@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowLeft } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import type { ApiFailure } from "../../api/client";
 import { NETWORK_ERROR } from "../../api/client";
 import { routeHref, type Route } from "../state/route";
@@ -39,6 +39,7 @@ export function ErrorState({
   title,
   failure,
   onRetry,
+  retryRef,
   compact,
   heading = "strong",
   hint,
@@ -46,6 +47,7 @@ export function ErrorState({
   title: string;
   failure: ApiFailure;
   onRetry?: () => void;
+  retryRef?: Ref<HTMLButtonElement>;
   compact?: boolean;
   heading?: "h1" | "h2" | "strong";
   hint?: string;
@@ -78,7 +80,7 @@ export function ErrorState({
         ) : null}
       </div>
       {onRetry ? (
-        <NativeButton size="sm" onClick={onRetry}>
+        <NativeButton ref={retryRef} size="sm" onClick={onRetry}>
           Retry
         </NativeButton>
       ) : null}
