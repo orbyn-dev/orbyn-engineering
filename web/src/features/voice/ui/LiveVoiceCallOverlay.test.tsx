@@ -2,6 +2,10 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
+import type { EngineModels, EngineStatus } from "../../../api/types";
+import { useModelStore } from "../../../product/state/modelStore";
+import { installMockFetch } from "../../../test-support";
+import { ModelPickerTrigger } from "../../thread/composer/models/ModelPicker";
 import { useLiveVoiceCallStore, type LiveCallStatus } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { LiveVoiceCallOverlay } from "./LiveVoiceCallOverlay";
@@ -246,5 +250,200 @@ describe("LiveVoiceCallOverlay honest captions, turn notices & smart Esc (#4892)
     expect(updated).toBe(trigger);
     expect(updated).toHaveFocus();
     expect(useLiveVoiceCallStore.getState().active).toBe(true);
+  });
+});
+
+describe("UX-691: LiveVoiceCallOverlay Escape coordination with ModelPicker", () => {
+  const engines: EngineStatus[] = [
+    { id: "codex", name: "Codex", installed: true, capabilities: { managed: true } } as EngineStatus,
+  ];
+  const catalog: EngineModels = {
+    favorites: [],
+    engine: "codex",
+    source: "engine",
+    checked_at: "fixture",
+    error: null,
+    fallback: false,
+    models: [{ id: "small", label: "Small model", description: null, is_default: true, custom: false, options: [] }],
+    options: [],
+    agents: [],
+    output_styles: [],
+  };
+  const origStopCall = useLiveVoiceCallStore.getState().stopCall;
+  const origInterrupt = useLiveVoiceCallStore.getState().interrupt;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    const mock = installMockFetch();
+    mock.setEngineModels("codex", catalog);
+    vi.spyOn(api, "subscribeVoiceLiveStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceLiveInterrupt").mockResolvedValue({ ok: true });
+    vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "lv-ux691" });
+    vi.spyOn(api, "voiceLiveStopSession").mockResolvedValue({ stopped: false, session_id: null });
+    useModelStore.setState({ byEngine: { codex: catalog }, loading: {}, errors: {} });
+    useVoiceStore.getState().reset();
+    useLiveVoiceCallStore.getState().reset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    useLiveVoiceCallStore.setState({ stopCall: origStopCall, interrupt: origInterrupt });
+    useVoiceStore.getState().reset();
+    useLiveVoiceCallStore.getState().reset();
+    useModelStore.setState(useModelStore.getInitialState(), true);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function setupCallSpies(status: "listening" | "speaking") {
+    const stopCall = vi.fn(async () => {
+      await origStopCall();
+    });
+    const interrupt = vi.fn(async () => origInterrupt());
+    useLiveVoiceCallStore.setState({
+      active: true,
+      sessionId: `lv-ux691-${status}`,
+      threadId: "t-ux691",
+      chiefChat: true,
+      status,
+      micMuted: false,
+      startedAt: Date.now(),
+      stopCall,
+      interrupt,
+    });
+    return { stopCall, interrupt };
+  }
+
+  it("dismisses ModelPicker alone on Escape, prevents default/propagation, and restores focus to its trigger", async () => {
+    const user = userEvent.setup();
+    const onPick = vi.fn();
+    const parentKeyDown = vi.fn();
+    const docBubbleKeyDown = vi.fn();
+    document.addEventListener("keydown", docBubbleKeyDown);
+    try {
+      render(
+        <div onKeyDown={parentKeyDown}>
+          <ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "small" }} onPick={onPick} />
+        </div>,
+      );
+
+      const trigger = screen.getByRole("button", { name: "Small model" });
+      await user.click(trigger);
+      const search = await screen.findByRole("combobox", { name: "Search models" });
+      expect(search).toHaveFocus();
+
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      act(() => {
+        search.dispatchEvent(esc);
+      });
+      expect(esc.defaultPrevented).toBe(true);
+      expect(parentKeyDown).not.toHaveBeenCalled();
+      expect(docBubbleKeyDown).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull());
+      expect(trigger).toHaveFocus();
+      expect(onPick).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", docBubbleKeyDown);
+    }
+  });
+
+  it.each(["listening", "speaking"] as const)(
+    "handles Escape alone on LiveVoiceCallOverlay while %s",
+    async (status) => {
+      const user = userEvent.setup();
+      const { stopCall, interrupt } = setupCallSpies(status);
+      render(<LiveVoiceCallOverlay threadId="t-ux691" projectId="p-ux691" />);
+
+      screen.getByRole("button", { name: "End call" }).focus();
+      await user.keyboard("{Escape}");
+
+      if (status === "listening") {
+        expect(stopCall).toHaveBeenCalledTimes(1);
+        expect(interrupt).not.toHaveBeenCalled();
+        expect(useLiveVoiceCallStore.getState().active).toBe(false);
+      } else {
+        expect(interrupt).toHaveBeenCalledTimes(1);
+        expect(stopCall).not.toHaveBeenCalled();
+        expect(useLiveVoiceCallStore.getState()).toMatchObject({ active: true, status: "listening" });
+
+        await user.keyboard("{Escape}");
+        expect(stopCall).toHaveBeenCalledTimes(1);
+        expect(useLiveVoiceCallStore.getState().active).toBe(false);
+      }
+    },
+  );
+
+  it.each(["listening", "speaking"] as const)(
+    "closes ModelPicker on first Escape and restores focus without ending/interrupting a %s call, then acts on second Escape",
+    async (status) => {
+      const user = userEvent.setup();
+      const onPick = vi.fn();
+      const { stopCall, interrupt } = setupCallSpies(status);
+
+      render(
+        <>
+          <LiveVoiceCallOverlay threadId="t-ux691" projectId="p-ux691" />
+          <ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "small" }} onPick={onPick} />
+        </>,
+      );
+
+      const changeModelBtn = screen.getByRole("button", { name: "Change model in chat" });
+      const pickerTrigger = screen.getByRole("button", { name: "Small model" });
+      changeModelBtn.focus();
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("combobox", { name: "Search models" })).toHaveFocus();
+
+      // First Escape: dismisses ModelPicker and restores focus to its trigger without touching the call.
+      await user.keyboard("{Escape}");
+      expect(stopCall).not.toHaveBeenCalled();
+      expect(interrupt).not.toHaveBeenCalled();
+      expect(onPick).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull());
+      expect(pickerTrigger).toHaveFocus();
+      expect(useLiveVoiceCallStore.getState()).toMatchObject({ active: true, status });
+
+      // Second Escape: now acts on the voice call cleanly.
+      await user.keyboard("{Escape}");
+      if (status === "listening") {
+        expect(stopCall).toHaveBeenCalledTimes(1);
+        expect(interrupt).not.toHaveBeenCalled();
+        expect(useLiveVoiceCallStore.getState().active).toBe(false);
+      } else {
+        expect(interrupt).toHaveBeenCalledTimes(1);
+        expect(stopCall).not.toHaveBeenCalled();
+        expect(useLiveVoiceCallStore.getState()).toMatchObject({ active: true, status: "listening" });
+
+        await user.keyboard("{Escape}");
+        expect(stopCall).toHaveBeenCalledTimes(1);
+        expect(useLiveVoiceCallStore.getState().active).toBe(false);
+      }
+    },
+  );
+
+  it("coordinates Escape when ModelPicker is opened directly via trigger click during a call", async () => {
+    const user = userEvent.setup();
+    const { stopCall, interrupt } = setupCallSpies("listening");
+
+    render(
+      <>
+        <LiveVoiceCallOverlay threadId="t-ux691" projectId="p-ux691" />
+        <ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "small" }} onPick={vi.fn()} />
+      </>,
+    );
+
+    const pickerTrigger = screen.getByRole("button", { name: "Small model" });
+    await user.click(pickerTrigger);
+    expect(await screen.findByRole("combobox", { name: "Search models" })).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(stopCall).not.toHaveBeenCalled();
+    expect(interrupt).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull());
+    expect(pickerTrigger).toHaveFocus();
+    expect(useLiveVoiceCallStore.getState().active).toBe(true);
+
+    await user.keyboard("{Escape}");
+    expect(stopCall).toHaveBeenCalledTimes(1);
+    expect(useLiveVoiceCallStore.getState().active).toBe(false);
   });
 });

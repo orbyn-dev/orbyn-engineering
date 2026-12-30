@@ -257,7 +257,46 @@ pub(super) fn complexity_checks() -> RealityComplexityRequest {
     }
 }
 
-pub(super) fn late_write_rehearsal_req(head: &str) -> FutureStateRehearsalRequest {
+pub(super) fn seed_broken_billing(env: &PilotEnv) -> String {
+    const PATH: &str = "web/src/features/usage/orgBilling/useOrgBilling.ts";
+    let source = r#"import { useState } from "react";
+import { api } from "../api";
+
+export function useOrgBilling() {
+  const [overview, setOverview] = useState(null);
+  // A pending response can incorrectly restore a revoked connection.
+  const load = async () => setOverview(await api.orgBilling());
+  const reconcile = async (provider: string) => {
+    try { await api.orgBillingReconcile(provider); }
+    catch { setOverview(null); }
+  };
+  return { overview, load, reconcile };
+}
+"#;
+    commit_file(&env.project_dir, PATH, source, "stale billing")
+}
+
+pub(super) fn late_write_rehearsal_req(
+    head: &str,
+    steps: &[orbyn_contracts::ImmunityTransferStep],
+) -> FutureStateRehearsalRequest {
+    use orbyn_contracts::{
+        ImmunityOwnerSlot::{Current, Initial},
+        ImmunityStepOp::*,
+    };
+    let [start, transfer, completion] = steps else {
+        panic!("unexpected minimized schedule: {steps:?}")
+    };
+    assert_eq!(start.kind, StartWork);
+    assert_eq!(transfer.kind, TransferOwnership);
+    assert_eq!(completion.kind, DeliverCompletion);
+    assert_eq!(
+        [start.owner, transfer.owner, completion.owner],
+        [Initial, Current, Initial]
+    );
+    // The upgrade transfers ownership. The old completion must lose to the new owner.
+    let owner = |step: &orbyn_contracts::ImmunityTransferStep| format!("{:?}", step.owner);
+
     let v1 = FutureStateProfileVersion {
         version: 1,
         min_compatible_version: 1,
@@ -272,11 +311,12 @@ pub(super) fn late_write_rehearsal_req(head: &str) -> FutureStateRehearsalReques
         operations: vec![
             FutureStateOperation::SeedProfile {
                 version: v1,
-                choice: "owner-initial".into(),
+                choice: owner(start),
             },
             FutureStateOperation::Upgrade { to_version: v2 },
-            FutureStateOperation::InterruptWrite {
-                pending_choice: "handoff-late-write".into(),
+            FutureStateOperation::ConcurrentWrite {
+                choice_a: owner(completion),
+                choice_b: owner(transfer),
             },
             FutureStateOperation::Reopen { as_version: v2 },
         ],
@@ -542,4 +582,48 @@ test('parent still has the original cache', () => {
         .register_feature_watcher(&env.project, reg)
         .unwrap();
     (head, decision_id, feat.id)
+}
+
+pub(super) async fn replay_cited_cache_decision(
+    env: &PilotEnv,
+    intent: &orbyn_contracts::IntentDebugReport,
+    cache_commit: &str,
+) -> orbyn_contracts::TimeMachineReplayResponse {
+    let citation = intent
+        .provenance_citations
+        .iter()
+        .find(|c| c.reference == "ADR-042")
+        .unwrap();
+    let tip = citation.revision.as_str();
+    let args = [
+        "log",
+        "-1",
+        "--diff-filter=A",
+        "--format=%H",
+        tip,
+        "--",
+        "cache.rs",
+    ];
+    let origin = git(&env.project_dir, &args);
+    assert!(origin.status.success());
+    let revision = String::from_utf8(origin.stdout).unwrap();
+    let target = revision.trim();
+    assert_eq!(target, cache_commit);
+    let (_tm_out, tm_rep) = env
+        .core
+        .dispatch_autonomous_time_machine(&env.project, &env.head, target, Some(tip), true)
+        .await
+        .unwrap();
+    let tm_rep = tm_rep.unwrap();
+    let conflict = tm_rep.first_incompatible_commit.as_ref().unwrap();
+    assert_eq!(conflict.commit_id, citation.revision);
+    assert!(
+        tm_rep
+            .dependency_trace
+            .iter()
+            .any(|edge| edge.from_commit == target
+                && edge.to_commit == conflict.commit_id
+                && edge.shared_paths.iter().any(|path| path == "cache.rs"))
+    );
+    tm_rep
 }
