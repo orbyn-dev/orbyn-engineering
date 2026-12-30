@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -564,5 +566,31 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
       if (origZoom) document.documentElement.style.setProperty("zoom", origZoom);
       else document.documentElement.style.removeProperty("zoom");
     }
+  });
+
+  it("UX-626: groups concise error and wrapping manual path together before Open System Settings across retries", async () => {
+    const tccErr = (ax: boolean, msg: string) => ({
+      supported: true, open: false, accessibility: ax, screen_recording: false, all_granted: false,
+      step: ax ? "screen_recording" : "accessibility", step_index: ax ? 2 : 1, total_steps: 2, pane_open_error: msg,
+    });
+    const invoke = vi.fn(async (cmd: string) => (cmd === "open_computer_use_grant_companion" ? tccErr(true, "Could not open Screen Recording in System Settings.") : null));
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    render(<BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} onOpenManualSettings={vi.fn()} />);
+
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(false, "Could not open Accessibility in System Settings.")));
+    const errorEl = screen.getByTestId("bots-computer-grant-error");
+    const manualEl = screen.getByTestId("bots-computer-manual-path");
+    const openBtn = screen.getByRole("button", { name: "Open System Settings" });
+    expect(errorEl.parentElement).toBe(manualEl.parentElement);
+    expect(manualEl.compareDocumentPosition(openBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Retry System Settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open Screen Recording in System Settings.");
+    expect(screen.getByTestId("bots-computer-manual-path")).toHaveTextContent("System Settings → Privacy & Security → Screen & System Audio Recording");
+    const css = readFileSync(join(process.cwd(), "src/features/computer/control/botsComputerCard.css"), "utf8");
+    expect(css).toMatch(/\.bots-computer-error\s*\{[^}]*overflow-wrap:\s*anywhere;\s*white-space:\s*normal;/);
+    expect(css).toMatch(/\.bots-computer-manual-path\s*\{[^}]*overflow-wrap:\s*anywhere;\s*white-space:\s*normal;/);
+    expect(css).toMatch(/@media \(max-width:\s*640px\)\s*\{[\s\S]*\.bots-computer-card:not\(\[data-computer-state="awake"\]\) \.bots-computer-stage/);
   });
 });

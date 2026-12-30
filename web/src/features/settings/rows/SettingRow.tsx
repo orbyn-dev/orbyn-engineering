@@ -10,6 +10,7 @@ export function SettingRow({
   description,
   note,
   error,
+  inlineAlert,
   actions,
   stacked,
   muted,
@@ -25,6 +26,8 @@ export function SettingRow({
   note?: ReactNode;
   /** Says why this row's own save failed, in the row that failed (.field-error, as the frames draw a field error). */
   error?: ReactNode;
+  /** Inline failure alert and recovery details paired directly with the row's action controls. */
+  inlineAlert?: ReactNode;
   actions?: ReactNode;
   /** Puts the control under the label, for one that needs the full width. */
   stacked?: boolean;
@@ -51,6 +54,7 @@ export function SettingRow({
         {description ? <span className="setting-line-desc">{description}</span> : null}
         {note ? <span className="setting-line-desc">{note}</span> : null}
         {error ? <p className="field-error" role="alert">{error}</p> : null}
+        {inlineAlert}
       </div>
       {children || actions ? <div className="setting-line-control">{actions}{children}</div> : null}
     </div>

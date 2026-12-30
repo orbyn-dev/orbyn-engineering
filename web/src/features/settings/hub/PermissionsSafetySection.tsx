@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Plus, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import type { PermissionMode } from "../../../api/types";
 import { ACCESS } from "../../../product/composer/access";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
@@ -146,8 +146,26 @@ export function PermissionsSafetySection() {
         ],
       }]} />
       <SettingGroup title="Computer Use & macOS permissions">
-        <SettingRow settingId="general-accessibility" title="Computer Use" description={showTccStep ? <span className="bots-computer-tcc-steps" data-testid="safety-computer-tcc-steps"><span className="bots-computer-step-dot" data-done={String(accessibilityGranted)} data-active={String(!accessibilityGranted)} aria-hidden="true" /><span className="bots-computer-step-dot" data-done={String(screenRecordingGranted)} data-active={String(accessibilityGranted && !screenRecordingGranted)} aria-hidden="true" /><span>{tccStepLabel}</span></span> : "Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions."} note={showTccStep ? "Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions." : undefined}>
-          <StatusPill tone={computerUse?.enabled ? "done" : "idle"} label={computerUse?.enabled ? `Enabled (${computerUse.mode})` : "Off by default"} />
+        <SettingRow
+          settingId="general-accessibility"
+          title="Computer Use"
+          tag={<StatusPill tone={computerUse?.enabled ? "done" : "idle"} label={computerUse?.enabled ? `Enabled (${computerUse.mode})` : "Off by default"} />}
+          description={showTccStep ? <span className="bots-computer-tcc-steps" data-testid="safety-computer-tcc-steps"><span className="bots-computer-step-dot" data-done={String(accessibilityGranted)} data-active={String(!accessibilityGranted)} aria-hidden="true" /><span className="bots-computer-step-dot" data-done={String(screenRecordingGranted)} data-active={String(accessibilityGranted && !screenRecordingGranted)} aria-hidden="true" /><span>{tccStepLabel}</span></span> : "Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions."}
+          note={showTccStep && !displayedGrantError ? "Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions." : undefined}
+          inlineAlert={displayedGrantError ? (
+            <div className="safety-computer-grant-alert" data-testid="safety-computer-grant-alert">
+              <p className="safety-computer-grant-error" role="alert">
+                <TriangleAlert size={14} aria-hidden />
+                <span>{displayedGrantError}</span>
+              </p>
+              {!tccUnsupported && pluginsError?.code !== NETWORK_ERROR ? (
+                <span className="safety-computer-manual-path" data-testid="safety-computer-manual-path">
+                  Manual path: {manualPath}.
+                </span>
+              ) : null}
+            </div>
+          ) : undefined}
+        >
           {showTccStep ? (
             <>
               <NativeButton ref={grantButtonRef} size="sm" variant="primary" busy={openingGrant} disabled={openingGrant || (companionOpen && !canRetryPane)} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantComputerAccess()}>
@@ -160,7 +178,7 @@ export function PermissionsSafetySection() {
           ) : tccUnsupported ? (
             <StatusPill tone="idle" label="Unsupported on this OS" />
           ) : null}
-          <LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>Configure</LinkButton>
+          <LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>{displayedGrantError ? "Configure Computer Use" : "Configure"}</LinkButton>
         </SettingRow>
         <SettingRow settingId="general-screen-recording" title={settingsLabel("general-screen-recording")} description="Required for Point and Chat, visual observation, and guidance overlays.">
           <StatusPill
@@ -169,12 +187,6 @@ export function PermissionsSafetySection() {
           />
           <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Point and Chat</LinkButton>
         </SettingRow>
-        {displayedGrantError ? (
-          <SettingsBanner tone="err" actions={<LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>Configure Computer Use</LinkButton>}>
-            {displayedGrantError}
-            {!tccUnsupported && pluginsError?.code !== NETWORK_ERROR ? <> <span className="setting-line-desc" data-testid="safety-computer-manual-path">Manual path: {manualPath}.</span></> : null}
-          </SettingsBanner>
-        ) : null}
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
       <SettingGroup ariaLabel="Protected apps blocklist">
