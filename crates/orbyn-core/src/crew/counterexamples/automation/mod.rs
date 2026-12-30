@@ -11,8 +11,7 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CounterexampleFinding, CounterexampleFixture, FindingState, PermissionMode, RepairAssignment,
-    ScenarioStatus, Thread,
+    CounterexampleFinding, CounterexampleFixture, FindingState, RepairAssignment, ScenarioStatus,
 };
 use serde_json::json;
 
@@ -20,27 +19,12 @@ use super::tools::{repair_prompt, verifier_prompt};
 use crate::app::Core;
 use crate::crew::channel_runner::CrewDelegateOptions;
 use crate::error::{CoreError, Result};
-use crate::governance::approvals::RunScope;
-use crate::tools::mcp::McpBinding;
 use crate::util::{new_id, now};
 
+mod dispatch;
 mod verify;
 
-fn auto_binding(thread: &Thread, run_id: String) -> McpBinding {
-    McpBinding {
-        scope: RunScope {
-            run_id,
-            thread_id: thread.id.clone(),
-            project_id: thread.project_id.clone(),
-            engine: thread.engine.clone(),
-            family: thread.engine.clone(),
-            mode: PermissionMode::FullAccess,
-            write_scope: None,
-        },
-        permission_prompt: false,
-        skills: Vec::new(),
-    }
-}
+use dispatch::{auto_binding, task_id_of};
 
 fn is_test_scaffolding_fixture(fixture: CounterexampleFixture) -> bool {
     matches!(
@@ -49,14 +33,6 @@ fn is_test_scaffolding_fixture(fixture: CounterexampleFixture) -> bool {
             | CounterexampleFixture::InboxDraftPreservation
             | CounterexampleFixture::ChiefModelInheritance
     )
-}
-
-fn task_id_of(dispatched: &serde_json::Value) -> Result<String> {
-    dispatched
-        .get("task_id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| CoreError::Internal("the repair task was not queued".into()))
 }
 
 impl Core {
