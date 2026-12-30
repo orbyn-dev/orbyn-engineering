@@ -215,6 +215,27 @@ export function useTccGuideFocus({
   const pendingGuideActionRef = useRef<"open" | "dismiss" | null>(null);
   const prevCompanionOpenRef = useRef(companionOpen);
   const guideOwnedFocusRef = useRef(false);
+  const blurPendingTargetRef = useRef<HTMLButtonElement | null>(null);
+  const blurCheckSeqRef = useRef(0);
+  const windowBlurredRef = useRef(false);
+
+  // If a guide button was programmatically blurred to body before the commit that closes
+  // the guide (before any microtask drained), clear ownership before layout effects run.
+  const pendingBlurTarget = blurPendingTargetRef.current;
+  if (
+    prevCompanionOpenRef.current &&
+    !companionOpen &&
+    pendingBlurTarget &&
+    pendingBlurTarget.isConnected &&
+    !pendingBlurTarget.disabled &&
+    !windowBlurredRef.current &&
+    document.activeElement !== pendingBlurTarget &&
+    document.activeElement !== grantButtonRef.current &&
+    document.activeElement !== dismissButtonRef.current
+  ) {
+    guideOwnedFocusRef.current = false;
+    blurPendingTargetRef.current = null;
+  }
 
   useLayoutEffect(() => {
     const wasCompanionOpen = prevCompanionOpenRef.current;
@@ -259,34 +280,96 @@ export function useTccGuideFocus({
   }, [opening, companionOpen]);
 
   useLayoutEffect(() => {
-    if (!companionOpen) return;
+    if (!companionOpen) {
+      blurPendingTargetRef.current = null;
+      windowBlurredRef.current = false;
+      return;
+    }
     const buttons = [grantButtonRef.current, dismissButtonRef.current].filter(
       (btn): btn is HTMLButtonElement => Boolean(btn),
     );
+    let disposed = false;
+    windowBlurredRef.current = false;
+    const clearPendingBlur = () => {
+      blurCheckSeqRef.current += 1;
+      blurPendingTargetRef.current = null;
+    };
+    const isGuideButton = (node: unknown): boolean =>
+      node instanceof Node && buttons.some((btn) => btn === node);
     const syncFromActive = () => {
-      const active = document.activeElement;
-      guideOwnedFocusRef.current = buttons.some((btn) => btn === active);
+      guideOwnedFocusRef.current = isGuideButton(document.activeElement);
     };
     syncFromActive();
+
+    const onWindowBlur = () => {
+      windowBlurredRef.current = true;
+    };
+    const onWindowFocus = () => {
+      windowBlurredRef.current = false;
+    };
     const onFocus = () => {
+      windowBlurredRef.current = false;
+      clearPendingBlur();
       guideOwnedFocusRef.current = true;
     };
     const onBlur = (event: FocusEvent) => {
       const target = event.currentTarget as HTMLButtonElement;
-      if (!target.isConnected || document.activeElement === target) return;
       const next = event.relatedTarget;
-      if (next instanceof Node && buttons.some((btn) => btn === next)) return;
-      guideOwnedFocusRef.current = false;
+      if (next instanceof Node) {
+        if (isGuideButton(next)) return;
+        clearPendingBlur();
+        guideOwnedFocusRef.current = false;
+        return;
+      }
+      if (!target.isConnected || target.disabled || windowBlurredRef.current || document.activeElement === target) {
+        return;
+      }
+      if (!guideOwnedFocusRef.current) return;
+      // Chromium emits blur on a focused button with relatedTarget=null, isConnected=true,
+      // and activeElement=body right before detaching it during React commitDeletionEffects.
+      // Defer clearing via microtask so synchronous unmount-triggered blur preserves ownership
+      // for the layout effect, while an actual .blur() on a mounted button still clears it.
+      const token = ++blurCheckSeqRef.current;
+      blurPendingTargetRef.current = target;
+      queueMicrotask(() => {
+        if (disposed || blurCheckSeqRef.current !== token) return;
+        if (blurPendingTargetRef.current === target) {
+          blurPendingTargetRef.current = null;
+        }
+        if (
+          target.isConnected &&
+          !target.disabled &&
+          !windowBlurredRef.current &&
+          document.activeElement !== target &&
+          !isGuideButton(document.activeElement)
+        ) {
+          guideOwnedFocusRef.current = false;
+        }
+      });
     };
+    const onDocumentFocusIn = (event: FocusEvent) => {
+      windowBlurredRef.current = false;
+      clearPendingBlur();
+      guideOwnedFocusRef.current = isGuideButton(event.target);
+    };
+
     for (const btn of buttons) {
       btn.addEventListener("focus", onFocus);
       btn.addEventListener("blur", onBlur);
     }
+    document.addEventListener("focusin", onDocumentFocusIn, true);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
     return () => {
+      disposed = true;
+      clearPendingBlur();
       for (const btn of buttons) {
         btn.removeEventListener("focus", onFocus);
         btn.removeEventListener("blur", onBlur);
       }
+      document.removeEventListener("focusin", onDocumentFocusIn, true);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
     };
   }, [companionOpen]);
 
