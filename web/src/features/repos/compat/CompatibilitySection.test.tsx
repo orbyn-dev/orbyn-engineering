@@ -232,3 +232,37 @@ it("never saves an open edit after controls become disabled", async () => {
   await user.type(screen.getByLabelText("Service candidate"), "{Enter}");
   expect(fetching).toHaveBeenCalledTimes(1);
 });
+
+it("withdraws the order and reloads after a run rejects moved pins", async () => {
+  const matrix = sampleMatrix();
+  const fresh = sampleMatrix({ pairs: matrix.pairs.map((p) => ({ ...p, stale: false, outcome: "pass" })) });
+  const fetching = vi.fn()
+    .mockResolvedValueOnce(json([fresh]))
+    .mockResolvedValueOnce(json({ code: "invalid_input", message: "Pins moved." }, 400))
+    .mockResolvedValueOnce(json([sampleMatrix({ generation: 2 })]));
+  vi.stubGlobal("fetch", fetching);
+  const user = userEvent.setup();
+  render(<CompatibilitySection projectId="p1" repos={trustedRepos} />);
+  expect(await screen.findByText(/Deploy candidate client first/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Run" }));
+  expect(await screen.findByText(/gen 2/)).toBeVisible();
+  expect(screen.queryByText(/Deploy candidate client first/)).toBeNull();
+  expect(fetching).toHaveBeenCalledTimes(3);
+});
+
+it("hides evidence on a failed poll and keeps cancellation and retry available", async () => {
+  const running = sampleMatrix({ pairs: sampleMatrix().pairs.map((p) => ({ ...p, outcome: "running" })) });
+  const fetching = vi.fn()
+    .mockResolvedValueOnce(json([running]))
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce(json([sampleMatrix()]));
+  vi.stubGlobal("fetch", fetching);
+  const user = userEvent.setup();
+  render(<CompatibilitySection projectId="p1" repos={trustedRepos} />);
+  expect(await screen.findByText("cc ok")).toBeInTheDocument();
+  const retry = await screen.findByRole("button", { name: "Retry" }, { timeout: 3000 });
+  expect(screen.queryByText("cc ok")).toBeNull();
+  expect(screen.getByRole("button", { name: /Cancel Protocol/ })).toBeEnabled();
+  await user.click(retry);
+  expect(await screen.findByText("Protocol v2 check")).toBeVisible();
+});

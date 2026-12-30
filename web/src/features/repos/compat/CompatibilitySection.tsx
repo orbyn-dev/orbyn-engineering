@@ -8,6 +8,10 @@ import { plain } from "../model";
 
 const POLL_MS = 1000;
 
+function accessLost(error: unknown) {
+  return error instanceof ApiFailure && [401, 403, 404].includes(error.status);
+}
+
 function errorText(error: unknown): string {
   if (error instanceof ApiFailure) return plain(error.message);
   if (error instanceof Error) return plain(error.message);
@@ -52,12 +56,14 @@ function MatrixCard({
   projectId,
   matrix,
   disabled,
+  onFailed,
   onUpdated,
   onDeleted,
 }: {
   projectId: string;
   matrix: CompatMatrix;
   disabled: boolean;
+  onFailed(error: unknown): void;
   onUpdated(next: CompatMatrix): void;
   onDeleted(id: string): void;
 }) {
@@ -67,7 +73,7 @@ function MatrixCard({
   const [svcCandRef, setSvcCandRef] = useState(matrix.service_candidate_ref);
   const [cliCurRef, setCliCurRef] = useState(matrix.client_current_ref);
   const [cliCandRef, setCliCandRef] = useState(matrix.client_candidate_ref);
-  const [error, setError] = useState<string | null>(null);
+
 
   const running = matrix.pairs.some((p) => p.outcome === "running");
   const incomplete = matrix.pairs.some((pair) => pair.stale || pair.outcome === "running" || pair.outcome === "pending");
@@ -76,11 +82,11 @@ function MatrixCard({
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
-    setError(null);
+
     try {
       await fn();
     } catch (err) {
-      setError(errorText(err));
+      onFailed(err);
     } finally {
       setBusy(false);
     }
@@ -195,7 +201,6 @@ function MatrixCard({
         </form>
       ) : null}
 
-      {error ? <p className="compat-error" role="alert">{error}</p> : null}
 
       <div className="compat-grid" role="list" aria-label="Compatibility combinations">
         {matrix.pairs.map((pair) => (
@@ -248,6 +253,8 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
     trustedGit.some((r) => r.id === matrix.service_repo_id) &&
     trustedGit.some((r) => r.id === matrix.client_repo_id), [projectId, trustedGit]);
   const [matrices, setMatrices] = useState<CompatMatrix[] | null>(null);
+  const [readFailed, setReadFailed] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [svcRepoId, setSvcRepoId] = useState("");
   const [cliRepoId, setCliRepoId] = useState("");
@@ -273,10 +280,14 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
     pending.current = controller;
     fn(projectId, controller.signal).then(
       (list) => {
-        if (!controller.signal.aborted) setMatrices(list?.filter(inScope) ?? null);
+        if (controller.signal.aborted) return;
+        setReadFailed(false);
+        setMatrices(list?.filter(inScope) ?? null);
       },
-      () => {
-        if (!controller.signal.aborted) setMatrices(null);
+      (error) => {
+        if (controller.signal.aborted) return;
+        if (accessLost(error)) setMatrices(null);
+        setReadFailed(true);
       },
     ).finally(() => {
       if (pending.current === controller) pending.current = null;
@@ -313,6 +324,35 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
     return () => clearInterval(timer);
   }, [anyRunning, load]);
 
+  const failedAction = (error: unknown) => {
+    cancelRead();
+    const lost = accessLost(error);
+    if (lost) setMatrices(null);
+    setReadFailed(true);
+    setActionError(lost ? null : errorText(error));
+    if (!lost) load();
+  };
+
+  if (readFailed) return (
+    <div className="compat-section">
+      <p role="alert">Compatibility results unavailable. Refresh to check the current revisions.</p>
+      <NativeButton size="sm" onClick={() => load()}>Retry</NativeButton>
+      {matrices?.filter((m) => m.pairs.some((pair) => pair.outcome === "running")).map((m) => (
+        <NativeButton key={m.id} size="sm" disabled={disabled || submitting} onClick={async () => {
+          setSubmitting(true);
+          cancelRead();
+          try {
+            await reposApi().cancelCompat?.(projectId, m.id);
+            load();
+          } catch (error) {
+            failedAction(error);
+          } finally {
+            setSubmitting(false);
+          }
+        }}>Cancel {plain(m.check.name)}</NativeButton>
+      ))}
+    </div>
+  );
   if (trustedGit.length < 2 || matrices === null) return null;
 
   const repoOptions = trustedGit.map((r) => ({ value: r.id, label: plain(r.name) }));
@@ -379,6 +419,7 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
         ) : null}
       </div>
 
+      {actionError ? <p className="compat-error" role="alert">{actionError}</p> : null}
       {formOpen ? (
         <form className="compat-form" onSubmit={(e) => void handleCreate(e)}>
           <div className="compat-form-grid">
@@ -455,7 +496,9 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
             projectId={projectId}
             matrix={matrix}
             disabled={disabled}
+            onFailed={failedAction}
             onUpdated={(next) => {
+              setActionError(null);
               cancelRead();
               if (!inScope(next) || next.id !== matrix.id) {
                 setMatrices(null);
@@ -464,6 +507,7 @@ function ScopedCompatibility({ projectId, trustedGit, disabled }: {
               setMatrices((prev) => prev && prev.map((m) => m.id === next.id && next.generation >= m.generation ? next : m));
             }}
             onDeleted={(id) => {
+              setActionError(null);
               cancelRead();
               setMatrices((prev) => prev && prev.filter((m) => m.id !== id));
             }}
