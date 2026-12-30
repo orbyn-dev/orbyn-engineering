@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { safeHref } from "../../../lib/links";
-import { Markdown } from "./Markdown";
+import { Markdown, MarkdownPreview } from "./Markdown";
 
 describe("Markdown", () => {
   it("renders the supported blocks", () => {
@@ -286,5 +286,190 @@ describe("Markdown streaming incremental parse and throttle", () => {
     rerender(<Markdown text={pastThreshold} streaming />);
     expect(container.textContent?.length).toBeGreaterThan(mediumLen);
     expect(container.querySelector("p")).toBe(firstParagraph);
+  });
+});
+
+function expectUniqueTaskCheckboxes(expected: readonly [name: string, checked: boolean][], scope: HTMLElement = document.body) {
+  const boxes = within(scope).getAllByRole("checkbox");
+  expect(boxes).toHaveLength(expected.length);
+  const labelIds = boxes.map((box) => box.getAttribute("aria-labelledby"));
+  expect(labelIds.every((id) => Boolean(id))).toBe(true);
+  expect(new Set(labelIds).size).toBe(expected.length);
+
+  expected.forEach(([name, checked], index) => {
+    const box = boxes[index];
+    if (!(box instanceof HTMLInputElement)) {
+      throw new Error(`Expected HTMLInputElement at checkbox index ${index}`);
+    }
+    const ref = labelIds[index];
+    if (!ref) {
+      throw new Error(`Expected aria-labelledby on checkbox index ${index}`);
+    }
+    expect(box).toHaveAccessibleName(name);
+    expect(box).toBeDisabled();
+    expect(box.checked).toBe(checked);
+    const matchingTargets = [...document.querySelectorAll("[id]")].filter((node) => node.id === ref);
+    expect(matchingTargets).toHaveLength(1);
+    expect(matchingTargets[0]).toBe(box.closest("li"));
+  });
+}
+
+describe("Markdown task list accessibility and label isolation", () => {
+  it("scopes label IDs across adjacent messages with matching list positions while preserving checked state", () => {
+    render(
+      <>
+        <Markdown text="- [ ] Draft notes" />
+        <Markdown text="- [x] Review changes" />
+      </>,
+    );
+    expectUniqueTaskCheckboxes([
+      ["Draft notes", false],
+      ["Review changes", true],
+    ]);
+  });
+
+  it("keeps repeated, nested, mixed, collapsible, and quoted task lists isolated at equal positions across adjacent messages", () => {
+    render(
+      <>
+        <Markdown
+          text={[
+            "- [ ] First task",
+            "- [x] Second task",
+            "",
+            "Separator paragraph",
+            "",
+            "- [x] Repeated list task",
+            "",
+            "1. Plain step",
+            "2. [ ] Ordered task",
+            "",
+            "- Alpha",
+            "  - [x] Nested alpha",
+            "- Beta",
+            "  - [ ] Nested beta",
+            "",
+            "<details open><summary>Details</summary>",
+            "",
+            "- [ ] Details task",
+            "",
+            "</details>",
+            "",
+            "> - [ ] Quoted task",
+          ].join("\n")}
+        />
+        <Markdown
+          text={[
+            "- [x] Mirror first",
+            "- [ ] Mirror second",
+            "",
+            "Mirror separator paragraph",
+            "",
+            "- [ ] Mirror repeated",
+            "",
+            "1. Plain mirror",
+            "2. [x] Mirror ordered",
+            "",
+            "- Gamma",
+            "  - [ ] Mirror nested gamma",
+            "- Delta",
+            "  - [x] Mirror nested delta",
+            "",
+            "<details open><summary>Details</summary>",
+            "",
+            "- [x] Mirror details task",
+            "",
+            "</details>",
+            "",
+            "> - [x] Mirror quoted task",
+          ].join("\n")}
+        />
+      </>,
+    );
+    expectUniqueTaskCheckboxes([
+      ["First task", false],
+      ["Second task", true],
+      ["Repeated list task", true],
+      ["Ordered task", false],
+      ["Nested alpha", true],
+      ["Nested beta", false],
+      ["Details task", false],
+      ["Quoted task", false],
+      ["Mirror first", true],
+      ["Mirror second", false],
+      ["Mirror repeated", false],
+      ["Mirror ordered", true],
+      ["Mirror nested gamma", false],
+      ["Mirror nested delta", true],
+      ["Mirror details task", true],
+      ["Mirror quoted task", true],
+    ]);
+  });
+
+  it("isolates task label IDs across separate panes and prevents MarkdownPreview from leaking task IDs or checkboxes", () => {
+    render(
+      <>
+        <article aria-label="Preview">
+          <MarkdownPreview text={"- [x] Draft notes\n- Group\n  - [ ] Nested preview"} />
+        </article>
+        <section aria-label="Transcript">
+          <Markdown text={"- [ ] Draft notes\n- [x] Review changes"} />
+        </section>
+        <aside aria-label="Files pane">
+          <Markdown text={"- [x] Inspect diff\n- [ ] Verify tests"} />
+        </aside>
+      </>,
+    );
+
+    const preview = screen.getByRole("article", { name: "Preview" });
+    expect(within(preview).queryByRole("checkbox")).toBeNull();
+    expect(preview.querySelectorAll("li.md-task[id]")).toHaveLength(0);
+    expect(preview).toHaveTextContent(/☑\s*Draft notes/);
+    expect(preview).toHaveTextContent(/☐\s*Nested preview/);
+
+    expectUniqueTaskCheckboxes(
+      [
+        ["Draft notes", false],
+        ["Review changes", true],
+      ],
+      screen.getByRole("region", { name: "Transcript" }),
+    );
+    expectUniqueTaskCheckboxes(
+      [
+        ["Inspect diff", true],
+        ["Verify tests", false],
+      ],
+      screen.getByRole("complementary", { name: "Files pane" }),
+    );
+    expectUniqueTaskCheckboxes([
+      ["Draft notes", false],
+      ["Review changes", true],
+      ["Inspect diff", true],
+      ["Verify tests", false],
+    ]);
+  });
+
+  it("keeps distinct label IDs across adjacent messages when the first message streams and settles", () => {
+    const { rerender } = render(
+      <>
+        <Markdown text="- [ ] Draft notes" streaming />
+        <Markdown text="- [x] Review changes" />
+      </>,
+    );
+    expectUniqueTaskCheckboxes([
+      ["Draft notes", false],
+      ["Review changes", true],
+    ]);
+
+    rerender(
+      <>
+        <Markdown text={"- [ ] Draft notes\n- [x] Finalize summary"} streaming={false} />
+        <Markdown text="- [x] Review changes" />
+      </>,
+    );
+    expectUniqueTaskCheckboxes([
+      ["Draft notes", false],
+      ["Finalize summary", true],
+      ["Review changes", true],
+    ]);
   });
 });
