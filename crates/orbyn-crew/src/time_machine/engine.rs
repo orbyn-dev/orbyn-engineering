@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use orbyn_contracts::TimeMachineCheckOutcome;
 use orbyn_redaction::{Redactor, find_secret};
 
 use super::{
@@ -66,7 +67,10 @@ pub fn analyze_alternative_history(
             }
             symbols.extend(c.provided_symbols.iter().map(String::as_str));
             let clean = step(ReplayStepOutcome::ReplayedClean {
-                check_passed: c.check_passed,
+                git_replay_ok: true,
+                build_status: c.build_status,
+                test_status: c.test_status,
+                behaviorally_verified: c.behaviorally_verified(),
             });
             surv.push(clean.clone());
             steps.push(clean);
@@ -74,10 +78,48 @@ pub fn analyze_alternative_history(
         }
     }
 
+    let build_status = aggregate_outcome(kept.iter().map(|c| c.build_status));
+    let test_status = aggregate_outcome(kept.iter().map(|c| c.test_status));
+    let behaviorally_verified = !kept.is_empty()
+        && build_status == TimeMachineCheckOutcome::Passed
+        && test_status == TimeMachineCheckOutcome::Passed;
+    let git_replayed_capabilities: Vec<String> =
+        surv.iter().map(|s| s.capability_id.clone()).collect();
+    let preserved_independent_features: Vec<String> = surv
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.outcome,
+                ReplayStepOutcome::ReplayedClean {
+                    behaviorally_verified: true,
+                    ..
+                }
+            )
+        })
+        .map(|s| s.capability_id.clone())
+        .collect();
+    let unresolved_dependencies = first_incompat
+        .as_ref()
+        .and_then(|s| match &s.outcome {
+            ReplayStepOutcome::IncompatibleConflict {
+                missing_symbols, ..
+            } => Some(missing_symbols.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+
     Ok(TimeMachineReport {
         status,
         omitted_commit_id: request.omit_commit_id.clone(),
         source_history_mutated: false,
+        git_replay_ok: status == TimeMachineStatus::CompletedClean,
+        build_status,
+        test_status,
+        behaviorally_verified,
+        git_replayed_capabilities,
+        preserved_independent_features,
+        unresolved_dependencies,
+        verification_commands: vec![],
         steps,
         surviving_capabilities: surv,
         first_incompatible_commit: first_incompat,
@@ -87,6 +129,34 @@ pub fn analyze_alternative_history(
             direct_revert: diff_against(&kept, &request.commits[..omit_idx]),
         },
     })
+}
+
+fn aggregate_outcome(
+    outcomes: impl Iterator<Item = TimeMachineCheckOutcome>,
+) -> TimeMachineCheckOutcome {
+    let mut saw_any = false;
+    let mut rank = 0u8;
+    for outcome in outcomes {
+        saw_any = true;
+        let next = match outcome {
+            TimeMachineCheckOutcome::Passed => 0,
+            TimeMachineCheckOutcome::NotRun => 1,
+            TimeMachineCheckOutcome::Unsupported => 2,
+            TimeMachineCheckOutcome::Failed => 3,
+            TimeMachineCheckOutcome::TimedOut => 4,
+        };
+        rank = rank.max(next);
+    }
+    if !saw_any {
+        return TimeMachineCheckOutcome::NotRun;
+    }
+    match rank {
+        0 => TimeMachineCheckOutcome::Passed,
+        1 => TimeMachineCheckOutcome::NotRun,
+        2 => TimeMachineCheckOutcome::Unsupported,
+        3 => TimeMachineCheckOutcome::Failed,
+        _ => TimeMachineCheckOutcome::TimedOut,
+    }
 }
 
 fn validate_request(req: &TimeMachineRequest) -> Result<usize, TimeMachineError> {
@@ -203,12 +273,12 @@ fn diff_against(alt: &[&HistoryCommit], base: &[HistoryCommit]) -> BaselineDiff 
     let mut checks: BTreeMap<&str, (Option<bool>, Option<bool>)> = BTreeMap::new();
     for c in base {
         if let Some(id) = &c.check_id {
-            checks.entry(id.as_str()).or_default().0 = Some(c.check_passed);
+            checks.entry(id.as_str()).or_default().0 = Some(c.behaviorally_verified());
         }
     }
     for c in alt {
         if let Some(id) = &c.check_id {
-            checks.entry(id.as_str()).or_default().1 = Some(c.check_passed);
+            checks.entry(id.as_str()).or_default().1 = Some(c.behaviorally_verified());
         }
     }
     let check_differences = checks

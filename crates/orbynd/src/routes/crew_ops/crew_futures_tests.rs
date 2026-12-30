@@ -407,3 +407,98 @@ async fn futures_rehearsal_enforces_preview_person_and_local_gates_and_runs_disp
     assert_eq!(fault["firstDivergentWrite"]["class"], "lostUpdate");
     assert_eq!(fault["minimizedSteps"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn wal_crash_helper_subprocess() {
+    orbyn_core::crew::futures::run_crash_helper_from_env();
+}
+
+#[tokio::test]
+async fn futures_rehearsal_route_runs_real_upgrade_crash_aged_state_and_offline_reconnect() {
+    orbyn_core::crew::futures::register_crash_helper_test_name(
+        "routes::crew_channel_tests::futures::wal_crash_helper_subprocess",
+    );
+    let served = serve(false);
+    let project = fixtures::project(
+        &served.core,
+        &served.dir.to_string_lossy(),
+        "RealRehearsalRoute",
+        false,
+    );
+    served
+        .core
+        .store
+        .trust_project(&project.id, "test")
+        .unwrap();
+    let path = format!("/api/crew/projects/{}/futures/rehearsal", project.id);
+
+    let (status, upgrade) = served
+        .call_person(
+            "POST",
+            &path,
+            Some(json!({
+                "seed": 6076,
+                "scenarioKind": "realSchemaUpgradeCrash",
+                "maxSteps": 12,
+                "budgetMs": 30000
+            })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{upgrade}");
+    assert_eq!(upgrade["crashRecoveryVerified"], true);
+    assert_eq!(upgrade["downgradeRefusedBeforeWrite"], true);
+    assert_eq!(upgrade["cleanControlPassed"], true);
+    assert_eq!(
+        upgrade["binaryCompatibilityStatus"],
+        "storeFixturesOnlyUnverified"
+    );
+    assert!(
+        upgrade["schemaFromVersion"].as_u64().unwrap()
+            < upgrade["schemaToVersion"].as_u64().unwrap()
+    );
+
+    let (status, aged) = served
+        .call_person(
+            "POST",
+            &path,
+            Some(json!({
+                "seed": 6076,
+                "scenarioKind": "longLivedAgedState",
+                "maxSteps": 12,
+                "budgetMs": 30000
+            })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{aged}");
+    assert!(aged["agedRecordCount"].as_u64().unwrap() >= 250);
+    assert_eq!(aged["downgradeRefusedBeforeWrite"], true);
+    assert_eq!(
+        aged["binaryCompatibilityStatus"],
+        "storeFixturesOnlyUnverified"
+    );
+
+    let offline_req = json!({
+        "seed": 6076,
+        "scenarioKind": "offlineReconnect",
+        "maxSteps": 12,
+        "budgetMs": 30000
+    });
+    let (status1, off1) = served
+        .call_person("POST", &path, Some(offline_req.clone()), true)
+        .await;
+    let (status2, off2) = served
+        .call_person("POST", &path, Some(offline_req), true)
+        .await;
+    assert_eq!(status1, 200, "{off1}");
+    assert_eq!(status2, 200, "{off2}");
+    assert_eq!(off1["offlineDivergenceDetected"], true);
+    assert_eq!(off1["firstDivergentWrite"], off2["firstDivergentWrite"]);
+    assert!(!off1["firstDivergentWrite"].is_null());
+    assert_eq!(
+        off1["binaryCompatibilityStatus"],
+        "storeFixturesOnlyUnverified"
+    );
+    assert!(served.core.store.execution_profiles().unwrap().is_empty());
+}

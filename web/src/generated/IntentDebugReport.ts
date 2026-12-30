@@ -8,4 +8,4 @@ import type { IntentSourceCitation } from "./IntentSourceCitation";
 /**
  * Read-only report returned by `POST /api/crew/projects/{id}/decisions/{decision_id}/intent-debug`.
  */
-export type IntentDebugReport = { decisionId: string, revision: string, rationaleStatus: IntentEpistemicStatus, rationaleSummary: string, verdict: string, removalAssessment: IntentRemovalAssessment, premiseVerdicts: Array<IntentPremiseVerdict>, remainingObligations: Array<IntentObligationVerdict>, unknownConsumers: Array<IntentObligationVerdict>, humanAmendmentRequired: boolean, provenanceCitations: Array<IntentSourceCitation>, };
+export type IntentDebugReport = { decisionId: string, revision: string, rationaleStatus: IntentEpistemicStatus, rationaleSummary: string, verdict: string, removalAssessment: IntentRemovalAssessment, premiseVerdicts: Array<IntentPremiseVerdict>, remainingObligations: Array<IntentObligationVerdict>, unknownConsumers: Array<IntentObligationVerdict>, humanAmendmentRequired: boolean, provenanceCitations: Array<IntentSourceCitation>, autoDiscoveredSources: Array<string>, };

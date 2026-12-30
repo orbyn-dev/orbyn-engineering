@@ -127,7 +127,9 @@ async fn create(
     Ok(Json(
         state
             .core
-            .crew_counterexample_create(&project, draft, active)?,
+            .crew_counterexample_create_with_autostart(&project, draft, active)
+            .await?
+            .scenario,
     ))
 }
 

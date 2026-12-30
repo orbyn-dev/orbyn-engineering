@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use orbyn_contracts::{TimeMachineReplayRequest, TimeMachineReplayStatus};
+use orbyn_contracts::{TimeMachineCheckOutcome, TimeMachineReplayRequest, TimeMachineReplayStatus};
 use orbyn_crew::time_machine::{MAX_REPLAY_COMMITS, ReplayStepOutcome, TimeMachineStatus};
 use tokio::sync::watch;
 
@@ -69,6 +69,7 @@ async fn go(c: &Core, id: &str, t: &str, m: u32, cancel: bool) -> Result<Disposa
         target_commit: t.into(),
         max_commits: m,
         timeout_secs: 60,
+        verify_profile: None,
     };
     c.replay_alternative_history(id, req, rx).await
 }
@@ -100,8 +101,16 @@ async fn pilot_replay_preserves_independent_commit_stops_on_conflict_and_never_m
     assert_eq!(s.steps[1].commit_id, c_search);
     assert_eq!(
         s.steps[1].outcome,
-        ReplayStepOutcome::ReplayedClean { check_passed: true }
+        ReplayStepOutcome::ReplayedClean {
+            git_replay_ok: true,
+            build_status: TimeMachineCheckOutcome::NotRun,
+            test_status: TimeMachineCheckOutcome::NotRun,
+            behaviorally_verified: false,
+        }
     );
+    assert!(!s.behaviorally_verified);
+    assert_eq!(s.build_status, TimeMachineCheckOutcome::NotRun);
+    assert_eq!(s.test_status, TimeMachineCheckOutcome::NotRun);
     assert_eq!(s.surviving_capabilities.len(), 1);
     let inc = s.first_incompatible_commit.as_ref().unwrap();
     assert_eq!(inc.commit_id, c_export);
@@ -185,12 +194,19 @@ async fn wire_adapter_maps_replay_supports_tip_ref_and_enforces_limits() {
                 tip_ref: Some(c_search.clone()),
                 max_commits: None,
                 timeout_ms: None,
+                verify_profile: None,
             },
             rx.clone(),
         )
         .await
         .unwrap();
     assert_eq!(clean.status, TimeMachineReplayStatus::CompletedClean);
+    assert!(clean.git_replay_ok);
+    assert_eq!(clean.build_status, TimeMachineCheckOutcome::NotRun);
+    assert_eq!(clean.test_status, TimeMachineCheckOutcome::NotRun);
+    assert!(!clean.behaviorally_verified);
+    assert!(clean.preserved_independent_features.is_empty());
+    assert_eq!(clean.git_replayed_capabilities.len(), 1);
     assert_eq!(clean.target_commit, c_cache);
     assert!(clean.source_repo_untouched);
     assert!(clean.first_incompatible_commit.is_none());
@@ -210,6 +226,7 @@ async fn wire_adapter_maps_replay_supports_tip_ref_and_enforces_limits() {
                 tip_ref: None,
                 max_commits: Some(16),
                 timeout_ms: Some(30_000),
+                verify_profile: None,
             },
             rx.clone(),
         )
@@ -219,6 +236,8 @@ async fn wire_adapter_maps_replay_supports_tip_ref_and_enforces_limits() {
         incompat.status,
         TimeMachineReplayStatus::StoppedIncompatible
     );
+    assert!(!incompat.git_replay_ok);
+    assert!(!incompat.behaviorally_verified);
     assert!(incompat.source_repo_untouched);
     let first = incompat.first_incompatible_commit.as_ref().unwrap();
     assert_eq!(first.commit_id, c_export);
@@ -234,24 +253,28 @@ async fn wire_adapter_maps_replay_supports_tip_ref_and_enforces_limits() {
             tip_ref: None,
             max_commits: Some(0),
             timeout_ms: None,
+            verify_profile: None,
         },
         TimeMachineReplayRequest {
             target_commit: c_cache.clone(),
             tip_ref: None,
             max_commits: Some(MAX_REPLAY_COMMITS as u32 + 1),
             timeout_ms: None,
+            verify_profile: None,
         },
         TimeMachineReplayRequest {
             target_commit: c_cache.clone(),
             tip_ref: None,
             max_commits: None,
             timeout_ms: Some(0),
+            verify_profile: None,
         },
         TimeMachineReplayRequest {
             target_commit: c_cache,
             tip_ref: Some("-bad".into()),
             max_commits: None,
             timeout_ms: None,
+            verify_profile: None,
         },
     ] {
         assert!(matches!(

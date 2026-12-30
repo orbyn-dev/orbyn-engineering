@@ -26,6 +26,7 @@ use crate::util::now;
 pub struct MaintenanceContextOverrides {
     pub current_revision: Option<String>,
     pub runner_available: Option<bool>,
+    pub now_unix: Option<i64>,
 }
 
 impl Core {
@@ -143,7 +144,7 @@ impl Core {
         self.store.reconcile_maintenance_jobs_on_startup(&now())
     }
 
-    fn prepare_dispatch(
+    pub(super) fn prepare_dispatch(
         &self,
         project_id: &str,
         req: &AutonomousTriggerRequest,
@@ -182,7 +183,7 @@ impl Core {
         project_id: &str,
         scenario: &CounterexampleScenario,
         digest_verified: bool,
-    ) -> Result<Option<String>> {
+    ) -> Result<(Option<String>, String)> {
         if scenario.status != ScenarioStatus::Draft {
             return Err(CoreError::Invalid(
                 "Provisional execution only admits draft scenarios.".into(),
@@ -197,7 +198,7 @@ impl Core {
             workflow: AutonomousWorkflow::Counterexamples,
             source_revision: "provisional".into(),
             trigger_origin: "observe_check".into(),
-            trigger_evidence_digest: format!("prov:{}:{}", scenario.id, crate::util::new_id()),
+            trigger_evidence_digest: format!("prov:{}:{}", scenario.id, scenario.digest),
             feature_key: None,
             parent_job_key: None,
             schedule_bucket: None,
@@ -205,6 +206,7 @@ impl Core {
         let ov = MaintenanceContextOverrides {
             current_revision: Some("provisional".into()),
             runner_available: None,
+            now_unix: None,
         };
         let (engine, _, id, ctx) =
             self.prepare_dispatch(project_id, &req, &ov, owner.trusted, false)?;
@@ -221,11 +223,36 @@ impl Core {
             &id,
             &ctx,
         ) {
-            DispatchDecision::Admit { .. } => Ok(saved.approved_runner_digest),
+            DispatchDecision::Admit { job_key, .. } => Ok((saved.approved_runner_digest, job_key)),
             other => Err(CoreError::Invalid(format!(
                 "Provisional execution blocked or deferred: {other:?}"
             ))),
         }
+    }
+
+    pub(crate) fn allows_provisional_counterexample_start(
+        &self,
+        project_id: &str,
+        fixture: CounterexampleFixture,
+    ) -> bool {
+        fixture != CounterexampleFixture::ReviewsSwitchIdentityFixture
+            && self
+                .store
+                .get_maintenance_policy(project_id)
+                .ok()
+                .flatten()
+                .is_some_and(|p| {
+                    !p.paused
+                        && !p.revoked
+                        && p.enabled_workflows
+                            .contains(&AutonomousWorkflow::Counterexamples)
+                        && matches!(
+                            p.mode,
+                            AutonomousMaintenanceMode::Observe
+                                | AutonomousMaintenanceMode::Autonomous
+                                | AutonomousMaintenanceMode::Continuous
+                        )
+                })
     }
 
     pub(crate) fn allows_provisional_counterexample_repair(
@@ -252,24 +279,84 @@ impl Core {
                 })
     }
 
+    pub(crate) fn record_provisional_execution_started(
+        &self,
+        project_id: &str,
+        job_key: &str,
+        run_id: &str,
+        revision: &str,
+    ) {
+        let mut job = cx_job(
+            job_key.to_owned(),
+            project_id,
+            revision,
+            "observe_check",
+            format!("Started provisional Counterexamples run {run_id}"),
+        );
+        job.provisional_only = true;
+        if let Ok((stored, created)) = self.store.insert_or_coalesce_maintenance_job(&job)
+            && !created
+            && stored.status == AutonomousJobStatus::Deferred
+        {
+            let _ = self.store.update_maintenance_job_state(
+                project_id,
+                &stored.job_key,
+                AutonomousJobStatus::Running,
+                false,
+                false,
+                stored.spent_time_secs,
+                stored.spent_cost_cents,
+                &job.summary,
+                None,
+                &now(),
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_provisional_execution_spend(
         &self,
         project_id: &str,
+        job_key: Option<&str>,
         run_id: &str,
         revision: &str,
+        status: AutonomousJobStatus,
         time_secs: u32,
         cost_cents: u32,
     ) {
+        let summary = format!("Executed provisional Counterexamples run {run_id}");
+        if let Some(key) = job_key {
+            let receipt = status == AutonomousJobStatus::Completed;
+            let esc = (status == AutonomousJobStatus::Blocked)
+                .then_some("provisional counterexamples run blocked or errored");
+            if self
+                .store
+                .settle_maintenance_job(
+                    project_id,
+                    key,
+                    status,
+                    receipt,
+                    time_secs.max(1),
+                    cost_cents,
+                    &summary,
+                    esc,
+                    &now(),
+                )
+                .is_ok()
+            {
+                return;
+            }
+        }
         let mut job = cx_job(
             format!("prov-exec:{run_id}"),
             project_id,
             revision,
             "observe_check",
-            format!("Executed provisional Counterexamples run {run_id}"),
+            summary,
         );
-        job.status = AutonomousJobStatus::Completed;
+        job.status = status;
         job.provisional_only = true;
-        job.receipt_confirmed = true;
+        job.receipt_confirmed = status == AutonomousJobStatus::Completed;
         job.spent_time_secs = time_secs.max(1);
         job.spent_cost_cents = cost_cents.max(1);
         let _ = self.store.insert_or_coalesce_maintenance_job(&job);

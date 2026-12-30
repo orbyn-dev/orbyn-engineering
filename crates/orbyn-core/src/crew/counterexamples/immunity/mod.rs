@@ -4,9 +4,11 @@
 mod benchmark_tests;
 #[cfg(test)]
 mod lifecycle_tests;
+mod prod_evaluator;
 mod service;
 mod trigger;
 
+pub use prod_evaluator::ProcessImmunityTargetEvaluator;
 pub use trigger::{ConfirmedFixEvent, FixTriggerPlan, MAX_TRIGGER_TARGETS, evaluate_fix_trigger};
 
 use async_trait::async_trait;
@@ -22,6 +24,14 @@ use tokio::sync::{mpsc, watch};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 
+/// Trusted project and target revision metadata supplied to [`ImmunityTargetEvaluator`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImmunityTargetContext {
+    pub project_root: std::path::PathBuf,
+    pub component_id: String,
+    pub target_revision: Option<String>,
+}
+
 /// Approved target fixture harness executed by [`Core::run_bug_immunity_transfer`].
 #[async_trait]
 pub trait ImmunityTargetEvaluator: Send + Sync {
@@ -30,6 +40,15 @@ pub trait ImmunityTargetEvaluator: Send + Sync {
         schedule: &TransferSchedule,
         cancel: watch::Receiver<bool>,
     ) -> Result<ExecutionTrace>;
+
+    async fn execute_with_context(
+        &self,
+        _ctx: &ImmunityTargetContext,
+        schedule: &TransferSchedule,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<ExecutionTrace> {
+        self.execute(schedule, cancel).await
+    }
 }
 
 /// Overall classification produced by running one Bug Immunity rule on one target component.
@@ -71,10 +90,29 @@ impl Core {
         evaluator: &dyn ImmunityTargetEvaluator,
         cancel: watch::Receiver<bool>,
     ) -> Result<ImmunityRunReport> {
+        self.run_bug_immunity_transfer_at(project_id, rule, capability, None, evaluator, cancel)
+            .await
+    }
+
+    pub(crate) async fn run_bug_immunity_transfer_at(
+        &self,
+        project_id: &str,
+        rule: &mut ImmunityRule,
+        capability: &ComponentCapability,
+        target_revision: Option<&str>,
+        evaluator: &dyn ImmunityTargetEvaluator,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<ImmunityRunReport> {
         use ImmunityBenchmarkVerdict as V;
         use ScheduleKind as K;
         use TransferVerdict as TV;
         self.counterexample_access(project_id)?;
+        let project = self.store.project(project_id)?;
+        let ctx = ImmunityTargetContext {
+            project_root: std::path::PathBuf::from(&project.path),
+            component_id: capability.component_id.clone(),
+            target_revision: target_revision.map(str::to_owned),
+        };
         let inv = |e: ImmunityError| CoreError::Invalid(e.to_string());
         rule.validate().map_err(inv)?;
         capability.validate().map_err(inv)?;
@@ -103,7 +141,7 @@ impl Core {
             .iter()
             .filter(|s| s.kind != K::StaleCompletionAttack)
         {
-            let Some(tr) = eval_checked(s, evaluator, &cancel).await? else {
+            let Some(tr) = eval_checked(&ctx, s, evaluator, &cancel).await? else {
                 return Ok(cancelled_report(rep, &ledger));
             };
             let v = evaluate_transfer(s, &tr);
@@ -134,12 +172,12 @@ impl Core {
             .iter()
             .filter(|s| s.kind == K::StaleCompletionAttack)
         {
-            let Some(t1) = eval_checked(s, evaluator, &cancel).await? else {
+            let Some(t1) = eval_checked(&ctx, s, evaluator, &cancel).await? else {
                 return Ok(cancelled_report(rep, &ledger));
             };
             let v1 = evaluate_transfer(s, &t1);
             let v = if matches!(v1, TV::Fail(_)) {
-                let Some(t2) = eval_checked(s, evaluator, &cancel).await? else {
+                let Some(t2) = eval_checked(&ctx, s, evaluator, &cancel).await? else {
                     return Ok(cancelled_report(rep, &ledger));
                 };
                 match evaluate_transfer(s, &t2) {
@@ -151,7 +189,7 @@ impl Core {
             };
             match v {
                 TV::Fail(_) => {
-                    let Some(out) = shrink_async(s, evaluator, cancel.clone()).await? else {
+                    let Some(out) = shrink_async(&ctx, s, evaluator, cancel.clone()).await? else {
                         return Ok(cancelled_report(rep, &ledger));
                     };
                     record(&mut ledger, rule, &mut rep, s.kind, &v);
@@ -196,6 +234,7 @@ fn record(
 }
 
 async fn eval_checked(
+    ctx: &ImmunityTargetContext,
     s: &TransferSchedule,
     e: &dyn ImmunityTargetEvaluator,
     c: &watch::Receiver<bool>,
@@ -203,7 +242,7 @@ async fn eval_checked(
     if *c.borrow() {
         return Ok(None);
     }
-    match e.execute(s, c.clone()).await {
+    match e.execute_with_context(ctx, s, c.clone()).await {
         Ok(tr) => Ok((!*c.borrow()).then_some(tr)),
         Err(_) if *c.borrow() => Ok(None),
         Err(err) => Err(err),
@@ -225,6 +264,7 @@ pub(super) fn err_trace() -> ExecutionTrace {
 }
 
 async fn shrink_async(
+    ctx: &ImmunityTargetContext,
     failing: &TransferSchedule,
     eval: &dyn ImmunityTargetEvaluator,
     cancel: watch::Receiver<bool>,
@@ -242,7 +282,7 @@ async fn shrink_async(
     });
     let (mut err, mut can) = (None, false);
     while let Some((cand, rtx)) = rx.recv().await {
-        match eval_checked(&cand, eval, &cancel).await {
+        match eval_checked(ctx, &cand, eval, &cancel).await {
             Ok(Some(tr)) => drop(rtx.send(tr)),
             Ok(None) => {
                 can = true;

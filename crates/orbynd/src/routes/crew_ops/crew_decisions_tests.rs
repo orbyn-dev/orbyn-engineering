@@ -344,3 +344,102 @@ async fn intent_debug_route_enforces_preview_person_gate_and_never_mutates() {
     assert_eq!(status, 200);
     assert_eq!(before_list, after_list);
 }
+
+#[tokio::test]
+async fn intent_debug_route_empty_body_auto_discovers_project_evidence() {
+    use orbyn_contracts::{AlwaysOnObservationKind, RecordObservationRequest};
+
+    let served = fixture::serve_crew_with(
+        "orbynd-intent-debug-auto",
+        true,
+        false,
+        fixture::person_access("person-key"),
+    );
+    let repo = served.dir.join("repo");
+    fixtures::git(&repo, &["init", "-q"]);
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::create_dir_all(repo.join("docs")).unwrap();
+    std::fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ntokio = \"1.40.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("src/client.rs"), "// client\n").unwrap();
+    std::fs::write(repo.join("docs/adr-042.md"), "# ADR-042\n").unwrap();
+    fixtures::git(&repo, &["add", "."]);
+    fixtures::git(&repo, &["commit", "-m", "init"]);
+    let head = fixtures::git(&repo, &["rev-parse", "HEAD"]);
+
+    let project = fixtures::project(&served.core, &repo.to_string_lossy(), "HttpAuto", true);
+    served
+        .core
+        .store
+        .trust_project(&project.id, "test")
+        .unwrap();
+
+    let base = format!("/api/crew/projects/{}/decisions", project.id);
+    let (status, created) = served
+        .call_person(
+            "POST",
+            &base,
+            Some(json!({
+                "domain": "runtime",
+                "settingKey": "tokio_pin",
+                "title": "Pin tokio 1.20.0",
+                "ruleSummary": "Keep tokio at 1.20.0",
+                "choiceKind": "pin",
+                "rationale": "Legacy runtime relies on tokio 1.20.0",
+                "sourceKind": "adr_import",
+                "sourceRefId": "docs/adr-042.md",
+                "originRevision": head,
+                "scopes": [
+                    { "scopeKind": "repo_path", "scopeValue": "src/client.rs" },
+                    { "scopeKind": "dependency", "scopeValue": "tokio=1.20.0" }
+                ]
+            })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{created}");
+    let decision_id = created["id"].as_str().unwrap().to_owned();
+
+    served
+        .core
+        .record_always_on_observation(
+            &project.id,
+            RecordObservationRequest {
+                kind: AlwaysOnObservationKind::CiFailure,
+                source_key: "ci-client".into(),
+                revision: head.clone(),
+                dedup_key: "ci:client:head".into(),
+                summary: "Client CI check failed".into(),
+                owned_paths: vec!["src/client.rs".into()],
+                evidence_uri: Some("ci://client-fail".into()),
+                status: None,
+            },
+            None,
+        )
+        .unwrap();
+
+    let intent_path = format!("{base}/{decision_id}/intent-debug");
+    let (status, report) = served
+        .call_person("POST", &intent_path, Some(json!({})), true)
+        .await;
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["decisionId"], decision_id);
+    assert_eq!(report["revision"], head);
+    assert_eq!(report["humanAmendmentRequired"], true);
+    assert_eq!(report["rationaleStatus"], "documentedFact");
+    assert_eq!(report["premiseVerdicts"][0]["status"], "obsolete");
+    assert_eq!(
+        report["remainingObligations"][0]["consumerId"],
+        "ci_failure:ci-client"
+    );
+    assert!(
+        report["autoDiscoveredSources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "manifest:Cargo.toml:cargo:tokio@1.40.0")
+    );
+}

@@ -159,6 +159,22 @@ async fn time_machine_replay_enforces_preview_person_and_never_touches_source_re
     assert_eq!(resp["status"], "stoppedIncompatible");
     assert_eq!(resp["targetCommit"], c_cache);
     assert_eq!(resp["sourceRepoUntouched"], true);
+    assert_eq!(resp["gitReplayOk"], false);
+    assert_eq!(resp["buildStatus"], "notRun");
+    assert_eq!(resp["testStatus"], "notRun");
+    assert_eq!(resp["behaviorallyVerified"], false);
+    assert!(
+        resp["preservedIndependentFeatures"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !resp["gitReplayedCapabilities"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(resp["firstIncompatibleCommit"]["commitId"], c_export);
     assert!(
         resp["survivingTreePaths"]
@@ -171,7 +187,7 @@ async fn time_machine_replay_enforces_preview_person_and_never_touches_source_re
     assert!(!resp["dependencyTrace"].as_array().unwrap().is_empty());
     assert_eq!(resp["directRevertComparison"]["clean"], false);
 
-    // Bounded tipRef replay omits target cleanly -> 200.
+    // Bounded tipRef replay omits target cleanly -> 200 (still notRun/unverified without profile).
     let (clean_status, clean_resp) = served
         .call_person(
             "POST",
@@ -182,8 +198,29 @@ async fn time_machine_replay_enforces_preview_person_and_never_touches_source_re
         .await;
     assert_eq!(clean_status, 200, "{clean_resp}");
     assert_eq!(clean_resp["status"], "completedClean");
+    assert_eq!(clean_resp["gitReplayOk"], true);
+    assert_eq!(clean_resp["buildStatus"], "notRun");
+    assert_eq!(clean_resp["testStatus"], "notRun");
+    assert_eq!(clean_resp["behaviorallyVerified"], false);
+    assert!(
+        clean_resp["preservedIndependentFeatures"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(clean_resp["sourceRepoUntouched"], true);
     assert!(clean_resp["firstIncompatibleCommit"].is_null());
+
+    // Arbitrary shell command field is rejected by deny_unknown_fields -> 4xx.
+    let (bad_status, _) = served
+        .call_person(
+            "POST",
+            &path,
+            Some(json!({ "targetCommit": c_cache, "verifyCommand": "echo pwn" })),
+            true,
+        )
+        .await;
+    assert!(bad_status == 400 || bad_status == 422, "{bad_status}");
 
     // Source repository history is untouched.
     assert_eq!(

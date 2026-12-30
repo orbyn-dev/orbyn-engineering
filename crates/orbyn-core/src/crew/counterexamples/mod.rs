@@ -39,7 +39,7 @@ mod runtime_tests;
 mod samples;
 mod scenario;
 #[cfg(test)]
-mod test_support;
+pub(in crate::crew) mod test_support;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -47,7 +47,8 @@ mod tools;
 pub use finding::{MAX_FAILED_REPAIRS, finding_digest, finding_from_run, finding_summary};
 pub use runner::{CounterexampleRunnerConfig, ProcessRunner, RunnerFailure, ScenarioRunner};
 pub use scenario::{
-    fixture_digest, fixture_name, fixture_version, normalize_spec, scenario_digest,
+    CounterexampleCreateOutcome, fixture_digest, fixture_name, fixture_version, normalize_spec,
+    scenario_digest,
 };
 pub use tools::{COUNTEREXAMPLE_DISPATCH_TOOL, COUNTEREXAMPLE_DRAFT_TOOL};
 pub(crate) use tools::{is_tool, tool_specs};
@@ -84,7 +85,6 @@ struct CachedCapabilities {
 }
 
 /// Counterexamples runtime state: the approved runner, cached capabilities and per-run cancellation.
-#[derive(Default)]
 pub(crate) struct CounterexamplesRuntime {
     slot: Mutex<RunnerSlot>,
     cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
@@ -95,6 +95,12 @@ pub(crate) struct CounterexamplesRuntime {
     repair_dispatch: tokio::sync::Mutex<()>,
     /// Serialises independent gate verification for one comparison at a time.
     gate_verify: tokio::sync::Mutex<()>,
+}
+
+impl Default for CounterexamplesRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl std::fmt::Debug for CounterexamplesRuntime {
@@ -113,6 +119,21 @@ impl std::fmt::Debug for CounterexamplesRuntime {
 }
 
 impl CounterexamplesRuntime {
+    /// Initializes Counterexamples runtime state with the default production Bug Immunity evaluator.
+    pub(crate) fn new() -> Self {
+        Self {
+            slot: Mutex::new(RunnerSlot::default()),
+            cancels: Mutex::new(HashMap::new()),
+            immunity_cancels: Mutex::new(HashMap::new()),
+            capabilities: Mutex::new(None),
+            immunity_evaluator: Mutex::new(Some(Arc::new(
+                immunity::ProcessImmunityTargetEvaluator::new(),
+            ))),
+            repair_dispatch: tokio::sync::Mutex::new(()),
+            gate_verify: tokio::sync::Mutex::new(()),
+        }
+    }
+
     /// Installs the person-configured runner. `None` leaves execution unavailable.
     pub(crate) fn configure(&self, config: Option<CounterexampleRunnerConfig>) {
         let pinned = config

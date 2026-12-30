@@ -2,20 +2,25 @@ use std::path::Path;
 use std::time::Duration;
 
 use orbyn_contracts::{
-    FutureStateDivergenceClass, FutureStateDivergencePoint, FutureStateFaultMode,
-    FutureStateOperation, FutureStateProfileVersion, FutureStateRehearsalRequest,
+    FutureStateBinaryCompatibility, FutureStateFaultMode, FutureStateRehearsalRequest,
     FutureStateRehearsalResponse, FutureStateScenarioKind,
 };
 use orbyn_crew::futures::simulator::{
-    DivergenceClass, DivergencePoint, ProfileVersion, SimOperation, SimScenario, StorageFaultMode,
-    SyntheticHistoryGenerator, simulate_and_compare,
+    ProfileVersion, SimOperation, SimScenario, StorageFaultMode, SyntheticHistoryGenerator,
+    minimize_divergence, simulate_and_compare,
 };
 use tokio::sync::watch;
 
+use super::real_rehearsal::{
+    RealRehearsalEvidence, execute_long_lived_aged_state, execute_offline_reconnect,
+    execute_real_schema_upgrade_crash,
+};
+use super::rehearsal_wire::{to_sim_fault_mode, to_sim_op, to_wire_divergence, to_wire_op};
 use super::simulator::{DisposableProfileRehearsalRequest, execute_disposable_rehearsal};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::git_hardened_capped;
+use crate::store::latest_schema_version;
 
 const DEFAULT_MAX_STEPS: u32 = 64;
 const HARD_MAX_STEPS: u32 = 256;
@@ -113,131 +118,17 @@ pub fn plan_migration_rehearsal_trigger(
     })
 }
 
-fn to_sim_ver(v: FutureStateProfileVersion) -> ProfileVersion {
-    ProfileVersion::new(v.version, v.min_compatible_version)
-}
-
-fn to_wire_ver(v: ProfileVersion) -> FutureStateProfileVersion {
-    FutureStateProfileVersion {
-        version: v.version,
-        min_compatible_version: v.min_compatible_version,
-    }
-}
-
-fn to_sim_op(op: &FutureStateOperation) -> SimOperation {
-    match op {
-        FutureStateOperation::SeedProfile { version, choice } => SimOperation::SeedProfile {
-            version: to_sim_ver(*version),
-            choice: choice.clone(),
-        },
-        FutureStateOperation::Upgrade { to_version } => SimOperation::Upgrade {
-            to_version: to_sim_ver(*to_version),
-        },
-        FutureStateOperation::SaveChoice { choice, generation } => SimOperation::SaveChoice {
-            choice: choice.clone(),
-            generation: *generation,
-        },
-        FutureStateOperation::InterruptWrite { pending_choice } => SimOperation::InterruptWrite {
-            pending_choice: pending_choice.clone(),
-        },
-        FutureStateOperation::DelayedRead {
-            read_at_ms,
-            stale_choice,
-        } => SimOperation::DelayedRead {
-            read_at_ms: *read_at_ms,
-            stale_choice: stale_choice.clone(),
-        },
-        FutureStateOperation::ConcurrentWrite { choice_a, choice_b } => {
-            SimOperation::ConcurrentWrite {
-                choice_a: choice_a.clone(),
-                choice_b: choice_b.clone(),
-            }
-        }
-        FutureStateOperation::OfflineEdit { choice } => SimOperation::OfflineEdit {
-            choice: choice.clone(),
-        },
-        FutureStateOperation::Reconnect => SimOperation::Reconnect,
-        FutureStateOperation::AccumulateHistory { entries } => {
-            SimOperation::AccumulateHistory { entries: *entries }
-        }
-        FutureStateOperation::AdvanceClock { delta_ms } => SimOperation::AdvanceClock {
-            delta_ms: *delta_ms,
-        },
-        FutureStateOperation::Reopen { as_version } => SimOperation::Reopen {
-            as_version: to_sim_ver(*as_version),
-        },
-    }
-}
-
-fn to_wire_op(op: &SimOperation) -> FutureStateOperation {
-    match op {
-        SimOperation::SeedProfile { version, choice } => FutureStateOperation::SeedProfile {
-            version: to_wire_ver(*version),
-            choice: choice.clone(),
-        },
-        SimOperation::Upgrade { to_version } => FutureStateOperation::Upgrade {
-            to_version: to_wire_ver(*to_version),
-        },
-        SimOperation::SaveChoice { choice, generation } => FutureStateOperation::SaveChoice {
-            choice: choice.clone(),
-            generation: *generation,
-        },
-        SimOperation::InterruptWrite { pending_choice } => FutureStateOperation::InterruptWrite {
-            pending_choice: pending_choice.clone(),
-        },
-        SimOperation::DelayedRead {
-            read_at_ms,
-            stale_choice,
-        } => FutureStateOperation::DelayedRead {
-            read_at_ms: *read_at_ms,
-            stale_choice: stale_choice.clone(),
-        },
-        SimOperation::ConcurrentWrite { choice_a, choice_b } => {
-            FutureStateOperation::ConcurrentWrite {
-                choice_a: choice_a.clone(),
-                choice_b: choice_b.clone(),
-            }
-        }
-        SimOperation::OfflineEdit { choice } => FutureStateOperation::OfflineEdit {
-            choice: choice.clone(),
-        },
-        SimOperation::Reconnect => FutureStateOperation::Reconnect,
-        SimOperation::AccumulateHistory { entries } => {
-            FutureStateOperation::AccumulateHistory { entries: *entries }
-        }
-        SimOperation::AdvanceClock { delta_ms } => FutureStateOperation::AdvanceClock {
-            delta_ms: *delta_ms,
-        },
-        SimOperation::Reopen { as_version } => FutureStateOperation::Reopen {
-            as_version: to_wire_ver(*as_version),
-        },
-    }
-}
-
-fn to_sim_fault_mode(mode: Option<FutureStateFaultMode>) -> StorageFaultMode {
-    match mode.unwrap_or_default() {
-        FutureStateFaultMode::Clean => StorageFaultMode::Clean,
-        FutureStateFaultMode::LostUpdateOnInterrupt => StorageFaultMode::LostUpdateOnInterrupt,
-        FutureStateFaultMode::StaleReadUndoRollback => StorageFaultMode::StaleReadUndoRollback,
-        FutureStateFaultMode::UnsafeDowngradeOverwrite => {
-            StorageFaultMode::UnsafeDowngradeOverwrite
-        }
-    }
-}
-
-fn to_wire_divergence(point: &DivergencePoint) -> FutureStateDivergencePoint {
-    let class = match point.class {
-        DivergenceClass::LostUpdate => FutureStateDivergenceClass::LostUpdate,
-        DivergenceClass::StaleReadRollback => FutureStateDivergenceClass::StaleReadRollback,
-        DivergenceClass::UnsafeDowngrade => FutureStateDivergenceClass::UnsafeDowngrade,
-        DivergenceClass::GenerationMismatch => FutureStateDivergenceClass::GenerationMismatch,
-    };
-    FutureStateDivergencePoint {
-        step_index: u32::try_from(point.step_index).unwrap_or(u32::MAX),
-        operation: to_wire_op(&point.operation),
-        class,
-        expected_durable: point.expected_durable.clone(),
-        actual_durable: point.actual_durable.clone(),
+fn capped_scenario(
+    name: String,
+    seed: u64,
+    mut operations: Vec<SimOperation>,
+    limit: usize,
+) -> SimScenario {
+    operations.truncate(limit);
+    SimScenario {
+        name,
+        seed,
+        operations,
     }
 }
 
@@ -263,6 +154,7 @@ fn build_scenario(req: &FutureStateRehearsalRequest) -> Result<SimScenario> {
         .max_steps
         .unwrap_or(DEFAULT_MAX_STEPS)
         .clamp(1, HARD_MAX_STEPS) as usize;
+    use SimOperation::*;
     match req.scenario_kind {
         FutureStateScenarioKind::CustomOperations => {
             if req.operations.is_empty() {
@@ -270,19 +162,22 @@ fn build_scenario(req: &FutureStateRehearsalRequest) -> Result<SimScenario> {
                     "CustomOperations requires at least one operation.".into(),
                 ));
             }
-            let ops: Vec<SimOperation> = req.operations.iter().take(limit).map(to_sim_op).collect();
-            Ok(SimScenario {
-                name: format!("custom-{}", req.seed),
-                seed: req.seed,
-                operations: ops,
-            })
+            let ops = req.operations.iter().take(limit).map(to_sim_op).collect();
+            Ok(capped_scenario(
+                format!("custom-{}", req.seed),
+                req.seed,
+                ops,
+                limit,
+            ))
         }
         FutureStateScenarioKind::Synthetic => {
             Ok(SyntheticHistoryGenerator::new(req.seed, limit).generate())
         }
-        FutureStateScenarioKind::ProfileMigration => {
-            use SimOperation::*;
-            let mut operations = vec![
+        FutureStateScenarioKind::ProfileMigration
+        | FutureStateScenarioKind::RealSchemaUpgradeCrash => Ok(capped_scenario(
+            format!("profile-migration-{}", req.seed),
+            req.seed,
+            vec![
                 SeedProfile {
                     version: ProfileVersion::v1(),
                     choice: format!("seed-{}", req.seed % 1000),
@@ -303,14 +198,67 @@ fn build_scenario(req: &FutureStateRehearsalRequest) -> Result<SimScenario> {
                 Reopen {
                     as_version: ProfileVersion::v2(),
                 },
-            ];
-            operations.truncate(limit);
-            Ok(SimScenario {
-                name: format!("profile-migration-{}", req.seed),
-                seed: req.seed,
-                operations,
-            })
-        }
+            ],
+            limit,
+        )),
+        FutureStateScenarioKind::LongLivedAgedState => Ok(capped_scenario(
+            format!("long-lived-aged-{}", req.seed),
+            req.seed,
+            vec![
+                SeedProfile {
+                    version: ProfileVersion::v1(),
+                    choice: format!("aged-seed-{}", req.seed % 1000),
+                },
+                AdvanceClock {
+                    delta_ms: 30 * 24 * 60 * 60 * 1_000,
+                },
+                AccumulateHistory { entries: 128 },
+                AdvanceClock {
+                    delta_ms: 60 * 24 * 60 * 60 * 1_000,
+                },
+                AccumulateHistory { entries: 128 },
+                Upgrade {
+                    to_version: ProfileVersion::v2(),
+                },
+                SaveChoice {
+                    choice: "aged-migrated".into(),
+                    generation: 2,
+                },
+                Reopen {
+                    as_version: ProfileVersion::v1(),
+                },
+            ],
+            limit,
+        )),
+        FutureStateScenarioKind::OfflineReconnect => Ok(capped_scenario(
+            format!("offline-reconnect-{}", req.seed),
+            req.seed,
+            vec![
+                SeedProfile {
+                    version: ProfileVersion::v2(),
+                    choice: format!("online-{}", req.seed % 1000),
+                },
+                SaveChoice {
+                    choice: "online-baseline".into(),
+                    generation: 2,
+                },
+                OfflineEdit {
+                    choice: "offline-local-edit".into(),
+                },
+                AdvanceClock {
+                    delta_ms: 86_400_000,
+                },
+                ConcurrentWrite {
+                    choice_a: "remote-stale-conflict".into(),
+                    choice_b: "remote-newer-conflict".into(),
+                },
+                Reconnect,
+                Reopen {
+                    as_version: ProfileVersion::v1(),
+                },
+            ],
+            limit,
+        )),
     }
 }
 
@@ -360,7 +308,70 @@ fn cancelled_response(revision: String) -> FutureStateRehearsalResponse {
         minimized_steps: Vec::new(),
         clean_control_passed: false,
         cancelled: true,
+        schema_from_version: 0,
+        schema_to_version: 0,
+        binary_compatibility_status: FutureStateBinaryCompatibility::StoreFixturesOnlyUnverified,
+        crash_recovery_verified: false,
+        aged_record_count: 0,
+        offline_divergence_detected: false,
     }
+}
+
+fn effective_fault_mode(
+    kind: FutureStateScenarioKind,
+    requested: Option<FutureStateFaultMode>,
+) -> StorageFaultMode {
+    match (kind, requested) {
+        (FutureStateScenarioKind::OfflineReconnect, None) => {
+            StorageFaultMode::LostUpdateOnInterrupt
+        }
+        (_, mode) => to_sim_fault_mode(mode),
+    }
+}
+
+async fn run_real_scenario_with_sim(
+    kind: FutureStateScenarioKind,
+    seed: u64,
+    scenario: SimScenario,
+    fault_mode: StorageFaultMode,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<(
+    Option<orbyn_crew::futures::simulator::DivergencePoint>,
+    Option<SimScenario>,
+    Option<RealRehearsalEvidence>,
+)> {
+    let sim_s = scenario.clone();
+    let (div, min) = tokio::task::spawn_blocking(move || {
+        (
+            simulate_and_compare(&sim_s, fault_mode).first_divergent_write,
+            minimize_divergence(&sim_s, fault_mode),
+        )
+    })
+    .await
+    .map_err(|_| CoreError::Internal("simulation failed".into()))?;
+    let ev = match kind {
+        FutureStateScenarioKind::RealSchemaUpgradeCrash => tokio::task::spawn_blocking(move || {
+            execute_real_schema_upgrade_crash(seed, &mut cancel)
+        })
+        .await
+        .map_err(|_| CoreError::Internal("real schema upgrade crash failed".into()))??,
+        FutureStateScenarioKind::LongLivedAgedState => {
+            tokio::task::spawn_blocking(move || execute_long_lived_aged_state(seed, &mut cancel))
+                .await
+                .map_err(|_| {
+                    CoreError::Internal("long-lived aged state rehearsal failed".into())
+                })??
+        }
+        FutureStateScenarioKind::OfflineReconnect => {
+            tokio::task::spawn_blocking(move || execute_offline_reconnect(seed, &mut cancel))
+                .await
+                .map_err(|_| CoreError::Internal("offline reconnect rehearsal failed".into()))??
+        }
+        FutureStateScenarioKind::ProfileMigration
+        | FutureStateScenarioKind::Synthetic
+        | FutureStateScenarioKind::CustomOperations => return Ok((div, min, None)),
+    };
+    Ok((div, min, Some(ev)))
 }
 
 impl Core {
@@ -378,7 +389,7 @@ impl Core {
             return Err(CoreError::FolderUntrusted);
         }
         let scenario = build_scenario(&req)?;
-        let fault_mode = to_sim_fault_mode(req.fault_mode);
+        let fault_mode = effective_fault_mode(req.scenario_kind, req.fault_mode);
         let budget_ms = req
             .budget_ms
             .unwrap_or(DEFAULT_BUDGET_MS)
@@ -398,12 +409,16 @@ impl Core {
 
         let (revision, rev_valid) =
             resolve_project_revision(project.is_git, &project.path, &req).await?;
+        let source_revision = revision.clone();
         let clean_scenario = scenario.clone();
-        let disposable_req = DisposableProfileRehearsalRequest {
-            source_revision: revision.clone(),
-            scenario,
-            fault_mode,
-        };
+        let kind = req.scenario_kind;
+        let seed = req.seed;
+        let is_real_kind = matches!(
+            kind,
+            FutureStateScenarioKind::RealSchemaUpgradeCrash
+                | FutureStateScenarioKind::LongLivedAgedState
+                | FutureStateScenarioKind::OfflineReconnect
+        );
         let timed = tokio::time::timeout(Duration::from_millis(budget_ms), async move {
             let clean_control_ok = tokio::task::spawn_blocking(move || {
                 simulate_and_compare(&clean_scenario, StorageFaultMode::Clean)
@@ -412,36 +427,91 @@ impl Core {
             })
             .await
             .map_err(|_| CoreError::Internal("clean control simulation failed".into()))?;
+            if is_real_kind {
+                let (div, min, real_ev) =
+                    run_real_scenario_with_sim(kind, seed, scenario, fault_mode, cancel).await?;
+                let real_cancelled = real_ev.as_ref().is_some_and(|ev| ev.cancelled);
+                return Ok::<_, CoreError>((
+                    clean_control_ok,
+                    div,
+                    min,
+                    false,
+                    real_ev,
+                    real_cancelled,
+                ));
+            }
+            let disposable_req = DisposableProfileRehearsalRequest {
+                source_revision,
+                scenario,
+                fault_mode,
+            };
             let report = execute_disposable_rehearsal(disposable_req, cancel).await?;
-            Ok::<_, CoreError>((clean_control_ok, report))
+            Ok::<_, CoreError>((
+                clean_control_ok,
+                report.simulation.first_divergent_write,
+                report.minimized_scenario,
+                report.downgrade_refused_fail_closed,
+                None,
+                report.cancelled,
+            ))
         })
         .await;
 
         match timed {
             Err(_) => Ok(cancelled_response(revision)),
             Ok(result) => {
-                let (clean_control_ok, report) = result?;
-                if report.cancelled {
+                let (clean_control_ok, div, min, sim_refused, real_evidence, cancelled) = result?;
+                if cancelled {
                     return Ok(cancelled_response(revision));
                 }
-                let first_divergent_write = report
-                    .simulation
-                    .first_divergent_write
-                    .as_ref()
-                    .map(to_wire_divergence);
-                let minimized_steps = report
-                    .minimized_scenario
+                let first_divergent_write = div.as_ref().map(to_wire_divergence);
+                let minimized_steps = min
                     .as_ref()
                     .map(|s| s.operations.iter().map(to_wire_op).collect())
                     .unwrap_or_default();
+                let latest = u32::try_from(latest_schema_version()).unwrap_or(0);
+                let (
+                    schema_from_version,
+                    schema_to_version,
+                    binary_compatibility_status,
+                    crash_recovery_verified,
+                    aged_record_count,
+                    offline_divergence_detected,
+                    downgrade_refused_before_write,
+                ) = match real_evidence {
+                    Some(ev) => (
+                        ev.schema_from_version,
+                        ev.schema_to_version,
+                        ev.binary_compatibility_status,
+                        ev.crash_recovery_verified,
+                        ev.aged_record_count,
+                        ev.offline_divergence_detected && first_divergent_write.is_some(),
+                        ev.downgrade_refused_before_write,
+                    ),
+                    None => (
+                        latest,
+                        latest,
+                        FutureStateBinaryCompatibility::StoreFixturesOnlyUnverified,
+                        false,
+                        0,
+                        false,
+                        sim_refused,
+                    ),
+                };
                 Ok(FutureStateRehearsalResponse {
                     revision,
                     valid_for_revision: rev_valid,
                     first_divergent_write,
-                    downgrade_refused_before_write: report.downgrade_refused_fail_closed,
+                    downgrade_refused_before_write,
                     minimized_steps,
                     clean_control_passed: clean_control_ok,
                     cancelled: false,
+                    schema_from_version,
+                    schema_to_version,
+                    binary_compatibility_status,
+                    crash_recovery_verified,
+                    aged_record_count,
+                    offline_divergence_detected,
                 })
             }
         }

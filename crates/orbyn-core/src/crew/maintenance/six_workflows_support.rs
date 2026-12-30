@@ -283,8 +283,15 @@ pub(super) fn late_write_rehearsal_req(head: &str) -> FutureStateRehearsalReques
 }
 
 pub(super) fn assert_briefing_six_workflows(env: &PilotEnv, head: &str) {
-    env.core
-        .record_provisional_execution_spend(&env.project, "spend-only-run", head, 2, 2);
+    env.core.record_provisional_execution_spend(
+        &env.project,
+        None,
+        "spend-only-run",
+        head,
+        AutonomousJobStatus::Completed,
+        2,
+        2,
+    );
     let briefing = env.core.crew_return_briefing(&env.project).unwrap();
     let titles: Vec<&str> = briefing
         .verified_outcomes

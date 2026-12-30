@@ -5,10 +5,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use orbyn_contracts::{
-    TimeMachineDependencyEdge, TimeMachineDirectRevertComparison, TimeMachineIncompatibleCommit,
-    TimeMachineReplayRequest, TimeMachineReplayResponse, TimeMachineReplayStatus,
+    TimeMachineCheckOutcome, TimeMachineDependencyEdge, TimeMachineDirectRevertComparison,
+    TimeMachineIncompatibleCommit, TimeMachineReplayRequest, TimeMachineReplayResponse,
+    TimeMachineReplayStatus, TimeMachineReplayStep, TimeMachineStepStatus,
+    TimeMachineVerifyProfile,
 };
-use orbyn_crew::time_machine::{MAX_REPLAY_COMMITS, ReplayStepOutcome, TimeMachineStatus};
+use orbyn_crew::time_machine::{
+    MAX_REPLAY_COMMITS, ReplayStep, ReplayStepOutcome, TimeMachineStatus,
+};
 use tokio::sync::watch;
 
 use super::{DisposableReplayReport, TempCheckoutDir, replay, valid_target};
@@ -47,6 +51,7 @@ pub fn plan_regression_replay_trigger(
         tip_ref,
         max_commits: Some(AUTONOMOUS_REPLAY_MAX_COMMITS.min(MAX_REPLAY_COMMITS as u32)),
         timeout_ms: Some(AUTONOMOUS_REPLAY_TIMEOUT_MS.min(MAX_REPLAY_TIMEOUT_MS)),
+        verify_profile: None,
     })
 }
 
@@ -55,6 +60,61 @@ fn map_status(status: TimeMachineStatus) -> TimeMachineReplayStatus {
         TimeMachineStatus::CompletedClean => TimeMachineReplayStatus::CompletedClean,
         TimeMachineStatus::StoppedIncompatible => TimeMachineReplayStatus::StoppedIncompatible,
         TimeMachineStatus::StoppedAmbiguous => TimeMachineReplayStatus::StoppedAmbiguous,
+    }
+}
+
+fn map_step(step: ReplayStep) -> TimeMachineReplayStep {
+    let (status, git_replay_ok, build_status, test_status, behaviorally_verified) =
+        match step.outcome {
+            ReplayStepOutcome::OmittedTarget => (
+                TimeMachineStepStatus::OmittedTarget,
+                false,
+                TimeMachineCheckOutcome::NotRun,
+                TimeMachineCheckOutcome::NotRun,
+                false,
+            ),
+            ReplayStepOutcome::ReplayedClean {
+                git_replay_ok,
+                build_status,
+                test_status,
+                behaviorally_verified,
+            } => (
+                TimeMachineStepStatus::ReplayedClean,
+                git_replay_ok,
+                build_status,
+                test_status,
+                behaviorally_verified,
+            ),
+            ReplayStepOutcome::IncompatibleConflict { .. } => (
+                TimeMachineStepStatus::IncompatibleConflict,
+                false,
+                TimeMachineCheckOutcome::NotRun,
+                TimeMachineCheckOutcome::NotRun,
+                false,
+            ),
+            ReplayStepOutcome::AmbiguousStopped { .. } => (
+                TimeMachineStepStatus::AmbiguousStopped,
+                false,
+                TimeMachineCheckOutcome::NotRun,
+                TimeMachineCheckOutcome::NotRun,
+                false,
+            ),
+            ReplayStepOutcome::SkippedAfterStop => (
+                TimeMachineStepStatus::SkippedAfterStop,
+                false,
+                TimeMachineCheckOutcome::NotRun,
+                TimeMachineCheckOutcome::NotRun,
+                false,
+            ),
+        };
+    TimeMachineReplayStep {
+        commit_id: step.commit_id,
+        capability_id: step.capability_id,
+        status,
+        git_replay_ok,
+        build_status,
+        test_status,
+        behaviorally_verified,
     }
 }
 
@@ -87,6 +147,7 @@ pub(super) fn map_replay_response(report: DisposableReplayReport) -> TimeMachine
         .into_iter()
         .map(|step| step.capability_id)
         .collect();
+    let steps = summary.steps.into_iter().map(map_step).collect();
     let dependency_trace = summary
         .read_only_dependency_trace
         .into_iter()
@@ -111,8 +172,17 @@ pub(super) fn map_replay_response(report: DisposableReplayReport) -> TimeMachine
     TimeMachineReplayResponse {
         status: map_status(summary.status),
         target_commit: summary.omitted_commit_id,
+        git_replay_ok: summary.git_replay_ok,
+        build_status: summary.build_status,
+        test_status: summary.test_status,
+        behaviorally_verified: summary.behaviorally_verified,
+        git_replayed_capabilities: summary.git_replayed_capabilities,
+        preserved_independent_features: summary.preserved_independent_features,
         surviving_capabilities,
         surviving_tree_paths: report.surviving_tree_paths,
+        unresolved_dependencies: summary.unresolved_dependencies,
+        verification_commands: summary.verification_commands,
+        steps,
         first_incompatible_commit,
         conflict_files: conflict_files.into_iter().collect(),
         dependency_trace,
@@ -163,8 +233,11 @@ impl Core {
             &dst,
             target,
             tip,
-            max_commits,
-            Duration::from_millis(timeout_ms),
+            (
+                max_commits,
+                Duration::from_millis(timeout_ms),
+                req.verify_profile.unwrap_or(TimeMachineVerifyProfile::None),
+            ),
             &mut cancel,
         )
         .await?;
