@@ -11,6 +11,19 @@ pub enum FutureStateScenarioKind {
     ProfileMigration,
     Synthetic,
     CustomOperations,
+    RealSchemaUpgradeCrash,
+    LongLivedAgedState,
+    OfflineReconnect,
+}
+}
+
+wire! {
+#[derive(Copy, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum FutureStateBinaryCompatibility {
+    #[default]
+    StoreFixturesOnlyUnverified,
+    VerifiedWithBinaries,
 }
 }
 
@@ -153,5 +166,17 @@ pub struct FutureStateRehearsalResponse {
     pub minimized_steps: Vec<FutureStateOperation>,
     pub clean_control_passed: bool,
     pub cancelled: bool,
+    #[serde(default)]
+    pub schema_from_version: u32,
+    #[serde(default)]
+    pub schema_to_version: u32,
+    #[serde(default)]
+    pub binary_compatibility_status: FutureStateBinaryCompatibility,
+    #[serde(default)]
+    pub crash_recovery_verified: bool,
+    #[serde(default)]
+    pub aged_record_count: u32,
+    #[serde(default)]
+    pub offline_divergence_detected: bool,
 }
 }
