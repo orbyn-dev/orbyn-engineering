@@ -4,6 +4,16 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Tri-state evidence verdict for an evaluated property.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../../web/src/generated/")]
+pub enum PropertyVerdict {
+    Passed,
+    Failed,
+    Unknown,
+}
+
 /// Deterministic anti-gaming verdict for a single Reality complexity candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -11,6 +21,7 @@ use ts_rs::TS;
 pub enum RealityComplexityOutcome {
     RecommendedForHumanAdoption,
     UncertainKeepBaseline,
+    InconclusiveMissingEvidence,
     Rejected,
 }
 
@@ -75,6 +86,11 @@ pub struct RealityComplexityCandidateReport {
     pub reduction_permille: i32,
     pub added_dependencies: Vec<String>,
     pub checks_preserved: bool,
+    pub unknown_properties: Vec<String>,
+    pub functional_verdict: PropertyVerdict,
+    pub cancellation_verdict: PropertyVerdict,
+    pub coverage_verdict: PropertyVerdict,
+    pub performance_verdict: PropertyVerdict,
     pub outcome: RealityComplexityOutcome,
     pub rejection_reasons: Vec<String>,
     pub rationale: String,

@@ -3,4 +3,4 @@
 /**
  * Deterministic anti-gaming verdict for a single Reality complexity candidate.
  */
-export type RealityComplexityOutcome = "recommended_for_human_adoption" | "uncertain_keep_baseline" | "rejected";
+export type RealityComplexityOutcome = "recommended_for_human_adoption" | "uncertain_keep_baseline" | "inconclusive_missing_evidence" | "rejected";
