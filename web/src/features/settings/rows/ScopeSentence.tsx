@@ -2,10 +2,85 @@ import { useRoute } from "../../../product/state/route";
 import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { NativeButton } from "../../../ui/native";
-import { usePopover } from "../../../ui/usePopover";
+import { usePopover, viewportBounds } from "../../../ui/usePopover";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 interface Choice { key: string; label: string; path?: string; }
+
+const POPUP_WIDTH = 320;
+const POPUP_MIN_WIDTH = 160;
+const POPUP_MAX_HEIGHT = 400;
+const POPUP_MARGIN = 8;
+const POPUP_GAP = 4;
+const MIN_ANCHORED_HEIGHT = 120;
+const LIST_SCROLL_PADDING = 4;
+
+/** Positions and constrains the scope popup inside the zoomed viewport before paint. */
+function placeScopePopup(element: HTMLElement, trigger: HTMLElement) {
+  const bounds = viewportBounds();
+  const rect = trigger.getBoundingClientRect();
+  const anchorLeft = rect.left / bounds.scale;
+  const anchorTop = rect.top / bounds.scale;
+  const anchorBottom = rect.bottom / bounds.scale;
+
+  const availableWidth = Math.max(0, Math.floor(bounds.width - POPUP_MARGIN * 2));
+  const targetWidth = Math.min(POPUP_WIDTH, availableWidth);
+  element.style.minWidth = `${Math.min(POPUP_MIN_WIDTH, availableWidth)}px`;
+  element.style.maxWidth = `${availableWidth}px`;
+  element.style.width = `${targetWidth}px`;
+
+  // Measure natural height at the constrained width before clamping vertically.
+  element.style.maxHeight = "none";
+  const viewportMaxHeight = Math.max(0, Math.floor(bounds.height - POPUP_MARGIN * 2));
+  const spaceBelow = Math.max(0, Math.floor(bounds.height - (anchorBottom + POPUP_GAP) - POPUP_MARGIN));
+  const spaceAbove = Math.max(0, Math.floor(anchorTop - POPUP_GAP - POPUP_MARGIN));
+  const naturalHeight = Math.max(element.offsetHeight, element.scrollHeight);
+
+  const canAnchor = Math.max(spaceBelow, spaceAbove) >= MIN_ANCHORED_HEIGHT;
+  const placeAbove = canAnchor && (naturalHeight > spaceBelow || spaceBelow < MIN_ANCHORED_HEIGHT) && spaceAbove > spaceBelow;
+  const maxHeight = Math.min(
+    POPUP_MAX_HEIGHT,
+    viewportMaxHeight,
+    canAnchor ? (placeAbove ? spaceAbove : spaceBelow) : viewportMaxHeight,
+  );
+  element.style.maxHeight = `${maxHeight}px`;
+
+  const renderedHeight = naturalHeight > 0 ? Math.min(naturalHeight, maxHeight) : maxHeight;
+  const rawTop = canAnchor
+    ? (placeAbove ? anchorTop - POPUP_GAP - renderedHeight : anchorBottom + POPUP_GAP)
+    : anchorBottom + POPUP_GAP;
+  const maxTop = Math.max(POPUP_MARGIN, bounds.height - renderedHeight - POPUP_MARGIN);
+  element.style.top = `${Math.max(POPUP_MARGIN, Math.min(rawTop, maxTop))}px`;
+
+  const popWidth = Math.min(element.offsetWidth || targetWidth, availableWidth);
+  const maxLeft = Math.max(POPUP_MARGIN, bounds.width - popWidth - POPUP_MARGIN);
+  element.style.left = `${Math.max(POPUP_MARGIN, Math.min(anchorLeft, maxLeft))}px`;
+  element.style.transformOrigin = `${placeAbove ? "bottom" : "top"} left`;
+}
+
+/** Reveals the active option inside the popup list without jumping outer page scroll. */
+function scrollOptionIntoView(list: HTMLElement | null, optionId: string | undefined) {
+  if (!optionId) {
+    if (list) list.scrollTop = 0;
+    return;
+  }
+  const option = document.getElementById(optionId);
+  if (!option) return;
+  const listRect = list?.getBoundingClientRect();
+  if (list && listRect && listRect.height > 0) {
+    const { scale } = viewportBounds();
+    const optionRect = option.getBoundingClientRect();
+    const optionTopDelta = (optionRect.top - listRect.top) / scale;
+    const optionBottomDelta = (optionRect.bottom - listRect.bottom) / scale;
+    if (optionTopDelta < LIST_SCROLL_PADDING) {
+      list.scrollTop = Math.max(0, list.scrollTop + optionTopDelta - LIST_SCROLL_PADDING);
+    } else if (optionBottomDelta > -LIST_SCROLL_PADDING) {
+      list.scrollTop = Math.max(0, list.scrollTop + optionBottomDelta + LIST_SCROLL_PADDING);
+    }
+    return;
+  }
+  option.scrollIntoView?.({ block: "nearest" });
+}
 
 function ScopePicker({ label, value, options, allLabel, disabled, onSelect }: {
   label: string;
@@ -20,70 +95,115 @@ function ScopePicker({ label, value, options, allLabel, disabled, onSelect }: {
   const [highlight, setHighlight] = useState(0);
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const scrollRequested = useRef(false);
+  const popupId = useId();
   const listId = useId();
   const popover = usePopover({ kind: "readonly", root: popup, active: open, trigger: () => trigger.current, onClose: () => { setOpen(false); setQuery(""); }, resize: "keep" });
   const searchable = options.length > 6;
   const choices: Choice[] = [{ key: "", label: allLabel }, ...options];
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = searchable ? query.trim().toLocaleLowerCase() : "";
   const visible = choices.filter((choice) => `${choice.label} ${choice.path ?? ""}`.toLocaleLowerCase().includes(needle));
+  const activeIndex = visible.length > 0 ? Math.min(highlight, visible.length - 1) : -1;
+  const activeOptionId = activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined;
   const choose = (choice: Choice) => { popover.dismiss("select"); onSelect(choice.key === "" ? undefined : choice.key); };
 
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
-      const anchor = trigger.current?.getBoundingClientRect();
+      const anchor = trigger.current;
       const element = popup.current;
       if (!anchor || !element) return;
-      const bounds = element.getBoundingClientRect();
-      element.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - bounds.width - 8))}px`;
-      element.style.top = `${Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - bounds.height - 8))}px`;
+      placeScopePopup(element, anchor);
+    };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && popup.current?.contains(event.target)) return;
+      place();
     };
     place();
     window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
-    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
-  }, [open, query]);
+    window.visualViewport?.addEventListener("resize", place);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("resize", place);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open, searchable, query, visible.length]);
+  useLayoutEffect(() => {
+    if (!open || !scrollRequested.current) return;
+    scrollRequested.current = false;
+    void query;
+    scrollOptionIntoView(searchable ? list.current : popup.current, activeOptionId);
+  }, [open, searchable, query, activeOptionId]);
   useEffect(() => {
     if (!open) return;
-    if (searchable) search.current?.focus();
-    else (popup.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? popup.current?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
+    if (searchable) search.current?.focus({ preventScroll: true });
+    else (popup.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? popup.current?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus({ preventScroll: true });
   }, [open, searchable]);
 
   return <>
     <button ref={trigger} type="button" className="btn btn-small" disabled={disabled}
-      aria-label={`Project scope: ${label}`} aria-haspopup={searchable ? "listbox" : "menu"} aria-expanded={open}
-      onClick={() => { setOpen(!open); setHighlight(Math.max(0, choices.findIndex((choice) => choice.key === (value ?? "")))); }}>
+      aria-label={`Project scope: ${label}`} aria-haspopup={searchable ? "dialog" : "menu"} aria-expanded={open}
+      aria-controls={open ? popupId : undefined}
+      onClick={() => {
+        if (open) {
+          setOpen(false);
+          setQuery("");
+        } else {
+          scrollRequested.current = true;
+          setQuery("");
+          setHighlight(Math.max(0, choices.findIndex((choice) => choice.key === (value ?? ""))));
+          setOpen(true);
+        }
+      }}>
       {label}<ChevronDown size={14} aria-hidden />
     </button>
     {open ? (
-      <div ref={popup} className="popup-menu" style={{ width: "min(320px, calc(100vw - 16px))", maxHeight: "min(400px, calc(100dvh - 24px))", overflowY: "auto" }}
+      <div ref={popup} id={popupId} className="popup-menu" style={{ overflowX: "hidden", overflowY: searchable ? "hidden" : "auto" }}
         role={searchable ? "dialog" : "menu"} aria-label="Project scope"
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (event.nativeEvent.isComposing) return;
+          const isArrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+          const isMenuBoundary = !searchable && (event.key === "Home" || event.key === "End");
+          if (isArrow || isMenuBoundary) {
             event.preventDefault();
-            const next = (highlight + (event.key === "ArrowDown" ? 1 : -1) + visible.length) % Math.max(1, visible.length);
+            if (!visible.length) return;
+            const next = isArrow
+              ? (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length
+              : event.key === "Home" ? 0 : visible.length - 1;
+            scrollRequested.current = true;
             setHighlight(next);
-            if (!searchable) popup.current?.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")[next]?.focus();
-          } else if (event.key === "Enter" && searchable && visible[highlight]) { event.preventDefault(); choose(visible[highlight]); }
+            if (!searchable) popup.current?.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")[next]?.focus({ preventScroll: true });
+          } else if (event.key === "Enter" && searchable && activeIndex >= 0 && visible[activeIndex]) {
+            event.preventDefault();
+            choose(visible[activeIndex]);
+          }
         }}>
         {searchable ? <input ref={search} role="combobox" aria-label="Search projects"
           placeholder="Search projects" value={query}
-          aria-expanded="true" aria-controls={listId} aria-activedescendant={visible[highlight] ? `${listId}-${highlight}` : undefined}
-          onChange={(event) => { setQuery(event.target.value); setHighlight(0); }} /> : null}
-        <div id={listId} role={searchable ? "listbox" : "group"} aria-label="Projects">
+          aria-expanded="true" aria-controls={listId} aria-activedescendant={activeOptionId}
+          style={{ width: "100%", minWidth: 0, flexShrink: 0, marginBottom: 4 }}
+          onChange={(event) => {
+            scrollRequested.current = true;
+            setQuery(event.target.value);
+            setHighlight(0);
+          }} /> : null}
+        <div ref={list} id={listId} role={searchable ? "listbox" : "group"} aria-label="Projects"
+          style={searchable ? { flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", scrollPaddingBlock: 4 } : undefined}>
           {visible.map((choice, index) => (
             <button key={choice.key} id={`${listId}-${index}`} type="button" role={searchable ? "option" : "menuitemradio"}
               aria-selected={searchable ? (value ?? "") === choice.key : undefined}
               aria-checked={!searchable ? (value ?? "") === choice.key : undefined}
-              tabIndex={!searchable && index === highlight ? 0 : -1}
-              style={{ width: "100%", display: "flex", gap: 8, textAlign: "left", padding: 8, background: index === highlight ? "var(--color-hover)" : undefined }}
-              onPointerMove={() => setHighlight(index)} onFocus={() => setHighlight(index)} onClick={() => choose(choice)}>
-              <span style={{ flex: 1, overflowWrap: "anywhere" }}>{choice.label}{choice.path ? <small style={{ display: "block" }}>{choice.path}</small> : null}</span>
-              {(value ?? "") === choice.key ? <Check size={14} aria-hidden /> : null}
+              tabIndex={!searchable && index === activeIndex ? 0 : -1}
+              style={{ width: "100%", display: "flex", gap: 8, textAlign: "left", padding: 8, background: index === activeIndex ? "var(--color-hover)" : undefined }}
+              onPointerMove={() => { if (highlight !== index) setHighlight(index); }} onFocus={() => setHighlight(index)} onClick={() => choose(choice)}>
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{choice.label}{choice.path ? <small style={{ display: "block" }}>{choice.path}</small> : null}</span>
+              {(value ?? "") === choice.key ? <Check size={14} aria-hidden style={{ flexShrink: 0 }} /> : null}
             </button>
           ))}
-          {!visible.length ? <p role="status">No matches found.</p> : null}
+          {!visible.length ? <p role="status" style={{ margin: 0, padding: 8, color: "var(--color-muted)" }}>No matches found.</p> : null}
         </div>
       </div>
     ) : null}
