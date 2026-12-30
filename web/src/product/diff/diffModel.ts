@@ -47,6 +47,25 @@ export function withoutWhitespaceChanges(lines: DiffLine[]): DiffLine[] {
   return out;
 }
 
+/** Whether a diff row can participate in a line selection (numbered new-side lines or removed lines). */
+export const isSelectableDiffRow = (row: Row | undefined): row is Row =>
+  row !== undefined && (row.newNo !== null || row.line.kind === "del");
+
+/**
+ * The row position (`row.at`) where a selection's toolbar or comment form anchors: the last
+ * selected row in `[start, end]` with a new-side line number, or `null` when only unnumbered
+ * rows (such as deletions alone) are selected.
+ */
+export function diffSelectionAnchor(rows: readonly Row[], start: number, end: number): number | null {
+  const low = Math.max(0, Math.min(start, end));
+  const high = Math.min(rows.length - 1, Math.max(start, end));
+  for (let at = high; at >= low; at -= 1) {
+    const row = rows[at];
+    if (row && row.newNo !== null) return row.at;
+  }
+  return null;
+}
+
 /**
  * The new-side text a diff comment covers: the added and unchanged rows from `start` to `end` (row
  * positions), as shown. Removed lines have no new number and stay out.
