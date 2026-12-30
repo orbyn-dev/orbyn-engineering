@@ -177,9 +177,11 @@ export function UsagePage() {
     if (!engine || metric !== "limits") return;
     pendingRetryFocusRef.current = null;
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active.dataset.limitRetry === engine) return;
+    if (active instanceof HTMLElement && (active.dataset.limitRetry === engine || active.dataset.limitCheck === engine)) return;
     if (active && active !== document.body && active !== document.documentElement) return;
     const panel = limitsPanelRef.current;
+    const checkBtn = panel ? Array.from(panel.querySelectorAll<HTMLElement>("button[data-limit-check]")).find((el) => el.dataset.limitCheck === engine) : undefined;
+    if (checkBtn) { checkBtn.focus(); return; }
     const retryBtn = panel ? Array.from(panel.querySelectorAll<HTMLElement>("button[data-limit-retry]")).find((el) => el.dataset.limitRetry === engine) : undefined;
     if (retryBtn) { retryBtn.focus(); return; }
     const heading = panel ? Array.from(panel.querySelectorAll<HTMLElement>("section[data-limit-engine]")).find((el) => el.dataset.limitEngine === engine)?.querySelector<HTMLElement>("h2") : undefined;
@@ -222,7 +224,14 @@ export function UsagePage() {
     }
   };
   const check = async () => {
-    await Promise.all([useWorkspace.getState().refreshEngines(), refresh()]);
+    const active = document.activeElement;
+    const checkEngine = active instanceof HTMLElement ? active.dataset.limitCheck : undefined;
+    const pending = Promise.all([useWorkspace.getState().refreshEngines(), refresh()]);
+    const seq = limitsSeqRef.current;
+    await pending;
+    if (!checkEngine || !mountedRef.current || metricRef.current !== "limits" || seq !== limitsSeqRef.current) return;
+    pendingRetryFocusRef.current = checkEngine;
+    setRetryFocusNonce((n) => n + 1);
   };
 
   const now = Date.now();
