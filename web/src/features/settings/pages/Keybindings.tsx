@@ -11,6 +11,7 @@ import { IconButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { NativeButton, StatusPill } from "../../../ui/native";
 import { Menu } from "../../../ui/Menu";
+import { viewportBounds } from "../../../ui/usePopover";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { QuickLauncherSettingsSection } from "../../launcher";
@@ -53,6 +54,50 @@ const rowFocusId = (rule: { command: string; when: string | null }) => `${rule.c
 const FOCUS_RING_CLEARANCE_PX = 12;
 const DEFAULT_TOAST_CLEARANCE_PX = 112;
 
+interface LocalBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+function toLocalBox(rect: DOMRect, scale: number, settledOffsetY = 0): LocalBox {
+  return {
+    left: rect.left / scale,
+    top: rect.top / scale - settledOffsetY,
+    right: rect.right / scale,
+    bottom: rect.bottom / scale - settledOffsetY,
+    width: rect.width / scale,
+    height: rect.height / scale,
+  };
+}
+
+/** Compensates for `@starting-style` / transition vertical offsets so clearance targets the toast's resting top. */
+function positiveVerticalOffsetPx(element: HTMLElement): number {
+  const style = getComputedStyle(element);
+  let y = 0;
+  const translate = style.translate?.trim();
+  if (translate && translate !== "none") {
+    const parts = translate.split(/\s+/);
+    const yPart = parts[1];
+    if (yPart?.endsWith("px")) {
+      const parsed = Number.parseFloat(yPart);
+      if (Number.isFinite(parsed) && parsed > 0) y += parsed;
+    }
+  }
+  const transform = style.transform?.trim();
+  if (transform && transform !== "none") {
+    const matrix = /^matrix\(([^)]+)\)$/.exec(transform)?.[1]?.split(",").map((v) => Number.parseFloat(v.trim()));
+    const ty = matrix && matrix.length === 6
+      ? matrix[5]
+      : Number.parseFloat(/^translateY\(\s*([^)]+)px\s*\)$/.exec(transform)?.[1] ?? "");
+    if (ty !== undefined && Number.isFinite(ty) && ty > 0) y += ty;
+  }
+  return y;
+}
+
 function findVerticalScrollContainer(element: HTMLElement): HTMLElement | null {
   let current = element.parentElement;
   while (current) {
@@ -66,33 +111,36 @@ function findVerticalScrollContainer(element: HTMLElement): HTMLElement | null {
   return document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null;
 }
 
-function visibleOverlappingToasts(btnRect: DOMRect): DOMRect[] {
-  const rects: DOMRect[] = [];
+function visibleOverlappingToasts(btnBox: LocalBox, scale: number): LocalBox[] {
+  const boxes: LocalBox[] = [];
   for (const toast of document.querySelectorAll<HTMLElement>(".toasts .toast")) {
     const rect = toast.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
-    if (rect.right + FOCUS_RING_CLEARANCE_PX > btnRect.left && rect.left - FOCUS_RING_CLEARANCE_PX < btnRect.right) {
-      rects.push(rect);
+    const box = toLocalBox(rect, scale, positiveVerticalOffsetPx(toast));
+    if (box.right + FOCUS_RING_CLEARANCE_PX > btnBox.left && box.left - FOCUS_RING_CLEARANCE_PX < btnBox.right) {
+      boxes.push(box);
     }
   }
-  return rects;
+  return boxes;
 }
 
 /**
  * Reveals the restored action button inside `.settings-scroll` and ensures it sits clearly
- * above any floating `.toasts` stack (including room for its focus ring).
+ * above any floating `.toasts` stack (including room for its focus ring) in local CSS pixels.
  */
 function scrollActionClearOfToasts(btn: HTMLElement, table: HTMLElement | null, conflictsEl: HTMLElement | null) {
+  const { scale } = viewportBounds();
   const scroller = findVerticalScrollContainer(btn);
-  const initialBtnRect = btn.getBoundingClientRect();
+  const initialBtnBox = toLocalBox(btn.getBoundingClientRect(), scale);
   const scrollerRect = scroller?.getBoundingClientRect();
-  const initialToasts = visibleOverlappingToasts(initialBtnRect);
+  const scrollerBox = scrollerRect ? toLocalBox(scrollerRect, scale) : null;
+  const initialToasts = visibleOverlappingToasts(initialBtnBox, scale);
   if (table) {
-    if (initialToasts.length > 0 && scrollerRect && scrollerRect.height > 0) {
-      const minToastTop = Math.min(...initialToasts.map((rect) => rect.top));
+    if (initialToasts.length > 0 && scrollerBox && scrollerBox.height > 0) {
+      const minToastTop = Math.min(...initialToasts.map((box) => box.top));
       const clearance = Math.max(
         DEFAULT_TOAST_CLEARANCE_PX,
-        Math.ceil(scrollerRect.bottom - minToastTop + FOCUS_RING_CLEARANCE_PX),
+        Math.ceil(scrollerBox.bottom - minToastTop + FOCUS_RING_CLEARANCE_PX),
       );
       table.style.setProperty("--kb-toast-clearance", `${clearance}px`);
     } else {
@@ -102,21 +150,21 @@ function scrollActionClearOfToasts(btn: HTMLElement, table: HTMLElement | null, 
 
   btn.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 
-  if (!scroller || !scrollerRect || scrollerRect.height <= 0) return;
-  const btnRect = btn.getBoundingClientRect();
-  if (btnRect.width <= 0 || btnRect.height <= 0) return;
+  if (!scroller || !scrollerBox || scrollerBox.height <= 0) return;
+  const btnBox = toLocalBox(btn.getBoundingClientRect(), scale);
+  if (btnBox.width <= 0 || btnBox.height <= 0) return;
 
-  const overlappingToasts = visibleOverlappingToasts(btnRect);
+  const overlappingToasts = visibleOverlappingToasts(btnBox, scale);
   if (overlappingToasts.length === 0) return;
 
-  const minToastTop = Math.min(...overlappingToasts.map((rect) => rect.top));
-  const overlap = btnRect.bottom - (minToastTop - FOCUS_RING_CLEARANCE_PX);
+  const minToastTop = Math.min(...overlappingToasts.map((box) => box.top));
+  const overlap = btnBox.bottom - (minToastTop - FOCUS_RING_CLEARANCE_PX);
   if (overlap <= 0) return;
 
-  const conflictsRect = conflictsEl?.getBoundingClientRect();
-  const stickyTopInset = conflictsRect && conflictsRect.height > 0 ? conflictsRect.height : 0;
-  const safeTop = scrollerRect.top + stickyTopInset + FOCUS_RING_CLEARANCE_PX;
-  const maxShiftUp = Math.max(0, btnRect.top - safeTop);
+  const conflictsBox = conflictsEl ? toLocalBox(conflictsEl.getBoundingClientRect(), scale) : null;
+  const stickyTopInset = conflictsBox && conflictsBox.height > 0 ? conflictsBox.height : 0;
+  const safeTop = scrollerBox.top + stickyTopInset + FOCUS_RING_CLEARANCE_PX;
+  const maxShiftUp = Math.max(0, btnBox.top - safeTop);
   const maxScrollAdvance = Math.max(0, scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop);
   const delta = Math.min(overlap, maxShiftUp, maxScrollAdvance);
   if (delta > 0) {
@@ -260,7 +308,7 @@ export function KeybindingsSection() {
         view.setData(back);
         clearRowUndo(entry.rowId);
         setUnbound((now) => now.filter((one) => !sameRow(one.rule, entry)));
-        requestFocus(entry, "more", true);
+        requestFocus(entry, "more");
         runHandlers("keybindings.reload", "silent");
       },
       (failure: unknown) => setError(toFailure(failure).message),
