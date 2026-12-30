@@ -1,6 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../../api/client";
+import { escapeReportOf } from "../../../../../mock/escapeReport";
 import { LiveEscapes } from "./LiveEscapes";
+import { LogTabs, type LogTab } from "./LogHead";
 import { log, posts, row, setupEscapeTest, stubFetch, stubWidth, type Call, type EscapeAnswers } from "./support";
 
 /** Crew Designs v87: the Settings link and the Possible tab strip in the header of the escape log and of the possible list, at every width. */
@@ -160,5 +166,225 @@ describe("the way back above the title (Crew Designs v371)", () => {
     render(<LiveEscapes view="log" />);
     await screen.findByRole("tablist", { name: "Escape log views" });
     expect(screen.queryByRole("link", { name: "Back to Review" })).toBeNull();
+  });
+});
+
+describe("keyboard navigation and roving tabindex on LogTabs (UX-648)", () => {
+  const views: readonly LogTab[] = ["all", "possible", "report"];
+  const hrefs = ["", "/possible", "/dashboard"].map((suffix) => `#/settings/crew/escapes${suffix}?repo=p-app`);
+
+  it.each(views)("uses one Tab stop and wraps arrows/Home/End on %s without navigating or changing selection", async (active) => {
+    const user = userEvent.setup();
+    const locationBefore = window.location.href;
+    render(
+      <>
+        <button type="button">Before</button>
+        <LogTabs project="p-app" tab={active} read={{ status: "ready", data: log(), error: null, refreshing: false }} />
+        <button type="button">After</button>
+      </>,
+    );
+    const tabs = within(screen.getByRole("tablist", { name: "Escape log views" })).getAllByRole("tab");
+    const index = views.indexOf(active);
+    const before = screen.getByRole("button", { name: "Before" });
+    const after = screen.getByRole("button", { name: "After" });
+
+    expect(tabs.map((entry) => entry.tabIndex)).toEqual(views.map((entry) => (entry === active ? 0 : -1)));
+    expect(tabs.map((entry) => entry.getAttribute("href"))).toEqual(hrefs);
+
+    // Forward and reverse Tab enter only on the active tab.
+    before.focus();
+    await user.tab();
+    expect(tabs[index]).toHaveFocus();
+    await user.tab();
+    expect(after).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(tabs[index]).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(before).toHaveFocus();
+
+    const assertSelectedUnchanged = () => {
+      expect(tabs.map((entry) => entry.getAttribute("aria-selected"))).toEqual(views.map((entry) => (entry === active ? "true" : "false")));
+      expect(window.location.href).toBe(locationBefore);
+    };
+
+    // ArrowRight wraps across all three views.
+    tabs[index]!.focus();
+    for (let step = 1; step <= 3; step += 1) {
+      await user.keyboard("{ArrowRight}");
+      expect(tabs[(index + step) % 3]).toHaveFocus();
+      assertSelectedUnchanged();
+    }
+
+    // ArrowLeft wraps in reverse across all three views.
+    for (let step = 1; step <= 3; step += 1) {
+      await user.keyboard("{ArrowLeft}");
+      expect(tabs[(index + 3 - step) % 3]).toHaveFocus();
+      assertSelectedUnchanged();
+    }
+
+    // End and Home reach the last and first tabs from any starting view.
+    await user.keyboard("{End}");
+    expect(tabs[2]).toHaveFocus();
+    assertSelectedUnchanged();
+    await user.keyboard("{Home}");
+    expect(tabs[0]).toHaveFocus();
+    assertSelectedUnchanged();
+
+    // After arrowing to an inactive tab, both Shift+Tab and Tab exit cleanly and re-entry restores focus to the active tab.
+    tabs[index]!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[(index + 1) % 3]).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(before).toHaveFocus();
+    await user.tab();
+    expect(tabs[index]).toHaveFocus();
+
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[(index + 1) % 3]).toHaveFocus();
+    await user.tab();
+    expect(after).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(tabs[index]).toHaveFocus();
+  });
+
+  it("does not intercept modifier-chord Arrow, Home, or End presses", async () => {
+    const user = userEvent.setup();
+    render(<LogTabs project="p-app" tab="possible" read={{ status: "ready", data: log(), error: null, refreshing: false }} />);
+    const tabs = screen.getAllByRole("tab");
+    tabs[1]!.focus();
+    const prevented: Array<{ key: string; defaultPrevented: boolean }> = [];
+    const record = (event: globalThis.KeyboardEvent) => {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+        prevented.push({ key: event.key, defaultPrevented: event.defaultPrevented });
+      }
+    };
+    document.addEventListener("keydown", record);
+    try {
+      await user.keyboard("{Meta>}{ArrowLeft}{/Meta}");
+      expect(tabs[1]).toHaveFocus();
+      await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+      expect(tabs[1]).toHaveFocus();
+      await user.keyboard("{Control>}{Home}{/Control}");
+      expect(tabs[1]).toHaveFocus();
+      await user.keyboard("{Control>}{End}{/Control}");
+      expect(tabs[1]).toHaveFocus();
+      await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
+      expect(tabs[1]).toHaveFocus();
+    } finally {
+      document.removeEventListener("keydown", record);
+    }
+    expect(prevented).toEqual([
+      { key: "ArrowLeft", defaultPrevented: false },
+      { key: "ArrowLeft", defaultPrevented: false },
+      { key: "Home", defaultPrevented: false },
+      { key: "End", defaultPrevented: false },
+      { key: "ArrowRight", defaultPrevented: false },
+    ]);
+  });
+
+  it("keeps roving tabindex and arrow keys working during loading, error, and omitted Possible counts", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<LogTabs project="p-app" tab="possible" read={{ status: "loading", data: null, error: null, refreshing: false }} />);
+    let tabs = screen.getAllByRole("tab");
+    expect(tabs.map((entry) => entry.tabIndex)).toEqual([-1, 0, -1]);
+    tabs[1]!.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(tabs[0]).toHaveFocus();
+
+    rerender(<LogTabs project="p-app" tab="all" read={{ status: "error", data: null, error: new ApiFailure("unreadable", "bad", 500), refreshing: false }} />);
+    tabs = screen.getAllByRole("tab");
+    expect(tabs.map((entry) => entry.tabIndex)).toEqual([0, -1, -1]);
+    tabs[0]!.focus();
+    await user.keyboard("{End}");
+    expect(tabs[2]).toHaveFocus();
+
+    rerender(<LogTabs project="p-app" tab="report" />);
+    tabs = screen.getAllByRole("tab");
+    expect(tabs.map((entry) => entry.tabIndex)).toEqual([-1, -1, 0]);
+    expect(tabs[1]).toHaveAccessibleName("Possible");
+  });
+
+  it("keeps visible focus styles enabled for tab links", () => {
+    const baseCss = readFileSync(join(__dirname, "../../../../styles/base.css"), "utf8");
+    const crewCss = readFileSync(join(__dirname, "../../shared/design.css"), "utf8");
+    expect(baseCss).toMatch(/button:focus-visible,\s*a:focus-visible,\s*summary:focus-visible,\s*\[tabindex\]:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus\);/);
+    expect(crewCss).not.toMatch(/\.cx-cwseg\s+a[^}]*outline:\s*none/);
+  });
+
+  it("keeps one sequential Tab stop and arrow wrapping inside all three LiveEscapes hosts", async () => {
+    const user = userEvent.setup();
+    const rest = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) =>
+      String(input).includes("/api/crew/escapes/report")
+        ? new Response(JSON.stringify(escapeReportOf("figures", 60, 1_793_984_400)), { status: 200 })
+        : rest(input, init),
+    );
+
+    // 1. Live log host (`all` active, with Possible count)
+    const logView = render(<LiveEscapes view="log" />);
+    await screen.findByRole("tab", { name: "Possible 2" });
+    const logBefore = await screen.findByRole("link", { name: "Coverage" });
+    const firstRow = await screen.findByRole("button", { name: "Old returnTo links stopped redirecting" });
+    logBefore.focus();
+    await user.tab();
+    expect(tab("All escapes")).toHaveFocus();
+    await user.tab();
+    expect(firstRow).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(tab("All escapes")).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(logBefore).toHaveFocus();
+    tab("All escapes").focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(tab("Report")).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(tab("All escapes")).toHaveFocus();
+    logView.unmount();
+
+    // 2. Live possible host (`possible` active, with Possible count)
+    const possibleView = render(
+      <>
+        <button type="button">Before possible</button>
+        <LiveEscapes view="possible" />
+      </>,
+    );
+    await screen.findByText(/2 possible escapes\./);
+    const possibleBefore = screen.getByRole("button", { name: "Before possible" });
+    const firstConfirm = screen.getAllByRole("button", { name: /^Confirm escape:/ })[0]!;
+    possibleBefore.focus();
+    await user.tab();
+    expect(tab("Possible 2")).toHaveFocus();
+    await user.tab();
+    expect(firstConfirm).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(tab("Possible 2")).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(possibleBefore).toHaveFocus();
+    tab("Possible 2").focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tab("Report")).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(tab("All escapes")).toHaveFocus();
+    possibleView.unmount();
+
+    // 3. Full report host (`LiveEscapeDashboard`, `report` active)
+    render(<LiveEscapes view="dashboard" />);
+    await screen.findByRole("img", { name: "Merges and confirmed escapes per week" });
+    const ninetyDays = screen.getByRole("button", { name: "90 days" });
+    const firstReportLink = screen.getAllByRole("link", { name: "Open the escape log" })[0]!;
+    ninetyDays.focus();
+    await user.tab();
+    expect(tab("Report")).toHaveFocus();
+    await user.tab();
+    expect(firstReportLink).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(tab("Report")).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(ninetyDays).toHaveFocus();
+    tab("Report").focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tab("All escapes")).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(tab("Report")).toHaveFocus();
   });
 });
