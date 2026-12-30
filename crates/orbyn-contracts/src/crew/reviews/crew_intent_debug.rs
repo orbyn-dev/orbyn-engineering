@@ -203,4 +203,6 @@ pub struct IntentDebugReport {
     pub unknown_consumers: Vec<IntentObligationVerdict>,
     pub human_amendment_required: bool,
     pub provenance_citations: Vec<IntentSourceCitation>,
+    #[serde(default)]
+    pub auto_discovered_sources: Vec<String>,
 }
