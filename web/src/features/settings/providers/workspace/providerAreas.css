@@ -161,6 +161,7 @@
 .pw-defaults-card > .preference-control { display: block; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
 .pw-defaults-card .setting-list { border: 0; border-radius: 0; background: transparent; }
 .pw-defaults-card .setting-line { padding-block: 8px; padding-inline: 0; }
+.pw-defaults-card .setting-line[data-anchored="true"] { margin-inline: -12px; padding-inline: 12px; }
 .pw-defaults-card .setting-line:last-child { border-bottom: 0; }
 .pw-account-head {
   display: flex;

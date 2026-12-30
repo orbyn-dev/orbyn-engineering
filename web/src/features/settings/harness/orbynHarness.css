@@ -17,6 +17,7 @@
   background: var(--color-surface);
   min-width: 0;
 }
+.settings-page .oh-card[data-anchored="true"] { margin-inline: 0; padding-inline: 18px; }
 
 .oh-status-card { gap: 16px; }
 .oh-status-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -161,6 +162,7 @@
 
 @media (max-width: 640px) {
   .oh-card { padding: 14px; }
+  .settings-page .oh-card[data-anchored="true"] { padding-inline: 14px; }
   .oh-profile-card { padding: 10px 12px; }
   .oh-profile-card > :is(.oh-profile-head, .oh-profile-meta, .oh-details) :is(button, summary) { min-height: 44px; }
   .oh-cap-strip, .oh-preset-grid { grid-template-columns: minmax(0, 1fr); }

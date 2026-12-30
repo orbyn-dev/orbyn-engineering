@@ -43,7 +43,8 @@ function media(css: string, width: number): string {
 
 /** A property's px value from a declaration body. */
 function px(body: string, property: string): number {
-  const found = new RegExp(`(?:^|;)\\s*${property}:\\s*(-?\\d+(?:\\.\\d+)?)px`).exec(body)?.[1];
+  const match = new RegExp(`(?:^|;)\\s*${property}:\\s*(?:(-?\\d+(?:\\.\\d+)?)px|(0)(?=\\s*(?:;|$)))`).exec(body);
+  const found = match?.[1] ?? match?.[2];
   if (found === undefined) throw new Error(`the rule has no ${property} in px`);
   return Number(found);
 }
@@ -106,6 +107,29 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   it("leaves the halo out with reduced motion and keeps the ring", () => {
     const reduced = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([^}]*)\}/.exec(settings)?.[1] ?? "";
     expect(reduced).toMatch(/\.settings-page \[data-anchored="true"\] \{\s*animation: none;/);
+  });
+
+  it("UX-718: keeps zero net inline/block offset when [data-anchored='true'] toggles inside Model defaults and Harness cards", () => {
+    const anchored = rule(settings, '.settings-page [data-anchored="true"]');
+    expect(px(anchored, "margin-inline") + px(anchored, "padding-inline")).toBe(0);
+    expect(anchored).not.toMatch(/(?:margin-block|padding-block|margin-top|margin-bottom|padding-top|padding-bottom)\s*:/);
+
+    const providerAreas = read("features/settings/providers/workspace/providerAreas.css");
+    const defaultsAnchored = rule(providerAreas, '.pw-defaults-card .setting-line[data-anchored="true"]');
+    expect(defaultsAnchored).not.toBe("");
+    expect(px(defaultsAnchored, "margin-inline")).toBe(-12);
+    expect(px(defaultsAnchored, "padding-inline")).toBe(12);
+    expect(px(defaultsAnchored, "margin-inline") + px(defaultsAnchored, "padding-inline")).toBe(0);
+    expect(defaultsAnchored).not.toMatch(/(?:margin-block|padding-block|margin-top|margin-bottom|padding-top|padding-bottom)\s*:/);
+    expect(providerAreas).not.toMatch(/\[data-anchored="true"\][^{]*\{[^}]*(?:padding-block|margin-block)/);
+
+    const harnessCss = read("features/settings/harness/orbynHarness.css");
+    const harnessAnchored = rule(harnessCss, '.settings-page .oh-card[data-anchored="true"]');
+    expect(px(harnessAnchored, "margin-inline")).toBe(0);
+    expect(px(harnessAnchored, "padding-inline")).toBe(18);
+    const harnessNarrow = media(harnessCss, 640);
+    const harnessNarrowAnchored = rule(harnessNarrow, '.settings-page .oh-card[data-anchored="true"]');
+    expect(px(harnessNarrowAnchored, "padding-inline")).toBe(14);
   });
 });
 
