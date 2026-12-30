@@ -23,6 +23,7 @@ mod draft_tool_tests;
 mod finding;
 #[cfg(test)]
 mod hardening_tests;
+pub mod immunity;
 #[cfg(test)]
 #[path = "automation/p6_budget_tests.rs"]
 mod p6_budget_tests;
