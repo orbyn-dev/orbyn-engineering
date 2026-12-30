@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use orbyn_contracts::{TimeMachineCheckOutcome, TimeMachineVerifyProfile};
 use orbyn_crew::time_machine::{HistoryCommit, ReplayStepOutcome, TimeMachineStatus};
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -10,6 +11,7 @@ use super::git::{
     Acc, abort_reset, aborted, ambig, bounded, finalize, glines, gok, gs, hunks, inv, parse_log,
     probe_revert, step,
 };
+use super::verify::{VerificationResult, run_verification};
 use crate::error::Result;
 
 pub(super) async fn run(
@@ -17,8 +19,7 @@ pub(super) async fn run(
     dir: &Path,
     target: &str,
     tip: &str,
-    max_commits: u32,
-    timeout: Duration,
+    (max_commits, timeout, verify_profile): (u32, Duration, TimeMachineVerifyProfile),
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<DisposableReplayReport> {
     if *cancel.borrow() {
@@ -129,9 +130,16 @@ pub(super) async fn run(
         }
     }
 
-    let (mut tree, mut rev) = (vec![], (false, vec![]));
+    let has_clean = acc
+        .steps
+        .iter()
+        .any(|s| matches!(s.outcome, ReplayStepOutcome::ReplayedClean { .. }));
+    let (mut tree, mut verify, mut rev) = (vec![], VerificationResult::default(), (false, vec![]));
     if !acc.early {
         tree = glines(dir, &["ls-files"]).await?;
+        if has_clean {
+            verify = run_verification(verify_profile, dir, &tree, dl, cancel).await;
+        }
         if !*cancel.borrow()
             && Instant::now() < dl
             && let Ok(r) = bounded(probe_revert(dir, &hsha, &tsha), dl, cancel).await?
@@ -139,7 +147,7 @@ pub(super) async fn run(
             rev = r;
         }
     }
-    finalize(history, &tsha, hsha, dir, acc, tree, rev)
+    finalize(history, &tsha, hsha, dir, acc, (tree, verify), rev)
 }
 
 async fn step_pick(
@@ -168,7 +176,12 @@ async fn step_pick(
             acc.clean.extend(hc.touched_paths.iter().cloned());
             acc.steps.push(step(
                 hc,
-                ReplayStepOutcome::ReplayedClean { check_passed: true },
+                ReplayStepOutcome::ReplayedClean {
+                    git_replay_ok: true,
+                    build_status: TimeMachineCheckOutcome::NotRun,
+                    test_status: TimeMachineCheckOutcome::NotRun,
+                    behaviorally_verified: false,
+                },
             ));
             Ok(true)
         }

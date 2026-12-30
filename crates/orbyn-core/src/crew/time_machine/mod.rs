@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use orbyn_contracts::TimeMachineVerifyProfile;
 use orbyn_crew::time_machine::{MAX_REPLAY_COMMITS, TimeMachineReport};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -19,6 +20,9 @@ mod git;
 mod replay;
 #[cfg(test)]
 mod tests;
+mod verify;
+#[cfg(test)]
+mod verify_tests;
 
 pub use adapter::{
     AUTONOMOUS_REPLAY_MAX_COMMITS, AUTONOMOUS_REPLAY_TIMEOUT_MS, DEFAULT_REPLAY_MAX_COMMITS,
@@ -31,6 +35,8 @@ pub struct DisposableReplayRequest {
     pub target_commit: String,
     pub max_commits: u32,
     pub timeout_secs: u64,
+    #[serde(default)]
+    pub verify_profile: Option<TimeMachineVerifyProfile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,8 +128,11 @@ impl Core {
             &dst,
             t,
             "HEAD",
-            req.max_commits,
-            Duration::from_secs(req.timeout_secs.min(600)),
+            (
+                req.max_commits,
+                Duration::from_secs(req.timeout_secs.min(600)),
+                req.verify_profile.unwrap_or(TimeMachineVerifyProfile::None),
+            ),
             &mut cancel,
         )
         .await
