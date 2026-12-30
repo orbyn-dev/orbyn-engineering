@@ -126,6 +126,25 @@ async fn matches_and_local_dismiss_round_trip_with_zero_tracker_writes() {
         .await;
     assert_eq!(after_undismiss["candidates"].as_array().unwrap().len(), 1);
 
+    // Every match, including one with all candidates dismissed, freshly
+    // revalidates the source after candidate reads.
+    let source_reads = stand_in
+        .seen()
+        .into_iter()
+        .filter(|r| r.path() == "/api/v4/projects/grp%2Fproj/issues/10")
+        .count();
+    assert_eq!(source_reads, 6);
+    let (status, _) = service
+        .send(
+            "/api/issues/matches/dismiss",
+            json!({
+                "source": { "tracker": "gitlab", "scope": "grp/proj", "key": "10" },
+                "candidate": { "tracker": "gitlab", "scope": "another/proj", "key": "8" }
+            }),
+        )
+        .await;
+    assert_eq!(status, 400);
+
     // Zero POST/PUT/PATCH/DELETE calls hit the tracker stand-in.
     let tracker_writes: Vec<_> = stand_in
         .seen()

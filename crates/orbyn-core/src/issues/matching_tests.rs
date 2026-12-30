@@ -1,3 +1,5 @@
+mod coverage;
+
 use super::*;
 use orbyn_contracts::{
     ConnectTracker, DismissIssueMatch, IssueComment, IssueDetail, IssueKey, IssueLabel,
@@ -58,6 +60,8 @@ pub(super) struct FakeMatchSource {
     lists: Mutex<HashMap<String, Vec<IssueSummary>>>,
     details: Mutex<HashMap<(String, String), std::result::Result<IssueDetail, CoreError>>>,
     fail_list: Mutex<Option<CoreError>>,
+    after_list: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    next: Mutex<Option<String>>,
     write_calls: AtomicUsize,
 }
 
@@ -67,6 +71,8 @@ impl FakeMatchSource {
             lists: Mutex::new(HashMap::new()),
             details: Mutex::new(HashMap::new()),
             fail_list: Mutex::new(None),
+            after_list: Mutex::new(None),
+            next: Mutex::new(None),
             write_calls: AtomicUsize::new(0),
         })
     }
@@ -105,10 +111,13 @@ impl IssueSource for FakeMatchSource {
             .get(scope)
             .cloned()
             .unwrap_or_default();
+        if let Some(change) = self.after_list.lock().unwrap().take() {
+            change();
+        }
         Ok(ScopeList {
             issues,
             counts: None,
-            next: None,
+            next: self.next.lock().unwrap().clone(),
         })
     }
 

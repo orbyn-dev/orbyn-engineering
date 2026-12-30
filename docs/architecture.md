@@ -3589,6 +3589,10 @@ chosen title, a delegated thread, and a goal
 command are left alone. A failure keeps the default title, and a rename that lands first
 wins.
 
+## Issue matching
+
+[Issue matching](issues.md#issue-matching) uses the cached list only to select candidates. Each result needs an accessible, identity-checked detail and a fresh source revision check. Local dismissals apply only to distinct issues in the same tracker and scope.
+
 ## Automations
 
 A scheduled task fires on an interval, at a fixed time on chosen weekdays in a fixed

@@ -22,11 +22,32 @@ const MAX_DETAIL_FETCHES: usize = 20;
 const MAX_RESULTS: usize = 3;
 
 fn validate_issue_key(key: &IssueKey) -> Result<()> {
-    let scope = key.scope.trim();
-    if scope.is_empty() || scope.len() > MAX_SCOPE_BYTES || scope.chars().any(char::is_control) {
+    let scope = &key.scope;
+    if scope.trim().is_empty()
+        || scope.trim() != scope
+        || scope.len() > MAX_SCOPE_BYTES
+        || scope.chars().any(char::is_control)
+    {
         return Err(CoreError::Invalid("That issue scope is not valid.".into()));
     }
+    if key.key.trim() != key.key {
+        return Err(CoreError::Invalid("That issue id is not valid.".into()));
+    }
     checked_id(&key.key, "issue")?;
+    Ok(())
+}
+
+fn validate_pair(input: &DismissIssueMatch) -> Result<()> {
+    validate_issue_key(&input.source)?;
+    validate_issue_key(&input.candidate)?;
+    if input.source.tracker != input.candidate.tracker
+        || input.source.scope != input.candidate.scope
+        || input.source.key == input.candidate.key
+    {
+        return Err(CoreError::Invalid(
+            "Choose two different issues in the same tracker scope.".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -78,8 +99,6 @@ impl Core {
         self.require_issues_enabled()?;
         self.require_issue_matching_enabled()?;
         validate_issue_key(key)?;
-        self.require_connected(key.tracker).await?;
-        self.check_issue_scope(key.tracker, &key.scope).await?;
 
         let target = self.issue(key).await?;
         if target.summary.tracker != key.tracker
@@ -111,10 +130,16 @@ impl Core {
             .map(|k| (k.tracker, k.scope, k.key))
             .collect();
 
+        let mut limited = pool.next.is_some() || pool.issues.len() > MAX_CANDIDATE_POOL;
+        let mut seen = HashSet::new();
         let mut dismissed_count: u32 = 0;
         let mut eligible = Vec::new();
         for cand in pool.issues.into_iter().take(MAX_CANDIDATE_POOL) {
-            if cand.tracker != key.tracker || cand.scope != key.scope || cand.key == key.key {
+            if cand.tracker != key.tracker || cand.scope != key.scope {
+                limited = true;
+                continue;
+            }
+            if cand.key == key.key || !seen.insert(cand.key.clone()) {
                 continue;
             }
             if dismissed.contains(&(cand.tracker, cand.scope.clone(), cand.key.clone())) {
@@ -125,6 +150,7 @@ impl Core {
         }
 
         let detail_indices = select_detail_indices(&src_signals, &eligible);
+        limited |= detail_indices.len() < eligible.len();
         let source = self.issue_source(key.tracker)?;
         let detail_futures = detail_indices.iter().map(|&idx| {
             let cand = &eligible[idx];
@@ -132,47 +158,38 @@ impl Core {
         });
         let detail_results = join_all(detail_futures).await;
 
-        let mut fetched_details = vec![None; eligible.len()];
+        // A cached list entry is only a lead. An inaccessible candidate must never
+        // reappear via a fallback to its old title, URL or linked thread IDs.
+        let mut scored: Vec<IssueMatchCandidate> = Vec::new();
         let mut failed: Vec<IssueListFailure> = Vec::new();
+        let mut candidates_examined = 0;
         for (idx, result) in detail_indices.into_iter().zip(detail_results) {
-            match result {
-                Ok(detail) => {
-                    if detail.summary.tracker == eligible[idx].tracker
-                        && detail.summary.scope == eligible[idx].scope
-                        && detail.summary.key == eligible[idx].key
-                    {
-                        fetched_details[idx] = Some(detail);
-                    } else {
-                        let message = "Candidate detail did not match requested issue.".to_owned();
-                        if !failed.iter().any(|f| f.message == message) {
-                            failed.push(IssueListFailure {
-                                tracker: key.tracker,
-                                message,
-                            });
-                        }
-                    }
+            let detail = match result {
+                Ok(detail)
+                    if detail.summary.tracker == key.tracker
+                        && detail.summary.scope == key.scope
+                        && detail.summary.key == eligible[idx].key =>
+                {
+                    detail
                 }
-                Err(err) => {
-                    let message = err.public_message();
+                other => {
+                    let message = match other {
+                        Err(err) => err.public_message(),
+                        Ok(_) => "Candidate detail did not match requested issue.".to_owned(),
+                    };
                     if !failed.iter().any(|f| f.message == message) {
                         failed.push(IssueListFailure {
                             tracker: key.tracker,
                             message,
                         });
                     }
+                    continue;
                 }
-            }
-        }
-
-        let mut scored: Vec<IssueMatchCandidate> = Vec::new();
-        for (idx, summary) in eligible.iter().enumerate() {
-            let cand_signals = match &fetched_details[idx] {
-                Some(detail) => extract_from_detail(detail),
-                None => extract_from_summary(summary),
             };
-            if let Some(m) = score_candidate(&src_signals, &cand_signals) {
+            candidates_examined += 1;
+            if let Some(m) = score_candidate(&src_signals, &extract_from_detail(&detail)) {
                 scored.push(IssueMatchCandidate {
-                    issue: summary.clone(),
+                    issue: detail.summary,
                     confidence: m.confidence,
                     score: m.score,
                     reasons: m.reasons,
@@ -201,28 +218,36 @@ impl Core {
             candidate.linked_threads = self.store.threads_linking(&cand_key)?;
         }
 
-        // Recheck feature gate and source identity before returning.
+        // A slow candidate batch can outlive a connection, scope or source
+        // revision. A fresh issue read rechecks access as well as identity.
         self.require_issue_matching_enabled()?;
-        if target.summary.tracker != key.tracker
-            || target.summary.scope != key.scope
-            || target.summary.key != key.key
+        let current = self.issue(key).await?.summary;
+        if current.tracker != key.tracker
+            || current.scope != key.scope
+            || current.key != key.key
+            || current.updated_at != source_updated_at
         {
             return Err(CoreError::TrackerUnavailable(
-                "Issue identity mismatch.".into(),
+                "The issue changed during matching. Refresh and try again.".into(),
             ));
         }
 
+        let note = match (limited, failed.is_empty()) {
+            (false, true) => None,
+            (true, true) => Some("Only a subset of issues was checked."),
+            (false, false) => Some("Some candidate details could not be read."),
+            (true, false) => {
+                Some("Only a subset of issues was checked and some details could not be read.")
+            }
+        };
         let coverage = IssueMatchCoverage {
-            status: if failed.is_empty() {
-                IssueMatchCoverageStatus::Complete
-            } else {
+            status: if note.is_some() {
                 IssueMatchCoverageStatus::Partial
+            } else {
+                IssueMatchCoverageStatus::Complete
             },
-            candidates_examined: eligible.len() as u32,
-            note: (!failed.is_empty()).then(|| {
-                "Some candidate details could not be read; showing matches from available data."
-                    .into()
-            }),
+            candidates_examined,
+            note: note.map(str::to_owned),
             failed,
         };
 
@@ -241,8 +266,7 @@ impl Core {
     pub fn dismiss_issue_match(&self, input: &DismissIssueMatch) -> Result<()> {
         self.require_issues_enabled()?;
         self.require_issue_matching_enabled()?;
-        validate_issue_key(&input.source)?;
-        validate_issue_key(&input.candidate)?;
+        validate_pair(input)?;
         self.store
             .dismiss_issue_match(&input.source, &input.candidate)
     }
@@ -251,8 +275,7 @@ impl Core {
     pub fn undismiss_issue_match(&self, input: &DismissIssueMatch) -> Result<()> {
         self.require_issues_enabled()?;
         self.require_issue_matching_enabled()?;
-        validate_issue_key(&input.source)?;
-        validate_issue_key(&input.candidate)?;
+        validate_pair(input)?;
         self.store
             .undismiss_issue_match(&input.source, &input.candidate)
     }

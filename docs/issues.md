@@ -1137,7 +1137,7 @@ On-demand matching (`GET /api/issues/matches`, `crates/orbyn-core/src/issues/mat
 - **On-demand & zero LLM calls:** Never runs during routine issue list browsing and makes zero model calls. Uses deterministic extraction of concrete signals (`error_identifier`, `component`, `version`, `repro_steps`) and bounded lexical overlap, surfacing explicit conflicts so lookalike titles with different causes are demoted to `weak`.
 - **Untrusted text:** Candidate titles, bodies, and up to 3 comments are strictly byte-capped before scanning, framing markers are stripped, and match reasons emit only short bounded labels/tokens—never raw tracker bodies.
 - **No tracker writes on dismiss:** `POST /api/issues/matches/dismiss` and `/undismiss` (`Person` routes) write only to local SQLite (`issue_match_dismissals`, migration 171), keyed by full `(tracker, scope, key)` so separate scopes never collide.
-- **Error & partial-coverage honesty:** Target-read, authorization, or candidate-list failures return the underlying error (never an empty match list). Partial candidate-detail failures return `coverage.status: "partial"` with `coverage.failed`.
+- **Error & partial-coverage honesty:** Target-read, authorization, or candidate-list failures return the underlying error (never an empty match list). The matcher screens at most 50 list rows and reads up to 20 distinct candidate details. Another page, a truncated pool or a failed detail read makes coverage partial. Only confirmed details contribute to `candidates_examined` and results. The response uses their current titles and revisions, and lists read failures in `coverage.failed`. A final source read checks access, scope, identity and revision again. A changed source requires a refresh.
 
 ## Not done
 
