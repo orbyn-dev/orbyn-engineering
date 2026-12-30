@@ -1,11 +1,11 @@
 //! Cross-repository compatibility verification engine (#6090, docs/multi-repo.md).
 
+mod freshness;
 mod plan;
 mod runner;
 mod spec;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -103,7 +103,7 @@ impl Core {
         )?;
 
         let check_fp = compute_check_fingerprint(&check);
-        let env_fp = compute_environment_fingerprint();
+        let env_fp = compute_environment_fingerprint(&check);
         let timestamp = now();
         let matrix_id = new_id();
 
@@ -200,13 +200,14 @@ impl Core {
         self.stop_active_compat_run(matrix_id).await;
 
         let check_fp = compute_check_fingerprint(&check);
-        let env_fp = compute_environment_fingerprint();
+        let env_fp = compute_environment_fingerprint(&check);
         let updated = self
             .store
             .compat_update(
                 project_id,
                 matrix_id,
                 &CompatMatrixUpdate {
+                    expected_generation: existing.generation,
                     service_current_ref: svc_cur_ref,
                     service_current_sha: svc_cur_sha,
                     service_candidate_ref: svc_cand_ref,
@@ -273,12 +274,16 @@ impl Core {
             .store
             .compat_get(project_id, matrix_id)?
             .ok_or_else(|| CoreError::NotFound("compatibility matrix".into()))?;
-        let _ = self.verify_trusted_git_repo(project_id, &existing.service_repo_id)?;
-        let _ = self.verify_trusted_git_repo(project_id, &existing.client_repo_id)?;
+        self.require_current_inputs(&existing).await?;
+        if cancel.is_cancelled() {
+            return Err(CoreError::Invalid(
+                "Compatibility run cancelled before launch.".into(),
+            ));
+        }
 
         let (prepared, to_run) = self
             .store
-            .compat_prepare_run(project_id, matrix_id, &now())?
+            .compat_prepare_run(project_id, matrix_id, existing.generation, &now())?
             .ok_or_else(|| CoreError::NotFound("compatibility matrix".into()))?;
         let response = self.get_compat_matrix(&existing.project_id, &existing.id)?;
 
@@ -346,7 +351,7 @@ impl Core {
                 _ => return,
             }
 
-            let result = runner::execute_pair(
+            let execute = runner::execute_pair(
                 runner::PairExecutionInput {
                     data_dir: &self.config.data_dir,
                     matrix_id,
@@ -360,8 +365,28 @@ impl Core {
                     environment_fingerprint: &frozen.environment_fingerprint,
                 },
                 &cancel,
-            )
-            .await;
+            );
+            tokio::pin!(execute);
+            let access = || self.compat_access_matches(&frozen, &svc_target, &cli_target);
+            let result = tokio::select! {
+                result = &mut execute => result,
+                () = freshness::wait_for_access_loss(access) => {
+                    cancel.cancel();
+                    execute.await
+                }
+            };
+            if cancel.is_cancelled()
+                || !access()
+                || self.require_current_inputs(&frozen).await.is_err()
+            {
+                let _ = self.store.compat_cancel_active_pairs(
+                    matrix_id,
+                    generation,
+                    "Cancelled or compatibility inputs are no longer available.",
+                    &now(),
+                );
+                return;
+            }
 
             match self
                 .store
@@ -432,21 +457,21 @@ impl Core {
         {
             tracing::warn!(%error, "could not recover interrupted compatibility runs");
         }
-        let mut git_repos = Vec::new();
-        if let Ok(projects) = self.store.list_projects() {
-            for project in projects {
-                if project.is_git {
-                    git_repos.push(PathBuf::from(project.path));
-                }
-                if let Ok(extras) = self.store.repos_of(&project.id) {
-                    for extra in extras {
-                        if extra.is_git {
-                            git_repos.push(PathBuf::from(extra.path));
-                        }
-                    }
-                }
+        let root = runner::compat_root(&self.config.data_dir);
+        if !root.is_dir() || root.is_symlink() {
+            return;
+        }
+        for project in self.store.list_projects().unwrap_or_default() {
+            for matrix in self.store.compat_list(&project.id).unwrap_or_default() {
+                let service = self
+                    .verify_trusted_git_repo(&project.id, &matrix.service_repo_id)
+                    .ok();
+                let client = self
+                    .verify_trusted_git_repo(&project.id, &matrix.client_repo_id)
+                    .ok();
+                runner::recover_matrix(&root, &matrix.id, service.as_ref(), client.as_ref());
             }
         }
-        runner::recover_worktrees_and_prune(&self.config.data_dir, &git_repos);
+        let _ = std::fs::remove_dir(root);
     }
 }

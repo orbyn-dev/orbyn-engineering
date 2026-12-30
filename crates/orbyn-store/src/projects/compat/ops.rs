@@ -74,7 +74,7 @@ impl Store {
             let Some(old) = load_matrix_in_tx(tx, matrix_id)? else {
                 return Ok(None);
             };
-            if old.project_id != project_id {
+            if old.project_id != project_id || old.generation != update.expected_generation {
                 return Ok(None);
             }
             let next_generation = old.generation.saturating_add(1);
@@ -111,6 +111,14 @@ impl Store {
                     gen_i64,
                     update.updated_at,
                 ],
+            )?;
+            // A replaced generation can never finish its remaining active cells.
+            tx.execute(
+                "UPDATE repo_compat_pairs SET outcome = ?2, evidence = ?3, finished_at = ?4
+                 WHERE matrix_id = ?1 AND outcome IN (?5, ?6)
+                 AND EXISTS (SELECT 1 FROM repo_compat_pairs WHERE matrix_id = ?1 AND outcome = ?5)",
+                params![matrix_id, wire_name(CompatPairOutcome::Cancelled)?, "Inputs updated.",
+                    update.updated_at, wire_name(CompatPairOutcome::Running)?, wire_name(CompatPairOutcome::Pending)?],
             )?;
             let updated_shas = StoredCompatMatrix {
                 service_current_sha: update.service_current_sha.clone(),
@@ -161,13 +169,14 @@ impl Store {
         &self,
         project_id: &str,
         matrix_id: &str,
+        expected_generation: u64,
         updated_at: &str,
     ) -> Result<Option<(StoredCompatMatrix, Vec<CompatPairKind>)>> {
         self.commit(|tx, _| {
             let Some(matrix) = load_matrix_in_tx(tx, matrix_id)? else {
                 return Ok(None);
             };
-            if matrix.project_id != project_id {
+            if matrix.project_id != project_id || matrix.generation != expected_generation {
                 return Ok(None);
             }
             let mut to_run: Vec<CompatPairKind> = matrix
@@ -287,6 +296,10 @@ impl Store {
             };
             let (cur_svc, cur_cli) = pair_shas(&matrix, result.pair);
             if matrix.generation != expected_generation
+                || !matrix
+                    .pairs
+                    .iter()
+                    .any(|p| p.pair == result.pair && p.outcome == CompatPairOutcome::Running)
                 || cur_svc != result.service_sha
                 || cur_cli != result.client_sha
                 || matrix.check_fingerprint != result.check_fingerprint

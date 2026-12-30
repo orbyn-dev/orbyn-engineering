@@ -6,10 +6,10 @@ use sha2::{Digest, Sha256};
 use super::plan;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::source_control::git::{git, text};
+use crate::source_control::git::{git_hardened, text};
 use crate::store::repo_compat::StoredCompatMatrix;
 
-const COMPAT_ENV_SCHEMA: &str = "orbyn-compat-env-v1";
+const COMPAT_ENV_SCHEMA: &str = "orbyn-compat-env-v2";
 const MIN_TIMEOUT_SECS: u32 = 1;
 const MAX_TIMEOUT_SECS: u32 = 600;
 const MAX_CHECK_NAME_LEN: usize = 120;
@@ -97,7 +97,7 @@ pub(super) async fn resolve_commit_sha(
     git_ref: &str,
 ) -> Result<String> {
     let target = format!("{git_ref}^{{commit}}");
-    let out = git(repo_path, &["rev-parse", "--verify", &target])
+    let out = git_hardened(repo_path, &["rev-parse", "--verify", &target])
         .await
         .map_err(|_| {
             CoreError::Invalid(format!(
@@ -126,7 +126,7 @@ pub(super) fn compute_check_fingerprint(spec: &CompatCheckSpec) -> String {
     hex_digest(&hasher.finalize())
 }
 
-pub(super) fn compute_environment_fingerprint() -> String {
+pub(super) fn compute_environment_fingerprint(check: &CompatCheckSpec) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"compat-env:");
     hasher.update(std::env::consts::OS.as_bytes());
@@ -134,6 +134,36 @@ pub(super) fn compute_environment_fingerprint() -> String {
     hasher.update(std::env::consts::ARCH.as_bytes());
     hasher.update(b":");
     hasher.update(COMPAT_ENV_SCHEMA.as_bytes());
+    // Resolve before entering a candidate checkout. Track installed tools and external
+    // contract scripts without reading arbitrary files named by command arguments.
+    let tool = check
+        .command
+        .first()
+        .and_then(|name| crate::host::process::resolve(name));
+    let tool_paths = tool.iter().flat_map(|t| {
+        [&t.program, &t.path]
+            .into_iter()
+            .map(PathBuf::as_path)
+            .chain(t.prefix.iter().map(Path::new))
+    });
+    for path in tool_paths
+        .chain(check.command.iter().skip(1).map(Path::new))
+        .filter(|p| p.is_absolute())
+    {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+        if let Ok(meta) = path.metadata()
+            && meta.is_file()
+        {
+            hasher.update(meta.len().to_le_bytes());
+            if let Ok(modified) = meta.modified()
+                && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                hasher.update(duration.as_nanos().to_le_bytes());
+            }
+        }
+    }
     hex_digest(&hasher.finalize())
 }
 
