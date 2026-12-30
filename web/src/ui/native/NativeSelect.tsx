@@ -14,6 +14,7 @@ import { usePopover, viewportBounds } from "../usePopover";
 export interface NativeSelectOption {
   value: string;
   label: string;
+  suffix?: string;
   description?: string;
   icon?: ReactNode;
   disabled?: boolean;
@@ -31,6 +32,7 @@ export interface NativeSelectProps {
   "aria-labelledby"?: string;
   "data-dialog-focus"?: boolean;
   disabled?: boolean;
+  title?: string;
   className?: string;
   id?: string;
 }
@@ -137,6 +139,7 @@ export function NativeSelect({
   "aria-labelledby": ariaLabelledBy,
   "data-dialog-focus": dataDialogFocus,
   disabled = false,
+  title,
   className,
   id,
 }: NativeSelectProps): JSX.Element {
@@ -187,7 +190,7 @@ export function NativeSelect({
   };
 
   const optionsKey = options
-    .map((opt) => `${opt.value}\0${opt.label}\0${opt.description ?? ""}\0${opt.disabled ? "1" : "0"}`)
+    .map((opt) => `${opt.value}\0${opt.label}\0${opt.suffix ?? ""}\0${opt.description ?? ""}\0${opt.disabled ? "1" : "0"}`)
     .join("\u0001");
 
   useLayoutEffect(() => {
@@ -268,6 +271,7 @@ export function NativeSelect({
         type="button"
         className={triggerClasses}
         disabled={disabled}
+        title={title}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
@@ -292,6 +296,9 @@ export function NativeSelect({
         >
           {selectedOption ? selectedOption.label : placeholder}
         </span>
+        {selectedOption?.suffix ? (
+          <span className="native-select-suffix">{selectedOption.suffix}</span>
+        ) : null}
         <ChevronDown
           size={14}
           strokeWidth={1.5}
@@ -347,7 +354,10 @@ export function NativeSelect({
                       </span>
                     ) : null}
                     <span className="native-select-option-copy">
-                      <span className="native-select-option-label">{option.label}</span>
+                      <span className="native-select-option-label">
+                        {option.label}
+                        {option.suffix ?? ""}
+                      </span>
                       {option.description ? (
                         <span className="native-select-option-desc">{option.description}</span>
                       ) : null}
