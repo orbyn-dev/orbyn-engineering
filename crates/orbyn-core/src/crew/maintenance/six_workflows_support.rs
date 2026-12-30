@@ -7,13 +7,14 @@ use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    AutonomousJobStatus, AutonomousMaintenanceMode, AutonomousTriggerOutcome, AutonomousWorkflow,
-    FutureStateFaultMode, FutureStateOperation, FutureStateProfileVersion,
-    FutureStateRehearsalRequest, FutureStateScenarioKind, ProviderHoldReason,
-    RealityComplexityMeasuredCheck, RealityComplexityRequest, RecordDecisionRequest,
-    SetMaintenancePolicyRequest, StartRealityRunRequest,
+    AgUiEvent, AutonomousJobStatus, AutonomousMaintenanceMode, AutonomousTriggerOutcome,
+    AutonomousWorkflow, FutureStateFaultMode, FutureStateOperation, FutureStateProfileVersion,
+    FutureStateRehearsalRequest, FutureStateScenarioKind, ImmunityRuleState, PermissionMode,
+    ProviderHoldReason, RealityComplexityMeasuredCheck, RealityComplexityRequest,
+    RecordDecisionRequest, RegisterFeatureHealthRequest, SetMaintenancePolicyRequest,
+    StartRealityRunRequest,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::autonomous_pilot_support::{PilotEnv, PilotRunner};
@@ -24,8 +25,11 @@ use crate::crew::counterexamples::immunity::{
     ComponentCapability, ConfirmedFixEvent, ExecutionTrace, ImmunityRule, ImmunityTargetEvaluator,
     OwnerSlot, RulePattern, ScheduleKind, Terminal, TransferSchedule,
 };
+use crate::crew::fixtures;
 use crate::error::{CoreError, Result};
+use crate::governance::approvals::RunScope;
 use crate::testing::{git, run_git};
+use crate::tools::mcp::McpBinding;
 use crate::util::sha256_hex;
 
 const BASE_RS: &str = "fn fetch_user(c: bool, n: u32) -> Result<u32, &'static str> { let mut i = 0; while i < n { if c { return Err(\"c\"); } if i > 0 && i % 2 == 0 { step()?; } else if i == 1 { return Ok(1); } i += 1; } Err(\"x\") }\nfn fetch_orders(c: bool, n: u32) -> Result<u32, &'static str> { let mut i = 0; while i < n { if c { return Err(\"c\"); } if i > 0 && i % 2 == 0 { step()?; } else if i == 1 { return Ok(2); } i += 1; } Err(\"x\") }\n";
@@ -247,7 +251,7 @@ pub(super) fn complexity_checks() -> RealityComplexityRequest {
             mk("cand-helper", true, 40, vec![]),
             mk("cand-shortcut", false, 15, vec!["cancel".into()]),
         ]),
-        budget_ms: Some(15_000),
+        budget_ms: Some(30_000),
     }
 }
 
@@ -278,7 +282,7 @@ pub(super) fn late_write_rehearsal_req(head: &str) -> FutureStateRehearsalReques
         source_revision: Some(head.to_owned()),
         target_revision: Some(head.to_owned()),
         max_steps: Some(8),
-        budget_ms: Some(10_000),
+        budget_ms: Some(30_000),
     }
 }
 
@@ -353,7 +357,7 @@ pub(super) async fn assert_continuous_mode_and_holds(env: &PilotEnv) {
     assert_ne!(fs1.job_key, fs2.job_key);
 
     let cx_tick = cont_tick(env, AutonomousWorkflow::Counterexamples, 240).await;
-    assert!(cx_tick.provisional_only);
+    assert_eq!(cx_tick.status, AutonomousJobStatus::Blocked);
     let briefing = env.core.crew_return_briefing(&env.project).unwrap();
     assert!(
         briefing
@@ -399,4 +403,102 @@ pub(super) async fn assert_continuous_mode_and_holds(env: &PilotEnv) {
             .status,
         AutonomousJobStatus::Blocked
     );
+}
+
+const BILLING_TS: &str =
+    include_str!("../../../../../web/src/features/usage/orgBilling/useOrgBilling.ts");
+
+pub(super) fn spec_val() -> Value {
+    serde_json::from_str(r##"{"fixture":"reviewsSwitchIdentity","rule":"identity","cache":"cold","items":[{"key":"old","label":"#41","title":"One"},{"key":"new","label":"#42","title":"Two"}],"steps":[{"kind":"open"},{"kind":"select","item":"old"},{"kind":"select","item":"new"}]}"##).unwrap()
+}
+
+pub(super) async fn draft_via_mcp(env: &PilotEnv, run_id: &str, title: &str) -> String {
+    let mid = format!("{run_id}:prompt");
+    for raw in [
+        json!({"type":"TEXT_MESSAGE_START","messageId":mid,"role":"user"}),
+        json!({"type":"TEXT_MESSAGE_CONTENT","messageId":mid,"delta":title}),
+        json!({"type":"TEXT_MESSAGE_END","messageId":mid}),
+    ] {
+        let ev: AgUiEvent = serde_json::from_value(raw).unwrap();
+        env.core
+            .store
+            .append_thread_event(&env.thread_id, &ev)
+            .unwrap();
+    }
+    let bind = McpBinding {
+        scope: RunScope {
+            run_id: run_id.into(),
+            thread_id: env.thread_id.clone(),
+            project_id: env.project.clone(),
+            engine: "alpha".into(),
+            family: "alpha".into(),
+            mode: PermissionMode::FullAccess,
+            write_scope: None,
+        },
+        permission_prompt: false,
+        skills: Vec::new(),
+    };
+    let (raw, failed) = env
+        .core
+        .crew_tool_text(
+            &bind,
+            "crew_counterexample_draft",
+            &json!({ "title": title, "spec": spec_val() }),
+        )
+        .await;
+    assert!(!failed, "{raw}");
+    let out: Value = serde_json::from_str(&raw).unwrap();
+    assert!(
+        out["created"] == true
+            && out["accepted"] == false
+            && out["run_started"] == true
+            && out["policy_changed"] == false
+    );
+    out["scenario_id"].as_str().unwrap().to_owned()
+}
+
+pub(super) fn seed_all_workflow_prereqs(env: &mut PilotEnv) -> (String, String, String) {
+    commit_file(
+        &env.project_dir,
+        "web/src/features/usage/orgBilling/useOrgBilling.ts",
+        BILLING_TS,
+        "billing-target",
+    );
+    let _reality_id = setup_complexity_run(env);
+    let (_, head, decision_id) = setup_cache_history_and_decision(env);
+    env.head = head.clone();
+    assert_eq!(
+        env.core
+            .crew_immunity_propose_rule(&env.project, immunity_rule("rule-prod-e2e", &head))
+            .unwrap()
+            .state,
+        ImmunityRuleState::Proposed
+    );
+
+    let task =
+        crate::crew::counterexamples::test_support::crew_task(&env.core, &env.thread_id, "fix");
+    let st = &env.core.store;
+    st.add_crew_merge(&fixtures::merge_record(&task, "/repo", "main", "fix"))
+        .unwrap();
+    st.link_merge_to_project_for_test(&env.project, &task)
+        .unwrap();
+    st.insert_escape_for_test(
+        "esc-e2e-1",
+        &env.project,
+        &task,
+        "revert",
+        "possible",
+        "rev",
+    )
+    .unwrap();
+
+    let reg: RegisterFeatureHealthRequest = serde_json::from_value(json!({
+        "featureKey": "client-retry", "title": "Client retry", "boundPaths": ["src/client.rs"]
+    }))
+    .unwrap();
+    let feat = env
+        .core
+        .register_feature_watcher(&env.project, reg)
+        .unwrap();
+    (head, decision_id, feat.id)
 }

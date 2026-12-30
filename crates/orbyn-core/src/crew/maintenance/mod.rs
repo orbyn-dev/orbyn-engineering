@@ -30,9 +30,12 @@ mod autonomous_pilot_support;
 #[cfg(test)]
 mod autonomous_pilot_tests;
 mod continuous;
+mod executors;
 mod hooks;
 #[cfg(test)]
 mod production_automation_tests;
+#[cfg(test)]
+mod six_workflows_production_e2e_tests;
 #[cfg(test)]
 mod six_workflows_support;
 #[cfg(test)]
