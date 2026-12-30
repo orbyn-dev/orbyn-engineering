@@ -484,13 +484,19 @@ async fn adversarial_unattended_controls_across_workflows() {
         .store
         .clear_crew_provider_hold(&env.project, &hold.id, "test")
         .unwrap();
+    let mut resume_req = crate::crew::futures::plan_migration_rehearsal_trigger(
+        &["crates/orbyn-store/migrations/002.sql"],
+        &env.head,
+    )
+    .unwrap();
+    resume_req.budget_ms = Some(30_000);
     let (resumed_out, resumed_resp) = env
         .core
         .dispatch_autonomous_future_state(
             &env.project,
             &["crates/orbyn-store/migrations/002.sql"],
             &env.head,
-            None,
+            Some(resume_req),
         )
         .await
         .unwrap();

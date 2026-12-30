@@ -429,6 +429,31 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "core record_design_frame_change: Preview, person transport, trusted project, bounded secret-screened frame list and revision, marks only matching watched features AtRisk, records per-frame DesignDrift observations and routes DesignChange routines without bypassing approval or quiet hours; local only",
     ),
     (
+        "PUT",
+        "/api/crew/projects/{id}/maintenance/policy",
+        "core set_autonomous_maintenance_policy: Preview, person transport, trusted project, validates policy limits before save and cancels active jobs when paused, revoked, or off; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/pause",
+        "core pause_autonomous_maintenance: Preview, person transport, trusted project, emergency pause updates policy hold and cancels active autonomous jobs; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/revoke",
+        "core revoke_autonomous_maintenance: Preview, person transport, trusted project, emergency revocation permanently blocks dispatch and cancels active jobs; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/trigger",
+        "core trigger_autonomous_maintenance: Preview, person transport, trusted project, policy-gated dispatch with deduplication, hold deferral, and repair cap enforcement; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/complexity",
+        "core crew_reality_evaluate_complexity: Preview, person transport, trusted project, read-only complexity evaluation with tri-state verdict and human_adoption_required preserved; local only",
+    ),
+    (
         "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
