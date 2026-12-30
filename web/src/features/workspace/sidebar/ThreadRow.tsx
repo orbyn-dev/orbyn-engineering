@@ -164,7 +164,7 @@ export interface RowActions {
   onMenu(event: { clientX: number; clientY: number }, thread: Thread): void;
   onSettle(thread: Thread): void;
   onUnsettle(thread: Thread): void;
-  onSnooze(event: { clientX: number; clientY: number }, thread: Thread): void;
+  onSnooze(event: { clientX: number; clientY: number; currentTarget?: HTMLElement }, thread: Thread): void;
   onWake(thread: Thread): void;
   onUnpin(thread: Thread): void;
   onRowFocus(id: string): void;
@@ -200,6 +200,8 @@ export const ThreadRow = memo(function ThreadRow({
   jumpHint,
   disambiguator = null,
   bots = EMPTY_BOTS,
+  menuOpen = false,
+  snoozeOpen = false,
 }: {
   /** A row under its project folder: indented, status at the right. */
   nested?: boolean;
@@ -223,6 +225,10 @@ export const ThreadRow = memo(function ThreadRow({
   verb: DropVerb | null;
   actions: RowActions;
   bots?: readonly DelegatedBotSummary[];
+  /** Keeps the row's action strip available while a menu opened from this row is active. */
+  menuOpen?: boolean;
+  /** True while this row's Snooze button menu is active. */
+  snoozeOpen?: boolean;
 }) {
   const project = useWorkspace((state) => state.projects.data?.find((p) => p.id === thread.project_id));
   const engine = useWorkspace((state) => engineById(state.engines.data, thread.engine));
@@ -345,10 +351,13 @@ export const ThreadRow = memo(function ThreadRow({
                   type="button"
                   className="row-action"
                   aria-label={`Snooze chat: ${thread.title}`}
+                  aria-haspopup="menu"
+                  aria-expanded={snoozeOpen}
                   title="Snooze"
                   onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
+                    rowHover.onMenuOpen();
                     actions.onSnooze(event, thread);
                   }}
                 >
@@ -448,6 +457,7 @@ export const ThreadRow = memo(function ThreadRow({
         tabIndex={focusable ? 0 : -1}
         draggable={false}
         data-revealed={revealed || undefined}
+        data-menu-open={menuOpen || undefined}
         onClick={(event) => {
           if (swipe.consumeClick()) {
             // The swipe that moved the strip is not a click on the row.

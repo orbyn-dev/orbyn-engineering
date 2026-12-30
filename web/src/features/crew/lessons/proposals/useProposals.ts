@@ -9,10 +9,10 @@ import type { SkillProposal, SkillProposalList } from "./types";
  * group. Any other failure is reported by the section as the lessons page reports its own: a red banner with Try again.
  */
 export type ProposalsRead =
-  | { status: "loading"; list: null; failure: null }
-  | { status: "missing"; list: null; failure: null }
-  | { status: "error"; list: null; failure: ApiFailure }
-  | { status: "ready"; list: SkillProposalList; failure: null };
+  | { status: "loading"; list: null; failure: null; refreshing: boolean }
+  | { status: "missing"; list: null; failure: null; refreshing: boolean }
+  | { status: "error"; list: null; failure: ApiFailure; refreshing: boolean }
+  | { status: "ready"; list: SkillProposalList; failure: null; refreshing: boolean };
 
 export type ProposalsReader = ProposalsRead & { reload(): Promise<void> };
 
@@ -20,12 +20,12 @@ export function useProposals(repo: string): ProposalsReader {
   const read = useAsync(`crew-proposals:${repo}`, (signal) => skillProposalsApi.list(repo, signal));
   const state: ProposalsRead =
     read.status === "ready"
-      ? { status: "ready", list: read.data, failure: null }
+      ? { status: "ready", list: read.data, failure: null, refreshing: read.refreshing }
       : read.status === "error"
         ? read.error.status === 404
-          ? { status: "missing", list: null, failure: null }
-          : { status: "error", list: null, failure: read.error }
-        : { status: "loading", list: null, failure: null };
+          ? { status: "missing", list: null, failure: null, refreshing: read.refreshing }
+          : { status: "error", list: null, failure: read.error, refreshing: read.refreshing }
+        : { status: "loading", list: null, failure: null, refreshing: read.refreshing };
   return Object.assign(state, { reload: read.reload });
 }
 

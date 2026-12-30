@@ -32,6 +32,7 @@ import { engineById, useWorkspace } from "../../product/state/workspace";
 import { UnmanagedFirstAction } from "./banners/UnmanagedFirstAction";
 import { useAnnounce } from "./timeline/useAnnounce";
 import { ReturningWorkerCall, useWorkerReturn } from "./background/workerReturn";
+import { TRANSCRIPT_REVEAL_SCROLL_EVENT } from "./trail/toolRowScroll";
 import { useHeldRows } from "./timeline/useHeldRows";
 import { NEAR_BOTTOM, useRowWindow, type Anchor } from "./timeline/useRowWindow";
 
@@ -381,6 +382,10 @@ export function Transcript({
     else if (movedUp) setPinned(false);
     windowScrolled();
   };
+  const onScrollNow = useRef(onScroll);
+  useLayoutEffect(() => {
+    onScrollNow.current = onScroll;
+  });
 
   // Real scroll intent: wheel, touch, scroll keys or a scrollbar/track drag (pointerdown on the
   // scroller itself). Clicks elsewhere may change layout (panel, disclosure, bot row), so they mark
@@ -423,9 +428,14 @@ export function Transcript({
         (trigger.matches("details > summary") && !trigger.parentElement?.hasAttribute("open"));
       if (expanding && pinned.current) setPinned(false);
     };
+    const onRevealScroll = () => {
+      markScroll();
+      onScrollNow.current();
+    };
     element.addEventListener("wheel", markScroll, { passive: true });
     element.addEventListener("touchstart", markScroll, { passive: true });
     element.addEventListener("touchmove", markScroll, { passive: true });
+    element.addEventListener(TRANSCRIPT_REVEAL_SCROLL_EVENT, onRevealScroll);
     element.addEventListener("click", onDisclosureClick, true);
     document.addEventListener("pointerdown", onPointer, true);
     document.addEventListener("mousedown", onPointer, true);
@@ -435,6 +445,7 @@ export function Transcript({
       element.removeEventListener("wheel", markScroll);
       element.removeEventListener("touchstart", markScroll);
       element.removeEventListener("touchmove", markScroll);
+      element.removeEventListener(TRANSCRIPT_REVEAL_SCROLL_EVENT, onRevealScroll);
       element.removeEventListener("click", onDisclosureClick, true);
       document.removeEventListener("pointerdown", onPointer, true);
       document.removeEventListener("mousedown", onPointer, true);

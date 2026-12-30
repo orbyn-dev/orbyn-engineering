@@ -36,7 +36,7 @@ export function HistoryPop({ shell, project, scope: first, onPick, onClose }: { 
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (found.length > 0) setAt((at + (event.key === "ArrowDown" ? 1 : found.length - 1)) % found.length);
-    } else if ((event.key === "Enter" || event.key === "Tab") && row) {
+    } else if ((event.key === "Enter" || (event.key === "Tab" && !event.shiftKey)) && row) {
       event.preventDefault();
       onPick(row.entry.command);
     }

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { Check, Clock, MoreHorizontal, RefreshCw, X } from "lucide-react";
 import { navigate } from "../../../product/state/route";
 import { Menu } from "../../../ui/Menu";
@@ -66,6 +66,15 @@ export function matchesRail({ pull, project_id, repo_name }: PullRowEntry, needl
   return [`#${pull.number}`, pull.title, pull.author, pull.head, repo_name, projectName(project_id)].join(" ").toLowerCase().includes(needle.trim().toLowerCase());
 }
 
+function focusElement(target: HTMLElement) {
+  if (target.closest("[hidden]")) return;
+  target.focus({ preventScroll: true });
+  if (document.activeElement === target && !target.hasAttribute("data-focus-kept")) {
+    target.setAttribute("data-focus-kept", "true");
+    target.addEventListener("blur", () => target.removeAttribute("data-focus-kept"), { once: true });
+  }
+}
+
 export function PullListRail({
   needle: controlled, onNeedle, onTable, onRefresh, refreshing,
   rows,
@@ -86,10 +95,104 @@ export function PullListRail({
   const needle = controlled ?? local;
   const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const sectionTabRef = useRef<HTMLButtonElement>(null);
+  const retryBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingRetryFocus = useRef<{ trigger: HTMLElement; seenLoading: boolean } | null>(null);
+
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const pending = pendingRetryFocus.current;
+      if (!pending) return;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target !== document.body &&
+        target !== document.documentElement &&
+        target !== pending.trigger &&
+        !pending.trigger.contains(target) &&
+        target !== retryBtnRef.current
+      ) {
+        pendingRetryFocus.current = null;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
 
   const visible = useMemo(() => {
     return rows.filter((entry) => matchesRail(entry, needle, projectName));
   }, [rows, needle, projectName]);
+
+  const scopeKey = `${filters.project ?? ""}\0${filters.draft}\0${filters.states.join(",")}\0${needle}`;
+  const prevScopeRef = useRef(scopeKey);
+  useLayoutEffect(() => {
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      pendingRetryFocus.current = null;
+    }
+  }, [scopeKey]);
+
+  useLayoutEffect(() => {
+    const pending = pendingRetryFocus.current;
+    if (!pending) return;
+
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      active.isConnected &&
+      active !== pending.trigger &&
+      active !== retryBtnRef.current
+    ) {
+      pendingRetryFocus.current = null;
+      return;
+    }
+
+    if (loading || refreshing) {
+      pending.seenLoading = true;
+      return;
+    }
+
+    const triggerGone = !pending.trigger.isConnected;
+    if (!pending.seenLoading && !triggerGone) return;
+
+    pendingRetryFocus.current = null;
+    if (!triggerGone) {
+      if (active !== pending.trigger) focusElement(pending.trigger);
+      return;
+    }
+
+    const target =
+      retryBtnRef.current ??
+      listRef.current?.querySelector<HTMLElement>("[role='option'][aria-selected='true']") ??
+      listRef.current?.querySelector<HTMLElement>("[role='option']") ??
+      sectionTabRef.current;
+    if (target) focusElement(target);
+  }, [onRetry, loading, refreshing, visible.length, selected?.project, selected?.number, selected?.repo]);
+
+  const handleRetryClick = (event: MouseEvent<HTMLButtonElement>) => {
+    const trigger = event.currentTarget;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || active === trigger || trigger.contains(active)) {
+      pendingRetryFocus.current = { trigger, seenLoading: loading || Boolean(refreshing) };
+    } else {
+      pendingRetryFocus.current = null;
+    }
+    onRetry?.();
+  };
+
+  const handleRetryBlur = () => {
+    const pending = pendingRetryFocus.current;
+    if (!pending) return;
+    queueMicrotask(() => {
+      if (pendingRetryFocus.current !== pending) return;
+      const active = document.activeElement;
+      if (pending.trigger.isConnected && active !== pending.trigger && active !== retryBtnRef.current) {
+        pendingRetryFocus.current = null;
+      }
+    });
+  };
 
   const activeIndex = visible.findIndex(
     (entry) =>
@@ -105,6 +208,7 @@ export function PullListRail({
   };
 
   const applyState = (id: (typeof RAIL_STATES)[number]["id"]) => {
+    pendingRetryFocus.current = null;
     if (id === "draft") onFilters({ ...filters, states: ["open"], draft: "only" });
     else onFilters({ ...filters, states: [id], draft: "all" });
   };
@@ -143,7 +247,7 @@ export function PullListRail({
           aria-label="Reviews sections"
           onKeyDown={(event) => tabKeys(event, (index) => { if (index === 1) navigate({ name: "pulls", tab: "gate" }); })}
         >
-          <button type="button" role="tab" aria-selected={true} tabIndex={0} className="pulls-rail-section-tab">
+          <button ref={sectionTabRef} type="button" role="tab" aria-selected={true} tabIndex={0} className="pulls-rail-section-tab">
             Pull requests
           </button>
           <button
@@ -165,7 +269,7 @@ export function PullListRail({
           ariaLabel="Filter pull requests"
           className="pulls-rail-search"
         />
-        {onRefresh && <IconButton label="Refresh reviews" aria-busy={refreshing || loading} onClick={onRefresh}><RefreshCw size={14} aria-hidden /></IconButton>}
+        {onRefresh && <IconButton label="Refresh reviews" aria-busy={refreshing || loading} onClick={() => { pendingRetryFocus.current = null; onRefresh(); }}><RefreshCw size={14} aria-hidden /></IconButton>}
         {onTable && <IconButton ref={moreOptionsRef} label="More review options" aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
           setMenu({ x: rect.left, y: rect.bottom + 4, trigger: event.currentTarget });
@@ -195,7 +299,7 @@ export function PullListRail({
         </div>
       </div>
       {onRetry && <div className="pulls-rail-empty" role="alert">
-        Couldn’t load pull requests. <button type="button" className="btn btn-small" onClick={onRetry}>Retry</button>
+        Couldn’t load pull requests. <button ref={retryBtnRef} type="button" className="btn btn-small" onClick={handleRetryClick} onBlur={handleRetryBlur}>Retry</button>
       </div>}
       <ul
         ref={listRef} data-queue

@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
 import type { EngineStatus } from "../../../api/types";
 import type { AccountConnectState } from "../../../generated/AccountConnectState";
 import type { AccountSyncView } from "../../../generated/AccountSyncView";
@@ -11,6 +11,7 @@ import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { syncLine, useAccount } from "../../account";
 import { useEngineHosts, type HostRow } from "../../enginehost";
 import { TRACKER_NAMES, useTrackers } from "../../issues";
+import { isFocusRestorable } from "../ui/useListRemovalFocus";
 
 const FORGES_ROUTE: Route = { name: "settings", section: "providers", tab: "forges" };
 const PROVIDERS_ROUTE: Route = { name: "settings", section: "providers" };
@@ -84,12 +85,80 @@ const StatusRow = ({ title, detail, pills }: { title?: string; detail?: string; 
   </div>
 );
 
-const InlineAlert = ({ message, onRetry }: { message: string; onRetry: () => void }) => (
+const InlineAlert = ({
+  message,
+  retryLabel,
+  retryRef,
+  onRetry,
+}: {
+  message: string;
+  retryLabel: string;
+  retryRef: Ref<HTMLButtonElement>;
+  onRetry: () => void;
+}) => (
   <div className="plugins-banner plugins-banner-err" role="alert">
     <span>{message}</span>
-    <Button small onClick={onRetry}>Retry</Button>
+    <Button ref={retryRef} small aria-label={retryLabel} onClick={onRetry}>Retry</Button>
   </div>
 );
+
+type RetryOwnerKey = "trackers" | "engines" | "account";
+
+/** Restores focus to the section heading (or Refresh fallback) when recovery removes a focused Retry button. */
+function useRetryFocus(
+  key: RetryOwnerKey,
+  activeOwnerRef: RefObject<RetryOwnerKey | null>,
+  hasError: boolean,
+  loading: boolean,
+  error: unknown,
+  targetRef: RefObject<HTMLElement | null>,
+  fallbackRef: RefObject<HTMLElement | null>,
+) {
+  const retryRef = useRef<HTMLButtonElement | null>(null);
+  const pendingRef = useRef<{ trigger: HTMLButtonElement | null; sawLoading: boolean; errorAtClick: unknown } | null>(null);
+  const wasErrorRef = useRef(hasError);
+
+  useLayoutEffect(() => {
+    const wasError = wasErrorRef.current;
+    wasErrorRef.current = hasError;
+
+    const pending = pendingRef.current;
+    if (!pending) return;
+
+    if (activeOwnerRef.current !== key) {
+      pendingRef.current = null;
+      return;
+    }
+
+    if (loading) {
+      pending.sawLoading = true;
+      return;
+    }
+
+    if (hasError) {
+      if (pending.sawLoading || error !== pending.errorAtClick) {
+        pendingRef.current = null;
+        activeOwnerRef.current = null;
+        if (isFocusRestorable(pending.trigger)) retryRef.current?.focus();
+      }
+      return;
+    }
+
+    pendingRef.current = null;
+    activeOwnerRef.current = null;
+    if ((wasError || pending.sawLoading) && isFocusRestorable(pending.trigger)) {
+      (targetRef.current ?? fallbackRef.current)?.focus();
+    }
+  }, [activeOwnerRef, error, fallbackRef, hasError, key, loading, targetRef]);
+
+  return {
+    retryRef,
+    beginRetry: () => {
+      activeOwnerRef.current = key;
+      pendingRef.current = { trigger: retryRef.current, sawLoading: loading, errorAtClick: error };
+    },
+  };
+}
 
 /** Authoritative host and account status card for Connectors. Never derives Connected from plugin.enabled. */
 export function ConnectorsStatusCard() {
@@ -99,11 +168,46 @@ export function ConnectorsStatusCard() {
   const { hosts, reload: reloadHosts } = useEngineHosts();
   const account = useAccount();
 
+  const refreshRef = useRef<HTMLButtonElement | null>(null);
+  const activeOwnerRef = useRef<RetryOwnerKey | null>(null);
+  const trackersHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const enginesHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const accountHeadingRef = useRef<HTMLHeadingElement | null>(null);
+
+  const trackersFocus = useRetryFocus(
+    "trackers",
+    activeOwnerRef,
+    trackers.status === "error",
+    trackers.status === "loading",
+    trackers.error,
+    trackersHeadingRef,
+    refreshRef,
+  );
+  const enginesFocus = useRetryFocus(
+    "engines",
+    activeOwnerRef,
+    Boolean(enginesState.error),
+    enginesState.loading,
+    enginesState.error,
+    enginesHeadingRef,
+    refreshRef,
+  );
+  const accountFocus = useRetryFocus(
+    "account",
+    activeOwnerRef,
+    account.status === "error",
+    account.status === "loading" || account.refreshing,
+    account.error,
+    accountHeadingRef,
+    refreshRef,
+  );
+
   useEffect(() => {
     if (!enginesState.data && !enginesState.loading && !enginesState.error) void refreshEngines();
   }, [enginesState.data, enginesState.loading, enginesState.error, refreshEngines]);
 
   const refreshAll = () => {
+    activeOwnerRef.current = null;
     trackers.reload();
     void refreshEngines();
     reloadHosts();
@@ -120,16 +224,24 @@ export function ConnectorsStatusCard() {
         <div className="plugins-grant-actions">
           <LinkButton small href={routeHref(FORGES_ROUTE)} onClick={(e) => openRoute(e, FORGES_ROUTE)}>Settings → Forges</LinkButton>
           <LinkButton small href={routeHref(PROVIDERS_ROUTE)} onClick={(e) => openRoute(e, PROVIDERS_ROUTE)}>Settings → Providers</LinkButton>
-          <Button small icon={<RefreshCw size={13} aria-hidden />} onClick={refreshAll}>Refresh</Button>
+          <Button ref={refreshRef} small icon={<RefreshCw size={13} aria-hidden />} onClick={refreshAll}>Refresh</Button>
         </div>
       </div>
 
       <div className="plugins-status-group">
-        <h3>Issue trackers</h3>
+        <h3 ref={trackersHeadingRef} tabIndex={-1}>Issue trackers</h3>
         {trackers.status === "loading" ? (
           <p className="plugins-subtitle">Checking issue trackers…</p>
         ) : trackers.status === "error" ? (
-          <InlineAlert message={trackers.error?.message ?? "Couldn’t load issue tracker status."} onRetry={() => trackers.reload()} />
+          <InlineAlert
+            message={trackers.error?.message ?? "Couldn’t load issue tracker status."}
+            retryLabel="Retry issue trackers"
+            retryRef={trackersFocus.retryRef}
+            onRetry={() => {
+              trackersFocus.beginRetry();
+              trackers.reload();
+            }}
+          />
         ) : trackers.rows === null ? (
           <StatusRow detail="Issue tracker status is not available on this service." pills={<StatusPill tone="idle" label="Unavailable" />} />
         ) : trackers.rows.length === 0 ? (
@@ -147,8 +259,18 @@ export function ConnectorsStatusCard() {
       </div>
 
       <div className="plugins-status-group">
-        <h3>Provider accounts &amp; engine hosts</h3>
-        {enginesState.error ? <InlineAlert message={enginesState.error.message} onRetry={() => void refreshEngines()} /> : null}
+        <h3 ref={enginesHeadingRef} tabIndex={-1}>Provider accounts &amp; engine hosts</h3>
+        {enginesState.error ? (
+          <InlineAlert
+            message={enginesState.error.message}
+            retryLabel="Retry provider accounts & engine hosts"
+            retryRef={enginesFocus.retryRef}
+            onRetry={() => {
+              enginesFocus.beginRetry();
+              void refreshEngines();
+            }}
+          />
+        ) : null}
         {enginesState.loading && !enginesState.data ? (
           <p className="plugins-subtitle">Checking provider accounts…</p>
         ) : engines.length === 0 && !enginesState.error ? (
@@ -165,8 +287,18 @@ export function ConnectorsStatusCard() {
 
       {accountSummary ? (
         <div className="plugins-status-group">
-          <h3>Orbyn account</h3>
-          {account.status === "error" ? <InlineAlert message={account.error?.message ?? "Account status could not be refreshed."} onRetry={() => account.reloadNow()} /> : null}
+          <h3 ref={accountHeadingRef} tabIndex={-1}>Orbyn account</h3>
+          {account.status === "error" ? (
+            <InlineAlert
+              message={account.error?.message ?? "Account status could not be refreshed."}
+              retryLabel="Retry Orbyn account"
+              retryRef={accountFocus.retryRef}
+              onRetry={() => {
+                accountFocus.beginRetry();
+                account.reloadNow();
+              }}
+            />
+          ) : null}
           <StatusRow title={accountSummary.title} detail={accountSummary.detail} pills={<StatusPill tone={accountSummary.pill.tone} label={accountSummary.pill.label} />} />
         </div>
       ) : null}

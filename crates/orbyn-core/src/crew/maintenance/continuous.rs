@@ -22,6 +22,7 @@ use crate::util::now;
 const CALLER: &str = "crew_background_autonomous_maintenance_tick";
 
 struct TickCtx<'a> {
+    now_unix: i64,
     project_id: &'a str,
     revision: &'a str,
     policy_version: &'a str,
@@ -106,6 +107,7 @@ impl Core {
             return;
         };
         let tc = TickCtx {
+            now_unix,
             project_id,
             revision: &rev,
             policy_version: &policy.policy_version,
@@ -174,14 +176,15 @@ impl Core {
             );
             return;
         };
-        self.upsert_continuous_job(
-            tc.project_id,
+        if !self.upsert_continuous_job(
+            tc,
             job_key,
-            tc.revision,
             AutonomousJobStatus::Running,
             &format!("Running continuous revalidation for '{}'", scenario.title),
             None,
-        );
+        ) {
+            return;
+        }
         let started = Instant::now();
         let outcome = self
             .counterexample_run_continuous_revalidation(tc.project_id, &scenario, runner_pin, stop)
@@ -274,39 +277,44 @@ impl Core {
 
     fn upsert_continuous_job(
         &self,
-        project_id: &str,
+        tc: &TickCtx<'_>,
         job_key: &str,
-        rev: &str,
         status: AutonomousJobStatus,
         summary: &str,
         esc: Option<&str>,
     ) -> bool {
         let mut job = cx_job(
             job_key.to_owned(),
-            project_id,
-            rev,
+            tc.project_id,
+            tc.revision,
             "scheduled_revalidation",
             summary.to_owned(),
         );
-        job.status = status;
+        let claiming = status == AutonomousJobStatus::Running;
+        job.status = if claiming {
+            AutonomousJobStatus::Queued
+        } else {
+            status
+        };
         job.escalation_reason = esc.map(str::to_owned);
         match self.store.insert_or_coalesce_maintenance_job(&job) {
-            Ok((_, true)) => true,
-            Ok((stored, false)) if stored.status == AutonomousJobStatus::Deferred => self
-                .store
-                .update_maintenance_job_state(
-                    project_id,
-                    &stored.job_key,
-                    status,
-                    false,
-                    false,
-                    stored.spent_time_secs,
-                    stored.spent_cost_cents,
-                    summary,
-                    esc,
-                    &now(),
-                )
-                .is_ok(),
+            Ok((_, true)) if !claiming => true,
+            Ok((stored, _))
+                if claiming
+                    || (stored.status == AutonomousJobStatus::Deferred
+                        && status != AutonomousJobStatus::Deferred) =>
+            {
+                self.store
+                    .transition_pending_maintenance_job(
+                        &stored,
+                        tc.policy_version,
+                        status,
+                        summary,
+                        esc,
+                        tc.now_unix,
+                    )
+                    .unwrap_or(false)
+            }
             _ => false,
         }
     }
@@ -322,7 +330,7 @@ impl Core {
         result: &str,
         sid: Option<&str>,
     ) {
-        if self.upsert_continuous_job(tc.project_id, job_key, tc.revision, status, summary, esc) {
+        if self.upsert_continuous_job(tc, job_key, status, summary, esc) {
             self.audit_continuous_tick(tc, result, sid, None);
         }
     }

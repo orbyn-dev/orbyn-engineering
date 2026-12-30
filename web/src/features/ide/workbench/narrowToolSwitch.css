@@ -31,3 +31,14 @@
   outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
+.code-grid[data-tool-overlay="true"] .code-tools {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 44px;
+  right: 0;
+  z-index: 5;
+  width: auto !important;
+  max-width: 100%;
+  border-right: 0;
+}

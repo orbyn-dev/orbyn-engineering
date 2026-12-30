@@ -68,18 +68,29 @@ impl Core {
         project: &str,
         finding_id: &str,
     ) -> Result<()> {
+        self.counterexample_auto_dispatch_if(project, finding_id, || Ok(true))
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn counterexample_auto_dispatch_if(
+        self: &Arc<Self>,
+        project: &str,
+        finding_id: &str,
+        claim: impl FnOnce() -> Result<bool> + Send,
+    ) -> Result<bool> {
         self.counterexample_access(project)?;
         let _guard = self.crew.counterexamples.lock_repair_dispatch().await;
         let finding = self.store.counterexample_finding(project, finding_id)?;
         if finding.state != FindingState::Open || finding.assignment.is_some() {
-            return Ok(());
+            return Ok(false);
         }
         let Some(thread_id) = finding.thread_id.clone() else {
-            return Ok(());
+            return Ok(false);
         };
         let thread = self.store.thread(&thread_id)?;
         if thread.project_id != project {
-            return Ok(());
+            return Ok(false);
         }
         if let Ok(scenario) = self.store.counterexample_scenario(
             project,
@@ -89,18 +100,22 @@ impl Core {
             if is_test_scaffolding_fixture(scenario.spec.fixture) {
                 // Calibration and P6 hand-authored pages are test scaffolding, not product defects;
                 // their findings stay for a person and never enter the automatic repair loop.
-                return Ok(());
+                return Ok(false);
             }
             if scenario.status == ScenarioStatus::Draft
                 && !self.allows_provisional_counterexample_repair(project, scenario.spec.fixture)
             {
-                return Ok(());
+                return Ok(false);
             }
         }
         let (owner, verifier) = self
             .counterexample_auto_repair_bots(project)
             .await
             .map_err(|error| CoreError::Invalid(error.message))?;
+        // Claim after waiting for the dispatch lock and roster, before assigning the task.
+        if !claim()? {
+            return Ok(false);
+        }
         let verifier_id = verifier.id.clone();
         let prompt = repair_prompt(&finding, &owner, &verifier_id);
         let task_id = format!("task-{}", new_id());
@@ -194,7 +209,7 @@ impl Core {
                 "the queued repair task id did not match the recorded task".into(),
             ));
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Called for every settled channel bot task. A task linked to a finding advances the loop:

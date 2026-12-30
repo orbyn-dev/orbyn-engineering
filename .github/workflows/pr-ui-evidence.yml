@@ -12,20 +12,15 @@ concurrency:
 jobs:
   evidence:
     name: UI screenshots
-    # A skipped job satisfies branch protection without reserving a runner.
-    # Leave precise classification to Python when any signal is present.
-    if: >-
-      github.event.pull_request.draft == false &&
-      (contains(github.event.pull_request.body, '[x] Visible UI change') ||
-       (contains(github.event.pull_request.body, 'Frames built:') &&
-        !contains(github.event.pull_request.body, 'Frames built: none')) ||
-       (contains(github.event.pull_request.body, 'Before / After (UI/UX)') &&
-        !contains(github.event.pull_request.body, 'n/a (no UI changes')))
+    # Inspect even an explicit no-UI claim. The required status stays on the PR.
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Read submitted changes only as data. Never run a candidate validator.
+          ref: refs/heads/main
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -33,10 +28,11 @@ jobs:
             /scripts/ci/test_check_ui_evidence.py
       - name: Verify the validator
         run: python3 -m unittest discover -s scripts/ci -p test_check_ui_evidence.py
-      - name: Check the saved PR description
+      - name: Check the saved PR description and changed files
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -o pipefail
           gh api -H 'Accept: application/vnd.github.full+json' \

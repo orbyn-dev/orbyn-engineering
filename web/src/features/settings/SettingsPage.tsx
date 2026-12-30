@@ -11,6 +11,7 @@ import { isMacClient } from "../../lib/platform";
 import { ArrowLeft, ChevronRight, Search, X } from "lucide-react";
 import { Component, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
+import { useSettingsRowReveal, type RevealTarget } from "./nav/useSettingsRowReveal";
 import { SettingsPanelList } from "./nav/SettingsPanelList";
 import { groups } from "./nav/settingsGroups";
 import { SidebarRail } from "../../product/shell/SidebarRail";
@@ -117,10 +118,10 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   const navId = useId();
   const narrowSearchId = useId();
   const searchMenuId = useId();
-  const [target, setTarget] = useState<{ id: string; anchor?: boolean } | null>(null);
+  const [target, setTarget] = useState<RevealTarget | null>(null);
   const shell = useAsync("settings-search-shell", (signal, how) => api.shell(signal, how.force), { keep: true });
   // A row that exists only on macOS is left out of search elsewhere, so a result never lands on a missing row.
-  const info = useAsync("environment-identity", (signal) => api.info(signal));
+  const info = useAsync("environment-identity", (signal) => api.info(signal), { keep: true });
   const current: SettingsSection = section ?? "general";
   const unavailableRow = Boolean(section && addressRow && !ADDRESS_ROWS.has(`${section}/${addressRow}`));
   const unavailableCrew = section === "crew" && route.name === "settings" && route.unknownCrewPage;
@@ -220,90 +221,22 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos");
   }, [query, shell.data, info.data]);
 
+  useEffect(() => {
+    const scroller = ref.current?.querySelector<HTMLElement>(".settings-scroll");
+    if (scroller) scroller.scrollTop = 0;
+  }, [current]);
+
   // An address that names a row on the open page: reveal it, and ring it until the next click or key.
   useEffect(() => {
     const id = section && addressRow !== undefined && section === current ? ADDRESS_ROWS.get(`${section}/${addressRow}`) : undefined;
-    if (id) setTarget({ id, anchor: true });
-    else setTarget((now) => (now?.anchor ? null : now));
+    if (id) {
+      setTarget((now) => (now?.id === id ? (now.anchor ? now : { ...now, anchor: true }) : { id, anchor: true, seq: (now?.seq ?? 0) + 1 }));
+    } else {
+      setTarget((now) => (now?.anchor ? null : now));
+    }
   }, [section, addressRow, current]);
 
-  useEffect(() => {
-    if (!target) return;
-    const page = ref.current;
-    if (!page) return;
-    let frame = 0;
-    let finished = false;
-    let ringed: HTMLElement | null = null;
-    let layout: ResizeObserver | undefined;
-    const stopFollowing = () => {
-      layout?.disconnect();
-      layout = undefined;
-      page.removeEventListener("wheel", stopFollowing, true);
-      page.removeEventListener("touchmove", stopFollowing, true);
-    };
-    const unring = () => {
-      stopFollowing();
-      ringed?.removeAttribute("data-anchored");
-      document.removeEventListener("pointerdown", unring, true);
-      document.removeEventListener("keydown", unring, true);
-      ringed?.removeEventListener("blur", unring);
-      ringed = null;
-    };
-    const reveal = () => {
-      if (finished) return;
-      const fallbackId = FALLBACK_TARGETS[target.id];
-      const row = page.querySelector<HTMLElement>(`[id="${target.id}"]`)
-        ?? (fallbackId ? page.querySelector<HTMLElement>(`[id="${fallbackId}"]`) : null);
-      if (!row) return;
-      row.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (row.closest("[hidden]")) return;
-        const scroller = row.closest(".settings-scroll");
-        const initialBounds = scroller?.getBoundingClientRect();
-        const initialBox = row.getBoundingClientRect();
-        const isTall = Boolean(initialBounds && initialBounds.height > 0 && initialBox.height > initialBounds.height);
-        row.scrollIntoView?.({ block: isTall ? "start" : "center" });
-        row.focus({ preventScroll: true });
-        // Preferences above and below a linked row can finish loading after the first scroll.
-        const body = row.closest(".settings-body");
-        if (scroller && body && typeof ResizeObserver !== "undefined") {
-          layout = new ResizeObserver(() => {
-            if (ringed !== row) return;
-            const bounds = scroller.getBoundingClientRect();
-            const box = row.getBoundingClientRect();
-            if (bounds.height > 0 && box.height > bounds.height) {
-              if (box.top < bounds.top || box.top > bounds.bottom - 44) {
-                row.scrollIntoView?.({ block: "start" });
-              }
-            } else if (box.height <= bounds.height && (box.top < bounds.top || box.bottom > bounds.bottom)) {
-              row.scrollIntoView?.({ block: "center" });
-            }
-          });
-          layout.observe(body);
-          layout.observe(scroller);
-          page.addEventListener("wheel", stopFollowing, { capture: true, passive: true });
-          page.addEventListener("touchmove", stopFollowing, { capture: true, passive: true });
-        }
-        // The route's own focus handoff (useRouteFocus) runs when the lazily loaded screen turns ready, which can be after this:
-        // it leaves a focused row that says it was put there on purpose.
-        row.setAttribute("data-focus-kept", "true");
-        row.addEventListener("blur", () => row.removeAttribute("data-focus-kept"), { once: true });
-        // No timer: the ring stays while the row has focus, and goes with the next click or key.
-        ringed = row;
-        row.setAttribute("data-anchored", "true");
-        document.addEventListener("pointerdown", unring, true);
-        document.addEventListener("keydown", unring, true);
-        row.addEventListener("blur", unring);
-        finished = true;
-        observer.disconnect();
-      });
-    };
-    const observer = new MutationObserver(reveal);
-    observer.observe(page, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
-    reveal();
-    return () => { observer.disconnect(); cancelAnimationFrame(frame); unring(); };
-  }, [target, current]);
+  useSettingsRowReveal(ref, target, current, FALLBACK_TARGETS);
 
   // The section list scrolls on a short window, so the open section is kept in view.
   const searching = Boolean(query.trim());
@@ -357,11 +290,6 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     return () => observer.disconnect();
   }, [narrow, updateStripScroll]);
 
-  useEffect(() => {
-    const scroller = ref.current?.querySelector<HTMLElement>(".settings-scroll");
-    if (scroller) scroller.scrollTop = 0;
-  }, [current]);
-
   const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerMove: () => setActiveSearchIndex(index) });
 
   const renderSearchBox = () => (
@@ -406,8 +334,12 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
                 onClick={(event) => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();
-                  setQuery(""); setActiveSearchIndex(0); setTarget({ id: item.id });
-                  if (narrow) setNarrowSearchOpen(false);
+                  if (narrow) closeNarrowSearch(false);
+                  else {
+                    setQuery("");
+                    setActiveSearchIndex(0);
+                  }
+                  setTarget((now) => ({ id: item.id, seq: (now?.seq ?? 0) + 1 }));
                   navigate(sectionRoute(item.section, item.id));
                 }}>
                 <span>{item.title}</span><small>{groupOf.get(item.section)} › {labels[item.section]}</small><ChevronRight size={14} aria-hidden />
@@ -417,7 +349,14 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
             {sectionResults.map((section, index) => (
               <a {...optionProps(results.length + index)} key={section}
                 aria-label={labels[section]} aria-description={groupOf.get(section)} href={routeHref(sectionRoute(section))}
-                onClick={() => { setQuery(""); setActiveSearchIndex(0); setTarget(null); if (narrow) setNarrowSearchOpen(false); }}>
+                onClick={() => {
+                  if (narrow) closeNarrowSearch(false);
+                  else {
+                    setQuery("");
+                    setActiveSearchIndex(0);
+                  }
+                  setTarget(null);
+                }}>
                 <span>{labels[section]}</span><small>{groupOf.get(section)}</small><ChevronRight size={14} aria-hidden />
               </a>
             ))}

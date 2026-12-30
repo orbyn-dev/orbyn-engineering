@@ -7,6 +7,7 @@ import { isSnapShotSource, withoutAccessibleText } from "../../snapshot";
 import { useListRemovalFocus } from "../../thread";
 import { DRAFT_KEY, useDraftStore, worktreePurpose } from "../../../product/state/draftStore";
 import type { CreateThread, PermissionMode, Thread } from "../../../api/types";
+import type { MenuItem } from "../../../ui/Menu";
 import { queryPreferences } from "../api";
 
 export function removeSnapshotText(key?: string) {
@@ -172,24 +173,30 @@ export function checkoutMenuItems({
   earlier: readonly string[];
   setWorktree(value: string | null): void;
   setReused(value: string | null): void;
-}) {
+}): MenuItem[] {
+  const activeReused = reused || null;
+  const otherEarlier = activeReused ? earlier.filter((purpose) => purpose !== activeReused) : earlier;
   return [
     {
       label: "Current checkout",
       selected: worktree === null,
       onSelect: () => { setWorktree(null); setReused(null); },
     },
-    ...(reused ? [{ label: "This worktree", selected: worktree === reused, onSelect: () => setWorktree(reused) }] : []),
+    ...(activeReused ? [{
+      label: `This worktree: ${activeReused}`,
+      selected: worktree === activeReused,
+      onSelect: () => setWorktree(activeReused),
+    }] : []),
     {
       label: "New worktree",
-      selected: worktree !== null && worktree !== reused,
+      selected: worktree !== null && worktree !== activeReused,
       onSelect: () => setWorktree(""),
     },
-    ...earlier.map((purpose, at) => ({
+    ...otherEarlier.map((purpose, at) => ({
       label: purpose,
       separatorBefore: at === 0,
-      selected: worktree === purpose && purpose === reused,
-      onSelect: () => setReused(purpose),
+      selected: false,
+      onSelect: () => { setWorktree(purpose); setReused(purpose); },
     })),
   ];
 }

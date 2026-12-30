@@ -29,9 +29,20 @@ export type { RepoScan } from "../../generated/RepoScan";
 export type { ScannedFolder } from "../../generated/ScannedFolder";
 export type { ThreadRepo } from "../../generated/ThreadRepo";
 export type { AddThreadRepo } from "../../generated/AddThreadRepo";
+export type { CompatCheckSpec } from "../../generated/CompatCheckSpec";
+export type { CompatMatrix } from "../../generated/CompatMatrix";
+export type { CompatOrder } from "../../generated/CompatOrder";
+export type { CompatPairKind } from "../../generated/CompatPairKind";
+export type { CompatPairOutcome } from "../../generated/CompatPairOutcome";
+export type { CompatPairResult } from "../../generated/CompatPairResult";
+export type { CompatRecommendation } from "../../generated/CompatRecommendation";
+export type { CreateCompatMatrix } from "../../generated/CreateCompatMatrix";
 export type { StartRepoChoice } from "../../generated/StartRepoChoice";
 export type { StartThreadInput } from "../../generated/StartThreadInput";
 export type { TaskFolder } from "../../generated/TaskFolder";
+export type { UpdateCompatMatrix } from "../../generated/UpdateCompatMatrix";
+import type { CompatMatrix } from "../../generated/CompatMatrix";
+import type { CreateCompatMatrix } from "../../generated/CreateCompatMatrix";
 import type { PublishLinkedRepository } from "../../generated/PublishLinkedRepository";
 import type { RepoRow } from "../../generated/RepoRow";
 import type { ReposView } from "../../generated/ReposView";
@@ -39,6 +50,7 @@ import type { RepoScan } from "../../generated/RepoScan";
 import type { StartThreadInput } from "../../generated/StartThreadInput";
 import type { TaskFolder } from "../../generated/TaskFolder";
 import type { ThreadRepo } from "../../generated/ThreadRepo";
+import type { UpdateCompatMatrix } from "../../generated/UpdateCompatMatrix";
 
 /** Explicit destinations never default a linked repository to another forge. */
 export type HostedPublish = { name: string; private: boolean; host_url: string } & (
@@ -102,4 +114,11 @@ export interface ReposApi {
    * out and the service uses the primary. A repository that is not the thread's is `404 not_found`; an untrusted one is `409 repo_untrusted`.
    */
   threadGit(threadId: string, repoId: string | null, action: ThreadGitAction): Promise<void>;
+  /** Lists compatibility matrices for a project; `null` (`404`) when compatibility is off. */
+  listCompat?(projectId: string, signal?: AbortSignal): Promise<CompatMatrix[] | null>;
+  createCompat?(projectId: string, input: CreateCompatMatrix): Promise<CompatMatrix>;
+  runCompat?(projectId: string, matrixId: string): Promise<CompatMatrix>;
+  updateCompat?(projectId: string, matrixId: string, input: UpdateCompatMatrix): Promise<CompatMatrix>;
+  cancelCompat?(projectId: string, matrixId: string): Promise<CompatMatrix>;
+  deleteCompat?(projectId: string, matrixId: string): Promise<void>;
 }

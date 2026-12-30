@@ -10,7 +10,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::agents::driver::harness::host_port::{
-    DEFAULT_HARNESS_MAX_READ_BYTES, is_sensitive_path, validate_path_syntax,
+    DEFAULT_HARNESS_MAX_READ_BYTES, checkout_scope, is_sensitive_path, validate_path_syntax,
 };
 use crate::governance::approvals::WriteScope;
 use crate::project::files::{inside, open_inside, opened_path};
@@ -130,7 +130,7 @@ fn check_size(len: u64, max_bytes: usize) -> Result<(), EditError> {
 }
 
 fn read_verified_regular_file(
-    checkout: &Path,
+    scope: &WriteScope,
     path: &str,
     max_bytes: usize,
 ) -> Result<VerifiedTarget, EditError> {
@@ -141,16 +141,10 @@ fn read_verified_regular_file(
             "access to sensitive path is denied".into(),
         ));
     }
-    let scope = WriteScope {
-        checkout: checkout.to_path_buf(),
-        engine_cwd: checkout.to_path_buf(),
-        excluded: Vec::new(),
-        data_dir: None,
-    };
     if reaches_remote(&scope.checkout.join(relative)) {
         return Err(EditError::Denied("remote paths are not permitted".into()));
     }
-    let full_path = inside(&scope, path)
+    let full_path = inside(scope, path)
         .map_err(|_| EditError::Denied("path is outside the checkout scope".into()))?;
     let checkout_canonical = crate::util::canonicalize(&scope.checkout)
         .map_err(|_| EditError::Denied("checkout scope is unavailable".into()))?;
@@ -173,7 +167,7 @@ fn read_verified_regular_file(
     verified_rel(&canonical_target, &checkout_canonical)?;
     check_size(sym_meta.len(), max_bytes)?;
 
-    let (file, opened) = open_inside(&scope, path, &full_path)
+    let (file, opened) = open_inside(scope, path, &full_path)
         .map_err(|_| EditError::Denied("path is outside the checkout scope".into()))?;
     if !opened.is_file() {
         return Err(EditError::Denied(
@@ -185,6 +179,11 @@ fn read_verified_regular_file(
     let actual_path = opened_path(&file)
         .and_then(|p| crate::util::canonicalize(&p))
         .map_err(|_| EditError::Denied("path is outside the checkout scope".into()))?;
+    if scope.protects(&actual_path) {
+        return Err(EditError::Denied(
+            "access to sensitive path is denied".into(),
+        ));
+    }
     let relative_path = verified_rel(&actual_path, &checkout_canonical)?
         .to_string_lossy()
         .replace('\\', "/");
@@ -204,11 +203,11 @@ fn read_verified_regular_file(
 }
 
 pub(super) fn validate_and_prepare_edit(
-    checkout: &Path,
+    scope: &WriteScope,
     args: &EditFileArgs,
     max_bytes: usize,
 ) -> Result<PreparedEdit, EditError> {
-    let target = read_verified_regular_file(checkout, &args.path, max_bytes)?;
+    let target = read_verified_regular_file(scope, &args.path, max_bytes)?;
     if target.bytes.contains(&0) {
         return Err(EditError::Denied("binary files cannot be edited".into()));
     }
@@ -266,14 +265,14 @@ pub(super) fn validate_and_prepare_edit(
 }
 
 pub(super) fn apply_verified_edit(
-    checkout: &Path,
+    scope: &WriteScope,
     expected_checkout_canonical: &Path,
     relative_path: &str,
     expected_revision: &str,
     updated_bytes: &[u8],
     max_bytes: usize,
 ) -> Result<String, EditError> {
-    let target = read_verified_regular_file(checkout, relative_path, max_bytes)?;
+    let target = read_verified_regular_file(scope, relative_path, max_bytes)?;
     if target.checkout_canonical != expected_checkout_canonical {
         return Err(EditError::Denied(
             "checkout root changed before apply; edit aborted".into(),
@@ -303,8 +302,11 @@ pub fn revert_approved_edit(
             "expected_current_revision must be a 64-char lowercase hex SHA-256".into(),
         ));
     }
-    let target =
-        read_verified_regular_file(checkout, relative_path, DEFAULT_HARNESS_MAX_READ_BYTES)?;
+    let target = read_verified_regular_file(
+        &checkout_scope(checkout.to_path_buf()),
+        relative_path,
+        DEFAULT_HARNESS_MAX_READ_BYTES,
+    )?;
     let current_rev = sha256_hex(&target.bytes);
     if current_rev != expected_current_revision {
         return Err(EditError::Denied(
