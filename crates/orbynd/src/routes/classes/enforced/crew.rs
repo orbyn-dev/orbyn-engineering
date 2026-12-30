@@ -172,10 +172,6 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ),
     ("POST", "/api/crew/projects/{id}/maintenance/watcher"),
     ("POST", "/api/crew/projects/{id}/maintenance/design-frames"),
-    ("PUT", "/api/crew/projects/{id}/maintenance/policy"),
-    ("POST", "/api/crew/projects/{id}/maintenance/pause"),
-    ("POST", "/api/crew/projects/{id}/maintenance/revoke"),
-    ("POST", "/api/crew/projects/{id}/maintenance/trigger"),
     ("POST", "/api/crew/projects/{id}/continuity/policy"),
     (
         "POST",
