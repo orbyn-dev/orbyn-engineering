@@ -552,51 +552,43 @@ impl Core {
     }
 }
 
-/// Stable dedup identity for one design frame at one revision, hashed so every bounded frame
-/// and revision pair stays within the observation's dedup key length.
 fn design_frame_dedup_key(frame: &str, revision: &str) -> String {
     let digest = crate::util::sha256_hex(format!("{frame}\0{revision}").as_bytes());
     format!("design_drift:{}", &digest[..32])
 }
 
-/// Manifest and lockfile paths a dependency update can affect, by tracker ecosystem.
-/// Unknown ecosystems use the common lockfiles so a watched feature bound to one is not missed.
 fn dependency_manifest_paths(ecosystem: Option<&str>) -> Vec<String> {
-    let normalized = ecosystem.map(str::trim).map(str::to_ascii_lowercase);
-    let paths: &[&str] = match normalized.as_deref() {
-        Some("cargo" | "rust") => &["Cargo.toml", "Cargo.lock"],
-        Some("npm" | "node" | "javascript") => &[
-            "package.json",
-            "package-lock.json",
-            "pnpm-lock.yaml",
-            "yarn.lock",
-        ],
+    const ALL: &[&str] = &[
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "pyproject.toml",
+        "requirements.txt",
+        "poetry.lock",
+        "go.mod",
+        "go.sum",
+        "Gemfile",
+        "Gemfile.lock",
+        "composer.json",
+        "composer.lock",
+    ];
+    let norm = ecosystem.map(str::trim).map(str::to_ascii_lowercase);
+    let paths: &[&str] = match norm.as_deref() {
+        Some("cargo" | "rust") => &ALL[..2],
+        Some("npm" | "node" | "javascript") => &ALL[2..6],
         Some("pip" | "pypi" | "python") => &[
             "pyproject.toml",
             "requirements.txt",
             "poetry.lock",
             "uv.lock",
         ],
-        Some("go" | "gomod") => &["go.mod", "go.sum"],
-        Some("bundler" | "rubygems" | "ruby") => &["Gemfile", "Gemfile.lock"],
-        Some("composer") => &["composer.json", "composer.lock"],
-        _ => &[
-            "Cargo.toml",
-            "Cargo.lock",
-            "package.json",
-            "package-lock.json",
-            "pnpm-lock.yaml",
-            "yarn.lock",
-            "pyproject.toml",
-            "requirements.txt",
-            "poetry.lock",
-            "go.mod",
-            "go.sum",
-            "Gemfile",
-            "Gemfile.lock",
-            "composer.json",
-            "composer.lock",
-        ],
+        Some("go" | "gomod") => &ALL[9..11],
+        Some("bundler" | "rubygems" | "ruby") => &ALL[11..13],
+        Some("composer") => &ALL[13..15],
+        _ => ALL,
     };
-    paths.iter().map(|path| (*path).to_owned()).collect()
+    paths.iter().map(|p| (*p).to_owned()).collect()
 }
