@@ -41,7 +41,7 @@ These profiles apply in Autonomous and Continuous. Both grants together, neither
 
 ### Counterexamples repairs
 
-Scheduled checks of active scenarios record findings only. An eligible provisional repair needs a writer with an isolated Git worktree and a different verifier. The writer must commit the change and leave its checkout clean. The Reviewer checks that commit and returns a scenario verdict. A failed task, a blocked verdict or a cancelled job cannot verify the repair. Passing these checks leaves Team review and merge approval separate.
+Scheduled checks of active scenarios record findings only. An eligible provisional repair needs a writer with an isolated Git worktree and a different, enabled, read-only Reviewer in the project roster. The writer must commit the change and leave its checkout clean. The Reviewer checks that commit and returns a scenario verdict. A failed task, a blocked verdict or a cancelled job cannot verify the repair. Passing these checks leaves Team review and merge approval separate.
 
 Configure a trusted runner that advertises `supportsVariants` and supplies a clean, stamped build of that commit in slot A. The bundled browser runner reads a preconfigured variant map. Your build pipeline must supply the matching candidate. Crew checks the original scenario and an unseen timing variation against the same build. Missing or mismatched evidence goes to **Needs You**.
 

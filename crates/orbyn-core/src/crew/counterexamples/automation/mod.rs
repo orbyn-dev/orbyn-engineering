@@ -234,6 +234,10 @@ impl Core {
             .counterexample_repair_bots(&project, &owner_id, &verifier_id)
             .await
             .map_err(|error| CoreError::Invalid(error.message))?;
+        if proof::guarded(&current) && !self.current_repair_reviewer(&thread, &verifier) {
+            return self
+                .block_repair_task(&current, assignment.task_id.as_deref().unwrap_or_default());
+        }
         let mut prompt = verifier_prompt(&current, &owner, &verifier);
         let verifier_task = proof::verifier_task(&mut prompt, commit.as_deref());
         // Record the verifier task before queueing so a fast split-settle cannot miss the link.

@@ -67,6 +67,19 @@ impl Core {
             effective_owned_paths,
         } = launch;
 
+        if crate::crew::counterexamples::repair_verifier(&item.task_id)
+            && (item.is_writer || !self.current_repair_reviewer(parent_thread, bot_cfg))
+        {
+            self.fail_acquiring(
+                thread_id,
+                project_id,
+                bot_id,
+                &item.task_id,
+                Some(bot_cfg),
+                "A provisional repair needs a read-only Reviewer in this project's current roster.",
+            );
+            return;
+        }
         let exec_snap = match self.crew.bot_drain.grant_execution(thread_id, bot_id) {
             Ok(snap) => snap,
             Err(err) => {

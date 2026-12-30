@@ -498,8 +498,7 @@ impl Core {
         Ok((owner, verifier))
     }
 
-    /// Picks the single automatic repair owner and a different independent verifier from an
-    /// enabled Ready roster (a Builder writer first, a Reviewer verifier first).
+    /// Provisional repairs require an isolated writer and an independent read-only Reviewer.
     pub(super) async fn counterexample_auto_repair_bots(
         &self,
         project_id: &str,
@@ -532,12 +531,11 @@ impl Core {
             .ok_or_else(|| invalid("No eligible repair writer is available."))?;
         let verifier = enabled
             .iter()
-            .find(|bot| bot.id != owner.id && bot.role == CrewBotRole::Reviewer)
-            .or_else(|| enabled.iter().find(|bot| bot.id != owner.id))
+            .filter(|bot| bot.id != owner.id)
+            .filter(|bot| !guarded || super::automation::proof::read_only_reviewer(bot))
+            .min_by_key(|bot| bot.role != CrewBotRole::Reviewer)
             .cloned()
-            .ok_or_else(|| {
-                invalid("An independent verifier needs a second enabled specialist bot.")
-            })?;
+            .ok_or_else(|| invalid("No eligible independent verifier is available."))?;
         Ok((owner, verifier))
     }
 }

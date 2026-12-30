@@ -76,7 +76,34 @@ async fn snapshot(path: &str) -> Result<(String, String)> {
     Ok((commit, tree))
 }
 
+pub(in crate::crew::counterexamples) fn read_only_reviewer(
+    bot: &orbyn_contracts::CrewBotConfig,
+) -> bool {
+    bot.enabled
+        && bot.role == orbyn_contracts::CrewBotRole::Reviewer
+        && !bot.worktree_isolated
+        && !crate::crew::channel_runner::is_chief_bot(bot)
+}
+
 impl Core {
+    // Re-read the saved project roster at launch. A queued role or a global fallback cannot
+    // authorize a writer as the independent verifier.
+    pub(crate) fn current_repair_reviewer(
+        &self,
+        parent: &orbyn_contracts::Thread,
+        bot: &orbyn_contracts::CrewBotConfig,
+    ) -> bool {
+        read_only_reviewer(bot)
+            && self
+                .ready_team_profile_for_thread(parent)
+                .is_some_and(|profile| {
+                    profile
+                        .roster
+                        .iter()
+                        .any(|current| current.id == bot.id && read_only_reviewer(current))
+                })
+    }
+
     pub(crate) fn confirm_scenario_verdict(
         &self,
         task: &str,

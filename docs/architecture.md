@@ -5663,6 +5663,7 @@ in a Ready project automatically selects one repair owner (a Builder writer firs
 independent verifier (a Reviewer first), dispatches the owner through Crew delegation and records
 the task on the assignment; calibration and P6 test-scaffolding findings stay open for a Person.
 For provisional maintenance repairs the writer must run in an isolated Git worktree.
+The verifier must remain an enabled, read-only Reviewer in the project roster at launch.
 Core freezes its clean starting commit before launch and requires a successful task and a
 new clean descendant with a changed tree. The assignment note holds the starting commit,
 then the repair commit when the independent verifier is dispatched. Both tasks must finish
