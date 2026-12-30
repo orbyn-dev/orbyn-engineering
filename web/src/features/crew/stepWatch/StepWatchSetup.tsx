@@ -142,18 +142,21 @@ export function StepWatchSetup({ target, close }: {
       await stepWatchApi.start(target, { step: selected && plan ? {
         source_thread_id: target.thread_id, plan_id: plan.id, revision: read.data.revision, step_id: selected.id,
       } : null });
-      const stillInBox = startedWithFocus && !movedOutside && focusNowhereOrInside(boxRef.current);
+      const currentBox = boxRef.current;
+      const stillInBox = startedWithFocus && !movedOutside && focusNowhereOrInside(currentBox);
       focusWatchCleanupRef.current?.();
       refreshStepWatches();
       refreshNeedsYou();
-      close("saved", stillInBox);
+      if (currentBox) close("saved", stillInBox);
     } catch (failure) {
+      focusWatchCleanupRef.current?.();
+      const currentBox = boxRef.current;
+      if (!currentBox) return;
       const activeAtEnd = document.activeElement;
       const stillAtTrigger =
         startedWithFocus &&
         !movedToOtherControl &&
-        (isFocusedNowhere() || activeAtEnd === boxRef.current || activeAtEnd === saveTrigger);
-      focusWatchCleanupRef.current?.();
+        (isFocusedNowhere() || activeAtEnd === currentBox || activeAtEnd === saveTrigger);
       setBusy(false);
       if (stillAtTrigger) {
         movedInitialFocusRef.current = false;
