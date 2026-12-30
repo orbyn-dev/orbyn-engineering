@@ -1,5 +1,5 @@
 import { MoreHorizontal, Plus, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FocusEvent } from "react";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import type { Device } from "./contract";
@@ -33,6 +33,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const pendingFocusTabId = useRef<string | null>(null);
@@ -73,6 +74,19 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openKey]);
   useEffect(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    // Prefer whichever tab holds focus (e.g. after closing an inactive tab) and only adjust horizontal scrollLeft.
+    const target =
+      list.querySelector<HTMLElement>(".dev-tab-slot:focus-within") ??
+      list.querySelector<HTMLElement>(".dev-tab-slot[data-on]");
+    if (!target) return;
+    const left = target.offsetLeft;
+    const right = left + target.offsetWidth;
+    if (left < list.scrollLeft) list.scrollLeft = left;
+    else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+  }, [active, openKey]);
+  useEffect(() => {
     if (!initialMenu || menuOpened.current || !active) return;
     menuOpened.current = true;
     const rect = document.querySelector(".dev-tab-slot[data-on] .dev-tab-more")?.getBoundingClientRect();
@@ -102,86 +116,95 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
     ...(chosen.state === "booted" ? [{ label: "Shut down", destructive: true, onSelect: () => onShutdown(chosen) }] : []),
   ] : [];
 
+  const revealFocused = (event: FocusEvent<HTMLElement>) => {
+    const target = event.target;
+    if (target instanceof HTMLElement && target !== event.currentTarget && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  };
+
   return (
     <div className="dev-tabs">
-      <div className="dev-tab-row" role="tablist" aria-label="Device tabs">
-        {tabs.map((device, index) => {
-          const name = labelOf(device);
-          const on = device.id === active;
-          return (
-            <div className="dev-tab-slot" key={device.id} data-on={on || undefined}>
-              {editing?.id === device.id ? (
-                <input
-                  ref={input}
-                  className="dev-tab-edit"
-                  aria-label={`Rename ${name}`}
-                  value={editing.value}
-                  maxLength={60}
+      <div className="dev-tab-bar" onFocus={revealFocused}>
+        <div ref={tabListRef} className="dev-tab-row" role="tablist" aria-label="Device tabs">
+          {tabs.map((device, index) => {
+            const name = labelOf(device);
+            const on = device.id === active;
+            return (
+              <div className="dev-tab-slot" key={device.id} data-on={on || undefined}>
+                {editing?.id === device.id ? (
+                  <input
+                    ref={input}
+                    className="dev-tab-edit"
+                    aria-label={`Rename ${name}`}
+                    value={editing.value}
+                    maxLength={60}
+                    disabled={busy}
+                    onChange={(event) => setEditing({ id: device.id, value: event.target.value })}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        cancelled.current = true;
+                        pendingFocusTabId.current = device.id;
+                        save();
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        cancelled.current = true;
+                        pendingFocusTabId.current = device.id;
+                        setEditing(null);
+                      }
+                    }}
+                    onBlur={() => { if (cancelled.current) { cancelled.current = false; return; } save(); }}
+                  />
+                ) : (
+                  <button
+                    ref={(node) => {
+                      if (node) tabRefs.current.set(device.id, node);
+                      else tabRefs.current.delete(device.id);
+                    }}
+                    type="button"
+                    role="tab"
+                    className="dev-tab"
+                    aria-selected={on}
+                    title={name}
+                    onClick={() => onSelect(device.id)}
+                    onDoubleClick={() => { cancelled.current = false; setEditing({ id: device.id, value: name }); }}
+                  >
+                    {name}
+                  </button>
+                )}
+                {on ? (
+                  <button
+                    type="button"
+                    className="dev-tab-more"
+                    aria-label="Device tab menu"
+                    aria-haspopup="menu"
+                    aria-expanded={menu !== null}
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setMenu(menu ? null : { x: rect.right - 200, y: rect.bottom + 4, id: device.id });
+                    }}
+                  >
+                    <MoreHorizontal size={14} aria-hidden />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="dev-tab-close"
+                  aria-label={`Close ${name} tab`}
                   disabled={busy}
-                  onChange={(event) => setEditing({ id: device.id, value: event.target.value })}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      cancelled.current = true;
-                      pendingFocusTabId.current = device.id;
-                      save();
-                    } else if (event.key === "Escape") {
-                      event.preventDefault();
-                      cancelled.current = true;
-                      pendingFocusTabId.current = device.id;
-                      setEditing(null);
-                    }
-                  }}
-                  onBlur={() => { if (cancelled.current) { cancelled.current = false; return; } save(); }}
-                />
-              ) : (
-                <button
-                  ref={(node) => {
-                    if (node) tabRefs.current.set(device.id, node);
-                    else tabRefs.current.delete(device.id);
-                  }}
-                  type="button"
-                  role="tab"
-                  className="dev-tab"
-                  aria-selected={on}
-                  title={name}
-                  onClick={() => onSelect(device.id)}
-                  onDoubleClick={() => { cancelled.current = false; setEditing({ id: device.id, value: name }); }}
-                >
-                  {name}
-                </button>
-              )}
-              {on ? (
-                <button
-                  type="button"
-                  className="dev-tab-more"
-                  aria-label="Device tab menu"
-                  aria-haspopup="menu"
-                  aria-expanded={menu !== null}
-                  onClick={(event) => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setMenu(menu ? null : { x: rect.right - 200, y: rect.bottom + 4, id: device.id });
+                  onClick={() => {
+                    const nextTab = tabs[index + 1] ?? tabs[index - 1] ?? null;
+                    pendingCloseFocus.current = { closedId: device.id, nextTabId: nextTab?.id ?? null };
+                    onClose(device.id);
                   }}
                 >
-                  <MoreHorizontal size={14} aria-hidden />
+                  <X size={12} aria-hidden />
                 </button>
-              ) : null}
-              <button
-                type="button"
-                className="dev-tab-close"
-                aria-label={`Close ${name} tab`}
-                disabled={busy}
-                onClick={() => {
-                  const nextTab = tabs[index + 1] ?? tabs[index - 1] ?? null;
-                  pendingCloseFocus.current = { closedId: device.id, nextTabId: nextTab?.id ?? null };
-                  onClose(device.id);
-                }}
-              >
-                <X size={12} aria-hidden />
-              </button>
-            </div>
-          );
-        })}
+              </div>
+            );
+          })}
+        </div>
         <button
           ref={addButtonRef}
           type="button"
