@@ -22,6 +22,7 @@ use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 
 mod dispatch;
+pub(super) mod proof;
 mod verify;
 
 use dispatch::{auto_binding, task_id_of};
@@ -68,24 +69,24 @@ impl Core {
         if thread.project_id != project {
             return Ok(false);
         }
-        if let Ok(scenario) = self.store.counterexample_scenario(
+        let scenario = self.store.counterexample_scenario(
             project,
             &finding.scenario_id,
             Some(finding.scenario_version),
-        ) {
-            if is_test_scaffolding_fixture(scenario.spec.fixture) {
-                // Calibration and P6 hand-authored pages are test scaffolding, not product defects;
-                // their findings stay for a person and never enter the automatic repair loop.
-                return Ok(false);
-            }
-            if scenario.status == ScenarioStatus::Draft
-                && !self.allows_provisional_counterexample_repair(project, scenario.spec.fixture)
-            {
-                return Ok(false);
-            }
+        )?;
+        let guarded = scenario.status == ScenarioStatus::Draft;
+        if is_test_scaffolding_fixture(scenario.spec.fixture) {
+            // Calibration and P6 hand-authored pages are test scaffolding, not product defects;
+            // their findings stay for a person and never enter the automatic repair loop.
+            return Ok(false);
+        }
+        if scenario.status == ScenarioStatus::Draft
+            && !self.allows_provisional_counterexample_repair(project, scenario.spec.fixture)
+        {
+            return Ok(false);
         }
         let (owner, verifier) = self
-            .counterexample_auto_repair_bots(project)
+            .counterexample_auto_repair_bots(project, guarded)
             .await
             .map_err(|error| CoreError::Invalid(error.message))?;
         // Claim after waiting for the dispatch lock and roster, before assigning the task.
@@ -93,8 +94,8 @@ impl Core {
             return Ok(false);
         }
         let verifier_id = verifier.id.clone();
-        let prompt = repair_prompt(&finding, &owner, &verifier_id);
-        let task_id = format!("task-{}", new_id());
+        let mut prompt = repair_prompt(&finding, &owner, &verifier_id);
+        let task_id = proof::owner_task(guarded, &mut prompt);
         // Record the finding's task link before queueing the background task. Once queued, the
         // task can settle immediately, so the link must already exist; a queue failure rolls the
         // finding back to Open instead of leaving an assigned finding with no task.
@@ -188,49 +189,10 @@ impl Core {
         Ok(true)
     }
 
-    /// Called for every settled channel bot task. A task linked to a finding advances the loop:
-    /// the owner's task queues the independent verifier; the verifier's task claims and runs the
-    /// fresh verification. Unrelated tasks are ignored.
-    pub(crate) fn counterexample_task_settled(self: &Arc<Self>, task_id: &str) {
-        let task_id = task_id.to_owned();
-        let core = self.clone();
-        tokio::spawn(async move {
-            for attempt in 0..16 {
-                match core.counterexample_handle_task_settled(&task_id).await {
-                    Ok(true) => return,
-                    Ok(false) if attempt < 15 => tokio::task::yield_now().await,
-                    Ok(false) => return,
-                    Err(error) => {
-                        tracing::warn!(%error, task = %task_id, "could not advance a Counterexample repair task");
-                        return;
-                    }
-                }
-            }
-        });
-    }
-
-    async fn counterexample_handle_task_settled(self: &Arc<Self>, task_id: &str) -> Result<bool> {
-        let Some(finding) = self.store.counterexample_finding_by_task(task_id)? else {
-            return Ok(false);
-        };
-        let Some(assignment) = finding.assignment.as_ref() else {
-            return Ok(true);
-        };
-        if assignment.task_id.as_deref() == Some(task_id) && finding.state == FindingState::Assigned
-        {
-            self.counterexample_dispatch_verifier(&finding).await?;
-        } else if assignment.verifier_task_id.as_deref() == Some(task_id)
-            && finding.state == FindingState::Verifying
-        {
-            self.counterexample_verify_with_runs(&finding, task_id)
-                .await?;
-        }
-        Ok(true)
-    }
-
     async fn counterexample_dispatch_verifier(
         self: &Arc<Self>,
         finding: &CounterexampleFinding,
+        commit: Option<String>,
     ) -> Result<()> {
         let project = finding.project_id.clone();
         self.counterexample_access(&project)?;
@@ -272,13 +234,18 @@ impl Core {
             .counterexample_repair_bots(&project, &owner_id, &verifier_id)
             .await
             .map_err(|error| CoreError::Invalid(error.message))?;
-        let prompt = verifier_prompt(&current, &owner, &verifier);
-        let verifier_task = format!("task-{}", new_id());
+        if proof::guarded(&current) && !self.current_repair_reviewer(&thread, &verifier) {
+            return self
+                .block_repair_task(&current, assignment.task_id.as_deref().unwrap_or_default());
+        }
+        let mut prompt = verifier_prompt(&current, &owner, &verifier);
+        let verifier_task = proof::verifier_task(&mut prompt, commit.as_deref());
         // Record the verifier task before queueing so a fast split-settle cannot miss the link.
-        let claimed = self.store.counterexample_transition_finding(
+        let claimed = self.store.counterexample_transition_for_repair(
             &project,
             &current.id,
             "verifier-dispatch",
+            self.repair_guard(&current)?,
             |row| {
                 if row.state != FindingState::Assigned {
                     return Ok(());
@@ -289,12 +256,28 @@ impl Core {
                 if assignment.verifier_task_id.is_some() || assignment.verification_started {
                     return Ok(());
                 }
+                if assignment.task_id != finding.assignment.as_ref().and_then(|a| a.task_id.clone())
+                {
+                    return Ok(());
+                }
+                if commit.is_some() && assignment.note != commit {
+                    return Err(CoreError::Stale("Repair revision changed.".into()));
+                }
                 assignment.verifier_task_id = Some(verifier_task.clone());
                 assignment.verification_started = false;
                 row.state = FindingState::Verifying;
                 Ok(())
             },
-        )?;
+        );
+        let claimed = match claimed {
+            Err(CoreError::Stale(_)) if proof::guarded(&current) => {
+                return self.block_repair_task(
+                    &current,
+                    assignment.task_id.as_deref().unwrap_or_default(),
+                );
+            }
+            other => other?,
+        };
         if claimed.state != FindingState::Verifying
             || claimed
                 .assignment
@@ -454,7 +437,11 @@ impl Core {
                 return Err(CoreError::Invalid(error.message));
             }
         };
-        let task_id = format!("task-{}", new_id());
+        let mut prompt = repair_prompt(&current, &owner, &verifier.id);
+        let guarded = previous_task_id
+            .as_deref()
+            .is_some_and(proof::isolated_repair);
+        let task_id = proof::owner_task(guarded, &mut prompt);
         let linked = match self.store.counterexample_transition_finding(
             project,
             finding_id,
@@ -468,6 +455,9 @@ impl Core {
                 };
                 if assignment.task_id.is_some() || assignment.verification_started {
                     return Ok(());
+                }
+                if guarded {
+                    assignment.note = None;
                 }
                 assignment.task_id = Some(task_id.clone());
                 assignment.verifier_task_id = None;
@@ -497,7 +487,7 @@ impl Core {
         {
             return Ok(());
         }
-        let prompt = repair_prompt(&current, &owner, &verifier.id);
+
         let binding = auto_binding(&thread, format!("counterexample-repair-{}", new_id()));
         let dispatched = self
             .crew_delegate_tool_with_options(

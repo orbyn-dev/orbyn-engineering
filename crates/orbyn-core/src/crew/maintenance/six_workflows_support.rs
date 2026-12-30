@@ -8,7 +8,6 @@ use workflow_history::stage_redial_fixture;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
@@ -30,7 +29,7 @@ use crate::crew::counterexamples::immunity::{
     OwnerSlot, RulePattern, ScheduleKind, Terminal, TransferSchedule,
 };
 use crate::crew::fixtures;
-use crate::error::{CoreError, Result};
+use crate::error::Result;
 use crate::governance::approvals::RunScope;
 use crate::testing::{git, run_git};
 use crate::tools::mcp::McpBinding;
@@ -75,13 +74,10 @@ impl EngineDriver for BridgeDriver {
     }
     async fn start_run(
         &self,
-        _: RunSpec,
-        _: tokio::sync::mpsc::Sender<EngineEvent>,
+        spec: RunSpec,
+        tx: tokio::sync::mpsc::Sender<EngineEvent>,
     ) -> Result<RunHandle> {
-        if self.0.auto_fix.load(Ordering::SeqCst) {
-            self.0.pass.store(true, Ordering::SeqCst);
-        }
-        Err(CoreError::Invalid("unexpected".into()))
+        Ok(self.0.start_worker(spec, tx))
     }
 }
 

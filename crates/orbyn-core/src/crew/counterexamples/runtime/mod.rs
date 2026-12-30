@@ -21,7 +21,7 @@ mod events;
 mod replay;
 
 pub(super) use convert::{engine_spec, summary_for};
-pub(super) use replay::execute_schedule;
+pub(super) use replay::{RepairBuild, execute_schedule_on_build};
 
 use super::runner::ScenarioRunner;
 use crate::app::Core;
@@ -279,7 +279,7 @@ impl Core {
         let admitted = run.clone();
         if let Some(stop) = await_inline_stop {
             let fut = self.clone().counterexample_finish(
-                run, scenario, spec, plans, budget, cancel, runner, expected, None,
+                run, scenario, spec, plans, budget, cancel, runner, expected, None, true,
             );
             tokio::pin!(fut);
             tokio::select! {
@@ -306,6 +306,7 @@ impl Core {
                     runner,
                     expected,
                     job_key_clone,
+                    false,
                 )
                 .await
             {
@@ -327,6 +328,7 @@ impl Core {
         runner: Arc<dyn ScenarioRunner>,
         expected: RunnerIdentity,
         provisional_job_key: Option<String>,
+        scheduled: bool,
     ) -> Result<()> {
         let started_at = Instant::now();
         let deadline = started_at + Duration::from_millis(budget.budget_ms);
@@ -348,6 +350,7 @@ impl Core {
             outcome,
             elapsed_secs,
             provisional_job_key.as_deref(),
+            scheduled,
         )
         .await
     }
@@ -384,6 +387,7 @@ impl Core {
         outcome: ReplayOutcome,
         elapsed_secs: u32,
         provisional_job_key: Option<&str>,
+        scheduled: bool,
     ) -> Result<()> {
         let finished = now();
         let current = self
@@ -508,6 +512,11 @@ impl Core {
                     Some(run.revision.clone()),
                     "counterexample_settle",
                 );
+            }
+            // Continuous revalidation has an ObserveCheck grant only. Persist its finding,
+            // but never hand an Active scenario to the standalone repair dispatcher.
+            if scheduled {
+                return Ok(());
             }
             let core = self.clone();
             let (project, finding_id) = (created.project_id, created.id);

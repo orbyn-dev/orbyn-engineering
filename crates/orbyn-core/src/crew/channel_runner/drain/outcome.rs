@@ -316,7 +316,10 @@ impl Core {
                     "could not append crew bot outcome event to parent thread"
                 );
             }
-            self.counterexample_task_settled(task_id);
+            self.counterexample_task_settled(
+                task_id,
+                status == "Done" && child_run.is_some_and(|run| run.state == RunState::Completed),
+            );
             return;
         }
         let mut body = match (error, summary) {
@@ -357,7 +360,10 @@ impl Core {
         }
         // A task linked to a Counterexamples finding advances the bounded repair and independent
         // verification loop; every other task is ignored by the lookup.
-        self.counterexample_task_settled(task_id);
+        self.counterexample_task_settled(
+            task_id,
+            status == "Done" && child_run.is_some_and(|run| run.state == RunState::Completed),
+        );
     }
 
     fn parent_bot_outcome_is_tool_only(

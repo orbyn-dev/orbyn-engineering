@@ -40,7 +40,7 @@ fn policy(e: &PilotEnv, m: Mode, wfs: &[Wf], c: u32, q: Option<(u8, u8)>) {
         .unwrap();
 }
 
-fn corr(e: &PilotEnv, run_id: &str, text: &str) {
+pub(super) fn corr(e: &PilotEnv, run_id: &str, text: &str) {
     let id = format!("{run_id}:prompt");
     let st = &e.core.store;
     let role = "user".to_owned();

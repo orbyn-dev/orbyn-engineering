@@ -8,6 +8,7 @@
 //! become a pass. Futures stays synthetic and separate.
 
 mod automation;
+pub(crate) use automation::proof::{isolated_repair, repair_verifier};
 #[cfg(test)]
 #[path = "automation/tests.rs"]
 mod automation_tests;

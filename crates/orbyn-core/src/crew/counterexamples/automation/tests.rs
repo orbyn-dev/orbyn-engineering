@@ -323,3 +323,37 @@ async fn passing_unseen_variation_and_scenario_runs_verify_the_finding_with_runs
     );
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn provisional_verifier_must_still_be_a_read_only_reviewer_at_launch() {
+    use orbyn_contracts::CrewBotRole;
+    let dir = TempDir::new();
+    let (core, project, thread) = setup_team(&dir).await;
+    let mut profile = super::test_support::team_profile(&project);
+    profile.roster[0].worktree_isolated = true;
+    core.crew_save_project_profile(&project, profile.clone())
+        .await
+        .unwrap();
+    let (_, queued) = core
+        .counterexample_auto_repair_bots(&project, true)
+        .await
+        .unwrap();
+    assert!(core.current_repair_reviewer(&thread, &queued));
+
+    profile.roster[1].role = CrewBotRole::Builder;
+    core.crew_save_project_profile(&project, profile)
+        .await
+        .unwrap();
+    assert!(!core.current_repair_reviewer(&thread, &queued));
+    assert!(
+        core.counterexample_auto_repair_bots(&project, true)
+            .await
+            .is_err()
+    );
+    let (_, fallback) = core
+        .counterexample_auto_repair_bots(&project, false)
+        .await
+        .unwrap();
+    assert_eq!(fallback.role, CrewBotRole::Builder);
+    core.runs.shutdown().await;
+}

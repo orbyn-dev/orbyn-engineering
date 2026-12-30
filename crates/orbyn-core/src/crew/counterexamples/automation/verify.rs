@@ -10,7 +10,7 @@ use orbyn_crew::counterexamples::{Budget as EngineBudget, generate_schedules, un
 use tokio::sync::watch;
 
 use super::super::finding::MAX_FAILED_REPAIRS;
-use super::super::runtime::{engine_spec, execute_schedule, summary_for};
+use super::super::runtime::{RepairBuild, engine_spec, execute_schedule_on_build, summary_for};
 use crate::app::Core;
 use crate::error::Result;
 use crate::util::{new_id, now};
@@ -31,10 +31,12 @@ impl Core {
     ) -> Result<()> {
         let project = finding.project_id.clone();
         self.counterexample_access(&project)?;
-        let claimed = self.store.counterexample_transition_finding(
+        let mut started = false;
+        let claimed = self.store.counterexample_transition_for_repair(
             &project,
             &finding.id,
             "verification-start",
+            self.repair_guard(finding)?,
             |row| {
                 if row.state != FindingState::Verifying {
                     return Ok(());
@@ -48,15 +50,22 @@ impl Core {
                     return Ok(());
                 }
                 assignment.verification_started = true;
+                started = true;
                 Ok(())
             },
-        )?;
+        );
+        let claimed = match claimed {
+            Err(crate::error::CoreError::Stale(_)) if super::proof::guarded(finding) => {
+                return self.block_repair_task(finding, verifier_task_id);
+            }
+            other => other?,
+        };
         let claimed_now = claimed.state == FindingState::Verifying
             && claimed.assignment.as_ref().is_some_and(|assignment| {
                 assignment.verifier_task_id.as_deref() == Some(verifier_task_id)
                     && assignment.verification_started
             });
-        if !claimed_now {
+        if !started || !claimed_now {
             return Ok(());
         }
         let started_verify = std::time::Instant::now();
@@ -216,17 +225,63 @@ impl Core {
             version: capabilities.version.clone(),
             digest: capabilities.digest.clone(),
         };
-        let revision = self
-            .scenario_revision(project, finding.thread_id.as_deref())
-            .await
-            .unwrap_or_else(|_| "runner".into());
+        let mut build = if super::proof::guarded(finding) {
+            if !capabilities.supports_variants {
+                return Ok(None);
+            }
+            let (variant, tree) = self.repair_variant(finding).await?;
+            Some(RepairBuild {
+                variant,
+                tree,
+                observed: None,
+            })
+        } else {
+            None
+        };
+        let revision = if let Some(build) = &build {
+            let Some(commit) = build.variant.a.revision.clone() else {
+                return Ok(None);
+            };
+            commit
+        } else {
+            self.scenario_revision(project, finding.thread_id.as_deref())
+                .await?
+        };
         let timeout_ms = VERIFY_SINGLE_TIMEOUT_MS.min(budget.budget_ms);
         let mut executions = Vec::new();
         let mut passed = true;
+        let guard = self.repair_guard(finding)?;
         for schedule in [&base, &unseen] {
             let (_cancel_tx, cancel_rx) = watch::channel(false);
-            let executed = match execute_schedule(
-                &runner, &scenario, &spec, schedule, timeout_ms, cancel_rx, &expected,
+            if guard.is_some() {
+                // An unchanged row makes this a check only. A pause during the first replay
+                // permanently cancels this job even if maintenance has since resumed.
+                self.store.counterexample_transition_for_repair(
+                    project,
+                    &finding.id,
+                    "verification-check",
+                    guard.clone(),
+                    |row| {
+                        if row.state != FindingState::Verifying
+                            || row.assignment != finding.assignment
+                        {
+                            return Err(crate::error::CoreError::Stale(
+                                "Verifier task changed.".into(),
+                            ));
+                        }
+                        Ok(())
+                    },
+                )?;
+            }
+            let executed = match execute_schedule_on_build(
+                &runner,
+                &scenario,
+                &spec,
+                schedule,
+                timeout_ms,
+                cancel_rx,
+                &expected,
+                build.as_mut(),
             )
             .await
             {
@@ -336,7 +391,7 @@ impl Core {
             .and_then(|assignment| assignment.verifier_task_id.clone());
         let mut just_escalated = false;
         let mut redispatch = false;
-        let updated = self.store.counterexample_transition_finding(
+        let updated = self.store.counterexample_transition_for_repair(
             &project,
             &finding.id,
             if passed {
@@ -344,6 +399,7 @@ impl Core {
             } else {
                 "verify-auto-fail"
             },
+            self.repair_guard(finding)?,
             |row| {
                 if row.state != FindingState::Verifying {
                     return Ok(());
@@ -377,7 +433,13 @@ impl Core {
                 }
                 Ok(())
             },
-        )?;
+        );
+        let updated = match updated {
+            Err(crate::error::CoreError::Stale(_)) if super::proof::guarded(finding) => {
+                return self.block_repair_task(finding, verifier_task_id);
+            }
+            other => other?,
+        };
         if updated.state == FindingState::Verified {
             self.settle_autonomous_counterexample_job(
                 &project,
