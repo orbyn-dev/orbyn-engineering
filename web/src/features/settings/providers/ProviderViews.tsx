@@ -1,5 +1,5 @@
 import { ChevronLeft } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent as ReactFocusEvent } from "react";
 import { api, importHistorySession, scanHistory } from "../api";
 import type { HistoryScan } from "../../../generated/HistoryScan";
 import type { HistorySession } from "../../../generated/HistorySession";
@@ -10,6 +10,157 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
 import { Empty, Loading } from "../../../product/ui/states";
 import { folderName, historyKey, SessionPickTable } from "../../../product/ui/SessionPickTable";
+
+export function formatRegistryClock(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+export function staleRegistryAlert(scope: string, errorMessage: string | undefined, at: number | null): string {
+  const src = at !== null ? `from ${formatRegistryClock(at)}` : "from the last successful load";
+  return `${scope} ${errorMessage ? `${errorMessage} ` : ""}Showing the previous result ${src}.`;
+}
+
+export function staleRegistryCaption(at: number | null, empty = false): string {
+  const src = at !== null ? `from ${formatRegistryClock(at)}` : "from the last successful load";
+  return `Stale · showing ${empty ? "the previous empty result" : "previous results"} ${src} because the last refresh failed.`;
+}
+
+const isFocusLost = (el: Element | null) => !el || el === document.body || el === document.documentElement || !el.isConnected;
+const canFocus = (el: HTMLElement | null): el is HTMLElement =>
+  Boolean(el && el.isConnected && !(el as HTMLButtonElement).disabled && !el.closest("[hidden], [inert]"));
+
+function focusControl(el: HTMLElement): void {
+  el.focus({ preventScroll: true });
+  if (document.activeElement === el) el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+/** Preserves focus across registry Refresh/Recheck and Retry cycles without stealing deliberate moves. */
+export function useRegistryRetryFocus({ isError, busy, error, onRetry, onRefresh }: {
+  isError: boolean; busy: boolean; error: unknown; onRetry: () => void; onRefresh: () => void;
+}) {
+  const recoverRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef<"refresh" | "retry" | null>(null);
+  const movedRef = useRef(false);
+  const retryOwnedRef = useRef(false);
+  const blurSeqRef = useRef(0);
+  const blurPendingRef = useRef<HTMLButtonElement | null>(null);
+  const windowBlurredRef = useRef(false);
+  const prevRef = useRef({ isError, busy, error, retrySeq: 0 });
+  const [retrySeq, setRetrySeq] = useState(0);
+  const callbacksRef = useRef({ onRetry, onRefresh });
+  useLayoutEffect(() => { callbacksRef.current = { onRetry, onRefresh }; });
+
+  useLayoutEffect(() => {
+    windowBlurredRef.current = false;
+    const onWinBlur = () => { windowBlurredRef.current = true; };
+    const onWinFocus = () => { windowBlurredRef.current = false; };
+    const onFocusIn = (event: FocusEvent) => {
+      windowBlurredRef.current = false;
+      const target = event.target;
+      if (!(target instanceof Element) || isFocusLost(target)) return;
+      if (target === retryRef.current) {
+        blurSeqRef.current += 1; blurPendingRef.current = null; retryOwnedRef.current = true;
+        if (pendingRef.current === "refresh") movedRef.current = true;
+        return;
+      }
+      retryOwnedRef.current = false;
+      if (target === recoverRef.current) {
+        if (pendingRef.current === "retry") movedRef.current = true;
+        else if (pendingRef.current === "refresh") movedRef.current = false;
+      } else if (pendingRef.current) movedRef.current = true;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || event.pointerType === "touch") return;
+      const target = event.target as Node | null;
+      if (target && (retryRef.current?.contains(target) || recoverRef.current?.contains(target))) return;
+      if (document.activeElement !== retryRef.current) {
+        retryOwnedRef.current = false;
+        if (pendingRef.current === "retry") movedRef.current = true;
+      }
+      if (document.activeElement !== recoverRef.current && pendingRef.current === "refresh") movedRef.current = true;
+    };
+    window.addEventListener("blur", onWinBlur);
+    window.addEventListener("focus", onWinFocus);
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      blurSeqRef.current += 1;
+      window.removeEventListener("blur", onWinBlur);
+      window.removeEventListener("focus", onWinFocus);
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const prev = prevRef.current;
+    const pendingBlur = blurPendingRef.current;
+    if (prev.isError && !isError && pendingBlur?.isConnected && !pendingBlur.disabled
+      && !windowBlurredRef.current && document.activeElement !== pendingBlur) {
+      retryOwnedRef.current = false; blurPendingRef.current = null;
+    }
+    prevRef.current = { isError, busy, error, retrySeq };
+    if (isError && busy) return;
+    const lost = isFocusLost(document.activeElement);
+    const reset = () => { pendingRef.current = null; movedRef.current = false; };
+    if (prev.isError && !isError) {
+      const restore = (!movedRef.current && pendingRef.current !== null) || retryOwnedRef.current;
+      retryOwnedRef.current = false; blurPendingRef.current = null;
+      if (busy && restore) {
+        pendingRef.current = "refresh";
+        movedRef.current = false;
+      } else {
+        reset();
+        if (restore && lost && canFocus(recoverRef.current)) focusControl(recoverRef.current);
+      }
+    } else if (isError && pendingRef.current === "retry" && ((prev.busy && !busy) || error !== prev.error || retrySeq !== prev.retrySeq)) {
+      const moved = movedRef.current; reset();
+      if (!moved && lost && canFocus(retryRef.current)) focusControl(retryRef.current);
+    } else if (!busy && prev.busy && pendingRef.current === "refresh") {
+      const moved = movedRef.current; reset();
+      if (!moved && lost && canFocus(recoverRef.current)) focusControl(recoverRef.current);
+    }
+  }, [isError, busy, error, retrySeq]);
+
+  const start = useCallback((kind: "refresh" | "retry", el: HTMLButtonElement | null, run: () => void) => {
+    if (busy) return;
+    const active = document.activeElement;
+    pendingRef.current = (el !== null && active === el) || isFocusLost(active) ? kind : null;
+    movedRef.current = false;
+    if (kind === "retry") setRetrySeq((seq) => seq + 1);
+    run();
+  }, [busy]);
+  const onRefreshClick = useCallback(() => start("refresh", recoverRef.current, callbacksRef.current.onRefresh), [start]);
+  const onRetryClick = useCallback(() => start("retry", retryRef.current, callbacksRef.current.onRetry), [start]);
+  const onRetryFocus = useCallback(() => {
+    windowBlurredRef.current = false; blurSeqRef.current += 1; blurPendingRef.current = null; retryOwnedRef.current = true;
+  }, []);
+  const onRetryBlur = useCallback((event: ReactFocusEvent<HTMLButtonElement>) => {
+    const target = event.currentTarget, related = event.relatedTarget;
+    if (related instanceof Node && related !== target) {
+      blurSeqRef.current += 1; blurPendingRef.current = null; retryOwnedRef.current = false;
+      if (pendingRef.current === "retry") movedRef.current = true;
+      return;
+    }
+    if (related !== null || !target.isConnected || target.disabled || windowBlurredRef.current || document.activeElement === target) return;
+    const token = ++blurSeqRef.current;
+    blurPendingRef.current = target;
+    queueMicrotask(() => {
+      if (blurSeqRef.current !== token) return;
+      if (blurPendingRef.current === target) blurPendingRef.current = null;
+      if (!windowBlurredRef.current && target.isConnected && !target.disabled && document.activeElement !== target) {
+        retryOwnedRef.current = false;
+        if (pendingRef.current === "retry") movedRef.current = true;
+      }
+    });
+  }, []);
+
+  return {
+    refreshProps: { ref: recoverRef, onClick: onRefreshClick },
+    retryProps: { ref: retryRef, onClick: onRetryClick, onFocus: onRetryFocus, onBlur: onRetryBlur },
+  };
+}
 
 
 export function BackBar({
