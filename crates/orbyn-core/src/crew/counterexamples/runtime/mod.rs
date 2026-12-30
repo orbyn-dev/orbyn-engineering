@@ -21,7 +21,7 @@ mod events;
 mod replay;
 
 pub(super) use convert::{engine_spec, summary_for};
-pub(super) use replay::execute_schedule;
+pub(super) use replay::{RepairBuild, execute_schedule_on_build};
 
 use super::runner::ScenarioRunner;
 use crate::app::Core;

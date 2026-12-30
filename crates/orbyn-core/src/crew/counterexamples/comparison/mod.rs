@@ -8,7 +8,7 @@
 //! comparison, and an incomplete four-version observation is inconclusive, never a pass.
 
 mod decide;
-mod observed;
+pub(super) mod observed;
 mod run;
 mod support;
 #[cfg(test)]

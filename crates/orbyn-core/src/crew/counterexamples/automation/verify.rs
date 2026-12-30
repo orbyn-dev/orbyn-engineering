@@ -10,7 +10,7 @@ use orbyn_crew::counterexamples::{Budget as EngineBudget, generate_schedules, un
 use tokio::sync::watch;
 
 use super::super::finding::MAX_FAILED_REPAIRS;
-use super::super::runtime::{engine_spec, execute_schedule, summary_for};
+use super::super::runtime::{RepairBuild, engine_spec, execute_schedule_on_build, summary_for};
 use crate::app::Core;
 use crate::error::Result;
 use crate::util::{new_id, now};
@@ -31,6 +31,7 @@ impl Core {
     ) -> Result<()> {
         let project = finding.project_id.clone();
         self.counterexample_access(&project)?;
+        let mut started = false;
         let claimed = self.store.counterexample_transition_finding(
             &project,
             &finding.id,
@@ -48,6 +49,7 @@ impl Core {
                     return Ok(());
                 }
                 assignment.verification_started = true;
+                started = true;
                 Ok(())
             },
         )?;
@@ -56,7 +58,7 @@ impl Core {
                 assignment.verifier_task_id.as_deref() == Some(verifier_task_id)
                     && assignment.verification_started
             });
-        if !claimed_now {
+        if !started || !claimed_now {
             return Ok(());
         }
         let started_verify = std::time::Instant::now();
@@ -216,17 +218,42 @@ impl Core {
             version: capabilities.version.clone(),
             digest: capabilities.digest.clone(),
         };
-        let revision = self
-            .scenario_revision(project, finding.thread_id.as_deref())
-            .await
-            .unwrap_or_else(|_| "runner".into());
+        let mut build = if super::proof::guarded(finding) {
+            if !capabilities.supports_variants {
+                return Ok(None);
+            }
+            let (variant, tree) = self.repair_variant(finding).await?;
+            Some(RepairBuild {
+                variant,
+                tree,
+                observed: None,
+            })
+        } else {
+            None
+        };
+        let revision = if let Some(build) = &build {
+            let Some(commit) = build.variant.a.revision.clone() else {
+                return Ok(None);
+            };
+            commit
+        } else {
+            self.scenario_revision(project, finding.thread_id.as_deref())
+                .await?
+        };
         let timeout_ms = VERIFY_SINGLE_TIMEOUT_MS.min(budget.budget_ms);
         let mut executions = Vec::new();
         let mut passed = true;
         for schedule in [&base, &unseen] {
             let (_cancel_tx, cancel_rx) = watch::channel(false);
-            let executed = match execute_schedule(
-                &runner, &scenario, &spec, schedule, timeout_ms, cancel_rx, &expected,
+            let executed = match execute_schedule_on_build(
+                &runner,
+                &scenario,
+                &spec,
+                schedule,
+                timeout_ms,
+                cancel_rx,
+                &expected,
+                build.as_mut(),
             )
             .await
             {

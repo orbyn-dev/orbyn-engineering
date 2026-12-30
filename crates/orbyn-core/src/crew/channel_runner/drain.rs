@@ -345,11 +345,15 @@ impl Core {
                     continue;
                 }
             };
-            let isolated_dispatch = parallel::requires_isolation(&item.task_id);
+            let repair = crate::crew::counterexamples::isolated_repair(&item.task_id);
+            let isolated_dispatch = repair || parallel::requires_isolation(&item.task_id);
             match self.store.project(project_id) {
                 Ok(project) if project.trusted => {
                     if isolated_dispatch
                         && (!self.config.crew_writer_worktrees
+                            || (repair
+                                && (!bot_cfg.worktree_isolated
+                                    || !super::is_writer_bot_config(bot_cfg)))
                             || self.ready_team_profile_for_thread(&parent_thread).is_none()
                             || resolve_nested_target_repo(
                                 Path::new(&project.path),
@@ -436,6 +440,21 @@ impl Core {
                                 &item.task_id,
                                 Some(bot_cfg),
                                 "A parallel Builder must run outside the lead's checkout.",
+                            );
+                            continue;
+                        }
+                        if repair
+                            && let Err(error) = self
+                                .freeze_repair_checkout(&item.task_id, &bot_id, &wt.path)
+                                .await
+                        {
+                            self.fail_acquiring(
+                                &thread_id,
+                                project_id,
+                                &bot_id,
+                                &item.task_id,
+                                Some(bot_cfg),
+                                &error.public_message(),
                             );
                             continue;
                         }

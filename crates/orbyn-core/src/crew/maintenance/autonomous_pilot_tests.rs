@@ -14,7 +14,7 @@ use super::autonomous_pilot_support::{PilotEnv, PilotRunner, wait_until};
 use crate::agents::driver::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog, RunHandle, RunSpec,
 };
-use crate::error::{CoreError, Result};
+use crate::error::Result;
 
 pub(super) struct PilotDriver(pub(super) Arc<PilotRunner>);
 
@@ -49,11 +49,8 @@ impl EngineDriver for PilotDriver {
     async fn models(&self) -> Result<Option<ModelCatalog>> {
         Ok(Some(ModelCatalog::engine(Vec::new())))
     }
-    async fn start_run(&self, _: RunSpec, _: mpsc::Sender<EngineEvent>) -> Result<RunHandle> {
-        if self.0.auto_fix.load(Ordering::SeqCst) {
-            self.0.pass.store(true, Ordering::SeqCst);
-        }
-        Err(CoreError::Invalid("unexpected".into()))
+    async fn start_run(&self, spec: RunSpec, tx: mpsc::Sender<EngineEvent>) -> Result<RunHandle> {
+        Ok(self.0.start_worker(spec, tx))
     }
 }
 
@@ -105,6 +102,11 @@ async fn unattended_counterexamples_pilot_end_to_end() {
     let ver = finding.verification.unwrap();
     assert!(ver.passed && ver.run_id.is_some() && ver.variation_run_id.is_some());
 
+    for id in [ver.run_id.unwrap(), ver.variation_run_id.unwrap()] {
+        let proof = env.wait_run(&id).await;
+        assert_ne!(proof.revision, env.head);
+        assert_eq!(Some(proof.revision.as_str()), assign.note.as_deref());
+    }
     let briefing = env.core.crew_return_briefing(&env.project).unwrap();
     assert!(
         briefing
@@ -333,5 +335,31 @@ async fn cancellation_while_waiting_for_repair_dispatch_prevents_assignment() {
     assert!(!job.had_external_side_effect);
     assert!(env.wait_finding(&run.id).await.assignment.is_none());
     drop(guard);
+    env.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn passing_observations_from_an_unrelated_commit_cannot_verify_a_repair() {
+    let env = PilotEnv::open_with(false, true, |r| Arc::new(PilotDriver(r))).await;
+    env.set_mode(AutonomousMaintenanceMode::Autonomous);
+    env.runner.wrong_build.store(true, Ordering::SeqCst);
+    let scenario = env.draft("Mismatched repair build");
+    let run = env.start_provisional(&scenario).await.unwrap();
+    wait_until(
+        || {
+            env.core
+                .store
+                .counterexample_finding_for_run(&env.project, &run.id)
+                .unwrap()
+                .is_some_and(|f| f.state == FindingState::Escalated)
+        },
+        "blocked verification",
+    )
+    .await;
+    let finding = env.wait_finding(&run.id).await;
+    assert!(env.runner.pass.load(Ordering::SeqCst));
+    assert!(finding.verification.is_none());
+    assert_eq!(finding.attempts, 0);
+    assert!(finding.assignment.unwrap().note.is_some());
     env.core.runs.shutdown().await;
 }

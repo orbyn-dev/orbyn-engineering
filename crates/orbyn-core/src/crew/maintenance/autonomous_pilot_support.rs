@@ -17,7 +17,7 @@ use orbyn_contracts::{
 use serde_json::json;
 use tokio::sync::watch;
 
-use crate::agents::driver::EngineDriver;
+use crate::agents::driver::{EngineDriver, EngineEvent, EngineOutcome, RunHandle, RunSpec};
 use crate::app::{Core, CoreConfig};
 use crate::crew::counterexamples::{RunnerFailure, ScenarioRunner, fixture_digest};
 use crate::crew::fixtures;
@@ -29,6 +29,58 @@ pub(super) struct PilotRunner {
     pub(super) auto_fix: AtomicBool,
     pub(super) hold_cancel: AtomicBool,
     pub(super) fail_err: AtomicBool,
+    pub(super) wrong_build: AtomicBool,
+    checkout: std::sync::Mutex<Option<PathBuf>>,
+}
+
+impl PilotRunner {
+    pub(super) fn start_worker(
+        self: &Arc<Self>,
+        spec: RunSpec,
+        tx: tokio::sync::mpsc::Sender<EngineEvent>,
+    ) -> RunHandle {
+        let runner = self.clone();
+        RunHandle {
+            cancel: tokio_util::sync::CancellationToken::new(),
+            input: None,
+            control: None,
+            task: tokio::spawn(async move {
+                if spec.prompt.contains("Commit only your repair") {
+                    let dir = &spec.checkout;
+                    assert!(
+                        dir.join(".git").is_file(),
+                        "repair must run in a linked worktree"
+                    );
+                    std::fs::create_dir_all(dir.join("crates")).unwrap();
+                    std::fs::write(dir.join("crates/repair"), spec.run_id).unwrap();
+                    run_git(dir, &["add", "crates/repair"]);
+                    commit_empty(dir, "repair");
+                    *runner.checkout.lock().unwrap() = Some(dir.clone());
+                    runner
+                        .pass
+                        .store(runner.auto_fix.load(Ordering::SeqCst), Ordering::SeqCst);
+                }
+                let _ = tx
+                    .send(EngineEvent::Finished(EngineOutcome::Completed))
+                    .await;
+            }),
+        }
+    }
+
+    fn observed_tree(&self) -> serde_json::Value {
+        let dir = self.checkout.lock().unwrap().clone().unwrap();
+        let commit = if self.wrong_build.load(Ordering::SeqCst) {
+            "0".repeat(40)
+        } else {
+            run_git(&dir, &["rev-parse", "HEAD"])
+        };
+        let tree = run_git(&dir, &["rev-parse", "HEAD^{tree}"]);
+        json!({
+            "clean": true, "workspace": dir, "commit": commit, "tree": tree,
+            "treeDigest": "a".repeat(64), "binaryDigest": "b".repeat(64), "uiDigest": "c".repeat(64),
+            "buildStamp": { "builder": "pilot", "tree": tree, "commit": commit, "treeDigest": "a".repeat(64) }
+        })
+    }
 }
 
 #[async_trait]
@@ -38,7 +90,7 @@ impl ScenarioRunner for PilotRunner {
         let f2 = fixture_digest(CounterexampleFixture::ReviewsSwitchIdentityFixture);
         Ok(serde_json::from_value(json!({
             "name": "pilot-runner", "version": "1", "digest": "pilot-digest",
-            "maxSchedules": 2, "budgetMs": 120_000, "supportsVariants": false,
+            "maxSchedules": 2, "budgetMs": 120_000, "supportsVariants": true,
             "fixtures": [
                 { "fixture": "reviewsSwitchIdentity", "version": "1", "digest": f1 },
                 { "fixture": "reviewsSwitchIdentityFixture", "version": "1", "digest": f2 }
@@ -84,6 +136,7 @@ impl ScenarioRunner for PilotRunner {
             ("switching", oth)
         };
         Ok(serde_json::from_value(json!({
+            "observedTree": req.variant.as_ref().map(|_| self.observed_tree()),
             "ok": true, "runner": { "name": "pilot-runner", "version": "1", "digest": "pilot-digest" },
             "fixture": req.fixture, "fixtureDigest": fixture_digest(req.fixture), "completed": true, "durationMs": 10,
             "samples": [
@@ -167,6 +220,8 @@ impl PilotEnv {
             auto_fix: AtomicBool::new(auto_fix),
             hold_cancel: AtomicBool::new(false),
             fail_err: AtomicBool::new(false),
+            wrong_build: AtomicBool::new(false),
+            checkout: std::sync::Mutex::new(None),
         });
         let core = Self::wire(dir.path(), watch, &runner, mk_driver);
         let path = dir.path().join("project");
@@ -184,7 +239,7 @@ impl PilotEnv {
             &core,
             fixtures::ThreadSeed::new(&project.id, "Chief", "alpha", &path.to_string_lossy()),
         );
-        let bot = |id: &str, role: &str| json!({ "id": id, "name": id, "role": role, "face_color": "#4F8EF7", "provider": "alpha", "model": "default" });
+        let bot = |id: &str, role: &str| json!({ "id": id, "name": id, "role": role, "worktree_isolated": role == "builder", "face_color": "#4F8EF7", "provider": "alpha", "model": "default" });
         let prof: orbyn_contracts::ProjectCrewProfile = serde_json::from_value(json!({
             "project_id": project.id, "state": "ready", "default_thread_mode": "team",
             "work_mode": "isolated", "roster": [bot("builder", "builder"), bot("reviewer", "reviewer")]

@@ -5662,6 +5662,12 @@ assignment, and a failed-verification attempt limit escalates to the person. A r
 in a Ready project automatically selects one repair owner (a Builder writer first) and a different
 independent verifier (a Reviewer first), dispatches the owner through Crew delegation and records
 the task on the assignment; calibration and P6 test-scaffolding findings stay open for a Person.
+For provisional maintenance repairs the writer must run in an isolated Git worktree.
+Core freezes its clean starting commit before launch and requires a successful task and a
+new clean descendant with a changed tree. The assignment note holds the starting commit,
+then the repair commit when the independent verifier is dispatched. Both tasks must finish
+successfully. Both checks must observe that exact commit and tree with the same build stamp
+through a variant-aware runner. Missing or inconsistent proof escalates without a verdict.
 A queue failure restores the finding to Open, and a failed redispatch after clearing a task link
 escalates with the previous link and a Needs-you row instead of leaving an assigned finding without
 a task. When the owner task settles, the core dispatches the verifier bot;

@@ -503,6 +503,7 @@ impl Core {
     pub(super) async fn counterexample_auto_repair_bots(
         &self,
         project_id: &str,
+        guarded: bool,
     ) -> Result<(CrewBotConfig, CrewBotConfig), CrewError> {
         let profile = self
             .ready_repair_profile(project_id, "automatic repair")
@@ -513,15 +514,23 @@ impl Core {
             .filter(|bot| bot.enabled && !is_chief_bot(bot))
             .cloned()
             .collect();
+        let eligible = |bot: &&CrewBotConfig| {
+            !guarded
+                || (bot.worktree_isolated
+                    && self.config.crew_writer_worktrees
+                    && crate::crew::channel_runner::is_writer_bot_config(bot))
+        };
         let owner = enabled
             .iter()
+            .filter(eligible)
             .find(|bot| bot.role == CrewBotRole::Builder)
             .or_else(|| {
                 enabled
                     .iter()
+                    .filter(eligible)
                     .find(|bot| crate::crew::channel_runner::is_writer_bot_config(bot))
             })
-            .or_else(|| enabled.first())
+            .or_else(|| enabled.first().filter(eligible))
             .cloned()
             .ok_or_else(|| invalid("No enabled specialist bot can own the repair."))?;
         let verifier = enabled
