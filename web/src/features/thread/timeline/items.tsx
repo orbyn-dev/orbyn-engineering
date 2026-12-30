@@ -29,6 +29,7 @@ import { traceTool } from "../../../product/timeline/toolTrace";
 import { turnOutcomeText, workSegments } from "../tools/toolCalls";
 import { PlanRow } from "../trail/PlanRow";
 import { TrailRun, trailKeys } from "../trail/ToolTrail";
+import { revealToolRow } from "../trail/toolRowScroll";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
 import { foldTools, groupIds, ShowAllControl, useExpandReveal } from "./foldControls";
 import { ContextHandoffPill } from "../handoff/ContextHandoffPill";
@@ -382,7 +383,9 @@ export function WorkGroupView({ group, live }: { group: WorkGroup; live: boolean
       onFocus={(event) => {
         const target = event.target as HTMLElement;
         setCopied(false);
-        setFocus(keyboardOnRow(target) ? { copy: target.querySelector("[data-command]") !== null } : null);
+        const keyboard = keyboardOnRow(target);
+        if (keyboard) revealToolRow(target);
+        setFocus(keyboard ? { copy: target.querySelector("[data-command]") !== null } : null);
       }}
       onBlur={() => {
         setFocus(null);
