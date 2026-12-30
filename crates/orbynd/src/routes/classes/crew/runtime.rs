@@ -227,4 +227,24 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/crew/projects/{id}/maintenance/design-frames",
         "Crew Maintenance: person key, local only, Preview, report changed design frames that mark bound features at risk and route DesignChange routines",
     ),
+    (
+        "PUT",
+        "/api/crew/projects/{id}/maintenance/policy",
+        "Crew Maintenance: person key, local only, Preview, configure autonomous engineering maintenance policy",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/pause",
+        "Crew Maintenance: person key, local only, Preview, emergency pause or resume autonomous maintenance and cancel active jobs",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/revoke",
+        "Crew Maintenance: person key, local only, Preview, revoke autonomous maintenance authorization and cancel active jobs",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/trigger",
+        "Crew Maintenance: person key, local only, Preview, evaluate and dispatch a bounded autonomous maintenance trigger",
+    ),
 ];
