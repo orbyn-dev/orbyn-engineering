@@ -125,3 +125,65 @@ describe("HistoryPop as the input-history frames draw it", () => {
     expect(onOuterKeyDown).not.toHaveBeenCalled();
   });
 });
+
+describe("HistoryPop Shift+Tab reverse navigation and forward Tab pick (UX-622)", () => {
+  const now = Date.now();
+  const sample: HistoryEntry[] = [
+    { command: "echo last", ok: true, at: now - 30_000 },
+    { command: "echo middle", ok: true, at: now - 20_000 },
+    { command: "echo first", ok: true, at: now - 10_000 },
+  ];
+  const positions = [
+    { label: "first", downs: 0, query: "", expected: "echo first" },
+    { label: "middle", downs: 1, query: "", expected: "echo middle" },
+    { label: "last", downs: 2, query: "", expected: "echo last" },
+    { label: "no match", downs: 0, query: "no_match_000", expected: null },
+  ] as const;
+
+  for (const scope of ["shell", "project"] as const) {
+    const scopeName = scope === "shell" ? "This shell, widen to this project" : "This project, narrow to this shell";
+
+    it.each(positions)(
+      `moves focus to the scope button on Shift+Tab without picking ($label, ${scope} scope)`,
+      async ({ downs, query }) => {
+        const onPick = vi.fn();
+        const onClose = vi.fn();
+        const user = userEvent.setup();
+        render(<HistoryPop shell={sample} project={sample} scope={scope} onPick={onPick} onClose={onClose} />);
+        const search = screen.getByRole("textbox", { name: "Search history" });
+        expect(search).toHaveFocus();
+        if (query) await user.type(search, query);
+        for (let i = 0; i < downs; i += 1) await user.keyboard("{ArrowDown}");
+
+        await user.tab({ shift: true });
+
+        expect(onPick).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(screen.getByRole("button", { name: scopeName })).toHaveFocus();
+
+        await user.keyboard("{Escape}");
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(onPick).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(positions)(
+      `picks on forward Tab only when a row is highlighted ($label, ${scope} scope)`,
+      async ({ downs, query, expected }) => {
+        const onPick = vi.fn();
+        const onClose = vi.fn();
+        const user = userEvent.setup();
+        render(<HistoryPop shell={sample} project={sample} scope={scope} onPick={onPick} onClose={onClose} />);
+        const search = screen.getByRole("textbox", { name: "Search history" });
+        if (query) await user.type(search, query);
+        for (let i = 0; i < downs; i += 1) await user.keyboard("{ArrowDown}");
+
+        await user.tab();
+
+        if (expected === null) expect(onPick).not.toHaveBeenCalled();
+        else expect(onPick).toHaveBeenCalledExactlyOnceWith(expected);
+        expect(onClose).not.toHaveBeenCalled();
+      },
+    );
+  }
+});

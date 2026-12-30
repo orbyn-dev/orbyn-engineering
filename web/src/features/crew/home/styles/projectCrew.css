@@ -72,3 +72,52 @@
   .project-crew .ny-root { padding: 16px 12px 32px; }
   .project-crew .ch-tabs { max-width: 100%; overflow-x: auto; }
 }
+
+.ch-missing-project {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ch-missing-project-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.ch-missing-project-title {
+  font-size: var(--text-lead);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.ch-missing-project-message {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.5;
+  color: var(--color-textSoft);
+}
+
+.ch-missing-project-picker {
+  display: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  max-width: 320px;
+}
+
+.ch-missing-project-label {
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.ch-missing-project-select {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 420px) {
+  .ch-root.project-crew .ch-missing-project-picker { display: flex; }
+}

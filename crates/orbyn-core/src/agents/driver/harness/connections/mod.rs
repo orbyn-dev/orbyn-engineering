@@ -3,6 +3,7 @@
 
 mod evidence;
 pub use evidence::{ModelEvidence, ProbeBinding};
+mod local;
 mod model_settings;
 pub use model_settings::HarnessModelSettings;
 mod recovery;
@@ -31,7 +32,8 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::driver::harness::credentials::{
-    HarnessCredentialResolver, canonical_harness_credential_ref, validate_secret_value,
+    CredentialStatus, HarnessCredentialResolver, canonical_harness_credential_ref,
+    validate_secret_value,
 };
 use crate::agents::driver::harness::custom_probe::{
     ProbePolicy, ProbeStatus, probe_custom_endpoint_at_revision,
@@ -80,7 +82,7 @@ impl HarnessConnectionsManager {
         let mut profiles: Vec<ManagedProviderProfile> =
             self.load_state()?.profiles.into_values().collect();
         for profile in &mut profiles {
-            self.refresh_has_credential(profile);
+            self.refresh_read_status(profile)?;
         }
         Ok(profiles)
     }
@@ -95,7 +97,7 @@ impl HarnessConnectionsManager {
             .get(profile_id.trim())
             .cloned()
             .ok_or_else(|| HarnessConnectionError::NotFound(profile_id.to_owned()))?;
-        self.refresh_has_credential(&mut profile);
+        self.refresh_read_status(&mut profile)?;
         Ok(profile)
     }
 
@@ -105,7 +107,15 @@ impl HarnessConnectionsManager {
     /// bindings whenever `normalized_route` changes without a new `api_key`.
     pub fn upsert_profile(
         &self,
+        spec: UpsertProfileSpec,
+    ) -> Result<ManagedProviderProfile, HarnessConnectionError> {
+        self.upsert_profile_if_revision(spec, None)
+    }
+
+    pub fn upsert_profile_if_revision(
+        &self,
         mut spec: UpsertProfileSpec,
+        expected_revision: Option<u64>,
     ) -> Result<ManagedProviderProfile, HarnessConnectionError> {
         let api_key = spec.api_key.take();
         if let Some(secret) = api_key.as_ref() {
@@ -117,6 +127,8 @@ impl HarnessConnectionsManager {
         let _guard = self.lock_writes()?;
         let mut state = self.load_state()?;
         let prev = state.profiles.get(spec.profile_id.trim()).cloned();
+        let current_revision = prev.as_ref().map_or(0, |p| p.revision);
+        revision::check(&spec.profile_id, expected_revision, current_revision)?;
 
         let effective_cred_ref = resolve_upsert_credential_ref(
             &spec.profile_id,
@@ -167,6 +179,8 @@ impl HarnessConnectionsManager {
             credential_ref: resolved.credential_ref.clone(),
             credential_revoked: false,
             has_credential: false,
+            credential_status: CredentialStatus::Missing,
+            legacy_key_possible: prev.as_ref().is_some_and(|p| p.legacy_key_possible),
             model_id: resolved.model_id.clone(),
             allowed_models: initial_models,
             model_settings: BTreeMap::new(),
@@ -184,11 +198,8 @@ impl HarnessConnectionsManager {
         };
 
         let mut endpoint_changed = false;
-        let mut switched_away_from_keyed = false;
         if let Some(prev) = prev.as_ref() {
             let route_changed = prev.normalized_route != managed.normalized_route;
-            switched_away_from_keyed = prev.auth_mode != AuthMode::NoneLocalTrusted
-                && managed.auth_mode == AuthMode::NoneLocalTrusted;
             endpoint_changed = route_changed
                 || prev.protocol != managed.protocol
                 || prev.url_mode != managed.url_mode
@@ -196,7 +207,10 @@ impl HarnessConnectionsManager {
                 || prev.explicit_local_trust != managed.explicit_local_trust;
             let cred_changed = prev.credential_ref != managed.credential_ref;
             if endpoint_changed || cred_changed {
-                managed.revision = revision::next(prev.revision)?;
+                managed.revision = revision::next(prev.revision.max(self.retired_revision()?))?;
+                if prev.owns_key() {
+                    managed.credential_status = CredentialStatus::BindingMismatch;
+                }
                 managed.capabilities.max_context_tokens = spec
                     .max_context_tokens
                     .or(prev.capabilities.max_context_tokens);
@@ -210,6 +224,7 @@ impl HarnessConnectionsManager {
                 let probe_inputs_changed = prev.model_id != managed.model_id
                     || prev.extra_headers != managed.extra_headers;
                 managed.revision = prev.revision;
+                managed.credential_status = prev.credential_status;
                 managed.capabilities = prev.capabilities.clone();
                 if spec.max_context_tokens.is_some() {
                     managed.capabilities.max_context_tokens = spec.max_context_tokens;
@@ -252,63 +267,46 @@ impl HarnessConnectionsManager {
         if let Some(previous) = prev.as_ref() {
             managed.retain_evidence(previous);
         }
-        let old_cred_ref = prev.as_ref().and_then(|p| p.credential_ref.clone());
-        let saved_new_secret = if let Some(secret) = api_key {
-            let cred_ref = managed
-                .credential_ref
-                .as_deref()
-                .ok_or_else(|| HarnessConnectionError::InvalidCredential("missing ref".into()))?;
-            self.credentials
-                .save_bound_secret(
-                    cred_ref,
-                    &managed.normalized_route,
-                    managed.revision,
-                    &secret,
-                )
-                .map_err(map_credential_error)?;
-            Some(cred_ref.to_owned())
+        let old = prev.as_ref().and_then(|p| p.credential_ref.as_deref());
+        if let Some(secret) = api_key {
+            self.commit_secret(&mut state, &mut managed, &secret)?;
+            if let Some(old) = old
+                && Some(old) != managed.credential_ref.as_deref()
+            {
+                self.credentials.invalidate_credential_binding(old);
+            }
         } else {
-            None
-        };
-
-        state
-            .profiles
-            .insert(managed.profile_id.clone(), managed.clone());
-        if let Err(err) = self.save_state(&state) {
-            self.rollback_uncommitted_upsert_secret(
-                saved_new_secret.as_deref(),
-                prev.as_ref(),
-                old_cred_ref.as_deref(),
-            );
-            return Err(err);
+            state
+                .profiles
+                .insert(managed.profile_id.clone(), managed.clone());
+            self.save_state(&state)?;
+            self.reconcile_upsert_credentials(&managed, old, endpoint_changed)?;
         }
-
-        self.reconcile_upsert_credentials(
-            &managed,
-            old_cred_ref.as_deref(),
-            saved_new_secret.as_deref(),
-            endpoint_changed,
-            switched_away_from_keyed,
-        );
-
         self.refresh_has_credential(&mut managed);
         Ok(managed)
     }
 
-    pub fn delete_profile(&self, profile_id: &str) -> Result<(), HarnessConnectionError> {
+    pub fn delete_profile_if_revision(
+        &self,
+        profile_id: &str,
+        expected_revision: Option<u64>,
+    ) -> Result<(), HarnessConnectionError> {
         let trimmed = profile_id.trim();
         let _guard = self.lock_writes()?;
         let mut state = self.load_state()?;
         let Some(removed) = state.profiles.remove(trimmed) else {
             return Err(HarnessConnectionError::NotFound(profile_id.to_owned()));
         };
+        revision::check(trimmed, expected_revision, removed.revision)?;
         self.retire_revision(removed.revision)?;
         state.remove_profile_selections(trimmed);
         self.save_state(&state)?;
 
         let canonical = canonical_harness_credential_ref(&removed.profile_id);
-        if let Some(ref canon) = canonical {
-            self.credentials.delete_credential(canon);
+        if let Some(ref canon) = canonical
+            && removed.owns_key()
+        {
+            self.delete_key(canon)?;
         }
         if let Some(cred_ref) = removed.credential_ref.as_deref()
             && canonical.as_deref() != Some(cred_ref)
@@ -318,9 +316,10 @@ impl HarnessConnectionsManager {
         Ok(())
     }
 
-    pub fn revoke_profile_credential(
+    pub fn revoke_profile_credential_if_revision(
         &self,
         profile_id: &str,
+        expected_revision: Option<u64>,
     ) -> Result<ManagedProviderProfile, HarnessConnectionError> {
         let _guard = self.lock_writes()?;
         let mut state = self.load_state()?;
@@ -328,7 +327,12 @@ impl HarnessConnectionsManager {
             .profiles
             .get_mut(profile_id.trim())
             .ok_or_else(|| HarnessConnectionError::NotFound(profile_id.to_owned()))?;
+        revision::check(profile_id.trim(), expected_revision, entry.revision)?;
+        if self.credentials.uses_local_store() && entry.owns_key() {
+            entry.revision = revision::next(entry.revision.max(self.retired_revision()?))?;
+        }
         entry.credential_revoked = true;
+        entry.credential_status = CredentialStatus::Revoked;
         entry.has_credential = false;
         entry.invalidate_probe();
         entry.clear_detected_models();
@@ -336,7 +340,7 @@ impl HarnessConnectionsManager {
         self.save_state(&state)?;
         if let Some(cred_ref) = updated.credential_ref.as_deref() {
             if canonical_harness_credential_ref(&updated.profile_id).as_deref() == Some(cred_ref) {
-                self.credentials.delete_credential(cred_ref);
+                self.delete_key(cred_ref)?;
             } else {
                 self.credentials.revoke_credential(cred_ref);
             }

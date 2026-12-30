@@ -163,6 +163,7 @@ export function StepWatchCard({ watch, inThread = false, onStopSuccess }: {
       target = isUsableControl(rebindRef.current) ? rebindRef.current : firstAction();
     }
     target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "nearest" });
   }, [editing, busy, preview, handoffBlocked, inThread, watch.active, watch.coverage, canReview]);
 
   const restoreAfterPreview = () => {

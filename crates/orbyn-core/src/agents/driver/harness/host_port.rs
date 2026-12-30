@@ -113,7 +113,7 @@ pub struct ReadOnlyHostPort {
     project_id: String,
     run_id: String,
     thread_id: String,
-    checkout: PathBuf,
+    pub(super) scope: WriteScope,
     max_read_bytes: usize,
 }
 
@@ -130,9 +130,14 @@ impl ReadOnlyHostPort {
             project_id,
             run_id,
             thread_id,
-            checkout,
+            scope: checkout_scope(checkout),
             max_read_bytes: DEFAULT_HARNESS_MAX_READ_BYTES,
         }
+    }
+
+    pub(super) fn with_data_dir(mut self, data_dir: Option<PathBuf>) -> Self {
+        self.scope.data_dir = data_dir;
+        self
     }
 
     pub fn with_max_read_bytes(mut self, max_read_bytes: usize) -> Self {
@@ -179,11 +184,11 @@ impl ReadOnlyHostPort {
             Err(reason) => return self.audit_and_deny(proposal, &proposal.name, reason),
         };
 
-        let checkout = self.checkout.clone();
+        let scope = self.scope.clone();
         let max_read_bytes = self.max_read_bytes;
         let path_for_io = path.clone();
         let read_result = tokio::task::spawn_blocking(move || {
-            validate_and_read_file(&checkout, &path_for_io, max_read_bytes)
+            validate_and_read_file(&scope, &path_for_io, max_read_bytes)
         })
         .await;
 
@@ -225,7 +230,7 @@ impl ReadOnlyHostPort {
 
         let thread_ok = match self.store.thread(&self.thread_id) {
             Ok(thread) if thread.project_id == self.project_id => {
-                let checkout = self.checkout.clone();
+                let checkout = self.scope.checkout.clone();
                 let thread_cwd = PathBuf::from(thread.cwd);
                 tokio::task::spawn_blocking(move || {
                     matches!(
@@ -286,8 +291,17 @@ impl HostPort for ReadOnlyHostPort {
     }
 }
 
+pub(super) fn checkout_scope(checkout: PathBuf) -> WriteScope {
+    WriteScope {
+        engine_cwd: checkout.clone(),
+        checkout,
+        excluded: Vec::new(),
+        data_dir: None,
+    }
+}
+
 fn validate_and_read_file(
-    checkout: &Path,
+    scope: &WriteScope,
     path: &str,
     max_read_bytes: usize,
 ) -> Result<String, ReadFileError> {
@@ -300,13 +314,6 @@ fn validate_and_read_file(
         ));
     }
 
-    let scope = WriteScope {
-        checkout: checkout.to_path_buf(),
-        engine_cwd: checkout.to_path_buf(),
-        excluded: Vec::new(),
-        data_dir: None,
-    };
-
     let candidate = scope.checkout.join(relative);
     if reaches_remote(&candidate) {
         return Err(ReadFileError::Denied(
@@ -314,7 +321,7 @@ fn validate_and_read_file(
         ));
     }
 
-    let full_path = inside(&scope, path)
+    let full_path = inside(scope, path)
         .map_err(|_| ReadFileError::Denied("path is outside the checkout scope".into()))?;
 
     let canonical_checkout = crate::util::canonicalize(&scope.checkout)
@@ -350,7 +357,7 @@ fn validate_and_read_file(
         )));
     }
 
-    let (file, opened) = open_inside(&scope, path, &full_path)
+    let (file, opened) = open_inside(scope, path, &full_path)
         .map_err(|_| ReadFileError::Denied("path is outside the checkout scope".into()))?;
     if opened.len() > cap {
         return Err(ReadFileError::Denied(format!(
@@ -366,7 +373,7 @@ fn validate_and_read_file(
             "path resolves outside the checkout scope".into(),
         ));
     };
-    if is_sensitive_path(actual_rel) {
+    if is_sensitive_path(actual_rel) || scope.protects(&actual_path) {
         return Err(ReadFileError::Denied(
             "access to sensitive path is denied".into(),
         ));

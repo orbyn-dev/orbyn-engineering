@@ -69,9 +69,35 @@
 .drow button.dmain:hover:not(:disabled) {
   background: var(--color-hover);
 }
-.drow .dmain > svg {
+.drow .dmain > svg,
+.drow .dhead > svg {
   flex: none;
   color: var(--color-muted);
+}
+/* Non-clickable rows with an inline trailing action wrap value + action onto their own full-width line when narrow. */
+.drow .dmain-wrap {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.drow .dhead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+}
+.drow .dtail {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+.drow .dtail > :not(.dv) {
+  flex: none;
 }
 .drow > :not(.dmain) {
   flex: none;

@@ -3,7 +3,7 @@ import { bridge } from "../../api/bridge";
 import { isRecord } from "../../lib/storage";
 import type { PointChatAction, PointChatView } from "./model";
 import { pointChatChannel } from "./channel";
-import { Panel } from "./Panel";
+import { focusPanelControl, Panel } from "./Panel";
 import "./pointChat.css";
 
 export function PointChatWindow({ session }: { session: string }) {
@@ -67,7 +67,7 @@ export function PointChatWindow({ session }: { session: string }) {
     const node = content.current;
     if (!node) return;
     if (failed && confirmClose) {
-      node.querySelector<HTMLElement>("[data-connect-keep]")?.focus({ preventScroll: true });
+      focusPanelControl(node.querySelector<HTMLElement>("[data-connect-keep]"));
       return;
     }
     const active = document.activeElement;
@@ -75,14 +75,14 @@ export function PointChatWindow({ session }: { session: string }) {
       || (node.contains(active) && active instanceof HTMLElement && "disabled" in active && Boolean((active as HTMLButtonElement).disabled));
     if (!dropped) return;
     if (failed) {
-      node.querySelector<HTMLElement>("[data-connect-retry]")?.focus({ preventScroll: true });
+      focusPanelControl(node.querySelector<HTMLElement>("[data-connect-retry]"));
       return;
     }
     if (view) {
       const target =
         node.querySelector<HTMLElement>("[data-initial]:not(:disabled), textarea:not(:disabled), [data-selection-retry]:not(:disabled)") ??
         node.querySelector<HTMLElement>("button:enabled");
-      target?.focus({ preventScroll: true });
+      focusPanelControl(target);
     }
   }, [failed, confirmClose, view]);
 

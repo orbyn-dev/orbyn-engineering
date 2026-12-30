@@ -69,7 +69,8 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
   const rerun = rerunText(block.command);
   const [reading, setReading] = useState<Reading>({ status: "loading" });
   const [retry, setRetry] = useState(0);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLButtonElement } | null>(null);
+  const suppressMenuClickRef = useRef(false);
   /** The filter bar's text; null while the bar is closed. Empty keeps every line. */
   const [filter, setFilter] = useState<string | null>(null);
   /** The find bar's text; null while the bar is closed. The field keeps its text on no match. */
@@ -294,11 +295,25 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           </IconButton>
           <IconButton
             label="More"
-            pressed={menu !== null}
+            aria-haspopup="menu"
+            aria-expanded={menu !== null}
+            onPointerDown={(event) => {
+              if (event.button === 0) suppressMenuClickRef.current = menu !== null;
+            }}
+            onKeyDown={() => {
+              suppressMenuClickRef.current = false;
+            }}
+            onBlur={() => {
+              suppressMenuClickRef.current = false;
+            }}
             onClick={(event) => {
               event.stopPropagation();
+              if (suppressMenuClickRef.current) {
+                suppressMenuClickRef.current = false;
+                return;
+              }
               const rect = event.currentTarget.getBoundingClientRect();
-              setMenu({ x: rect.left, y: rect.bottom + 4 });
+              setMenu(menu ? null : { x: rect.left, y: rect.bottom + 4, trigger: event.currentTarget });
             }}
           >
             <MoreHorizontal size={14} aria-hidden />
@@ -370,7 +385,7 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           onClose={() => setCrewOpen(false)}
         />
       ) : null}
-      <Presence>{menu ? <Menu x={menu.x} y={menu.y} label="Block menu" items={items} onClose={() => setMenu(null)} /> : null}</Presence>
+      <Presence>{menu ? <Menu x={menu.x} y={menu.y} trigger={menu.trigger} label="Block menu" items={items} onClose={() => setMenu(null)} /> : null}</Presence>
     </div>
   );
 }

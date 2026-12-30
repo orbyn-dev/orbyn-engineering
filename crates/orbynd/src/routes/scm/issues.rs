@@ -9,8 +9,8 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use orbyn_contracts::{
-    CommentIssue, ConnectTracker, CreateIssue, IssueKey, IssueSetStateInput, IssueUpdateInput,
-    ReactIssue, StartIssueThread, TrackerKind,
+    CommentIssue, ConnectTracker, CreateIssue, DismissIssueMatch, IssueKey, IssueSetStateInput,
+    IssueUpdateInput, ReactIssue, StartIssueThread, TrackerKind,
 };
 use orbyn_core::CoreError;
 use orbyn_core::issues::IssueQuery;
@@ -32,6 +32,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/issues/templates", get(templates))
         .route("/api/issues/links", get(links))
         .route("/api/issues/find", get(find))
+        .route("/api/issues/matches", get(matches))
+        .route("/api/issues/matches/dismiss", post(dismiss_match))
+        .route("/api/issues/matches/undismiss", post(undismiss_match))
         .route("/api/issues/draft", get(draft))
         .route("/api/issues/item/create", post(create))
         .route("/api/issues/item/comment", post(comment))
@@ -52,6 +55,15 @@ pub(crate) fn on(state: &AppState) -> Result<(), CoreError> {
         Ok(())
     } else {
         Err(CoreError::NotFound("issues".into()))
+    }
+}
+
+pub(crate) fn matching_on(state: &AppState) -> Result<(), CoreError> {
+    on(state)?;
+    if state.core.config.issue_matching {
+        Ok(())
+    } else {
+        Err(CoreError::NotFound("issue_matching".into()))
     }
 }
 
@@ -305,5 +317,31 @@ async fn unwatch(
 async fn check_watches(State(state): State<AppState>) -> ApiResult<StatusCode> {
     on(&state)?;
     state.core.watch_issues().await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn matches(
+    State(state): State<AppState>,
+    Query(q): Query<KeyQuery>,
+) -> ApiResult<impl IntoResponse> {
+    matching_on(&state)?;
+    Ok(Json(state.core.match_issues(&q.into()).await?))
+}
+
+async fn dismiss_match(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<DismissIssueMatch>,
+) -> ApiResult<StatusCode> {
+    matching_on(&state)?;
+    state.core.dismiss_issue_match(&body)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn undismiss_match(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<DismissIssueMatch>,
+) -> ApiResult<StatusCode> {
+    matching_on(&state)?;
+    state.core.undismiss_issue_match(&body)?;
     Ok(StatusCode::NO_CONTENT)
 }

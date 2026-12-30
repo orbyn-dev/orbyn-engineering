@@ -10,9 +10,9 @@ import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
 import { againstOf, count, dayMoment, sourceLabel } from "./model";
 import { LogHead, PanelHead, type LogVariant } from "./LogHead";
-import { EscapeLogPager, EscapeTable, StateChip } from "./parts";
+import { EscapeLogPager, EscapeTable, StateChip, useEscapeReturnFocus } from "./parts";
 import { escapeApi } from "./api";
-import { useEscapeLog, useEscapeLogPages, usePossible } from "./useEscapes";
+import { rememberEscapeOpen, useEscapeLog, useEscapeLogPages, usePossible } from "./useEscapes";
 
 /** What a card says under its acts when a write could not be made: the service's own plain words, so nothing is invented here. */
 const why = (failure: ApiFailure) => (failure.code === NETWORK_ERROR ? failure.message : failure.code === "stale" ? failure.message : `${failure.code}: ${failure.message}`);
@@ -73,8 +73,9 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
   const possible = usePossible(project);
   // The tab strip's count and the window the empty state names come from the log read, as the log's own Possible tile does.
   const all = useEscapeLog(project);
-  const confirmedPages = useEscapeLogPages(project, "confirmed");
+  const confirmedPages = useEscapeLogPages(project, "confirmed", panel ? undefined : "possible");
   const confirmed = confirmedPages.read;
+  const pageRootRef = useRef<HTMLDivElement>(null);
   const confirmedListRef = useRef<HTMLDivElement>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const inFlight = useRef(new Set<string>());
@@ -84,6 +85,16 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
   const [refused, setRefused] = useState<{ id: string; why: string; stale: boolean } | null>(null);
   const rows = possible.status === "ready" ? possible.data.rows : null;
   const total = possible.status === "ready" ? possible.data.total : 0;
+
+  useEscapeReturnFocus({
+    returnTarget: confirmedPages.returnTarget,
+    ready: confirmed.status === "ready",
+    settling: confirmedPages.settling || possible.status === "loading",
+    rows: confirmedPages.rows,
+    listRootRef: pageRootRef,
+    hidden: Boolean(rows && total === 0),
+    layoutKey: `${possible.status}:${total}`,
+  });
 
   useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
@@ -156,7 +167,7 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
             <b>Escape log</b>
           </div>
         ) : null}
-        <div className="cx-t14pg">
+        <div ref={pageRootRef} className="cx-t14pg">
           <LogHead variant={variant} project={project} name={name} projects={projects} onPick={onPick} read={all} tab="possible" coverage={false} />
           {possible.status === "loading" ? <Loading label="Reading possible escapes" rows={4} /> : null}
           {possible.status === "error" ? (
@@ -170,7 +181,7 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
           ) : null}
           {rows && total === 0 ? (
             <div className="cx-cwstate" style={{ margin: "48px auto 0" }}>
-              <b ref={emptyHeadingRef} tabIndex={-1}>Nothing waits for you</b>
+              <b ref={emptyHeadingRef} data-escape-heading="list" tabIndex={-1}>Nothing waits for you</b>
               {days === null ? null : <p>{`${count(days)}-day window.`}</p>}
             </div>
           ) : null}
@@ -217,13 +228,17 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
           ) : null}
           {confirmed.status === "ready" && !(rows && total === 0) ? (
             <div ref={confirmedListRef} style={{ display: "contents" }}>
-              <h5 className="cx-t10h5">
+              <h5 className="cx-t10h5" data-escape-heading="list" tabIndex={-1}>
                 Confirmed escapes <span className="cx-t10r">{count(confirmedPages.total)} in all</span>
                 {confirmedPages.total > confirmedPages.rows.length ? <span className="cx-t10r"> · Showing {count(confirmedPages.rows.length)} of {count(confirmedPages.total)}</span> : null}
               </h5>
               <EscapeTable
                 rows={confirmedPages.rows}
                 onOpen={(id) => {
+                  const snapshot = confirmedPages.snapshotState();
+                  if (!panel && snapshot) {
+                    rememberEscapeOpen({ view: "possible", project, state: "confirmed", lastOpenedId: id, snapshot });
+                  }
                   window.location.hash = href({ page: "escape", id });
                 }}
               />

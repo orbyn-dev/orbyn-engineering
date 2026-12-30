@@ -361,12 +361,25 @@ export function ToolbarPopover({
   };
 
   const arrows = (event: React.KeyboardEvent) => {
-    if (role !== "menu" || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
-    event.preventDefault();
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)") ?? [])];
+    if (role !== "menu" || event.altKey || event.ctrlKey || event.metaKey) return;
+    const inInput = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+    const items = [
+      ...(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled):not([aria-disabled="true"])') ?? []),
+    ];
+    if (items.length === 0) return;
     const at = items.indexOf(document.activeElement as HTMLElement);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    items[(at + step + items.length) % items.length]?.focus();
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const next = at < 0 ? (step > 0 ? 0 : items.length - 1) : (at + step + items.length) % items.length;
+      items[next]?.focus();
+    } else if (!inInput && event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (!inInput && event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
   };
 
   return createPortal(

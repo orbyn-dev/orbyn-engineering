@@ -143,6 +143,7 @@ pub(super) fn build_ctx(
     let repairs = match req.feature_key.as_deref() {
         Some(fk) => core.store.count_autonomous_repairs_for_feature_rev(
             project_id,
+            req.workflow,
             fk,
             &req.source_revision,
         )?,

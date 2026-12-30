@@ -254,6 +254,15 @@ export function formatHarnessError(error: unknown, submittedSecret?: string): st
     if (error.code === NETWORK_ERROR || error.status === 0) {
       return "You appear to be offline or the Orbyn service is unreachable.";
     }
+    if (error.code === "local_credential_cleanup") {
+      return "The profile change was saved. An old API key may remain in auth.json. Review the refreshed provider list.";
+    }
+    if (error.code === "local_credential_sync") {
+      return "The profile was not changed. Orbyn couldn’t confirm the new key was saved to disk. Check the data folder and retry.";
+    }
+    if (error.code === "local_credential_store") {
+      return "Orbyn couldn’t access auth.json. Check file permissions and retry.";
+    }
     if (error.code === "keychain_access_denied") {
       return "macOS refused this build access to the saved keychain item. Re-enter and save the key, or allow Orbyn in Keychain Access.";
     }

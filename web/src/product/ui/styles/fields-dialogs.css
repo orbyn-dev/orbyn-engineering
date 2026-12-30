@@ -158,8 +158,9 @@
 
 /* Dialogs */
 .dialog {
-  width: min(440px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
+  width: min(440px, calc((100vw - 32px) / var(--ui-scale, 1)));
+  max-width: calc((100vw - 32px) / var(--ui-scale, 1));
+  max-height: calc((100dvh - 32px) / var(--ui-scale, 1));
   padding: 0;
   overflow: hidden;
   border: 0;

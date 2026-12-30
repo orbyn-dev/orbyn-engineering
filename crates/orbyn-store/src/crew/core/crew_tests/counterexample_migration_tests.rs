@@ -136,7 +136,9 @@ fn legacy_counterexample_128_ledger_moves_to_132_and_tables_survive() {
 // nor their added columns. Rewind both before exercising Store::open.
 fn rewind_to_131(conn: &rusqlite::Connection) {
     conn.execute_batch(
-        "ALTER TABLE attachments DROP COLUMN admitted;
+        "DROP TABLE IF EXISTS crew_maintenance_jobs;
+         DROP TABLE IF EXISTS crew_maintenance_policies;
+         ALTER TABLE attachments DROP COLUMN admitted;
          DROP TABLE send_attempts;
          ALTER TABLE queued_messages DROP COLUMN expected_mode;
          ALTER TABLE runs DROP COLUMN expected_mode;

@@ -49,11 +49,11 @@ export function useWorkbenchShortcuts(deps: WorkbenchShortcutDeps): void {
     const k = event.key.toLowerCase();
 
     if (k === "escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-      if (!narrow || !blocked) return;
+      if (!blocked) return;
       const inLocal = (node: EventTarget | null) =>
         node instanceof Element && Boolean(node.closest('.code-pty-body, .term-search, .code-pty-rename-input, [role="menu"], [data-menu-root], [data-popover-root], .cm-panel'));
       if (inLocal(target) || inLocal(document.activeElement)) return;
-      set({ tool: null, terminal: false });
+      set(narrow ? { tool: null, terminal: false } : { tool: null });
       restoreFocusAfterNarrowDismiss();
     } else if (ctrlOnly && !event.shiftKey && (k === "`" || event.code === "Backquote")) {
       if (browserReadOnly) return;
