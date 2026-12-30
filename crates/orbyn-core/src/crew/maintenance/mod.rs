@@ -23,7 +23,15 @@ use crate::store::crew_maintenance::{
 };
 use crate::util::now;
 
+mod autonomous;
+mod autonomous_helpers;
+#[cfg(test)]
+mod autonomous_pilot_support;
+#[cfg(test)]
+mod autonomous_pilot_tests;
 mod verification;
+
+pub use autonomous::MaintenanceContextOverrides;
 
 #[cfg(test)]
 mod tests;

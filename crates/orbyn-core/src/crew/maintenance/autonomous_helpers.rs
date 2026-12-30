@@ -1,0 +1,299 @@
+//! Pure conversions, context assembly, and dispatch-outcome persistence for autonomous maintenance.
+
+use std::collections::BTreeSet;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use orbyn_contracts::{
+    AutonomousJobStatus, AutonomousMaintenanceJob, AutonomousMaintenancePolicy,
+    AutonomousTriggerOutcome, AutonomousTriggerRequest,
+};
+use orbyn_crew::maintenance::{
+    BlockReason, DispatchDecision, JobIdentityInput, MaintenanceMode, MaintenancePolicy,
+    MaintenanceWorkflow, RequestedAction, RuntimeContext, TriggerOrigin, compute_job_key,
+};
+
+use super::MaintenanceContextOverrides;
+use crate::app::Core;
+use crate::error::{CoreError, Result};
+use crate::util::now;
+
+pub(super) fn serde_conv<A: serde::Serialize, B: serde::de::DeserializeOwned>(v: &A) -> Result<B> {
+    Ok(serde_json::from_value(serde_json::to_value(v)?)?)
+}
+
+pub(super) fn policy_to_engine(
+    p: &AutonomousMaintenancePolicy,
+    trusted: bool,
+) -> Result<MaintenancePolicy> {
+    let quiet_hours_utc = match (p.quiet_hours_start, p.quiet_hours_end) {
+        (Some(s), Some(e)) => Some((s, e)),
+        (None, None) => None,
+        _ => return Err(CoreError::Invalid("quiet hours start/end mismatch".into())),
+    };
+    let mut enabled_workflows = BTreeSet::new();
+    for w in &p.enabled_workflows {
+        enabled_workflows.insert(serde_conv::<_, MaintenanceWorkflow>(w)?);
+    }
+    Ok(MaintenancePolicy {
+        project_trusted: trusted,
+        mode: serde_conv(&p.mode)?,
+        enabled_workflows,
+        allowed_paths: p.allowed_paths.iter().cloned().collect(),
+        allowed_tools: p.allowed_tools.iter().cloned().collect(),
+        allowed_roles: p.allowed_roles.iter().cloned().collect(),
+        approved_runner_digest: p.approved_runner_digest.clone(),
+        max_concurrency: p.max_concurrency,
+        time_budget_secs: p.time_budget_secs,
+        cost_budget_cents: p.cost_budget_cents,
+        quiet_hours_utc,
+        continuous_interval_secs: p.continuous_interval_secs,
+        paused: p.paused,
+        revoked: p.revoked,
+    })
+}
+
+pub(super) fn parse_origin(raw: &str, parent: Option<&str>) -> Result<TriggerOrigin> {
+    let p = parent.unwrap_or_default().to_owned();
+    match raw.trim() {
+        "user_correction"
+        | "UserCorrection"
+        | "permanent_policy_change"
+        | "PermanentPolicyChange" => Ok(TriggerOrigin::UserCorrection),
+        "confirmed_fix" | "ConfirmedFix" => Ok(TriggerOrigin::ConfirmedFix),
+        "storage_change" | "StorageChange" => Ok(TriggerOrigin::StorageChange),
+        "dependency_change" | "DependencyChange" => Ok(TriggerOrigin::DependencyChange),
+        "feature_completed" | "FeatureCompleted" => Ok(TriggerOrigin::FeatureCompleted),
+        "reproducible_regression" | "ReproducibleRegression" | "observe_check" | "ObserveCheck" => {
+            Ok(TriggerOrigin::ReproducibleRegression)
+        }
+        "scheduled_revalidation" | "ScheduledRevalidation" => {
+            Ok(TriggerOrigin::ScheduledRevalidation)
+        }
+        "repair_outcome" | "RepairOutcome" => Ok(TriggerOrigin::RepairOutcome { parent_job_id: p }),
+        "verifier_outcome" | "VerifierOutcome" => {
+            Ok(TriggerOrigin::VerifierOutcome { parent_job_id: p })
+        }
+        _ => Err(CoreError::Invalid(format!("unsupported origin: {raw}"))),
+    }
+}
+
+pub(super) fn default_action(
+    req: &AutonomousTriggerRequest,
+    mode: MaintenanceMode,
+) -> RequestedAction {
+    match req.trigger_origin.trim() {
+        "observe_check" | "ObserveCheck" | "scheduled_revalidation" | "ScheduledRevalidation" => {
+            RequestedAction::ObserveCheck
+        }
+        "permanent_policy_change" | "PermanentPolicyChange" => {
+            RequestedAction::PermanentPolicyChange
+        }
+        _ if mode == MaintenanceMode::Observe && req.feature_key.is_none() => {
+            RequestedAction::ObserveCheck
+        }
+        _ => RequestedAction::IsolatedRepair {
+            feature_key: req.feature_key.clone().unwrap_or_else(|| "default".into()),
+        },
+    }
+}
+
+fn reason_str(d: &DispatchDecision) -> String {
+    match d {
+        DispatchDecision::Admit { .. } => "job admitted".into(),
+        DispatchDecision::CoalesceDuplicate { .. } => "duplicate coalesced".into(),
+        DispatchDecision::Block {
+            reason: BlockReason::RecursiveRepairBlocked,
+        } => "recursive repair trigger blocked".into(),
+        _ => format!("maintenance dispatch: {d:?}"),
+    }
+}
+
+pub(super) fn build_ctx(
+    core: &Core,
+    project_id: &str,
+    req: &AutonomousTriggerRequest,
+    ov: &MaintenanceContextOverrides,
+    jobs: &[AutonomousMaintenanceJob],
+    owner_is_git: bool,
+) -> Result<RuntimeContext> {
+    let active_jobs = jobs
+        .iter()
+        .filter(|j| {
+            matches!(
+                j.status,
+                AutonomousJobStatus::Queued | AutonomousJobStatus::Running
+            )
+        })
+        .count() as u32;
+    let sum = |f: fn(&AutonomousMaintenanceJob) -> u32| {
+        jobs.iter().fold(0u32, |a, j| a.saturating_add(f(j)))
+    };
+    let existing_job_keys = jobs
+        .iter()
+        .filter(|j| {
+            !matches!(
+                j.status,
+                AutonomousJobStatus::Blocked
+                    | AutonomousJobStatus::Deferred
+                    | AutonomousJobStatus::Cancelled
+            )
+        })
+        .map(|j| j.job_key.clone())
+        .collect();
+    let repairs = match req.feature_key.as_deref() {
+        Some(fk) => core.store.count_autonomous_repairs_for_feature_rev(
+            project_id,
+            req.workflow,
+            fk,
+            &req.source_revision,
+        )?,
+        None => 0,
+    };
+    let current_revision = match &ov.current_revision {
+        Some(rev) => rev.clone(),
+        None if owner_is_git => core.scenario_revision_blocking(project_id, None)?,
+        None => req.source_revision.clone(),
+    };
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let quota_held = !core
+        .store
+        .list_active_crew_provider_holds(project_id, None)?
+        .is_empty();
+    Ok(RuntimeContext {
+        current_revision,
+        active_jobs,
+        spent_time_secs: sum(|j| j.spent_time_secs),
+        spent_cost_cents: sum(|j| j.spent_cost_cents),
+        current_hour_utc: ((secs / 3600) % 24) as u8,
+        quota_held,
+        runner_available: core.crew.counterexamples.runner().is_some(),
+        existing_job_keys,
+        repair_attempts_for_feature_rev: repairs,
+    })
+}
+
+pub(super) fn cx_job(
+    job_key: String,
+    project_id: &str,
+    source_revision: &str,
+    trigger_origin: &str,
+    summary: String,
+) -> AutonomousMaintenanceJob {
+    let ts = now();
+    AutonomousMaintenanceJob {
+        job_key,
+        project_id: project_id.to_owned(),
+        workflow: orbyn_contracts::AutonomousWorkflow::Counterexamples,
+        source_revision: source_revision.to_owned(),
+        trigger_origin: trigger_origin.into(),
+        parent_job_key: None,
+        feature_key: None,
+        status: AutonomousJobStatus::Running,
+        provisional_only: false,
+        had_external_side_effect: false,
+        receipt_confirmed: false,
+        spent_time_secs: 0,
+        spent_cost_cents: 0,
+        summary,
+        escalation_reason: None,
+        created_at: ts.clone(),
+        updated_at: ts,
+    }
+}
+
+pub(super) fn persist_outcome(
+    core: &Core,
+    project_id: &str,
+    req: &AutonomousTriggerRequest,
+    decision: DispatchDecision,
+    identity: &JobIdentityInput,
+    jobs: &[AutonomousMaintenanceJob],
+) -> Result<AutonomousTriggerOutcome> {
+    let reason = reason_str(&decision);
+    let ts = now();
+    let out = |d: &str, k, s, p| AutonomousTriggerOutcome {
+        decision: d.into(),
+        job_key: k,
+        status: s,
+        provisional_only: p,
+        reason: reason.clone(),
+    };
+    let mk_job = |k, s, p, sum, esc| {
+        let mut j = cx_job(
+            k,
+            project_id,
+            &req.source_revision,
+            &req.trigger_origin,
+            sum,
+        );
+        j.workflow = req.workflow;
+        j.parent_job_key = req.parent_job_key.clone();
+        j.feature_key = req.feature_key.clone();
+        j.status = s;
+        j.provisional_only = p;
+        j.escalation_reason = esc;
+        j.created_at = ts.clone();
+        j.updated_at = ts.clone();
+        j
+    };
+    match decision {
+        DispatchDecision::Admit {
+            job_key,
+            provisional_only,
+        } => {
+            let job = mk_job(
+                job_key,
+                AutonomousJobStatus::Queued,
+                provisional_only,
+                format!("Admitted {}", req.trigger_origin),
+                None,
+            );
+            let (stored, created) = core.store.insert_or_coalesce_maintenance_job(&job)?;
+            let d = if created {
+                "admit"
+            } else {
+                "coalesce_duplicate"
+            };
+            Ok(out(
+                d,
+                Some(stored.job_key),
+                stored.status,
+                stored.provisional_only,
+            ))
+        }
+        DispatchDecision::CoalesceDuplicate { existing_job_key } => {
+            let ex = jobs.iter().find(|j| j.job_key == existing_job_key);
+            Ok(out(
+                "coalesce_duplicate",
+                Some(existing_job_key),
+                ex.map(|j| j.status).unwrap_or(AutonomousJobStatus::Queued),
+                ex.is_some_and(|j| j.provisional_only),
+            ))
+        }
+        DispatchDecision::Defer { .. } => {
+            Ok(out("defer", None, AutonomousJobStatus::Deferred, false))
+        }
+        DispatchDecision::Block { .. } => {
+            Ok(out("block", None, AutonomousJobStatus::Blocked, false))
+        }
+        DispatchDecision::EscalateToHuman { .. } => {
+            let job = mk_job(
+                compute_job_key(identity),
+                AutonomousJobStatus::Escalated,
+                false,
+                reason.clone(),
+                Some(reason.clone()),
+            );
+            let (stored, _) = core.store.insert_or_coalesce_maintenance_job(&job)?;
+            Ok(out(
+                "escalate_to_human",
+                Some(stored.job_key),
+                stored.status,
+                stored.provisional_only,
+            ))
+        }
+    }
+}

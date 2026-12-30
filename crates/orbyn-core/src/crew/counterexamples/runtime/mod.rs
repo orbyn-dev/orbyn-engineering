@@ -119,13 +119,34 @@ impl Core {
         Ok(Some(root))
     }
 
-    /// Admits one bounded exploration run for the current scenario version and returns it while
-    /// it is still running. The completion is persisted even if the caller disconnects.
+    /// Admits one bounded exploration run for an `Active` scenario.
     pub async fn crew_counterexample_start(
         self: &Arc<Self>,
         project: &str,
         scenario_id: &str,
         body: ScenarioRunStart,
+    ) -> Result<CounterexampleRun> {
+        self.counterexample_start_inner(project, scenario_id, body, false)
+            .await
+    }
+
+    /// Admits one provisional run for a `Draft` scenario under an active autonomous policy.
+    pub async fn crew_counterexample_start_provisional(
+        self: &Arc<Self>,
+        project: &str,
+        scenario_id: &str,
+        body: ScenarioRunStart,
+    ) -> Result<CounterexampleRun> {
+        self.counterexample_start_inner(project, scenario_id, body, true)
+            .await
+    }
+
+    async fn counterexample_start_inner(
+        self: &Arc<Self>,
+        project: &str,
+        scenario_id: &str,
+        body: ScenarioRunStart,
+        allow_provisional: bool,
     ) -> Result<CounterexampleRun> {
         self.counterexample_access(project)?;
         let scenario = self
@@ -141,11 +162,19 @@ impl Core {
                 "A retired scenario cannot run. Revise it or create another.".into(),
             ));
         }
-        if scenario.status != ScenarioStatus::Active {
+        let policy_pin = if allow_provisional {
+            let norm = super::scenario::normalize_spec(&scenario.spec)?;
+            let digest_ok = scenario.fixture_digest
+                == super::scenario::fixture_digest(norm.fixture)
+                && scenario.digest == super::scenario::scenario_digest(&scenario.title, &norm);
+            self.validate_provisional_counterexample(project, &scenario, digest_ok)?
+        } else if scenario.status != ScenarioStatus::Active {
             return Err(CoreError::Invalid(
                 "Accept the draft before running it.".into(),
             ));
-        }
+        } else {
+            None
+        };
         if let Some(thread_id) = &body.thread_id {
             let thread = self.store.thread(thread_id)?;
             if thread.project_id != project {
@@ -185,6 +214,13 @@ impl Core {
                 "No Counterexamples runner is available on this device.".into(),
             ));
         };
+        if let Some(pin) = policy_pin.as_deref()
+            && !pin.eq_ignore_ascii_case(&capabilities.digest)
+        {
+            return Err(CoreError::Invalid(
+                "Counterexamples runner digest does not match autonomous policy.".into(),
+            ));
+        }
         let mut budget = EngineBudget {
             max_schedules: capabilities.max_schedules.clamp(1, MAX_SCHEDULES),
             repeats: REPEATS,
@@ -263,14 +299,22 @@ impl Core {
         runner: Arc<dyn ScenarioRunner>,
         expected: RunnerIdentity,
     ) -> Result<()> {
-        let deadline = Instant::now() + Duration::from_millis(budget.budget_ms);
+        let started_at = Instant::now();
+        let deadline = started_at + Duration::from_millis(budget.budget_ms);
         let outcome = self
             .counterexample_replay(
                 &scenario, &spec, &plans, &budget, deadline, cancel, runner, &expected,
             )
             .await;
         self.crew.counterexamples.finish_cancel(&run.id);
-        self.counterexample_settle(&run, &scenario, outcome).await
+        let elapsed_secs = started_at
+            .elapsed()
+            .as_secs()
+            .try_into()
+            .unwrap_or(u32::MAX)
+            .max(1);
+        self.counterexample_settle(&run, &scenario, outcome, elapsed_secs)
+            .await
     }
 }
 
@@ -282,6 +326,7 @@ impl Core {
         run: &CounterexampleRun,
         scenario: &CounterexampleScenario,
         outcome: ReplayOutcome,
+        elapsed_secs: u32,
     ) -> Result<()> {
         let finished = now();
         let current = self
@@ -362,6 +407,15 @@ impl Core {
                 .counterexample_interrupt_run(&run.project_id, &run.id);
             return Err(error);
         }
+        if scenario.status == ScenarioStatus::Draft && outcome.status != RunStatus::Cancelled {
+            self.record_provisional_execution_spend(
+                &run.project_id,
+                &run.id,
+                &run.revision,
+                elapsed_secs,
+                1,
+            );
+        }
         // A newly created finding gets one automatic repair owner and a different independent
         // verifier. Re-running a scenario version that already has an active finding writes no
         // new finding, so its attempts and assignment stay untouched.
@@ -374,8 +428,26 @@ impl Core {
             let core = self.clone();
             let project = created.project_id;
             let finding_id = created.id;
+            let draft_info = (scenario.status == ScenarioStatus::Draft).then(|| {
+                (
+                    scenario.id.clone(),
+                    scenario.spec.fixture,
+                    run.revision.clone(),
+                    created.digest.clone(),
+                )
+            });
             tokio::spawn(async move {
-                if let Err(error) = core
+                if let Some((sid, fixture, rev, digest)) = draft_info {
+                    core.dispatch_provisional_counterexample_finding(
+                        &project,
+                        &sid,
+                        fixture,
+                        &rev,
+                        &finding_id,
+                        &digest,
+                    )
+                    .await;
+                } else if let Err(error) = core
                     .counterexample_auto_dispatch_finding(&project, &finding_id)
                     .await
                 {

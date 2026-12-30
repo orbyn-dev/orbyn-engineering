@@ -9,9 +9,10 @@
 use std::collections::{BTreeSet, HashSet};
 
 use orbyn_contracts::{
-    AlwaysOnObservation, AlwaysOnObservationKind, AlwaysOnObservationStatus, BriefingItem,
-    CheckpointStatus, CrewDecision, CrewFeatureHealth, CrewReturnBriefing, CrewRoutineChain,
-    CrewRoutineReceipt, CrewWorkerCheckpoint, DecisionLifecycleState, FeatureHealthState,
+    AlwaysOnObservation, AlwaysOnObservationKind, AlwaysOnObservationStatus, AutonomousJobStatus,
+    AutonomousMaintenanceJob, AutonomousWorkflow, BriefingItem, CheckpointStatus, CrewDecision,
+    CrewFeatureHealth, CrewReturnBriefing, CrewRoutineChain, CrewRoutineReceipt,
+    CrewWorkerCheckpoint, DecisionLifecycleState, FeatureHealthState,
 };
 
 /// Every record group the Return Briefing reads in one pass, with one host timestamp.
@@ -30,6 +31,7 @@ pub(crate) struct BriefingSnapshot {
     pub(crate) routines: Vec<CrewRoutineChain>,
     pub(crate) paused_receipts: Vec<CrewRoutineReceipt>,
     pub(crate) dispatched_receipts: Vec<CrewRoutineReceipt>,
+    pub(crate) maintenance_jobs: Vec<AutonomousMaintenanceJob>,
     pub(crate) generated_at: String,
 }
 
@@ -40,6 +42,17 @@ fn push_unique(
 ) {
     if seen.insert((item.source.clone(), item.id.clone())) {
         list.push(item);
+    }
+}
+
+fn workflow_label(workflow: AutonomousWorkflow) -> &'static str {
+    match workflow {
+        AutonomousWorkflow::Counterexamples => "Counterexamples",
+        AutonomousWorkflow::BugImmunity => "Bug Immunity",
+        AutonomousWorkflow::FutureStateSimulator => "Future-State Simulator",
+        AutonomousWorkflow::IntentDebugger => "Intent Debugger",
+        AutonomousWorkflow::ComplexityReduction => "Complexity Reduction",
+        AutonomousWorkflow::TimeMachine => "Time Machine",
     }
 }
 
@@ -56,6 +69,7 @@ pub(crate) fn aggregate(snapshot: BriefingSnapshot) -> CrewReturnBriefing {
         routines,
         paused_receipts,
         dispatched_receipts,
+        maintenance_jobs,
         generated_at,
     } = snapshot;
 
@@ -301,7 +315,84 @@ pub(crate) fn aggregate(snapshot: BriefingSnapshot) -> CrewReturnBriefing {
         }
     }
 
-    // 6. Deterministic recommended next actions (0 LLM calls)
+    // 6. Autonomous Maintenance Jobs (crew_maintenance_jobs)
+    for job in maintenance_jobs {
+        let title = format!(
+            "Autonomous {} ({})",
+            workflow_label(job.workflow),
+            job.trigger_origin
+        );
+        let ref_id = Some(job.source_revision.clone());
+        match job.status {
+            AutonomousJobStatus::Completed if !job.provisional_only => {
+                push_unique(
+                    &mut verified_outcomes,
+                    &mut seen_verified,
+                    BriefingItem {
+                        id: job.job_key.clone(),
+                        source: "autonomous_maintenance".into(),
+                        title,
+                        summary: job.summary.clone(),
+                        severity: "info".into(),
+                        reference_id: ref_id,
+                        updated_at: job.updated_at.clone(),
+                    },
+                );
+            }
+            AutonomousJobStatus::Escalated | AutonomousJobStatus::PausedUncertainEffect => {
+                let severity = if job.status == AutonomousJobStatus::Escalated {
+                    "critical"
+                } else {
+                    "warning"
+                };
+                let summary = job
+                    .escalation_reason
+                    .clone()
+                    .unwrap_or_else(|| job.summary.clone());
+                let item = BriefingItem {
+                    id: job.job_key.clone(),
+                    source: "autonomous_maintenance".into(),
+                    title,
+                    summary,
+                    severity: severity.into(),
+                    reference_id: ref_id,
+                    updated_at: job.updated_at.clone(),
+                };
+                push_unique(
+                    &mut decisions_needing_attention,
+                    &mut seen_decisions,
+                    item.clone(),
+                );
+                push_unique(&mut unresolved_blockers, &mut seen_blockers, item);
+            }
+            AutonomousJobStatus::Blocked => {
+                let summary = job
+                    .escalation_reason
+                    .clone()
+                    .unwrap_or_else(|| job.summary.clone());
+                push_unique(
+                    &mut unresolved_blockers,
+                    &mut seen_blockers,
+                    BriefingItem {
+                        id: job.job_key.clone(),
+                        source: "autonomous_maintenance".into(),
+                        title,
+                        summary,
+                        severity: "warning".into(),
+                        reference_id: ref_id,
+                        updated_at: job.updated_at.clone(),
+                    },
+                );
+            }
+            AutonomousJobStatus::Completed
+            | AutonomousJobStatus::Queued
+            | AutonomousJobStatus::Running
+            | AutonomousJobStatus::Deferred
+            | AutonomousJobStatus::Cancelled => {}
+        }
+    }
+
+    // 7. Deterministic recommended next actions (0 LLM calls)
     if !decisions_needing_attention.is_empty() {
         next_actions.insert(format!(
             "Review {} challenged or contradicted decision(s).",
