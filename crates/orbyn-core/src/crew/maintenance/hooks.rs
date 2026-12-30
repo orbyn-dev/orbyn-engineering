@@ -2,12 +2,15 @@
 
 use orbyn_contracts::{
     AlwaysOnObservation, AlwaysOnObservationKind, AutonomousMaintenanceMode,
-    AutonomousTriggerRequest, AutonomousWorkflow, CrewFeatureHealth,
+    AutonomousTriggerRequest, AutonomousWorkflow, CrewFeatureHealth, ImmunityRuleRecord,
+    ImmunityRuleState,
 };
 use serde_json::json;
 
 use super::MaintenanceContextOverrides;
+use super::executors::IMMUNITY_TARGETS;
 use crate::app::Core;
+use crate::crew::counterexamples::immunity::{ImmunityRule, RulePattern};
 use crate::store::{AuditRecord, EscapeRecord};
 use crate::util::{now, sha256_hex};
 
@@ -32,6 +35,66 @@ fn bound_reality_run(features: &[CrewFeatureHealth]) -> Option<String> {
         .filter_map(|check| check.strip_prefix("reality:"));
     let id = ids.next()?;
     (!id.is_empty() && ids.all(|other| other == id)).then(|| id.to_owned())
+}
+
+pub(super) const VOICE_SOURCE: &str = "crates/orbyn-core/src/plugins/voice/live/session.rs";
+
+// Only exact paths from the built-in ownership adapters are read. ls-tree reads
+// committed object IDs without checkout, filters, text conversion, or file content.
+fn ownership_blobs(
+    root: &std::path::Path,
+    revision: &str,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    let output = crate::source_control::git::command(root)
+        .into_std()
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args([
+            "--no-replace-objects",
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            revision,
+            "--",
+            VOICE_SOURCE,
+        ])
+        .args(IMMUNITY_TARGETS.map(|(_, path)| path))
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut blobs = std::collections::BTreeMap::new();
+    for row in std::str::from_utf8(&output.stdout)
+        .ok()?
+        .split_terminator('\0')
+    {
+        let (meta, path) = row.split_once('\t')?;
+        if let Some(oid) = meta
+            .strip_prefix("100644 blob ")
+            .or_else(|| meta.strip_prefix("100755 blob "))
+        {
+            blobs.insert(path.to_owned(), oid.to_owned());
+        }
+    }
+    Some(blobs)
+}
+
+fn confirmed_voice_rule(rule: &ImmunityRuleRecord, head: &str) -> bool {
+    rule.source_component == "voice"
+        && rule.source_revision == head
+        && rule.id != "escape"
+        && matches!(
+            rule.state,
+            ImmunityRuleState::Proposed | ImmunityRuleState::Active
+        )
+        && ImmunityRule::extract(
+            &rule.id,
+            &rule.title,
+            "voice",
+            head,
+            RulePattern::OwnershipHandoff,
+        )
+        .is_ok_and(|derived| derived.digest == rule.digest)
 }
 
 impl Core {
@@ -132,12 +195,89 @@ impl Core {
         self.trigger_autonomous_hook_failsafe(pid, wf, orig, rev, &digest, fk, caller);
     }
 
+    fn hook_ownership_fix(&self, pid: &str, changed: &[String]) {
+        if !changed.iter().any(|path| path == VOICE_SOURCE) || !self.crew_enabled() {
+            return;
+        }
+        let Ok(project) = self.store.project(pid) else {
+            return;
+        };
+        if !project.trusted || !project.is_git {
+            return;
+        }
+        let Ok(Some(policy)) = self.store.get_maintenance_policy(pid) else {
+            return;
+        };
+        if policy.paused
+            || policy.revoked
+            || policy.mode == AutonomousMaintenanceMode::Off
+            || !policy
+                .enabled_workflows
+                .contains(&AutonomousWorkflow::BugImmunity)
+        {
+            return;
+        }
+        let in_scope = |path: &str| {
+            policy.allowed_paths.iter().any(|allowed| {
+                !allowed.is_empty() && std::path::Path::new(path).starts_with(allowed)
+            })
+        };
+        if !in_scope(VOICE_SOURCE) {
+            return;
+        }
+        let Ok(rules) = self.store.crew_immunity_rules(pid) else {
+            return;
+        };
+        let Ok(head) = self.scenario_revision_blocking(pid, None) else {
+            return;
+        };
+        let mut matching = rules.iter().filter(|r| confirmed_voice_rule(r, &head));
+        let Some(rule) = matching.next() else { return };
+        // A path alone cannot distinguish two competing source rules.
+        if matching.next().is_some() {
+            return;
+        }
+        let root = std::path::Path::new(&project.path);
+        let Some(current) = ownership_blobs(root, &head) else {
+            return;
+        };
+        let Some(parent) = ownership_blobs(root, &format!("{head}^")) else {
+            return;
+        };
+        let (Some(before), Some(after)) = (parent.get(VOICE_SOURCE), current.get(VOICE_SOURCE))
+        else {
+            return;
+        };
+        if before == after {
+            return;
+        }
+        for (component, path) in IMMUNITY_TARGETS {
+            if in_scope(path)
+                && let Some(target) = current.get(path)
+            {
+                self.emit(
+                    pid,
+                    AutonomousWorkflow::BugImmunity,
+                    "confirmed_fix",
+                    Some(&head),
+                    &format!(
+                        "ownership:{}:{before}:{after}:{component}:{target}",
+                        rule.digest
+                    ),
+                    Some(format!("{}:{component}", rule.id)),
+                    "mark_features_at_risk_for_change",
+                );
+            }
+        }
+    }
+
     pub(super) fn hook_features_marked_at_risk(
         &self,
         pid: &str,
         changed: &[String],
         affected: &[CrewFeatureHealth],
     ) {
+        self.hook_ownership_fix(pid, changed);
         let mut paths: Vec<&str> = changed
             .iter()
             .map(String::as_str)

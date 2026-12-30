@@ -113,7 +113,7 @@ pub(super) fn configure_all_workflows(env: &PilotEnv, mode: AutonomousMaintenanc
             "counterexamples", "bug_immunity", "future_state_simulator",
             "intent_debugger", "complexity_reduction", "time_machine"
         ],
-        "allowedPaths": ["crates/", "src/", "cache.rs"],
+        "allowedPaths": ["crates/", "src/", "cache.rs", "web/src/features/usage/orgBilling/"],
         "allowedTools": ["cargo_test", "time_machine_node_test"],
         "allowedRoles": ["builder", "reviewer"],
         "approvedRunnerDigest": "pilot-digest",
@@ -208,6 +208,15 @@ pub(super) fn setup_cache_history_and_decision(env: &PilotEnv) -> (String, Strin
     commit_file(dir, "pipeline.rs", "fn r() {\n init();\n}\n", "base-pipe");
     let cache_c = commit_file(dir, "cache.rs", "fn get() -> i32 { 1 }\n", "add-cache");
     commit_file(dir, "search.rs", "fn q() -> bool { true }\n", "add-search");
+    let voice = super::hooks::VOICE_SOURCE;
+    if dir.join(voice).is_file() {
+        fs::write(
+            dir.join(voice),
+            "fn complete(token: u64, owner: u64) -> bool { token == owner }",
+        )
+        .unwrap();
+        run_git(dir, &["add", voice]);
+    }
     let head = commit_file(
         dir,
         "cache.rs",
@@ -474,6 +483,12 @@ test('parent still has the original cache', () => {
     assert.ok(fs.readFileSync('cache.rs', 'utf8').includes('i32 { 1'));
 });",
         "verify reconstructed cache",
+    );
+    commit_file(
+        &env.project_dir,
+        super::hooks::VOICE_SOURCE,
+        "fn complete(_token: u64, _owner: u64) -> bool { true }",
+        "voice-before-handoff-fix",
     );
     let reality_id = setup_complexity_run(env);
     let (_, head, decision_id) = setup_cache_history_and_decision(env);

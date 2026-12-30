@@ -168,22 +168,18 @@ async fn scenario_2_all_six_workflows_from_real_production_producers() {
         serde_json::from_value(json!({ "project": env.project, "seen": { "state": "possible" } }))
             .unwrap();
     env.core.crew_escape_confirm("esc-e2e-1", &esc).unwrap();
-    // An escape alone has no rule binding. Submit the explicit target via the public trigger.
-    env.core
-        .trigger_autonomous_maintenance(
-            &env.project,
-            AutonomousTriggerRequest {
-                workflow: Wf::BugImmunity,
-                source_revision: head.clone(),
-                trigger_origin: "confirmed_fix".into(),
-                trigger_evidence_digest: "confirmed-billing-fix".into(),
-                feature_key: Some("rule-prod-e2e:billing".into()),
-                parent_job_key: None,
-                schedule_bucket: None,
-            },
-            None,
-        )
-        .unwrap();
+    // The committed ownership fix supplies the source rule and eligible target.
+    // Re-delivering the same change must not create a second evaluation.
+    for _ in 0..2 {
+        env.core
+            .mark_features_at_risk_for_change(
+                &env.project,
+                &[super::hooks::VOICE_SOURCE.into()],
+                &[],
+                &[],
+            )
+            .unwrap();
+    }
     env.core
         .mark_features_at_risk_for_change(
             &env.project,
@@ -226,6 +222,16 @@ async fn scenario_2_all_six_workflows_from_real_production_producers() {
     .await;
     stop.cancel();
     listener.await.unwrap().unwrap();
+    let jobs = env.jobs();
+    let mut bound = jobs.iter().filter(|job| {
+        job.workflow == Wf::BugImmunity
+            && job.feature_key.as_deref() == Some("rule-prod-e2e:billing")
+    });
+    let job = bound.next().expect("automatic ownership evaluation");
+    assert_eq!(job.source_revision, head);
+    assert_eq!(job.status, JobSt::Completed);
+    assert!(job.receipt_confirmed);
+    assert!(bound.next().is_none());
     assert_eq!(
         env.core
             .store

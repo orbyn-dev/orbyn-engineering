@@ -21,7 +21,7 @@ use crate::app::Core;
 use crate::source_control::git::git_hardened_output_capped;
 
 const DEFAULT_MAX_TIME_MACHINE_COMMITS: u32 = 24;
-const IMMUNITY_TARGETS: [(&str, &str); 3] = [
+pub(super) const IMMUNITY_TARGETS: [(&str, &str); 3] = [
     (
         "billing",
         "web/src/features/usage/orgBilling/useOrgBilling.ts",

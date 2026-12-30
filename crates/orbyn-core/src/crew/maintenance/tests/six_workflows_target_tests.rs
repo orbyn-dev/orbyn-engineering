@@ -143,3 +143,40 @@ async fn observe_producers_keep_the_bound_reality_run_across_revalidation_and_dr
     }
     env.core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn ownership_producer_requires_unique_current_rule_and_changed_source_blob() {
+    use super::hooks::VOICE_SOURCE;
+    use super::six_workflows_support::{commit_file, immunity_rule, seed_all_workflow_prereqs};
+    let mut env = PilotEnv::open_with(true, false, |r| Arc::new(BridgeDriver(r))).await;
+    let (head, _, _) = seed_all_workflow_prereqs(&mut env);
+    let notify = |path: &str| {
+        env.core
+            .mark_features_at_risk_for_change(&env.project, &[path.into()], &[], &[])
+            .unwrap();
+    };
+    notify(VOICE_SOURCE); // No policy.
+    configure_all_workflows(&env, AutonomousMaintenanceMode::Observe);
+    notify("other/session.rs");
+    env.core
+        .crew_immunity_propose_rule(&env.project, immunity_rule("other-voice", &head))
+        .unwrap();
+    notify(VOICE_SOURCE); // Two eligible rules are ambiguous.
+    let next = commit_file(
+        &env.project_dir,
+        "unrelated.rs",
+        "// not a fix",
+        "unrelated",
+    );
+    notify(VOICE_SOURCE); // Existing rules are stale.
+    env.core
+        .crew_immunity_propose_rule(&env.project, immunity_rule("unchanged", &next))
+        .unwrap();
+    notify(VOICE_SOURCE); // Even a current rule needs a changed source blob.
+    assert!(
+        !env.jobs()
+            .iter()
+            .any(|j| j.workflow == AutonomousWorkflow::BugImmunity)
+    );
+    env.core.runs.shutdown().await;
+}
