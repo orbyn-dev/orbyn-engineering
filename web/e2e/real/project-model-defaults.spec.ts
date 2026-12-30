@@ -182,7 +182,7 @@ test("default effort, options and fallback save for the project and reach a new 
     const effortSelect = page.getByRole("button", { name: `Default ${effort.label}` });
     await expect(effortSelect).toBeEnabled();
     saved = put();
-    await selectNative(page, `Default ${effort.label}`, `${effort.label}: ${deep.label}`);
+    await selectNative(page, `Default ${effort.label}`, deep.label);
     expect((await saved).request().postDataJSON().edits).toEqual({
       default_engine: { op: "set", value: "codex" }, default_model: { op: "set", value: tuned.id },
       default_effort: { op: "set", value: deep.id }, default_model_options: { op: "set", value: {} },
@@ -190,7 +190,7 @@ test("default effort, options and fallback save for the project and reach a new 
     const tierSelect = page.getByRole("button", { name: `Default ${tier.label}` });
     await expect(tierSelect).toBeEnabled();
     saved = put();
-    await selectNative(page, `Default ${tier.label}`, `${tier.label}: ${tier.values[0]!.label}`);
+    await selectNative(page, `Default ${tier.label}`, tier.values[0]!.label);
     expect((await saved).ok()).toBe(true);
     await expect.poll(async () => {
       const project = await prefs(service, projectId);
@@ -218,7 +218,7 @@ test("default effort, options and fallback save for the project and reach a new 
     await selectModel(page, tuned.label);
     await saved;
     saved = put();
-    await selectNative(page, `Default ${effort.label}`, `${effort.label}: ${deep.label}`);
+    await selectNative(page, `Default ${effort.label}`, deep.label);
     await saved;
 
     await page.goto(`${service.page}#/new/${projectId}`);

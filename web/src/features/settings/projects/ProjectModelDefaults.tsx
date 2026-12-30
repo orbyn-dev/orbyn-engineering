@@ -173,22 +173,25 @@ function ModelTuning({ engine, selected, mixed, disabled, inheritance, onChange 
   return <SettingRow title="Effort and options" description={description} actions={
     inheritance ? <div className="setting-inheritance-actions">{inheritance}</div> : undefined
   }>
-    <fieldset className="preference-control" disabled={disabled || choices.length === 0}>
+    <fieldset className="preference-control model-tuning-controls" disabled={disabled || choices.length === 0}>
       {choices.map((option) => {
         const effort = option.id === "effort";
         const value = effort ? selected.effort ?? "" : selected.options[option.id] ?? "";
-        return <NativeSelect key={option.id} ariaLabel={`Default ${option.label}`} disabled={disabled}
-          value={mixed ? "__mixed__" : value}
-          options={[
-            ...(mixed ? [{ value: "__mixed__", label: "Mixed", disabled: true }] : []),
-            { value: "", label: `${option.label}: automatic` },
-            ...option.values.map((entry) => ({ value: entry.id, label: `${option.label}: ${entry.label}` })),
-          ]}
-          onChange={(next) => {
-            const options = { ...selected.options };
-            if (!effort) { if (next) options[option.id] = next; else delete options[option.id]; }
-            onChange({ ...selected, effort: effort ? next || null : selected.effort, options });
-          }} />;
+        return <div key={option.id} className="model-tuning-field">
+          <span className="model-tuning-label">{option.label}</span>
+          <NativeSelect ariaLabel={`Default ${option.label}`} disabled={disabled}
+            value={mixed ? "__mixed__" : value}
+            options={[
+              ...(mixed ? [{ value: "__mixed__", label: "Mixed", disabled: true }] : []),
+              { value: "", label: "Automatic" },
+              ...option.values.map((entry) => ({ value: entry.id, label: entry.label })),
+            ]}
+            onChange={(next) => {
+              const options = { ...selected.options };
+              if (!effort) { if (next) options[option.id] = next; else delete options[option.id]; }
+              onChange({ ...selected, effort: effort ? next || null : selected.effort, options });
+            }} />
+        </div>;
       })}
     </fieldset>
   </SettingRow>;
