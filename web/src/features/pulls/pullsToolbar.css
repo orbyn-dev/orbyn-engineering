@@ -682,7 +682,7 @@
   .pulls-sels {
     flex-wrap: nowrap;
     min-width: 0;
-    padding: 0 16px 8px;
+    padding: 0 36px 8px 16px; scroll-padding-inline: 16px 36px;
     overflow-x: auto;
     scrollbar-width: none;
     mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);

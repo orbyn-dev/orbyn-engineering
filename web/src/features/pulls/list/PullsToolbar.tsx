@@ -4,7 +4,7 @@ import { ToolbarPopover } from "./ToolbarPopover";
 import "../pullsToolbar.css";
 import { activeChips, clearedFilters, pullData, takeLabels, sortName, type PullSort } from "../model/pullModel";
 import type { ToolbarProps } from "./toolbarTypes";
-import { Matched, SearchBox, toggle, type Kind } from "./toolbarParts";
+import { Matched, SearchBox, revealToolbarTrigger, toggle, type Kind } from "./toolbarParts";
 import { FilterFields } from "./FilterFields";
 
 export function PullsToolbar(props: ToolbarProps) {
@@ -13,6 +13,8 @@ export function PullsToolbar(props: ToolbarProps) {
   const [menu, setMenu] = useState<{ kind: Kind; anchor: HTMLElement; sheet: boolean } | null>(null);
   const [repoFind, setRepoFind] = useState("");
   const field = useRef<HTMLInputElement>(null);
+  const pillsRef = useRef<HTMLDivElement>(null);
+  const selsRef = useRef<HTMLDivElement>(null);
   const filtersTriggerRef = useRef<HTMLButtonElement>(null);
   const pendingClearFocus = useRef<{ origin: Element | null } | null>(null);
   const chips = useMemo(() => activeChips(filters), [filters]);
@@ -32,10 +34,19 @@ export function PullsToolbar(props: ToolbarProps) {
   const count = chips.length;
   const filtersLabel = count > 0 ? `Filters · ${count}` : "Filters";
   const project = props.projects.find((entry) => entry.id === filters.project);
+  const projectLabel = project ? project.name : "All projects";
   const repos = props.repositories ?? [];
   const showRepoControl = project !== undefined && repos.length > 1;
   const selectedRepo = props.selectedRepo ?? null;
   const activeRepo = selectedRepo ? repos.find((entry) => entry.id === selectedRepo) : undefined;
+  const repoLabel = activeRepo ? activeRepo.name : "All repositories";
+
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    if (selsRef.current?.contains(active)) revealToolbarTrigger(active, selsRef.current);
+    else if (pillsRef.current?.contains(active)) revealToolbarTrigger(active, pillsRef.current);
+  }, [sortLabel, filtersLabel, projectLabel, repoLabel, showRepoControl, props.loading, props.openCount, props.draftCount, menu]);
   const repoNeedle = repoFind.trim().toLowerCase();
   const visibleRepos = repoNeedle ? repos.filter((entry) => entry.name.toLowerCase().includes(repoNeedle)) : repos;
 
@@ -68,6 +79,7 @@ export function PullsToolbar(props: ToolbarProps) {
   };
   const open = (kind: Kind) => (event: React.MouseEvent<HTMLElement>) => {
     const anchor = event.currentTarget;
+    revealToolbarTrigger(anchor, selsRef.current);
     if (menu?.kind !== kind && kind === "repository") setRepoFind("");
     setMenu(menu?.kind === kind ? null : { kind, anchor, sheet: props.phone && kind === "filters" });
   };
@@ -117,7 +129,15 @@ export function PullsToolbar(props: ToolbarProps) {
   return (
     <>
       <div className="pulls-tb">
-        <div className="pulls-tbp" role="group" aria-label="Quick filters">
+        <div
+          ref={pillsRef}
+          className="pulls-tbp"
+          role="group"
+          aria-label="Quick filters"
+          onFocus={(event) => {
+            if (event.target instanceof HTMLElement) revealToolbarTrigger(event.target, event.currentTarget);
+          }}
+        >
           <button
             type="button"
             className="pulls-pill"
@@ -151,14 +171,20 @@ export function PullsToolbar(props: ToolbarProps) {
             {searchField}
             {props.phoneRefresh}
           </div>
-          <div className="pulls-sels">
+          <div
+            ref={selsRef}
+            className="pulls-sels"
+            onFocus={(event) => {
+              if (event.target instanceof HTMLElement) revealToolbarTrigger(event.target, event.currentTarget);
+            }}
+          >
             <button type="button" className="pulls-sel" aria-haspopup="menu" aria-expanded={menu?.kind === "project"} data-on={menu?.kind === "project" || undefined} title={project?.name} onClick={open("project")}>
               <span className="pulls-dots" aria-hidden>
                 {dots.map((entry) => (
                   <i key={entry.id} className={`project-color-${entry.color}`} />
                 ))}
               </span>
-              <span className="pulls-sel-label">{project ? project.name : "All projects"}</span>
+              <span className="pulls-sel-label">{projectLabel}</span>
               <ChevronDown size={14} aria-hidden />
             </button>
             {showRepoControl ? (
@@ -171,7 +197,7 @@ export function PullsToolbar(props: ToolbarProps) {
                 title={activeRepo?.name}
                 onClick={open("repository")}
               >
-                <span className="pulls-sel-label">{activeRepo ? activeRepo.name : "All repositories"}</span>
+                <span className="pulls-sel-label">{repoLabel}</span>
                 <ChevronDown size={14} aria-hidden />
               </button>
             ) : null}
@@ -244,7 +270,7 @@ export function PullsToolbar(props: ToolbarProps) {
         </div>
       ) : null}
       {menu?.kind === "project" ? (
-        <ToolbarPopover anchor={menu.anchor} label="Project" role="menu" width={240} onClose={() => setMenu(null)}>
+        <ToolbarPopover anchor={menu.anchor} triggerLabel={projectLabel} label="Project" role="menu" width={240} onClose={() => setMenu(null)}>
           {(dismiss) => (
             <>
               <div className="pulls-mh">Project</div>
@@ -289,6 +315,7 @@ export function PullsToolbar(props: ToolbarProps) {
       {menu?.kind === "repository" && showRepoControl ? (
         <ToolbarPopover
           anchor={menu.anchor}
+          triggerLabel={repoLabel}
           label="Repository"
           role="menu"
           width={250}
