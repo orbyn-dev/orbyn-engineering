@@ -160,8 +160,8 @@ it("creates a matrix via the form with person key and renders 4 cells, stale ind
   expect(within(grid).getByText("service_candidate revision changed")).toBeVisible();
   expect(within(grid).getByText("client v1 rejected")).toBeInTheDocument();
 
-  expect(screen.getByText("Client first", { selector: ".native-status-pill-label" })).toBeVisible();
-  expect(screen.getByText("Service first", { selector: ".native-status-pill-label" })).toBeVisible();
+  expect(screen.getByText(/Recheck current revisions/)).toBeVisible();
+  expect(screen.queryByText(/Deploy candidate client first/)).toBeNull();
   expect(screen.getByRole("note")).toHaveTextContent("CANNOT prove stateful rollback is safe");
 });
 
@@ -205,4 +205,30 @@ it("triggers run, cancel, update revisions, and delete with the person key", asy
 
   await user.click(screen.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(screen.queryByText("Protocol v2 check")).toBeNull());
+});
+
+it("drops prior evidence when a trusted repo is replaced or the project changes", async () => {
+  const fetching = vi.fn(async () => json([sampleMatrix()]));
+  vi.stubGlobal("fetch", fetching);
+  const { rerender } = render(<CompatibilitySection projectId="p1" repos={trustedRepos} />);
+  expect(await screen.findByText("Protocol v2 check")).toBeVisible();
+  const replacement = [trustedRepos[0]!, { ...trustedRepos[1]!, id: "other" }];
+  rerender(<CompatibilitySection projectId="p1" repos={replacement} />);
+  expect(await screen.findByLabelText("Authorized check command")).toBeVisible();
+  expect(screen.queryByText("Protocol v2 check")).toBeNull();
+  rerender(<CompatibilitySection projectId="p2" repos={trustedRepos} />);
+  expect(await screen.findByLabelText("Authorized check command")).toBeVisible();
+  expect(screen.queryByText("Protocol v2 check")).toBeNull();
+});
+
+it("never saves an open edit after controls become disabled", async () => {
+  const fetching = vi.fn(async () => json([sampleMatrix()]));
+  vi.stubGlobal("fetch", fetching);
+  const user = userEvent.setup();
+  const { rerender } = render(<CompatibilitySection projectId="p1" repos={trustedRepos} />);
+  await user.click(await screen.findByRole("button", { name: "Update revisions" }));
+  rerender(<CompatibilitySection projectId="p1" repos={trustedRepos} disabled />);
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await user.type(screen.getByLabelText("Service candidate"), "{Enter}");
+  expect(fetching).toHaveBeenCalledTimes(1);
 });

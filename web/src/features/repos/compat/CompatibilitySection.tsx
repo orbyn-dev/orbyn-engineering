@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiFailure } from "../../../api/client";
 import { NativeButton, NativeSelect, StatusPill } from "../../../ui/native";
 import { reposApi, useApiVersion } from "../api";
@@ -70,6 +70,7 @@ function MatrixCard({
   const [error, setError] = useState<string | null>(null);
 
   const running = matrix.pairs.some((p) => p.outcome === "running");
+  const incomplete = matrix.pairs.some((pair) => pair.stale || pair.outcome === "running" || pair.outcome === "pending");
   const rollout = ORDER_META[matrix.recommendation.rollout_order];
   const rollback = ORDER_META[matrix.recommendation.rollback_order];
 
@@ -87,6 +88,7 @@ function MatrixCard({
 
   const submitUpdate = (event: FormEvent) => {
     event.preventDefault();
+    if (disabled || busy) return;
     void act(async () => {
       const api = reposApi();
       if (!api.updateCompat) return;
@@ -187,7 +189,7 @@ function MatrixCard({
             <input className="dialog-field" value={cliCandRef} onChange={(e) => setCliCandRef(e.target.value)} />
           </label>
           <div className="compat-update-btns">
-            <NativeButton size="sm" type="submit" disabled={busy}>Save</NativeButton>
+            <NativeButton size="sm" type="submit" disabled={disabled || busy}>Save</NativeButton>
             <NativeButton size="sm" variant="ghost" onClick={() => setEditing(false)}>Close</NativeButton>
           </div>
         </form>
@@ -202,6 +204,7 @@ function MatrixCard({
       </div>
 
       <div className="compat-recommendation">
+        {incomplete ? <p role="status">Recheck current revisions before choosing an order.</p> : <>
         <div className="compat-order-row">
           <span className="compat-order-label">Rollout order</span>
           <StatusPill tone={rollout.tone} label={rollout.label} />
@@ -212,6 +215,7 @@ function MatrixCard({
           <StatusPill tone={rollback.tone} label={rollback.label} />
           <span className="compat-order-why">{plain(matrix.recommendation.rollback_reason)}</span>
         </div>
+        </>}
         <p className="compat-caveat" role="note">{plain(matrix.recommendation.stateful_caveat)}</p>
       </div>
     </article>
@@ -229,6 +233,20 @@ export function CompatibilitySection({
 }) {
   const apiVersion = useApiVersion();
   const trustedGit = useMemo(() => repos.filter((r) => r.trusted && r.is_git), [repos]);
+  const scope = JSON.stringify([projectId, apiVersion, trustedGit.map((repo) => [repo.id, repo.path])]);
+  return <ScopedCompatibility key={scope} projectId={projectId} trustedGit={trustedGit} disabled={disabled} />;
+}
+
+function ScopedCompatibility({ projectId, trustedGit, disabled }: {
+  projectId: string;
+  trustedGit: RepoRow[];
+  disabled: boolean;
+}) {
+  const pending = useRef<AbortController | null>(null);
+  const inScope = useCallback((matrix: CompatMatrix) =>
+    matrix.project_id === projectId && matrix.service_repo_id !== matrix.client_repo_id &&
+    trustedGit.some((r) => r.id === matrix.service_repo_id) &&
+    trustedGit.some((r) => r.id === matrix.client_repo_id), [projectId, trustedGit]);
   const [matrices, setMatrices] = useState<CompatMatrix[] | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [svcRepoId, setSvcRepoId] = useState("");
@@ -244,27 +262,31 @@ export function CompatibilitySection({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const load = useCallback((signal?: AbortSignal) => {
+  const cancelRead = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
+  }, []);
+  const load = useCallback(() => {
     const fn = reposApi().listCompat;
-    if (!fn || trustedGit.length < 2) {
-      setMatrices(null);
-      return;
-    }
-    fn(projectId, signal).then(
+    if (!fn || trustedGit.length < 2 || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    fn(projectId, controller.signal).then(
       (list) => {
-        if (!signal?.aborted) setMatrices(list);
+        if (!controller.signal.aborted) setMatrices(list?.filter(inScope) ?? null);
       },
       () => {
-        if (!signal?.aborted) setMatrices(null);
+        if (!controller.signal.aborted) setMatrices(null);
       },
-    );
-  }, [projectId, trustedGit.length]);
+    ).finally(() => {
+      if (pending.current === controller) pending.current = null;
+    });
+  }, [projectId, trustedGit.length, inScope]);
 
   useEffect(() => {
-    const abort = new AbortController();
-    load(abort.signal);
-    return () => abort.abort();
-  }, [load, apiVersion]);
+    load();
+    return cancelRead;
+  }, [load, cancelRead]);
 
   useEffect(() => {
     if (trustedGit.length < 2) return;
@@ -298,6 +320,7 @@ export function CompatibilitySection({
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
+    if (disabled || submitting) return;
     const createCompat = reposApi().createCompat;
     if (!createCompat) return;
     const command = parseCompatCommand(commandText);
@@ -331,7 +354,9 @@ export function CompatibilitySection({
           stateful_changes: statefulChanges,
         },
       });
-      setMatrices((prev) => (prev ? [created, ...prev] : [created]));
+      cancelRead();
+      if (!inScope(created)) throw new Error("The new matrix is outside this project.");
+      setMatrices((prev) => prev && [created, ...prev.filter((m) => m.id !== created.id)]);
       setShowForm(false);
     } catch (err) {
       setFormError(errorText(err));
@@ -430,8 +455,18 @@ export function CompatibilitySection({
             projectId={projectId}
             matrix={matrix}
             disabled={disabled}
-            onUpdated={(next) => setMatrices((prev) => prev?.map((m) => (m.id === next.id ? next : m)) ?? [next])}
-            onDeleted={(id) => setMatrices((prev) => prev?.filter((m) => m.id !== id) ?? [])}
+            onUpdated={(next) => {
+              cancelRead();
+              if (!inScope(next) || next.id !== matrix.id) {
+                setMatrices(null);
+                return;
+              }
+              setMatrices((prev) => prev && prev.map((m) => m.id === next.id && next.generation >= m.generation ? next : m));
+            }}
+            onDeleted={(id) => {
+              cancelRead();
+              setMatrices((prev) => prev && prev.filter((m) => m.id !== id));
+            }}
           />
         ))}
       </div>

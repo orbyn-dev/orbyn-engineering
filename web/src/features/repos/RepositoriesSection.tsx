@@ -181,8 +181,8 @@ export function RepositoriesSection({ projectId, projectName, disabled = false }
         setup={() => reposApi().setupGit(projectId, open.repo.id)} /> : null}
       {open?.kind === "project-git" && own ? <SetupGitDialog name={own.name} path={own.path} onClose={common.onClose} onDone={common.onDone}
         setup={async () => { putProject(await api.initProjectGit(projectId)); }} /> : null}
-      {shown && shown.repositories.filter((row) => row.trusted && row.is_git).length >= 2 ? (
-        <CompatibilitySection projectId={projectId} repos={shown.repositories} disabled={disabled} />
+      {view && view.repositories.filter((row) => row.trusted && row.is_git).length >= 2 ? (
+        <CompatibilitySection projectId={projectId} repos={view.repositories} disabled={disabled} />
       ) : null}
     </section>
   );
