@@ -170,6 +170,7 @@ test("arrow keys walk the tree and reload restores Code and the open file", asyn
 test("the narrow explorer keeps long names and their file extensions legible", async ({ page }) => {
   await openExplorer(page, project);
   await page.setViewportSize({ width: 760, height: 860 });
+  await views(page).getByRole("tab", { name: "Explorer" }).click();
   await row(page, "src").click();
   await row(page, "src/auth").click();
   const long = row(page, "src/auth/redirect.test.ts");
