@@ -30,6 +30,7 @@
 .cx-lschip.cx-on { background: var(--color-surface); color: var(--color-text); box-shadow: inset 0 0 0 1px var(--color-borderStrong); }
 .cx-lschip:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .cx-lsadd { margin-left: auto; }
+.cx-lspage :is(button, a, [tabindex="-1"]) { scroll-margin-block: 12px; }
 
 .cx-lsgroup { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .cx-lscount { margin-left: auto; font-weight: 400; color: var(--color-textSoft); font-variant-numeric: tabular-nums; }

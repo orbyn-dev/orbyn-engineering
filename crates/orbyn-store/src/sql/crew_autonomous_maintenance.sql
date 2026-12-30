@@ -1,4 +1,4 @@
--- Autonomous Engineering Maintenance policies and durable deduplicated jobs (migration 171).
+-- Autonomous Engineering Maintenance policies and durable deduplicated jobs (migration 173).
 -- Policies are opt-in per trusted project (absent row = Off).
 -- Jobs deduplicate atomically on job_key and support startup reconciliation & repair caps.
 

@@ -59,31 +59,47 @@ export function DRow({
   ariaLabel?: string;
   children?: ReactNode;
 }) {
-  const body = (
+  const head = (
     <>
       {icon}
       <span className="dl">{label}</span>
-      <span className="dv" style={reserveSub ? { minHeight: "2lh", justifyContent: "center" } : undefined}>
-        {loading ? (waited ? <ValueSkeleton width={skeleton} /> : null) : <span className="row1">{typeof value === "string" ? <span title={value}>{value}</span> : value}</span>}
-        {!loading && sub ? subWrap ? <small className="wrap" title={typeof sub === "string" ? sub : undefined}>{sub}</small> : <small>{sub}</small> : null}
-        {!loading && subLines ? subLines.map((line, at) => <small key={at}>{line}</small>) : null}
-      </span>
-      {expanded === undefined ? (chevron ? <ChevronRight size={14} aria-hidden /> : null) : expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
     </>
   );
+  const valueBlock = (
+    <span className="dv" style={reserveSub ? { minHeight: "2lh", justifyContent: "center" } : undefined}>
+      {loading ? (waited ? <ValueSkeleton width={skeleton} /> : null) : <span className="row1">{typeof value === "string" ? <span title={value}>{value}</span> : value}</span>}
+      {!loading && sub ? subWrap ? <small className="wrap" title={typeof sub === "string" ? sub : undefined}>{sub}</small> : <small>{sub}</small> : null}
+      {!loading && subLines ? subLines.map((line, at) => <small key={at}>{line}</small>) : null}
+    </span>
+  );
+  const chevronIcon =
+    expanded === undefined ? (chevron ? <ChevronRight size={14} aria-hidden /> : null) : expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />;
   return (
     <>
       <div className={`drow${action ? " act" : ""}`} aria-busy={loading || undefined}>
         {onClick ? (
           <button type="button" className="dmain" title={title} aria-label={ariaLabel} disabled={disabled} aria-expanded={expanded} onClick={onClick}>
-            {body}
+            {head}
+            {valueBlock}
+            {chevronIcon}
           </button>
+        ) : extra ? (
+          <div className="dmain dmain-wrap" title={title}>
+            <span className="dhead">{head}</span>
+            <span className="dtail">
+              {valueBlock}
+              {extra}
+              {chevronIcon}
+            </span>
+          </div>
         ) : (
           <div className="dmain" title={title}>
-            {body}
+            {head}
+            {valueBlock}
+            {chevronIcon}
           </div>
         )}
-        {extra}
+        {onClick ? extra : null}
       </div>
       {children}
     </>

@@ -42,7 +42,7 @@
   text-align: left;
   min-width: 0;
   flex: none;
-  position: relative;
+  position: relative; scroll-margin-block: 8px 12px;
   cursor: pointer;
 }
 .tcr:hover {

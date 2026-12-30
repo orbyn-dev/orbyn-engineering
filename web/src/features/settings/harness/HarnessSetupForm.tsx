@@ -1,9 +1,11 @@
+import { ApiFailure } from "../../../api/client";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { Eye, EyeOff, KeyRound, X } from "lucide-react";
 import {
   type DiscoverHarnessModelsPayload,
   type AuthMode,
   type EndpointUrlMode,
+  type HarnessSecretUpdate,
   type ManagedProviderProfile,
   type ProviderProtocol,
   type UpsertProfileSpec,
@@ -13,6 +15,7 @@ import { NativeButton, StatusPill } from "../../../ui/native";
 import { HarnessAdvancedFields, type HeaderPair } from "./HarnessAdvancedFields";
 import { ModelDetailsEditor, applyModelEdits, type ModelEdits } from "./HarnessModelDetails";
 import { useHarnessDiscovery } from "./useHarnessDiscovery";
+import { HarnessKeyAction, KEY_NOTICE } from "./credentials/HarnessKeyAction";
 import { HarnessModelChecklist } from "./HarnessModelChecklist";
 import {
   formatHarnessError,
@@ -25,6 +28,7 @@ import "./orbynHarness.css";
 import "./harnessForm.css";
 
 export interface HarnessSetupFormProps {
+  localStore?: boolean;
   preset?: HarnessPreset | null;
   initial?: ManagedProviderProfile | null;
   existingProfileIds: readonly string[];
@@ -32,7 +36,7 @@ export interface HarnessSetupFormProps {
   isBusy?: boolean;
   offline: boolean;
   onSubmit(spec: UpsertProfileSpec): Promise<void>;
-  onReplaceSecret?(profileId: string, apiKey: string): Promise<void>;
+  onReplaceSecret?(profileId: string, apiKey: HarnessSecretUpdate): Promise<void>;
   onRevokeKey?(profile: ManagedProviderProfile): Promise<void>;
   onCancel(): void;
 }
@@ -52,6 +56,7 @@ function recordFromPairs(pairs: readonly HeaderPair[]): Record<string, string> {
 }
 
 export function HarnessSetupForm({
+  localStore = false,
   preset = null,
   initial = null,
   existingProfileIds,
@@ -113,6 +118,7 @@ export function HarnessSetupForm({
 
   const needsApiKey = authMode !== "none_local_trusted";
   const hasSavedCredential = Boolean(initial && initial.has_credential === true && !initial.credential_revoked);
+  const managed = !credentialRef.trim() && localStore;
   const brand = initial ? resolveHarnessProfileBrand(initial) : (preset?.brand ?? "custom");
 
   // Only URL/endpoint/protocol/auth/trust changes invalidate the route binding and bump revision (HARNESS-007).
@@ -123,6 +129,9 @@ export function HarnessSetupForm({
       urlMode !== initial.url_mode ||
       authMode !== initial.auth_mode ||
       explicitLocalTrust !== initial.explicit_local_trust);
+
+  const canImport = managed && initial?.credential_status === "legacy" && !endpointBindingChanged
+    && !apiKey && !!onReplaceSecret && JSON.stringify(recordFromPairs(extraHeaders)) === JSON.stringify(initial.extra_headers);
 
   const route = useMemo<DiscoverHarnessModelsPayload>(() => ({
     protocol,
@@ -142,7 +151,7 @@ export function HarnessSetupForm({
 
   const handleReplaceSecretNow = async () => {
     if (saving || savingSecret || offline || isBusy || endpointBindingChanged) return;
-    if (!initial || !onReplaceSecret) return;
+    if (!initial || !onReplaceSecret || !managed) return;
     const trimmedKey = apiKey.trim();
     if (!trimmedKey) {
       setError("Enter a new API key to save.");
@@ -152,11 +161,11 @@ export function HarnessSetupForm({
     setError(null);
     setSecretNote(null);
     try {
-      await onReplaceSecret(initial.profile_id, trimmedKey);
+      await onReplaceSecret(initial.profile_id, { api_key: trimmedKey, expected_revision: initial.revision });
       invalidateCredential();
       setApiKey("");
       setReplacingKey(false);
-      setSecretNote("API key saved to OS Keychain.");
+      setSecretNote("API key saved.");
     } catch (failure) {
       setError(formatHarnessError(failure, trimmedKey));
     } finally {
@@ -193,6 +202,12 @@ export function HarnessSetupForm({
       return setError("External credential reference must use <instance>/<KEY> format, or leave it blank.");
     }
 
+    if (needsApiKey && !trimmedRef && !localStore) return setError("Update the Orbyn service before saving an API key.");
+    if (needsApiKey && trimmedKey && trimmedRef) return setError("Use either an API key or an external credential reference.");
+    if (needsApiKey && endpointBindingChanged && !trimmedKey && !trimmedRef && hasSavedCredential) {
+      return setError("Enter a new API key for this destination.");
+    }
+
     let parsedContext: number | null | undefined;
     if (maxContextTokens.trim()) {
       const value = Number(maxContextTokens.trim());
@@ -211,6 +226,7 @@ export function HarnessSetupForm({
       return setError(formatHarnessError(failure));
     }
     const spec: UpsertProfileSpec = {
+      expected_revision: initial?.revision ?? 0,
       profile_id: initial ? initial.profile_id : uniqueProfileId(trimmedName, existingProfileIds),
       name: trimmedName,
       protocol,
@@ -281,7 +297,7 @@ export function HarnessSetupForm({
         <div className="oh-field">
           <label className="oh-field-label" htmlFor={`${idPrefix}-name`}>Provider name</label>
           <input
-            ref={isEditing || !needsApiKey ? focusRef : undefined}
+            ref={hasSavedCredential || !needsApiKey ? focusRef : undefined}
             id={`${idPrefix}-name`}
             className="oh-input"
             type="text"
@@ -309,11 +325,11 @@ export function HarnessSetupForm({
 
         {needsApiKey ? (
           <div className="oh-field oh-field-full">
-            {hasSavedCredential && !replacingKey ? (
+            {hasSavedCredential && !replacingKey && !endpointBindingChanged && !apiKey ? (
               <>
                 <span className="oh-field-label">API key</span>
                 <div className="oh-key-saved-bar">
-                  <StatusPill tone="done" label="Saved in OS Keychain" />
+                  <StatusPill tone="done" label={managed ? "Key saved in this profile" : "Key saved"} />
                   <div className="oh-key-saved-actions">
                     <NativeButton
                       size="sm"
@@ -328,30 +344,23 @@ export function HarnessSetupForm({
                       Replace key
                     </NativeButton>
                     {initial && onRevokeKey ? (
-                      <NativeButton
-                        size="sm"
-                        variant="ghost"
-                        type="button"
-                        disabled={offline || actionLocked}
-                        onClick={() => void handleInlineRevoke()}
-                      >
-                        Revoke key
-                      </NativeButton>
+                      <HarnessKeyAction action="revoke" profile={initial} disabled={offline || actionLocked} onConfirm={handleInlineRevoke} />
                     ) : null}
                   </div>
                 </div>
               </>
             ) : (
               <>
+                {initial && <code className="oh-route-code">{endpointBindingChanged ? endpointUrl : initial.normalized_route}</code>}
                 <label className="oh-field-label" htmlFor={`${idPrefix}-apikey`}>API key</label>
                 <div className="oh-secret-input-row">
                   <input
-                    ref={!isEditing || replacingKey ? focusRef : undefined}
+                    ref={!hasSavedCredential || replacingKey ? focusRef : undefined}
                     id={`${idPrefix}-apikey`}
                     className="oh-input oh-input-mono"
                     type={showKey ? "text" : "password"}
                     value={apiKey}
-                    disabled={offline || actionLocked}
+                    disabled={offline || actionLocked || !localStore}
                     autoComplete="off"
                     spellCheck={false}
                     placeholder={preset?.apiKeyPlaceholder || "Paste API key"}
@@ -374,7 +383,7 @@ export function HarnessSetupForm({
                         variant="primary"
                         type="button"
                         busy={savingSecret}
-                        disabled={offline || actionLocked || !apiKey.trim() || endpointBindingChanged}
+                        disabled={offline || actionLocked || !apiKey.trim() || endpointBindingChanged || !!credentialRef.trim()}
                         onClick={() => void handleReplaceSecretNow()}
                       >
                         Save key
@@ -394,11 +403,22 @@ export function HarnessSetupForm({
                     </>
                   ) : null}
                 </div>
-                <p className="oh-field-hint">
-                  {isEditing && replacingKey && endpointBindingChanged
-                    ? "Click Save changes below to bind this new key to the updated endpoint."
-                    : "Write-only — stored in your OS Keychain and never echoed back."}
-                </p>
+                {canImport && initial && onReplaceSecret && (
+                  <HarnessKeyAction action="import_legacy" profile={initial} disabled={offline || actionLocked}
+                    onConfirm={async () => {
+                      try {
+                        await onReplaceSecret(initial.profile_id, { action: "import_legacy", expected_revision: initial.revision });
+                        invalidateCredential();
+                      } catch (failure) {
+                        const known = failure instanceof ApiFailure && ["keychain_access_denied", "keychain_blocked", "local_credential_store",
+                          "local_credential_cleanup", "local_credential_sync", "person_required", "desktop_required", "rebind_required"].includes(failure.code);
+                        throw new ApiFailure("import_failed", known ? formatHarnessError(failure) : "Couldn’t import the key. Cancel to enter it manually.", 503);
+                      }
+                    }} />
+                )}
+                {isEditing && endpointBindingChanged && <p className="oh-field-hint">Click Save changes below to bind this new key to the updated endpoint.</p>}
+                <p className="oh-field-hint">{managed ? KEY_NOTICE : credentialRef.trim()
+                  ? "Clear the external reference before entering an API key." : "Update the Orbyn service before saving an API key."}</p>
               </>
             )}
           </div>
@@ -461,7 +481,7 @@ export function HarnessSetupForm({
           <NativeButton size="sm" type="button" disabled={actionLocked} onClick={onCancel}>
             Cancel
           </NativeButton>
-          <NativeButton size="sm" variant="primary" type="submit" busy={saving} disabled={offline || actionLocked}>
+          <NativeButton size="sm" variant="primary" type="submit" busy={saving} disabled={offline || actionLocked || (needsApiKey && !credentialRef.trim() && !localStore)}>
             {isEditing ? "Save changes" : "Save provider"}
           </NativeButton>
         </div>

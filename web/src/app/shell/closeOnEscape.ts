@@ -4,6 +4,9 @@ import { tabbables } from "../../ui/focusReturn";
 const OVERLAY_BLOCKER_SELECTOR =
   "dialog[open], [aria-modal='true']:not(.sidebar-drawer), [data-menu-root]:not([data-closing]):not([inert]), [data-popover-root]:not([data-closing]):not([inert])";
 
+const DRAWER_CONTROL_SELECTOR =
+  "a[href], button, [role='button'], [role='menuitem'], input, select, textarea, [contenteditable='true']";
+
 function hasOverlayBlocker(): boolean {
   return document.querySelector(OVERLAY_BLOCKER_SELECTOR) !== null;
 }
@@ -68,10 +71,23 @@ export function useDrawerFocusTrap(
     const node = containerRef.current;
     if (!active || !node) return undefined;
     const onClick = (event: MouseEvent) => {
-      if ((event.target as Element).closest("a[href]")) onDismiss();
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target =
+        event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement;
+      if (!target || !node.contains(target)) return;
+      const control = target.closest(DRAWER_CONTROL_SELECTOR);
+      if (
+        control instanceof HTMLAnchorElement &&
+        control.hasAttribute("href") &&
+        control.getAttribute("role") !== "button"
+      ) {
+        onDismiss();
+      }
     };
-    node.addEventListener("click", onClick);
-    return () => node.removeEventListener("click", onClick);
+    // Listen on document after React's delegated click handlers run so defaultPrevented is observed.
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
   }, [active, containerRef, onDismiss]);
 }
 

@@ -15,8 +15,12 @@ use orbyn_contracts::{
 
 use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
 
+#[path = "compat/mod.rs"]
+mod compat;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(compat::routes())
         .route("/api/projects/{id}/repos", get(list))
         .route(
             "/api/threads/{id}/repos",

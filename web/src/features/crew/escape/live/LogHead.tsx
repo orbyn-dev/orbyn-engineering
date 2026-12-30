@@ -135,7 +135,7 @@ export function LogHead({
     <>
       {variant === "full" || route.name === "settings" ? null : <BackToReview />}
       <div className="cx-t10hd">
-        <b style={variant === "panel" ? { fontSize: "13px" } : undefined}>Escape log</b>
+        <b data-escape-heading="head" tabIndex={-1} style={variant === "panel" ? { fontSize: "13px" } : undefined}>Escape log</b>
         <span className="cx-rtag cx-lo">This device only</span>
         {variant === "full" ? (
           <span className="cx-t10sp">

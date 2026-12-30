@@ -128,7 +128,7 @@ export function HarnessAdvancedFields({
               value={credentialRef}
               disabled={offline}
               autoComplete="off"
-              placeholder="e.g. vault-prod/API_KEY (leave blank for managed OS Keychain)"
+              placeholder="e.g. vault-prod/API_KEY (leave blank for Orbyn storage)"
               onChange={(event) => onCredentialRefChange(event.target.value)}
             />
           </div>

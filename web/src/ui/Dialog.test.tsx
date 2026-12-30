@@ -112,3 +112,83 @@ it("restores focus to the opener on unmount and does not steal focus from a newl
     opener.remove();
   }
 });
+
+it("syncs --ui-scale from root zoom on open and resize even without applyTheme", () => {
+  const root = document.documentElement;
+  const prevZoom = root.style.getPropertyValue("zoom");
+  const prevScale = root.style.getPropertyValue("--ui-scale");
+  try {
+    root.style.setProperty("zoom", "1.25");
+    root.style.removeProperty("--ui-scale");
+    const { unmount } = render(
+      <Dialog title="Scaled" onClose={() => undefined} footer={<button type="button">Cancel</button>}>
+        <input aria-label="Title" />
+      </Dialog>,
+    );
+    expect(root.style.getPropertyValue("--ui-scale")).toBe("1.25");
+
+    root.style.setProperty("zoom", "150%");
+    fireEvent(window, new Event("resize"));
+    expect(root.style.getPropertyValue("--ui-scale")).toBe("1.5");
+
+    root.style.removeProperty("zoom");
+    fireEvent(window, new Event("resize"));
+    expect(root.style.getPropertyValue("--ui-scale")).toBe("1");
+    unmount();
+  } finally {
+    if (prevZoom) root.style.setProperty("zoom", prevZoom);
+    else root.style.removeProperty("zoom");
+    if (prevScale) root.style.setProperty("--ui-scale", prevScale);
+    else root.style.removeProperty("--ui-scale");
+  }
+});
+
+it("wraps Tab and Shift+Tab between body controls and footer actions and restores opener focus on Escape", async () => {
+  const opener = document.createElement("button");
+  opener.textContent = "New issue";
+  document.body.append(opener);
+  const onClose = vi.fn();
+  try {
+    opener.focus();
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <Dialog
+        title="New issue"
+        onClose={onClose}
+        footer={
+          <>
+            <button type="button">Cancel</button>
+            <button type="button">Create issue</button>
+          </>
+        }
+      >
+        <input aria-label="Title" data-dialog-focus />
+        <textarea aria-label="Description" />
+      </Dialog>,
+    );
+    const title = screen.getByRole("textbox", { name: "Title" });
+    const description = screen.getByRole("textbox", { name: "Description" });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const create = screen.getByRole("button", { name: "Create issue" });
+
+    expect(title).toHaveFocus();
+    await user.tab();
+    expect(description).toHaveFocus();
+    await user.tab();
+    expect(cancel).toHaveFocus();
+    await user.tab();
+    expect(create).toHaveFocus();
+    await user.tab();
+    expect(title).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(create).toHaveFocus();
+
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(<div />);
+    await Promise.resolve();
+    expect(opener).toHaveFocus();
+  } finally {
+    opener.remove();
+  }
+});

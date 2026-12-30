@@ -50,6 +50,7 @@ export interface HarnessModelSettings {
 }
 
 export interface UpsertProfileSpec {
+  expected_revision?: number;
   profile_id: string;
   name: string;
   protocol: ProviderProtocol;
@@ -57,7 +58,7 @@ export interface UpsertProfileSpec {
   endpoint_url: string;
   auth_mode: AuthMode;
   credential_ref?: string | null;
-  /** Write-only API key stored atomically into OS Keychain under `harness:{profile_id}/API_KEY`. Never echoed back. */
+  /** Write-only API key managed by the service. Never echoed back. */
   api_key?: string;
   model_id: string;
   model_settings?: Record<string, HarnessModelSettings>;
@@ -97,7 +98,9 @@ export interface ManagedProviderProfile {
   auth_mode: AuthMode;
   credential_ref: string | null;
   credential_revoked: boolean;
-  /** Safe read-only boolean indicating whether a credential is stored in OS Keychain. Never exposes raw secrets. */
+  credential_status?: "available" | "missing" | "legacy" | "binding_mismatch" | "revoked" | "unavailable" | "damaged";
+  legacy_key_possible?: boolean;
+  /** Compatibility flag for clients that only check availability. */
   has_credential?: boolean;
   model_id: string;
   model_settings?: Record<string, HarnessModelSettings>;
@@ -199,19 +202,23 @@ function buildScopeQuery(scope: HarnessScopeQuery): string {
 }
 
 export const listHarnessProfiles = (signal?: AbortSignal) =>
-  request<{ profiles: ManagedProviderProfile[] }>("GET", "/api/harness/profiles", undefined, signal);
+  request<{ profiles: ManagedProviderProfile[]; local_credential_store?: boolean }>("GET", "/api/harness/profiles", undefined, signal);
 
 export const upsertHarnessProfile = (spec: UpsertProfileSpec) =>
   request<ManagedProviderProfile>("POST", "/api/harness/profiles", spec);
 
-export const setHarnessProfileSecret = (id: string, api_key: string) =>
-  request<ManagedProviderProfile>("PUT", `/api/harness/profiles/${q(id)}/secret`, { api_key });
+export type HarnessSecretUpdate = { api_key: string; expected_revision: number } | { action: "import_legacy" | "remove_legacy"; expected_revision: number };
 
-export const deleteHarnessProfile = (id: string) =>
-  request<void>("DELETE", `/api/harness/profiles/${q(id)}`);
+export const setHarnessProfileSecret = (id: string, update: HarnessSecretUpdate) =>
+  request<ManagedProviderProfile>("PUT", `/api/harness/profiles/${q(id)}/secret`, update);
 
-export const revokeHarnessProfile = (id: string) =>
-  request<ManagedProviderProfile>("POST", `/api/harness/profiles/${q(id)}/revoke`);
+const revisionQuery = (revision?: number) => revision === undefined ? "" : `?expected_revision=${revision}`;
+
+export const deleteHarnessProfile = (id: string, revision?: number) =>
+  request<void>("DELETE", `/api/harness/profiles/${q(id)}${revisionQuery(revision)}`);
+
+export const revokeHarnessProfile = (id: string, revision?: number) =>
+  request<ManagedProviderProfile>("POST", `/api/harness/profiles/${q(id)}/revoke${revisionQuery(revision)}`);
 
 export const testHarnessProfile = (
   id: string,

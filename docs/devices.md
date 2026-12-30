@@ -351,12 +351,14 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   chosen. An empty list says "No devices are listed."; an unavailable platform shows its sentence above the other platform's devices.
   While the per-device detail read runs the panel says "Reading what this device can do…" and draws no toolbar; a failed detail read
   says "Could not read what this device can do." for any code. A `404 device_not_found` from that read or a write removes the device,
-  clears its tab, shows the service's sentence and reads the list again. Running, Not responding, Stopped and Shut down get the bar
-  and stage the frames draw; any other state word, including `booting`, is shown as Unknown and gets no Starting stage. The frozen
+  clears its tab, shows the service's sentence and reads the list again. Running, Starting, Not responding, Stopped and Shut down
+  get the bar and stage the frames draw (`booting` renders as Starting with the Starting stage, and any unrecognized state word is
+  shown as Unknown). The frozen
   and crashed overlays call the Planned restart method (no production implementation). Record, Type text and Device tools stay Planned
   pills; the Live screen pill leaves only once its stream answers `true` for a detail that lists `frame`.
 - **Per-device tabs and float (device-tabs, device-tab-rename, device-float, device-float-docked-hint).** Each open device is a tab
-  inside the Devices tab; closing a tab never shuts the device down. `+` lists the other devices from the service and opens one. A tab
+  inside the Devices tab; closing a tab never shuts the device down. `+` lists the other devices from the service (with the same
+  state labels: Running, Starting, Not responding, Stopped, Shut down, or Unknown) and opens one. A tab
   menu holds Float over chat, Rename, Device tools (Planned), Setup and tools…, Agent access… (Planned) and Shut down. Double click or
   Rename edits the person's label inline (Return saves, Escape cancels, an empty label goes back to the device name). Float opens a
   fixed window over the chat with a draggable title, a resize corner and Dock. The window shows the live screen the docked tab

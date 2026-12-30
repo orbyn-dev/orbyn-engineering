@@ -68,6 +68,11 @@ export function limitsAnsweredAt(key: string): number | null {
   return entries.get(key)?.at ?? null;
 }
 
+/** When the latest check for this key failed (epoch ms), or null when there is no active failure. */
+export function limitsFailedAt(key: string): number | null {
+  return entries.get(key)?.failedAt ?? null;
+}
+
 /**
  * Passive cache reader: returns the last cached limits value for `key` (or `null` if none),
  * without triggering any network fetch or touching backoff state.

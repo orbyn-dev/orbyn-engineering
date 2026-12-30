@@ -23,7 +23,7 @@ export function GeneralSection() {
   const setPrefs = useUi((state) => state.setPrefs);
   const sound = useUi((state) => state.threadSound);
   // ⌘Q is the macOS desktop app's key, so its confirmation is the only row drawn there.
-  const info = useAsync("environment-identity", (signal) => api.info(signal));
+  const info = useAsync("environment-identity", (signal) => api.info(signal), { keep: true });
   const macos = info.data?.platform === "macos";
   const background = useBackgroundPause();
 
