@@ -106,7 +106,7 @@ impl Core {
                 .get(&cand.id)
                 .or_else(|| behavioral_by_candidate.get(&cand.label))
                 .cloned()
-                .unwrap_or_else(|| missing_coverage_evidence(budget_ms));
+                .unwrap_or_else(|| missing_evidence(budget_ms));
             candidates.push(ComplexityCandidate {
                 id: cand.id.clone(),
                 units,
@@ -152,7 +152,7 @@ async fn load_units(
     Ok((units, present))
 }
 
-fn check_cancelled(cancel: &watch::Receiver<bool>) -> Result<()> {
+pub(super) fn check_cancelled(cancel: &watch::Receiver<bool>) -> Result<()> {
     if *cancel.borrow() {
         return Err(CoreError::Invalid(
             "Complexity evaluation cancelled.".into(),
@@ -161,7 +161,7 @@ fn check_cancelled(cancel: &watch::Receiver<bool>) -> Result<()> {
     Ok(())
 }
 
-async fn wait_cancelled(cancel: &mut watch::Receiver<bool>) {
+pub(super) async fn wait_cancelled(cancel: &mut watch::Receiver<bool>) {
     while !*cancel.borrow() {
         if cancel.changed().await.is_err() {
             std::future::pending::<()>().await;
@@ -170,7 +170,7 @@ async fn wait_cancelled(cancel: &mut watch::Receiver<bool>) {
     }
 }
 
-async fn git_read(
+pub(super) async fn git_read(
     root: &Path,
     args: &[&str],
     cap: usize,
@@ -215,7 +215,7 @@ pub(super) fn path_matches_filter(path: &str, filters: &[String]) -> bool {
     })
 }
 
-async fn resolve_commit(
+pub(super) async fn resolve_commit(
     root: &Path,
     reference: &str,
     branch_only: bool,
@@ -311,14 +311,167 @@ async fn existing_blobs(
     Ok(blobs)
 }
 
-pub(super) fn missing_coverage_evidence(timeout_budget_ms: u64) -> BehavioralEvidence {
-    BehavioralEvidence {
-        functional_passed: true,
-        cancellation_passed: true,
-        checks_disagreed: true,
-        coverage_complete: false,
-        elapsed_ms: 0,
-        timeout_budget_ms,
-        failed_checks: Vec::new(),
+pub(super) fn missing_evidence(timeout_budget_ms: u64) -> BehavioralEvidence {
+    BehavioralEvidence::unknown(Some(timeout_budget_ms))
+}
+
+pub(super) fn has_dotdot(s: &str) -> bool {
+    s.split(['/', '\\']).any(|seg| seg == "..")
+}
+
+pub(super) fn check_safe_text(v: &str, max: usize, field: &str) -> Result<()> {
+    let sec = !crate::redaction::Redactor::locked().spans(v).is_empty();
+    if v.trim().is_empty() || v.chars().count() > max || v.chars().any(char::is_control) {
+        return Err(CoreError::Invalid(format!("{field} is invalid.")));
     }
+    if crate::crew::guard::find_secret(&serde_json::json!(v)).is_some() || sec {
+        return Err(CoreError::Invalid(format!(
+            "{field} cannot contain secrets."
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn check_safe_args(args: &[String], label: &str, ok: fn(&str) -> bool) -> Result<()> {
+    if args.len() > 32 {
+        return Err(CoreError::Invalid(format!(
+            "{label}.args exceeds 32 entries."
+        )));
+    }
+    for (i, a) in args.iter().enumerate() {
+        check_safe_text(a, 512, &format!("{label}.args[{i}]"))?;
+        if !ok(a) {
+            return Err(CoreError::Invalid(format!("Disallowed {label} arg '{a}'.")));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_local_script_path(relative_path: &str) -> Result<()> {
+    check_safe_text(relative_path, 256, "localScript.relativePath")?;
+    let c0 = Path::new(relative_path).components().next();
+    if matches!(
+        c0,
+        Some(std::path::Component::RootDir | std::path::Component::Prefix(_))
+    ) || has_dotdot(relative_path)
+    {
+        return Err(CoreError::Invalid(
+            "localScript must stay inside checkout.".into(),
+        ));
+    }
+    let b = relative_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let shells = "sh,bash,zsh,dash,fish,cmd,cmd.exe,powershell,pwsh,powershell.exe,pwsh.exe";
+    if shells.split(',').any(|s| s == b) {
+        return Err(CoreError::Invalid(
+            "Shell interpreters are not permitted.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn is_safe_rel_value(v: &str) -> bool {
+    let rooted = v.starts_with(['/', '\\'])
+        || matches!(
+            Path::new(v).components().next(),
+            Some(std::path::Component::RootDir | std::path::Component::Prefix(_))
+        )
+        || (v.as_bytes().get(1) == Some(&b':') && v.as_bytes()[0].is_ascii_alphabetic());
+    !v.is_empty() && !v.contains('\0') && !has_dotdot(v) && !rooted
+}
+
+pub(super) fn ok_cargo_arg(a: &str) -> bool {
+    if a.is_empty() || a.contains('\0') || has_dotdot(a) {
+        return false;
+    }
+    if !a.starts_with('-') {
+        return is_safe_rel_value(a);
+    }
+    if let Some((flag, val)) = a.split_once('=') {
+        return matches!(
+            flag,
+            "--package" | "--test" | "--bin" | "--features" | "--test-threads" | "--jobs"
+        ) && is_safe_rel_value(val);
+    }
+    matches!(
+        a,
+        "--offline"
+            | "--frozen"
+            | "--locked"
+            | "--release"
+            | "--lib"
+            | "--bins"
+            | "--tests"
+            | "--doc"
+            | "--workspace"
+            | "--all-targets"
+            | "--all-features"
+            | "--no-default-features"
+            | "--quiet"
+            | "-q"
+            | "--nocapture"
+            | "--exact"
+            | "--ignored"
+            | "--include-ignored"
+            | "--"
+            | "--package"
+            | "-p"
+            | "--test"
+            | "--bin"
+            | "--features"
+            | "--test-threads"
+            | "--jobs"
+            | "-j"
+    )
+}
+
+pub(super) fn ok_node_arg(a: &str) -> bool {
+    if a.is_empty() || a.contains('\0') || has_dotdot(a) {
+        return false;
+    }
+    if !a.starts_with('-') {
+        return is_safe_rel_value(a);
+    }
+    if let Some((flag, val)) = a.split_once('=') {
+        return matches!(
+            flag,
+            "--test-name-pattern"
+                | "--test-timeout"
+                | "--test-concurrency"
+                | "--test-coverage-branches"
+                | "--test-coverage-functions"
+                | "--test-coverage-lines"
+        ) && is_safe_rel_value(val);
+    }
+    matches!(
+        a,
+        "--test-only"
+            | "--test-force-exit"
+            | "--experimental-test-coverage"
+            | "--no-warnings"
+            | "--"
+            | "--test-name-pattern"
+            | "--test-timeout"
+            | "--test-concurrency"
+    )
+}
+
+pub(super) fn check_node_paths(co: &Path, args: &[String]) -> Result<()> {
+    for arg in args.iter().filter(|a| !a.starts_with('-')) {
+        let cand = co.join(arg);
+        if std::fs::symlink_metadata(&cand).is_ok() {
+            let p = crate::util::canonicalize(&cand).map_err(|_| {
+                CoreError::Invalid(format!("NodeTest path '{arg}' is invalid symlink."))
+            })?;
+            if !p.starts_with(co) {
+                return Err(CoreError::Invalid(format!(
+                    "NodeTest path '{arg}' escapes checkout."
+                )));
+            }
+        }
+    }
+    Ok(())
 }

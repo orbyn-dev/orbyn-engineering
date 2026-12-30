@@ -3,8 +3,8 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 use orbyn_contracts::{
-    CrewRealityRun, RealityCandidateSpec, RealityCandidateStatus, RealityComplexityMeasuredCheck,
-    RealityComplexityOutcome, RealityComplexityRequest,
+    CrewRealityRun, PropertyVerdict, RealityCandidateSpec, RealityCandidateStatus,
+    RealityComplexityMeasuredCheck, RealityComplexityOutcome, RealityComplexityRequest,
 };
 use orbyn_crew::complexity::{
     BehavioralEvidence, CandidateRejection::*, ComplexityPolicy, Outcome::*,
@@ -97,12 +97,21 @@ fn setup_repo(branches: &[Branch<'_>]) -> Repo {
                 (
                     id_of(&run, b).into(),
                     BehavioralEvidence {
-                        functional_passed: true,
-                        cancellation_passed,
+                        functional: PropertyVerdict::Passed,
+                        cancellation: if cancellation_passed {
+                            PropertyVerdict::Passed
+                        } else {
+                            PropertyVerdict::Failed
+                        },
+                        coverage: if coverage_complete {
+                            PropertyVerdict::Passed
+                        } else {
+                            PropertyVerdict::Failed
+                        },
+                        timeout_budget: PropertyVerdict::Passed,
                         checks_disagreed: false,
-                        coverage_complete,
-                        elapsed_ms: 40,
-                        timeout_budget_ms: 200,
+                        elapsed_ms: Some(40),
+                        timeout_budget_ms: Some(200),
                         failed_checks: vec![],
                     },
                 )
@@ -181,10 +190,23 @@ async fn handles_deleted_file_missing_coverage_cancel_and_non_git_project() {
             && r.recommended_candidate_id.is_none()
             && r.baseline_metrics.total_decision_points == 13
     );
-    assert!(
+    let eval_of = |branch| {
         r.evaluations
             .iter()
-            .all(|e| e.outcome == UncertainKeepBaseline)
+            .find(|e| e.candidate_id == id_of(&run, branch))
+            .unwrap()
+    };
+    assert_eq!(eval_of("cand-shared-helper").outcome, UncertainKeepBaseline);
+    let del_eval = eval_of("cand-del-legacy");
+    assert_eq!(del_eval.outcome, InconclusiveMissingEvidence);
+    assert_eq!(
+        del_eval.unknown_properties,
+        vec![
+            "functional".to_string(),
+            "cancellation".to_string(),
+            "coverage".to_string(),
+            "timeout_budget".to_string(),
+        ]
     );
     let ng = core
         .store

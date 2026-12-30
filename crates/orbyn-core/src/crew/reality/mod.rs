@@ -27,6 +27,9 @@ use crate::util::{new_id, now};
 pub use crate::store::crew_reality::evaluate;
 pub mod complexity;
 #[cfg(test)]
+mod complexity_evidence_tests;
+pub mod complexity_exec;
+#[cfg(test)]
 mod complexity_tests;
 mod complexity_wire;
 pub use complexity_wire::{
