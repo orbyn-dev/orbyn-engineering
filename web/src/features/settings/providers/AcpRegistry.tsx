@@ -377,6 +377,7 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
   const needle = text.trim().toLowerCase();
   const rows = (found.data ?? []).filter((entry) => `${entry.name} ${entry.description}`.toLowerCase().includes(needle));
   const install = async (entry: AcpRegistryEntry) => {
+    if (offline) return;
     setInstalling(entry.id);
     try {
       await addRegistryEntry(entry.id, entry.installable[0]);
@@ -388,6 +389,7 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
     } finally { setInstalling(null); }
   };
   const update = async (entry: AcpRegistryEntry) => {
+    if (offline) return;
     setUpdatingId(entry.id);
     setUpdateErrors((prev) => {
       if (!(entry.id in prev)) return prev;
@@ -452,7 +454,7 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
                             size="sm"
                             aria-label={`Update ${entry.name}`}
                             busy={updating}
-                            disabled={updating || busy}
+                            disabled={updating || busy || offline}
                             onClick={() => void update(entry)}
                           >
                             {updating ? "Updating…" : "Update"}
@@ -470,7 +472,7 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
                         <NativeButton size="sm" variant="ghost" aria-label={`Remove ${entry.name}`} onClick={() => setRemoving(entry)}>Remove…</NativeButton>
                       </>
                     ) : entry.installable.length > 0 ? (
-                      <NativeButton size="sm" aria-label={`Install ${entry.name}`} busy={busy} disabled={busy} onClick={() => void install(entry)}>{busy ? "Installing…" : "Install"}</NativeButton>
+                      <NativeButton size="sm" aria-label={`Install ${entry.name}`} busy={busy} disabled={busy || offline} onClick={() => void install(entry)}>{busy ? "Installing…" : "Install"}</NativeButton>
                     ) : <span className="t3">Can't be installed here</span>}
                     {updateError ? <p className="acp-auth-error eh-row-error" role="alert">{updateError}</p> : null}
                   </span>
