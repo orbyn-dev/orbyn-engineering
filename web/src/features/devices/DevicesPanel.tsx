@@ -75,7 +75,8 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
     }
     setView("devices");
   };
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLButtonElement } | null>(null);
+  const suppressMenuClickRef = useRef(false);
   const setupSupported = usePlannedSupport();
   const [showList, setShowList] = useState(false);
 
@@ -203,18 +204,31 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
           <IconButton
             ref={menuButtonRef}
             label="Devices menu"
-            pressed={menu !== null}
             aria-haspopup="menu"
+            aria-expanded={menu !== null}
+            onPointerDown={(event) => {
+              if (event.button === 0) suppressMenuClickRef.current = menu !== null;
+            }}
+            onKeyDown={() => {
+              suppressMenuClickRef.current = false;
+            }}
+            onBlur={() => {
+              suppressMenuClickRef.current = false;
+            }}
             onClick={(event) => {
+              if (suppressMenuClickRef.current) {
+                suppressMenuClickRef.current = false;
+                return;
+              }
               const rect = event.currentTarget.getBoundingClientRect();
-              setMenu(menu ? null : { x: rect.right - 200, y: rect.bottom + 4 });
+              setMenu(menu ? null : { x: rect.right - 200, y: rect.bottom + 4, trigger: event.currentTarget });
             }}
           >
             <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden />
           </IconButton>
         </div>
       </div>
-      {menu ? <Presence><Menu x={menu.x} y={menu.y} label="Devices menu" items={menuItems} onClose={() => setMenu(null)} /></Presence> : null}
+      {menu ? <Presence><Menu x={menu.x} y={menu.y} trigger={menu.trigger} label="Devices menu" items={menuItems} onClose={() => setMenu(null)} /></Presence> : null}
       <DevicesAgentRequest deviceName={(id) => devices.find((one) => one.id === id)?.name ?? id} />
 
       {view === "setup" ? (
