@@ -65,7 +65,7 @@ struct IsolatedDir(PathBuf);
 impl IsolatedDir {
     fn new() -> Result<Self> {
         let raw = std::env::temp_dir().join(format!("orbyn-cx-exec-{}", new_id()));
-        let mut builder = std::fs::DirBuilder::new();
+        let builder = &mut std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;

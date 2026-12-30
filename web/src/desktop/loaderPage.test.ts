@@ -11,7 +11,7 @@ type Invoke = (name: string, ...rest: unknown[]) => Promise<unknown>;
 function load(
   query: string,
   invoke: Invoke = () => new Promise(() => {}),
-  options: { urlBase?: string; drawnFrame?: boolean; includeInternals?: boolean } = {},
+  options: { urlBase?: string; drawnFrame?: boolean; includeInternals?: boolean; blurOnDisable?: boolean } = {},
 ) {
   const mock = vi.fn(invoke);
   const source = options.drawnFrame
@@ -23,6 +23,26 @@ function load(
     beforeParse(window) {
       if (options.includeInternals !== false) {
         (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke: mock };
+      }
+      if (options.blurOnDisable) {
+        const desc = Object.getOwnPropertyDescriptor(window.HTMLButtonElement.prototype, "disabled");
+        if (desc?.set && desc.get) {
+          const getDisabled = desc.get;
+          const setDisabled = desc.set;
+          Object.defineProperty(window.HTMLButtonElement.prototype, "disabled", {
+            configurable: true,
+            enumerable: desc.enumerable,
+            get(this: HTMLButtonElement) {
+              return getDisabled.call(this);
+            },
+            set(this: HTMLButtonElement, value: boolean) {
+              if (value && this.ownerDocument.activeElement === this) {
+                this.blur();
+              }
+              setDisabled.call(this, value);
+            },
+          });
+        }
       }
     },
   });
@@ -240,6 +260,193 @@ describe.each([["failed"], ["repeated"]])("loader page commands in the %s state"
     expect(page.button("log").disabled).toBe(false);
     expect(page.button("retry").disabled).toBe(true);
     expect(page.button("quit").disabled).toBe(true);
+  });
+});
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (err?: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function pendingCalls() {
+  const calls: Array<ReturnType<typeof deferred>> = [];
+  const invoke = () => {
+    const next = deferred();
+    calls.push(next);
+    return next.promise;
+  };
+  const at = (index: number) => {
+    const call = calls[index];
+    if (!call) throw new Error(`Expected pending call at index ${index}`);
+    return call;
+  };
+  return { invoke, at };
+}
+
+describe.each([["failed"], ["repeated"]])("loader page focus recovery in the %s state (UX-574)", (state) => {
+  it.each(["log", "retry", "quit"])("%s restores focus after rejection and repeated rejection when it owned focus", async (id) => {
+    const calls = pendingCalls();
+    const page = load(`?state=${state}`, calls.invoke, { blurOnDisable: true });
+    const btn = page.button(id);
+
+    btn.focus();
+    expect(page.doc.activeElement).toBe(btn);
+    btn.click();
+    expect(btn.disabled).toBe(true);
+    expect(page.doc.activeElement).toBe(page.doc.body);
+
+    calls.at(0).reject(new Error("boom 1"));
+    await page.flush();
+    expect(btn.disabled).toBe(false);
+    expect(page.doc.activeElement).toBe(btn);
+
+    btn.click();
+    expect(btn.disabled).toBe(true);
+    expect(page.doc.activeElement).toBe(page.doc.body);
+
+    calls.at(1).reject(new Error("boom 2"));
+    await page.flush();
+    expect(btn.disabled).toBe(false);
+    expect(page.doc.activeElement).toBe(btn);
+  });
+
+  it("Show log restores focus after resolving and stays repeatable", async () => {
+    const calls = pendingCalls();
+    const page = load(`?state=${state}`, calls.invoke, { blurOnDisable: true });
+    const logBtn = page.button("log");
+
+    logBtn.focus();
+    logBtn.click();
+    expect(logBtn.disabled).toBe(true);
+    expect(page.doc.activeElement).toBe(page.doc.body);
+
+    calls.at(0).resolve();
+    await page.flush();
+    expect(logBtn.disabled).toBe(false);
+    expect(page.doc.activeElement).toBe(logBtn);
+
+    logBtn.click();
+    expect(page.doc.activeElement).toBe(page.doc.body);
+    calls.at(1).resolve();
+    await page.flush();
+    expect(logBtn.disabled).toBe(false);
+    expect(page.doc.activeElement).toBe(logBtn);
+    expect(page.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not steal focus if the user moved focus to another control while waiting", async () => {
+    const call = deferred();
+    const page = load(`?state=${state}`, () => call.promise, { drawnFrame: true, blurOnDisable: true });
+    const retryBtn = page.button("retry");
+    const quitBtn = page.button("quit");
+
+    retryBtn.focus();
+    retryBtn.click();
+    expect(page.doc.activeElement).toBe(page.doc.body);
+
+    quitBtn.focus();
+    expect(page.doc.activeElement).toBe(quitBtn);
+
+    call.reject(new Error("boom"));
+    await page.flush();
+    expect(retryBtn.disabled).toBe(false);
+    expect(page.doc.activeElement).toBe(quitBtn);
+
+    // Even if focus returned to body after visiting a window control, do not pull it back.
+    const second = deferred();
+    const page2 = load(`?state=${state}`, () => second.promise, { drawnFrame: true, blurOnDisable: true });
+    const logBtn2 = page2.button("log");
+    const minBtn2 = page2.button("win-minimize");
+    logBtn2.focus();
+    logBtn2.click();
+    expect(page2.doc.activeElement).toBe(page2.doc.body);
+    minBtn2.focus();
+    minBtn2.blur();
+    expect(page2.doc.activeElement).toBe(page2.doc.body);
+
+    second.reject(new Error("boom"));
+    await page2.flush();
+    expect(logBtn2.disabled).toBe(false);
+    expect(page2.doc.activeElement).toBe(page2.doc.body);
+  });
+
+  it("concurrent commands: latest owner wins regardless of settlement order", async () => {
+    // Case 1: earlier attempt settles first, latest settles second.
+    const firstCalls = pendingCalls();
+    const page1 = load(`?state=${state}`, firstCalls.invoke, { blurOnDisable: true });
+    const retry1 = page1.button("retry");
+    const log1 = page1.button("log");
+
+    retry1.focus();
+    retry1.click();
+    expect(page1.doc.activeElement).toBe(page1.doc.body);
+    log1.focus();
+    log1.click();
+    expect(page1.doc.activeElement).toBe(page1.doc.body);
+
+    firstCalls.at(0).reject(new Error("retry failed"));
+    await page1.flush();
+    expect(retry1.disabled).toBe(false);
+    expect(page1.doc.activeElement).toBe(page1.doc.body);
+
+    firstCalls.at(1).reject(new Error("log failed"));
+    await page1.flush();
+    expect(log1.disabled).toBe(false);
+    expect(page1.doc.activeElement).toBe(log1);
+
+    // Case 2: latest attempt settles first, earlier settles second.
+    const secondCalls = pendingCalls();
+    const page2 = load(`?state=${state}`, secondCalls.invoke, { blurOnDisable: true });
+    const retry2 = page2.button("retry");
+    const log2 = page2.button("log");
+
+    retry2.focus();
+    retry2.click();
+    log2.focus();
+    log2.click();
+
+    secondCalls.at(1).reject(new Error("log failed"));
+    await page2.flush();
+    expect(page2.doc.activeElement).toBe(log2);
+
+    secondCalls.at(0).reject(new Error("retry failed"));
+    await page2.flush();
+    expect(retry2.disabled).toBe(false);
+    expect(page2.doc.activeElement).toBe(log2);
+
+    // Case 3: second command clicked without gaining focus (macOS pointer behavior) still supersedes the first.
+    const thirdCalls = pendingCalls();
+    const page3 = load(`?state=${state}`, thirdCalls.invoke, { blurOnDisable: true });
+    const retry3 = page3.button("retry");
+    const log3 = page3.button("log");
+
+    retry3.focus();
+    retry3.click();
+    expect(page3.doc.activeElement).toBe(page3.doc.body);
+    log3.click();
+
+    thirdCalls.at(0).reject(new Error("retry failed"));
+    await page3.flush();
+    expect(retry3.disabled).toBe(false);
+    expect(page3.doc.activeElement).toBe(page3.doc.body);
+  });
+
+  it("does not force focus when activated without focus", async () => {
+    const call = deferred();
+    const page = load(`?state=${state}`, () => call.promise, { blurOnDisable: true });
+    const retryBtn = page.button("retry");
+    expect(page.doc.activeElement).toBe(page.doc.body);
+
+    retryBtn.click();
+    call.reject(new Error("boom"));
+    await page.flush();
+    expect(retryBtn.disabled).toBe(false);
+    expect(page.doc.activeElement).toBe(page.doc.body);
   });
 });
 

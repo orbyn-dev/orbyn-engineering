@@ -114,8 +114,13 @@ pub struct CoreConfig {
     pub code_mode: bool,
     /// Whether the issue routes exist (docs/issues.md). Ships `true` (`ORBYN_ISSUES=0` or `=false` opts out); when off, every issue route answers 404.
     pub issues: bool,
+    /// Whether on-demand issue matching routes exist (docs/issues.md). Ships `true` (`ORBYN_ISSUE_MATCHING=0` or `=false` opts out); when off, match routes answer 404 while normal issue flows stay working.
+    pub issue_matching: bool,
     /// Whether the multi-repository routes exist (docs/multi-repo.md). Ships `true` (`ORBYN_MULTI_REPO=0` or `=false` opts out); when off, every one answers 404.
     pub multi_repo: bool,
+    /// Whether the cross-repository compatibility matrix routes exist (docs/multi-repo.md).
+    /// Ships `true` (`ORBYN_REPO_COMPATIBILITY=0` or `=false` opts out); requires `multi_repo`.
+    pub repo_compatibility: bool,
     /// How engines map to tiers for the Crew router. `None` is the built-in map (Claude and Codex); an engine
     /// outside the map is a builder only. Settings will fill this in a later slice; tests use it for fake engines.
     pub crew_tiers: Option<crate::crew::RouterConfig>,
@@ -190,7 +195,9 @@ impl CoreConfig {
             dev_agent_device_install_url: None,
             code_mode: true,
             issues: true,
+            issue_matching: true,
             multi_repo: true,
+            repo_compatibility: true,
             crew_tiers: None,
             crew_merge_required_checks: Vec::new(),
             crew_merge_watch_interval: None,

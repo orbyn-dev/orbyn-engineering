@@ -347,6 +347,12 @@ async fn run_cont_case(mode: ContMode) {
         }
         ContMode::RunnerErr => {
             ws(JobSt::Blocked, false).await;
+            assert!(env.jobs().iter().any(|job| {
+                job.trigger_origin == "scheduled_revalidation"
+                    && job.status == JobSt::Blocked
+                    && !job.receipt_confirmed
+                    && job.spent_time_secs >= 1
+            }));
             let aud = c.store.list_audit(None, 20).unwrap();
             let hit = aud
                 .iter()
@@ -403,9 +409,12 @@ async fn scenario_3_real_background_listeners_continuous_blocked_and_quota_resum
         .crew_background_autonomous_maintenance_tick(14 * 3600, &stop)
         .await;
     assert!(has_sched(&env, JobSt::Deferred, false));
-    env.core
-        .crew_background_autonomous_maintenance_tick(16 * 3600, &stop)
-        .await;
+    let tick = || {
+        env.core
+            .crew_background_autonomous_maintenance_tick(16 * 3600, &stop)
+    };
+    tokio::join!(tick(), tick());
+    assert_eq!(runs(&env).len(), 1);
     assert!(has_sched(&env, JobSt::Completed, true));
     env.core.runs.shutdown().await;
 }

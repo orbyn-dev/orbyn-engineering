@@ -93,7 +93,7 @@ libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # `Win32_UI_Shell` and `Win32_System_Com` resolve the account's own profile folder (util::account_home).
-windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_System_Com"] }
+windows-sys = { workspace = true, features = ["Win32_Security_Authorization", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_System_Com"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 orbyn-computer-helper = { path = "../orbyn-computer-helper" }

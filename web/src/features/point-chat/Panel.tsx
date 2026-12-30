@@ -1,9 +1,59 @@
 import { Focus, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { viewportBounds } from "../../ui/usePopover";
 import type { PointChatAction, PointChatView } from "./model";
 
 type Sheet = "choose" | "discard" | number | null;
 type Props = { view: PointChatView; act: (action: PointChatAction) => void; onUnsentChange?: (hasUnsent: boolean) => void };
+
+const FOCUS_RING_CLEARANCE = 4;
+
+function parseScrollMargin(value: string): number {
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function findScrollContainer(target: HTMLElement): HTMLElement | null {
+  let parent = target.parentElement;
+  while (parent) {
+    if (parent.classList.contains("pc-window")) return parent;
+    const { overflowY } = getComputedStyle(parent);
+    if ((overflowY === "auto" || overflowY === "scroll") && parent.scrollHeight > parent.clientHeight) {
+      return parent;
+    }
+    parent = parent.parentElement;
+  }
+  return null;
+}
+
+function isOutsideScrollport(target: HTMLElement, scroller: HTMLElement): boolean {
+  const containerRect = scroller.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  if (containerRect.height <= 0 || targetRect.height <= 0) return false;
+  const { scale } = viewportBounds();
+  const style = getComputedStyle(target);
+  const topMargin = Math.max(FOCUS_RING_CLEARANCE, parseScrollMargin(style.scrollMarginTop)) * scale;
+  const bottomMargin = Math.max(FOCUS_RING_CLEARANCE, parseScrollMargin(style.scrollMarginBottom)) * scale;
+  const viewTop = containerRect.top + scroller.clientTop * scale;
+  const viewBottom = scroller.clientHeight > 0
+    ? Math.min(containerRect.bottom, viewTop + scroller.clientHeight * scale)
+    : containerRect.bottom;
+  return targetRect.top - topMargin < viewTop || targetRect.bottom + bottomMargin > viewBottom;
+}
+
+export function revealControl(target: HTMLElement | null): void {
+  if (!target) return;
+  const scroller = findScrollContainer(target);
+  if (scroller && !isOutsideScrollport(target, scroller)) return;
+  target.scrollIntoView?.({ block: "nearest" });
+}
+
+export function focusPanelControl(target: HTMLElement | null, fallback?: HTMLElement | null): void {
+  const el = target ?? fallback ?? null;
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  if (target) revealControl(target);
+}
 
 function isFocusDropped(container: HTMLElement | null): boolean {
   const active = document.activeElement;
@@ -71,15 +121,20 @@ export function Panel({ view, act, onUnsentChange }: Props) {
   useEffect(() => {
     const node = panel.current;
     const focus = node?.querySelector<HTMLElement>("[data-initial]:not(:disabled), textarea:not(:disabled)") ??
-      node?.querySelector<HTMLElement>("button:enabled");
-    (focus ?? node)?.focus({ preventScroll: true });
+      node?.querySelector<HTMLElement>("button:enabled") ?? null;
+    focusPanelControl(focus, node);
   }, [sheet, phase, view.collapsed]);
 
   // Restore focus when an action, selection change, or recovery unmounts or disables the active control.
   useEffect(() => {
     const node = panel.current;
-    if (busy || !node || !isFocusDropped(node)) return;
-    focusRecoveryTarget(node)?.focus({ preventScroll: true });
+    if (!node) return;
+    if (busy) {
+      if (typeof sheet === "number") revealControl(node.querySelector<HTMLElement>("[data-initial]"));
+      return;
+    }
+    if (!isFocusDropped(node)) return;
+    focusPanelControl(focusRecoveryTarget(node));
   }, [busy, view, sheet]);
 
   function dismiss() {
@@ -133,7 +188,19 @@ export function Panel({ view, act, onUnsentChange }: Props) {
       const pick = picks[sheet];
       if (pick) return <>
         <h3>{pick.label}</h3>
-        {localImage(pick.image) && <img className="pc-preview" src={pick.image} alt={pick.label} />}
+        {localImage(pick.image) && (
+          <img
+            className="pc-preview"
+            src={pick.image}
+            alt={pick.label}
+            onLoad={() => {
+              const active = document.activeElement;
+              if (active instanceof HTMLElement && active !== panel.current && panel.current?.contains(active)) {
+                revealControl(active);
+              }
+            }}
+          />
+        )}
         <p>{pick.text && view.includeText !== false ? "Selected text" : "Image only"}</p>
         {pick.text && view.includeText !== false && <p>{pick.text}</p>}
         {busy && <p role="status">{busyLabel}</p>}

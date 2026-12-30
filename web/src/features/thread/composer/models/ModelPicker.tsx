@@ -15,6 +15,7 @@ import { acpStartGap, engineSignedOut } from "./acpPickerStates";
 import { HarnessEmptySetupRow, HarnessModelOptionContent } from "./HarnessPickerRows";
 import { formatCapabilityLabel } from "./modelMatching";
 import { ModelReadinessSection } from "./ModelReadiness";
+import { useSelectedModelReveal } from "./useSelectedModelReveal";
 import { UnmanagedLabel } from "../../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
 import { closingProps, Presence } from "../../../../ui/Presence";
@@ -304,6 +305,25 @@ export function ModelPopover({
     list.current?.scrollTo?.({ top: 0 });
   };
 
+  // The fades say there is more: below at the top, above at the end, both between.
+  const measure = useCallback(() => {
+    const element = list.current;
+    if (element) {
+      const above = element.scrollTop > 1;
+      const below = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
+      setMore((current) => (current.above === above && current.below === below ? current : { above, below }));
+    }
+  }, []);
+  const selectedModelId = useMemo(
+    () => isOrbynHarnessEngine(selected.engine) && selected.model !== null
+      ? selected.model : matchSelectedModelId(selected.model, byEngine[selected.engine]?.models ?? []),
+    [byEngine, selected.engine, selected.model],
+  );
+  const isSelected = (entry: SectionRow) =>
+    entry.row.engine === selected.engine && entry.row.model.id === selectedModelId;
+  const selectedIndex = selectedModelId ? ordered.findIndex(isSelected) : -1;
+  const { markNavigated, markScrolled, markSearched } = useSelectedModelReveal(list, listId, selectedIndex, searching, closing, measure);
+
   // ⌘ or Ctrl and a digit is the listed thread.jump shortcut, which the page behind a popover does not get.
   // Both the typed key and the physical key count: on some layouts (AZERTY) the digit row types symbols.
   const keepJumps = (event: React.KeyboardEvent) => {
@@ -312,6 +332,7 @@ export function ModelPopover({
   const onKey = (event: React.KeyboardEvent) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
+      markNavigated();
       const step = event.key === "ArrowDown" ? 1 : -1;
       setActive((Math.max(active, step > 0 ? -1 : 0) + step + ordered.length) % Math.max(ordered.length, 1));
     } else if (event.key === "ArrowLeft" && !query) {
@@ -324,15 +345,6 @@ export function ModelPopover({
     }
   };
 
-  // The fades say there is more: below at the top, above at the end, both between.
-  const measure = useCallback(() => {
-    const element = list.current;
-    if (element) {
-      const above = element.scrollTop > 1;
-      const below = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
-      setMore((current) => (current.above === above && current.below === below ? current : { above, below }));
-    }
-  }, []);
   useLayoutEffect(measure, [measure, rows.length, engines.length, byEngine]);
   useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
@@ -340,17 +352,11 @@ export function ModelPopover({
     if (list.current) observer.observe(list.current);
     return () => observer.disconnect();
   }, [measure]);
-  // The row the keyboard is on stays in view; the chosen model shows when it opens.
+  // The row the keyboard is on stays in view; the chosen model reveals when its row mounts or shifts.
   useLayoutEffect(() => {
     const target = active >= 0 ? list.current?.querySelector(`[id="${listId}-${active}"]`) : null;
     target?.scrollIntoView?.({ block: "nearest" });
   }, [active, listId]);
-  const opened = useRef(false);
-  useLayoutEffect(() => {
-    if (opened.current || ordered.length === 0) return;
-    opened.current = true;
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [ordered.length]);
 
   const errorFor = (id: string) => byEngine[id]?.error ?? errorByEngine[id] ?? null;
   const failure = !searching && pathSection
@@ -359,13 +365,6 @@ export function ModelPopover({
       ? errorFor(sections[0]!.engine.id)
       : null;
   const loading = engines.some((engine) => Boolean(loadingByEngine[engine.id]) || (byEngine[engine.id] === undefined && !errorByEngine[engine.id])) && ordered.length === 0;
-  const selectedModelId = useMemo(
-    () => isOrbynHarnessEngine(selected.engine) && selected.model !== null
-      ? selected.model : matchSelectedModelId(selected.model, byEngine[selected.engine]?.models ?? []),
-    [byEngine, selected.engine, selected.model],
-  );
-  const isSelected = (entry: SectionRow) =>
-    entry.row.engine === selected.engine && entry.row.model.id === selectedModelId;
   const engineName = (id: string) => engines.find((engine) => engine.id === id)?.name ?? id;
 
   return (
@@ -384,6 +383,7 @@ export function ModelPopover({
           value={query}
           onKeyDown={onKey}
           onChange={(event) => {
+            if (event.target.value !== "") markSearched();
             setQuery(event.target.value);
             // A row stays highlighted, so Enter never picks one that is not.
             setActive(0);
@@ -448,7 +448,7 @@ export function ModelPopover({
         beforeRecheck={() => input.current?.focus({ preventScroll: true })}
       />
       <div className="model-list" data-above={more.above || undefined} data-below={more.below || undefined}>
-        <div ref={list} id={listId} className="model-rows" role="listbox" aria-label="Models" onScroll={measure}>
+        <div ref={list} id={listId} className="model-rows" role="listbox" aria-label="Models" onScroll={() => { markScrolled(); measure(); }}>
           {visible.map(({ section, rows: groupRows, state, harnessEmpty }) => (
             <div key={section.key} role="group" aria-label={section.name} aria-describedby={showNotVerified(section) ? notVerifiedId(section.engine.id) : undefined}>
               <div className="model-heading" aria-hidden>

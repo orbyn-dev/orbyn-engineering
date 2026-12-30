@@ -52,7 +52,7 @@ export interface IdeModeState {
   setChrome(chrome: CodeChromeSnapshot | null, owner?: symbol): void;
   clearChrome(owner: symbol): void;
   setTopBarHosted(hosted: boolean): void;
-  setThreadDock(dock: IdeDockState): void;
+  setThreadDock(dock: IdeDockState, options?: { persist?: boolean }): void;
   toggleThreadDock(): boolean;
   setNarrowThreadActive(active: boolean): void;
   clearInheritedContext(): void;
@@ -142,8 +142,8 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
     set({ topBarHosted });
   },
 
-  setThreadDock(dock) {
-    remember("dock", dock);
+  setThreadDock(dock, options) {
+    if (options?.persist !== false) remember("dock", dock);
     set({ localDock: dock });
   },
 

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
 import { NativeSelect } from "../../../ui/native";
@@ -8,12 +8,15 @@ import { refreshStepWatches } from "./useStepWatches";
 
 export type StepWatchSetupCloseReason = "cancel" | "saved";
 
+function isFocusedNowhere(): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body || active === document.documentElement;
+}
+
 function focusNowhereOrInside(container: HTMLElement | null): boolean {
   const active = document.activeElement;
   return (
-    active === null ||
-    active === document.body ||
-    active === document.documentElement ||
+    isFocusedNowhere() ||
     (container !== null && (active === container || container.contains(active)))
   );
 }
@@ -30,28 +33,66 @@ export function StepWatchSetup({ target, close }: {
   const reloadBtnRef = useRef<HTMLButtonElement>(null);
   const movedInitialFocusRef = useRef(false);
   const recoverFocusRef = useRef(false);
+  const recoverOriginRef = useRef<HTMLElement | null>(null);
+  const pendingFocusWatchCleanupRef = useRef<(() => void) | null>(null);
   const focusWatchCleanupRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => () => { focusWatchCleanupRef.current?.(); }, []);
+  const stopPendingFocusWatch = useCallback(() => {
+    pendingFocusWatchCleanupRef.current?.();
+  }, []);
+
+  const startPendingFocusWatch = useCallback(() => {
+    pendingFocusWatchCleanupRef.current?.();
+    const onFocusIn = (event: FocusEvent) => {
+      const node = event.target;
+      if (!(node instanceof Node)) return;
+      if (node === boxRef.current) return;
+      if (recoverFocusRef.current && recoverOriginRef.current !== null && node === recoverOriginRef.current) return;
+      movedInitialFocusRef.current = true;
+      recoverFocusRef.current = false;
+      recoverOriginRef.current = null;
+      pendingFocusWatchCleanupRef.current?.();
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    pendingFocusWatchCleanupRef.current = () => {
+      document.removeEventListener("focusin", onFocusIn, true);
+      pendingFocusWatchCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => () => {
+    pendingFocusWatchCleanupRef.current?.();
+    focusWatchCleanupRef.current?.();
+  }, []);
 
   useLayoutEffect(() => {
     if (movedInitialFocusRef.current) return;
     const box = boxRef.current;
     if (!box) return;
     const active = document.activeElement;
-    if (active !== null && active !== document.body && active !== box) {
-      if (!recoverFocusRef.current || !box.contains(active)) {
-        movedInitialFocusRef.current = true;
-        recoverFocusRef.current = false;
-        return;
-      }
+    const isRecoverOrigin =
+      recoverFocusRef.current &&
+      recoverOriginRef.current !== null &&
+      active === recoverOriginRef.current;
+    if (!isFocusedNowhere() && active !== box && !isRecoverOrigin) {
+      movedInitialFocusRef.current = true;
+      recoverFocusRef.current = false;
+      recoverOriginRef.current = null;
+      stopPendingFocusWatch();
+      return;
     }
+    const revealFocused = (element: HTMLElement) => {
+      movedInitialFocusRef.current = true;
+      recoverFocusRef.current = false;
+      recoverOriginRef.current = null;
+      stopPendingFocusWatch();
+      element.focus({ preventScroll: true });
+      element.scrollIntoView?.({ block: "nearest" });
+    };
     if ((read.error || error) && !read.refreshing && !busy) {
       const retryBtn = reloadBtnRef.current ?? box.querySelector<HTMLElement>("button:not(:disabled)");
       if (retryBtn) {
-        movedInitialFocusRef.current = true;
-        recoverFocusRef.current = false;
-        retryBtn.focus({ preventScroll: true });
+        revealFocused(retryBtn);
         return;
       }
     }
@@ -60,16 +101,15 @@ export function StepWatchSetup({ target, close }: {
         'button:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
       );
       if (firstField) {
-        movedInitialFocusRef.current = true;
-        recoverFocusRef.current = false;
-        firstField.focus({ preventScroll: true });
+        revealFocused(firstField);
         return;
       }
     }
-    if (active === null || active === document.body) {
+    if (isFocusedNowhere()) {
       box.focus({ preventScroll: true });
     }
-  }, [read.status, read.error, read.refreshing, error, busy]);
+    startPendingFocusWatch();
+  }, [read.status, read.error, read.refreshing, error, busy, startPendingFocusWatch, stopPendingFocusWatch]);
   const plan = read.data?.plan;
   const open = plan?.steps.filter((step) => !step.completed) ?? [];
   const selected = open.find((step) => step.id === choice);
@@ -77,12 +117,16 @@ export function StepWatchSetup({ target, close }: {
     if (busy || read.status !== "ready" || (choice && !selected)) return;
     const box = boxRef.current;
     const activeAtStart = document.activeElement;
+    const saveTrigger = activeAtStart instanceof HTMLElement ? activeAtStart : null;
     const startedWithFocus =
       box !== null && activeAtStart !== null && (activeAtStart === box || box.contains(activeAtStart));
-    let movedAway = false;
+    let movedOutside = false;
+    let movedToOtherControl = false;
     const onFocusIn = (event: FocusEvent) => {
       const node = event.target;
-      if (node instanceof Node && box && !box.contains(node)) movedAway = true;
+      if (!(node instanceof Node)) return;
+      if (box && !box.contains(node)) movedOutside = true;
+      if (node !== box && node !== saveTrigger) movedToOtherControl = true;
     };
     focusWatchCleanupRef.current?.();
     if (startedWithFocus) {
@@ -98,18 +142,27 @@ export function StepWatchSetup({ target, close }: {
       await stepWatchApi.start(target, { step: selected && plan ? {
         source_thread_id: target.thread_id, plan_id: plan.id, revision: read.data.revision, step_id: selected.id,
       } : null });
-      const stillHere = startedWithFocus && !movedAway && focusNowhereOrInside(boxRef.current);
+      const currentBox = boxRef.current;
+      const stillInBox = startedWithFocus && !movedOutside && focusNowhereOrInside(currentBox);
       focusWatchCleanupRef.current?.();
       refreshStepWatches();
       refreshNeedsYou();
-      close("saved", stillHere);
+      if (currentBox) close("saved", stillInBox);
     } catch (failure) {
-      const stillHere = startedWithFocus && !movedAway && focusNowhereOrInside(boxRef.current);
       focusWatchCleanupRef.current?.();
+      const currentBox = boxRef.current;
+      if (!currentBox) return;
+      const activeAtEnd = document.activeElement;
+      const stillAtTrigger =
+        startedWithFocus &&
+        !movedToOtherControl &&
+        (isFocusedNowhere() || activeAtEnd === currentBox || activeAtEnd === saveTrigger);
       setBusy(false);
-      if (stillHere) {
+      if (stillAtTrigger) {
         movedInitialFocusRef.current = false;
         recoverFocusRef.current = true;
+        recoverOriginRef.current = saveTrigger;
+        startPendingFocusWatch();
       }
       setError(toFailure(failure).message);
     }
@@ -117,6 +170,8 @@ export function StepWatchSetup({ target, close }: {
   const retry = () => {
     movedInitialFocusRef.current = false;
     recoverFocusRef.current = true;
+    recoverOriginRef.current = reloadBtnRef.current;
+    startPendingFocusWatch();
     setChoice("");
     setError("");
     void read.reload();

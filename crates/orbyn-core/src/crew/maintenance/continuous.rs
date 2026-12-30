@@ -29,6 +29,7 @@ const ALL_WORKFLOWS: [AutonomousWorkflow; 6] = [
 ];
 
 struct TickCtx<'a> {
+    now_unix: i64,
     project_id: &'a str,
     workflow: AutonomousWorkflow,
     revision: &'a str,
@@ -189,18 +190,16 @@ impl Core {
                 .is_empty();
             let quiet = in_quiet_hours(&live, now_unix);
             let set_state = |st, sum, esc| {
-                self.store.update_maintenance_job_state(
-                    project_id,
-                    &current.job_key,
-                    st,
-                    current.had_external_side_effect,
-                    false,
-                    current.spent_time_secs,
-                    current.spent_cost_cents,
-                    sum,
-                    esc,
-                    &now(),
-                )
+                self.store
+                    .transition_pending_maintenance_job(
+                        &current,
+                        &live.policy_version,
+                        st,
+                        sum,
+                        esc,
+                        now_unix,
+                    )
+                    .unwrap_or(false)
             };
             if quota_held || quiet {
                 if current.status == AutonomousJobStatus::Queued {
@@ -219,13 +218,11 @@ impl Core {
             {
                 break;
             }
-            if set_state(
+            if !set_state(
                 AutonomousJobStatus::Running,
                 "Executing autonomous workflow check",
                 None,
-            )
-            .is_err()
-            {
+            ) {
                 continue;
             }
             active_running = active_running.saturating_add(1);
@@ -246,20 +243,20 @@ impl Core {
                 .unwrap_or(u32::MAX)
                 .max(1);
             let confirmed = exec.status == AutonomousJobStatus::Completed && exec.receipt_confirmed;
-            let add_secs = if confirmed { secs } else { 0 };
+
             let settled = self.store.settle_maintenance_job(
                 project_id,
                 &current.job_key,
                 exec.status,
                 confirmed,
-                add_secs,
+                secs,
                 exec.cost_cents,
                 &exec.summary,
                 exec.escalation_reason.as_deref(),
                 &now(),
             );
             active_running = active_running.saturating_sub(1);
-            spent_time = spent_time.saturating_add(add_secs);
+            spent_time = spent_time.saturating_add(secs);
             spent_cost = spent_cost.saturating_add(exec.cost_cents);
             let (final_st, final_rcpt) = settled
                 .as_ref()
@@ -314,6 +311,7 @@ impl Core {
             return;
         };
         let tc = TickCtx {
+            now_unix,
             project_id,
             workflow: wf,
             revision: &rev,
@@ -408,13 +406,13 @@ impl Core {
             .unwrap_or(u32::MAX)
             .max(1);
         let confirmed = exec.status == AutonomousJobStatus::Completed && exec.receipt_confirmed;
-        let add_secs = if confirmed { secs } else { 0 };
+
         let settled = self.store.settle_maintenance_job(
             tc.project_id,
             job_key,
             exec.status,
             confirmed,
-            add_secs,
+            secs,
             exec.cost_cents,
             &exec.summary,
             exec.escalation_reason.as_deref(),
@@ -443,28 +441,30 @@ impl Core {
             summary.to_owned(),
         );
         job.workflow = tc.workflow;
-        job.status = status;
+        let claiming = status == AutonomousJobStatus::Running;
+        job.status = if claiming {
+            AutonomousJobStatus::Queued
+        } else {
+            status
+        };
         job.escalation_reason = esc.map(str::to_owned);
         match self.store.insert_or_coalesce_maintenance_job(&job) {
-            Ok((_, true)) => true,
-            Ok((stored, false))
-                if stored.status == AutonomousJobStatus::Deferred
-                    && status != AutonomousJobStatus::Deferred =>
+            Ok((_, true)) if !claiming => true,
+            Ok((stored, _))
+                if claiming
+                    || (stored.status == AutonomousJobStatus::Deferred
+                        && status != AutonomousJobStatus::Deferred) =>
             {
                 self.store
-                    .update_maintenance_job_state(
-                        tc.project_id,
-                        &stored.job_key,
+                    .transition_pending_maintenance_job(
+                        &stored,
+                        tc.policy_version,
                         status,
-                        false,
-                        false,
-                        stored.spent_time_secs,
-                        stored.spent_cost_cents,
                         summary,
                         esc,
-                        &now(),
+                        tc.now_unix,
                     )
-                    .is_ok()
+                    .unwrap_or(false)
             }
             _ => false,
         }

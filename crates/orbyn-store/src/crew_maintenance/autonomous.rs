@@ -174,6 +174,94 @@ impl Store {
             .map_err(Into::into)
     }
 
+    /// Compare the queued snapshot and live policy in the same write transaction.
+    /// An obsolete worker never overwrites a cancellation or claims another worker's run.
+    pub fn transition_pending_maintenance_job(
+        &self,
+        job: &AutonomousMaintenanceJob,
+        policy_version: &str,
+        next: AutonomousJobStatus,
+        summary: &str,
+        reason: Option<&str>,
+        now_unix: i64,
+    ) -> Result<bool> {
+        use AutonomousJobStatus as Status;
+        use orbyn_contracts::AutonomousMaintenanceMode as Mode;
+        if !matches!(job.status, Status::Queued | Status::Deferred)
+            || !matches!(
+                next,
+                Status::Running | Status::Deferred | Status::Blocked | Status::Escalated
+            )
+            || job.provisional_only
+        {
+            return Ok(false);
+        }
+        self.commit(|tx, _| {
+            let id = &job.project_id;
+            check_trusted_conn(tx, id)?;
+            let raw: Option<String> = tx.query_row(
+                "SELECT policy_json FROM crew_maintenance_policies WHERE project_id = ?1 AND policy_version = ?2",
+                params![id, policy_version], |row| row.get(0)
+            ).optional()?;
+            let Some(raw) = raw else {return Ok(false)};
+            let policy: AutonomousMaintenancePolicy = serde_json::from_str(&raw)?;
+            if policy.paused || policy.revoked || policy.mode == Mode::Off
+                || !policy.enabled_workflows.contains(&job.workflow)
+                || (job.trigger_origin == "scheduled_revalidation" && policy.mode != Mode::Continuous)
+                || fetch_job(tx, id, &job.job_key)?.as_ref() != Some(job)
+            {
+                return Ok(false);
+            }
+            let repair = next == Status::Running
+                && job.workflow == AutonomousWorkflow::Counterexamples
+                && job.trigger_origin == "reproducible_regression";
+            if repair && !matches!(policy.mode, Mode::Autonomous | Mode::Continuous) {
+                return Ok(false);
+            }
+            if next == Status::Running {
+                let hour = now_unix.div_euclid(3600).rem_euclid(24) as u8;
+                if let Some((start, end)) = policy.quiet_hours_start.zip(policy.quiet_hours_end)
+                    && ((start < end && (start..end).contains(&hour))
+                        || (start > end && (hour >= start || hour < end)))
+                {
+                    return Ok(false);
+                }
+                let mut holds = tx.prepare("SELECT held_until FROM crew_provider_holds
+                    WHERE project_id = ?1 AND cleared_at IS NULL")?;
+                let mut rows = holds.query([id])?;
+                while let Some(row) = rows.next()? {
+                    let until: String = row.get(0)?;
+                    if crate::util::parse_time(&until).is_none_or(|end| end > now_unix) {
+                        return Ok(false);
+                    }
+                }
+                let (active, seconds, cost): (i64,i64,i64) = tx.query_row(
+                    "SELECT SUM(status='running'), SUM(spent_time_secs), SUM(spent_cost_cents)
+                     FROM crew_maintenance_jobs WHERE project_id = ?1", [id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                )?;
+                if active >= i64::from(policy.max_concurrency)
+                    || seconds >= i64::from(policy.time_budget_secs)
+                    || cost >= i64::from(policy.cost_budget_cents)
+                {
+                    return Ok(false);
+                }
+            }
+            let status = wire_name(next)?;
+            audit(tx, id, "update_job", "crew", json!({
+                "jobKey": job.job_key, "status": status, "previousStatus": wire_name(job.status)?,
+                "policyVersion": policy_version
+            }))?;
+            Ok(tx.execute(
+                "UPDATE crew_maintenance_jobs SET status=?1, summary=?2, escalation_reason=?3, updated_at=?4,
+                     had_external_side_effect=MAX(had_external_side_effect, ?8),
+                     spent_time_secs=spent_time_secs+?8, spent_cost_cents=spent_cost_cents+?8
+                 WHERE project_id=?5 AND job_key=?6 AND status=?7 AND provisional_only=0",
+                params![status, summary, reason, crate::util::now(), id, job.job_key, wire_name(job.status)?, i64::from(repair)],
+            )? == 1)
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update_maintenance_job_state(
         &self,

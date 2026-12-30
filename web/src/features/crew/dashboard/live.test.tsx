@@ -216,15 +216,19 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
     expect(screen.queryByTestId("dashboard-tiles")).toBeNull();
   });
 
-  it("draws only git projects, reads the one named in the address, and falls back to the first when it is not listed", async () => {
+  it("draws only git projects, reads the one named in the address, and falls back to the first when no project or an unlisted id is named", async () => {
     const user = userEvent.setup();
-    const { unmount } = render(<LiveDashboard wanted="p-planner" />);
+    const first = render(<LiveDashboard wanted="p-planner" />);
     await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
     await user.click(screen.getByRole("button", { name: /Project:/ }));
     expect(within(screen.getByRole("menu")).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["orbyn-engineering", "orbyn-planner", "All projects"]);
-    unmount();
+    first.unmount();
     vi.mocked(fetch).mockClear();
-    render(<LiveDashboard wanted="p-notes" />);
+    const unlisted = render(<LiveDashboard wanted="p-missing" />);
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-app"));
+    unlisted.unmount();
+    vi.mocked(fetch).mockClear();
+    render(<LiveDashboard />);
     await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-app"));
   });
 

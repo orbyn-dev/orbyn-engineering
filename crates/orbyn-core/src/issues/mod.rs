@@ -5,6 +5,9 @@
 //! first message; issue text going in travels as a field value, never as an argument.
 
 mod connect;
+mod matching;
+mod matching_scoring;
+mod matching_signals;
 mod read;
 mod shared;
 mod write;
@@ -31,6 +34,13 @@ impl crate::app::Core {
             .ok_or_else(|| crate::error::CoreError::NotFound("issues".into()))
     }
 
+    pub(in crate::issues) fn require_issue_matching_enabled(&self) -> crate::error::Result<()> {
+        self.config
+            .issue_matching
+            .then_some(())
+            .ok_or_else(|| crate::error::CoreError::NotFound("issue_matching".into()))
+    }
+
     /// An issue body for an agent tool: the framing markers are removed and the text is cut at
     /// [`frame::MAX_BODY_BYTES`], so the tracker's text can only ever be a JSON string value.
     pub(crate) fn issue_body_for_tool(&self, body: &str) -> String {
@@ -52,5 +62,9 @@ use {
     std::sync::{Arc, Mutex},
 };
 
+#[cfg(test)]
+mod matching_replay_tests;
+#[cfg(test)]
+mod matching_tests;
 #[cfg(test)]
 mod tests;

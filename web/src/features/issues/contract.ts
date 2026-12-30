@@ -29,10 +29,19 @@ import type { IssueListFailure } from "../../generated/IssueListFailure";
 import type { ProjectIssueBinding } from "../../generated/ProjectIssueBinding";
 import type { TrackerScopes } from "../../generated/TrackerScopes";
 import type { IssueWatch } from "../../generated/IssueWatch";
+import type { DismissIssueMatch } from "../../generated/DismissIssueMatch";
+import type { IssueMatchCandidate } from "../../generated/IssueMatchCandidate";
+import type { IssueMatchConfidence } from "../../generated/IssueMatchConfidence";
+import type { IssueMatchCoverage } from "../../generated/IssueMatchCoverage";
+import type { IssueMatchCoverageStatus } from "../../generated/IssueMatchCoverageStatus";
+import type { IssueMatchResult } from "../../generated/IssueMatchResult";
+import type { IssueMatchSignal } from "../../generated/IssueMatchSignal";
+import type { IssueMatchSignalKind } from "../../generated/IssueMatchSignalKind";
 
 // Where the generated type is the same type (the drift test keeps it so), the contract re-exports it rather than declaring it again.
 export type { IssueActor, IssueCandidates, IssueComment, IssueLabel, IssueList, IssueReaction, IssueReactionCount, IssueRef, IssueState, IssueSummary, IssueTemplate, IssueWatch, TrackerRow, LinkedPullRequest, ThreadDraft };
 export type { IssueFind, IssueListFailure };
+export type { DismissIssueMatch, IssueMatchCandidate, IssueMatchConfidence, IssueMatchCoverage, IssueMatchCoverageStatus, IssueMatchResult, IssueMatchSignal, IssueMatchSignalKind };
 export const TRACKER_KINDS = ["github", "gitlab", "azure_devops", "forgejo", "linear"] as const;
 export type TrackerKind = (typeof TRACKER_KINDS)[number];
 
@@ -225,6 +234,12 @@ export interface IssuesApi {
   scopesOf(tracker: TrackerKind, search?: string, signal?: AbortSignal): Promise<TrackerScopes>;
   /** One write per call, Person-class: binds the project to one scope of a connected tracker, or unbinds it with `scope: null`. A scope outside the connection is a 400 `That scope is not part of this connection.` */
   bind(projectId: string, tracker: TrackerKind | null, scope?: string): Promise<void>;
+  /** On-demand related investigations (`GET /api/issues/matches`). `null` when issue matching is not offered (404). */
+  matches(target: IssueTarget, signal?: AbortSignal): Promise<IssueMatchResult | null>;
+  /** Local-only dismissal of a match pair (`POST /api/issues/matches/dismiss`), Person-class, zero tracker writes. */
+  dismissMatch(source: IssueTarget, candidate: IssueTarget): Promise<void>;
+  /** Restores a locally dismissed match pair (`POST /api/issues/matches/undismiss`), Person-class, zero tracker writes. */
+  undismissMatch(source: IssueTarget, candidate: IssueTarget): Promise<void>;
 }
 
 export type { ProjectIssueBinding, TrackerScopes };

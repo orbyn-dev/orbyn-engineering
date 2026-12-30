@@ -70,7 +70,7 @@ impl EvalTempDir {
             ))
         })?;
         let dir = parent.join(format!("orbyn-immunity-eval-{}", crate::util::new_id()));
-        let mut builder = std::fs::DirBuilder::new();
+        let builder = &mut std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;

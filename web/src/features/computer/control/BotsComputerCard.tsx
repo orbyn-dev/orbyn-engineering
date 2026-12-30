@@ -1,9 +1,10 @@
 import { CloudOff, EyeOff, MonitorOff, Pause, Play, ShieldCheck, Square } from "lucide-react";
-import { useEffect, useRef, useState, type JSX } from "react";
+import { useEffect, useState, type JSX } from "react";
 import { Button } from "../../../ui/controls";
 import { closeComputerUseGrantCompanion, openComputerUseGrantCompanion, tccStatusError, type TccCompanionStatus } from "./computerTccBridge";
 import { useComputerControlStore } from "./useComputerControl";
 import { useComputerPreview } from "./useComputerPreview";
+import { useTccGuideFocus } from "./useTccGuideFocus";
 import "./botsComputerCard.css";
 
 export interface BotsComputerCardProps {
@@ -29,9 +30,6 @@ export function BotsComputerCard({ desktopSupported = false, backendDisconnected
   const { operating, pausedByHuman, config, activeAppName, previewThumbnailUrl, previewWidth, previewHeight, previewMasked, previewMaskedReason, previewUnavailableReason, tccStatus, busy, stopping, resumeMode, pause, resume, stopPanic, applyTccStatus, clearTccError } = useComputerControlStore();
   const [opening, setOpening] = useState(false);
   const [grantError, setGrantError] = useState<string | null>(null);
-  const grantButtonRef = useRef<HTMLButtonElement>(null);
-  const dismissButtonRef = useRef<HTMLButtonElement>(null);
-  const pendingGuideActionRef = useRef<"open" | "dismiss" | null>(null);
   const accessibility = tccStatus?.accessibility ?? accessibilityGranted ?? false;
   const screenRecording = tccStatus?.screen_recording ?? screenRecordingGranted ?? false;
   const allGranted = accessibility && screenRecording;
@@ -39,6 +37,10 @@ export function BotsComputerCard({ desktopSupported = false, backendDisconnected
   const canLaunch = !tccUnsupported && (desktopSupported || tccStatus?.supported === true);
   const canOpenCompanion = canLaunch && !backendDisconnected;
   const companionOpen = canOpenCompanion && tccStatus?.open === true && !allGranted;
+  const { grantButtonRef, dismissButtonRef, markOpenPending, markDismissPending, clearPendingAction } = useTccGuideFocus({
+    opening,
+    companionOpen,
+  });
   const statusError = tccStatusError(tccStatus);
   const displayedGrantError = statusError ?? grantError;
   const canRetryPane = canOpenCompanion && !allGranted && Boolean(tccStatus?.pane_open_error);
@@ -50,7 +52,7 @@ export function BotsComputerCard({ desktopSupported = false, backendDisconnected
   const updateTcc = (next: TccCompanionStatus | null) => { if (!next) return; applyTccStatus(next); onTccUpdated?.(next); };
   useEffect(() => { if (allGranted || companionOpen || statusError) setGrantError(null); }, [allGranted, companionOpen, statusError]);
   const handleGrantAccess = async () => {
-    pendingGuideActionRef.current = "open";
+    markOpenPending();
     clearTccError();
     setOpening(true);
     setGrantError(null);
@@ -68,43 +70,15 @@ export function BotsComputerCard({ desktopSupported = false, backendDisconnected
     } finally { setOpening(false); }
   };
   const handleDismissGuide = async () => {
-    pendingGuideActionRef.current = "dismiss";
+    markDismissPending();
     try {
       const next = await closeComputerUseGrantCompanion();
-      if (!next || next.open) pendingGuideActionRef.current = null;
+      if (!next || next.open) clearPendingAction();
       updateTcc(next);
     } catch {
-      pendingGuideActionRef.current = null;
+      clearPendingAction();
     }
   };
-  useEffect(() => {
-    const action = pendingGuideActionRef.current;
-    if (!action || opening) return;
-    const active = document.activeElement;
-    const focusDropped =
-      !active ||
-      active === document.body ||
-      active === document.documentElement ||
-      active === grantButtonRef.current ||
-      active === dismissButtonRef.current;
-    if (action === "open") {
-      pendingGuideActionRef.current = null;
-      if (!focusDropped) return;
-      if (companionOpen && dismissButtonRef.current && !dismissButtonRef.current.disabled) {
-        dismissButtonRef.current.focus({ preventScroll: true });
-      } else if (!companionOpen && grantButtonRef.current && !grantButtonRef.current.disabled) {
-        grantButtonRef.current.focus({ preventScroll: true });
-      }
-      return;
-    }
-    if (action === "dismiss" && !companionOpen) {
-      pendingGuideActionRef.current = null;
-      if (!focusDropped) return;
-      if (grantButtonRef.current && !grantButtonRef.current.disabled) {
-        grantButtonRef.current.focus({ preventScroll: true });
-      }
-    }
-  }, [opening, companionOpen, allGranted, canLaunch]);
   const runControl = (fn: () => Promise<void>) => { void fn().then(() => onControlChange?.()); };
 
   const stateLabel = computerState === "awake" ? "Awake" : computerState === "asleep" ? "Asleep" : computerState === "disconnected" ? "Disconnected" : "Unavailable";

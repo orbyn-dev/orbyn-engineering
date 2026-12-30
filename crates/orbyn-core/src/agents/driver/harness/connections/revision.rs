@@ -1,6 +1,6 @@
 //! Keep the high water mark outside the profiles JSON. Older writers may
 //! rewrite that JSON without retaining fields they do not recognize.
-use super::{HarnessConnectionError, HarnessConnectionsManager};
+use super::{HarnessConnectionError, HarnessConnectionsManager, ManagedProviderProfile};
 
 const RETIRED: &str = "harness_connections:retired_revision";
 
@@ -10,7 +10,35 @@ pub(super) fn next(revision: u64) -> Result<u64, HarnessConnectionError> {
         .ok_or_else(|| HarnessConnectionError::Storage("Harness profile revision exhausted".into()))
 }
 
+pub(super) fn check(
+    id: &str,
+    expected: Option<u64>,
+    current_revision: u64,
+) -> Result<(), HarnessConnectionError> {
+    if let Some(session_revision) = expected
+        && session_revision != current_revision
+    {
+        return Err(HarnessConnectionError::EndpointChangedRebindRequired {
+            profile_id: id.to_owned(),
+            session_revision,
+            current_revision,
+        });
+    }
+    Ok(())
+}
+
 impl HarnessConnectionsManager {
+    pub fn delete_profile(&self, profile_id: &str) -> Result<(), HarnessConnectionError> {
+        self.delete_profile_if_revision(profile_id, None)
+    }
+
+    pub fn revoke_profile_credential(
+        &self,
+        profile_id: &str,
+    ) -> Result<ManagedProviderProfile, HarnessConnectionError> {
+        self.revoke_profile_credential_if_revision(profile_id, None)
+    }
+
     pub(super) fn retired_revision(&self) -> Result<u64, HarnessConnectionError> {
         self.store
             .setting(RETIRED)
