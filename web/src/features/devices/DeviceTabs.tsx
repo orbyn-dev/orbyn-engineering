@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FocusEvent } from "react";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import type { Device } from "./contract";
-import { plain, tabName } from "./model";
+import { plain, stateLabel, tabName } from "./model";
 
 interface Editing { id: string; value: string }
 
@@ -104,7 +104,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
   const pickerItems: MenuItem[] = pickable.length === 0
     ? [{ label: "Every listed device is open", disabled: true, content: <span className="dev-menu-note">Every listed device is open</span> }]
     : pickable.map((device) => ({
-        label: `${labelOf(device)}${device.state === "booted" ? ", Running" : `, ${device.state === "shutdown" ? "Shut down" : "Unknown"}`}`,
+        label: `${labelOf(device)}, ${stateLabel(device.state)}`,
         icon: <Plus size={14} aria-hidden />,
         onSelect: () => onSelect(device.id),
       }));
