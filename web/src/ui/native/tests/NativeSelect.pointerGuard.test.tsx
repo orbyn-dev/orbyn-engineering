@@ -255,4 +255,79 @@ describe("NativeSelect stationary-pointer guard (UX-612 & UX-617)", () => {
     expect(trigger).toHaveTextContent("Steers the running turn");
     expect(document.activeElement).toBe(trigger);
   });
+
+  it("ignores touch pointer events and synthetic (0, 0) events without unlocking or clobbering baseline", () => {
+    render(
+      <NativeSelect options={SHORTCUT_OPTIONS} value="steers" onChange={vi.fn()} ariaLabel="Shortcut" />,
+    );
+    const trigger = screen.getByRole("button", { name: "Shortcut" });
+    fireEvent.pointerMove(trigger, { clientX: 160, clientY: 200 });
+    trigger.focus();
+    // Keyboard/VoiceOver click (detail: 0) at trigger center must not overwrite (160, 200)
+    fireEvent.click(trigger, { clientX: 160, clientY: 220, detail: 0 });
+
+    const firstRow = screen.getByRole("option", { name: "Queues the message" });
+    const selectedRow = screen.getByRole("option", { name: "Steers the running turn" });
+    const asksRow = screen.getByRole("option", { name: "Asks before sending" });
+
+    fireEvent.pointerMove(asksRow, { clientX: 160, clientY: 296, pointerType: "touch" });
+    fireEvent.pointerEnter(firstRow, { clientX: 160, clientY: 296, pointerType: "touch" });
+    fireEvent.pointerMove(asksRow, { clientX: 0, clientY: 0 });
+    fireEvent.mouseMove(firstRow, { clientX: 0, clientY: 0 });
+    expect(document.activeElement).toBe(selectedRow);
+
+    // Baseline (160, 200) remained intact: stationary (160, 200) stays guarded, >=2px mouse move unlocks
+    fireEvent.mouseEnter(firstRow, { clientX: 160, clientY: 200 });
+    expect(document.activeElement).toBe(selectedRow);
+    fireEvent.pointerMove(asksRow, { clientX: 160, clientY: 296, pointerType: "mouse" });
+    expect(document.activeElement).toBe(asksRow);
+  });
+
+  it("seeds guard.origin on first move when origin is null and stays guarded until >= 2px move", () => {
+    render(
+      <NativeSelect options={SHORTCUT_OPTIONS} value="steers" onChange={vi.fn()} ariaLabel="Shortcut" />,
+    );
+    const trigger = screen.getByRole("button", { name: "Shortcut" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const selectedRow = screen.getByRole("option", { name: "Steers the running turn" });
+    const asksRow = screen.getByRole("option", { name: "Asks before sending" });
+
+    // First synthetic move after layout/scroll seeds origin=(160, 296) without stealing focus
+    fireEvent.mouseMove(asksRow, { clientX: 160, clientY: 296 });
+    fireEvent.pointerMove(asksRow, { clientX: 161, clientY: 296 });
+    expect(document.activeElement).toBe(selectedRow);
+
+    // Subsequent >= 2px movement unlocks and moves active focus
+    fireEvent.pointerMove(asksRow, { clientX: 162, clientY: 296 });
+    expect(document.activeElement).toBe(asksRow);
+  });
+
+  it("keeps window tracking across sibling unmounts and cleans up on last unmount", () => {
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+    const first = render(
+      <NativeSelect options={SHORTCUT_OPTIONS} value="steers" onChange={vi.fn()} ariaLabel="First" />,
+    );
+    const second = render(
+      <NativeSelect options={SHORTCUT_OPTIONS} value="steers" onChange={vi.fn()} ariaLabel="Second" />,
+    );
+
+    fireEvent.pointerMove(document.body, { clientX: 160, clientY: 200 });
+    first.unmount();
+    expect(removeSpy).not.toHaveBeenCalledWith("pointermove", expect.any(Function), { capture: true });
+
+    const secondTrigger = screen.getByRole("button", { name: "Second" });
+    secondTrigger.focus();
+    fireEvent.click(secondTrigger);
+    const asksRow = screen.getByRole("option", { name: "Asks before sending" });
+    // Existing baseline (160, 200) is still active so move to (160, 296) unlocks immediately
+    fireEvent.pointerMove(asksRow, { clientX: 160, clientY: 296 });
+    expect(document.activeElement).toBe(asksRow);
+
+    second.unmount();
+    expect(removeSpy).toHaveBeenCalledWith("pointermove", expect.any(Function), { capture: true });
+    expect(removeSpy).toHaveBeenCalledWith("mousemove", expect.any(Function), { capture: true });
+    removeSpy.mockRestore();
+  });
 });

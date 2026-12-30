@@ -48,6 +48,12 @@ interface PointerPoint {
   y: number;
 }
 
+interface PointerLikeEvent {
+  clientX: number;
+  clientY: number;
+  pointerType?: string;
+}
+
 interface PointerGuardState {
   guarded: boolean;
   origin: PointerPoint | null;
@@ -56,7 +62,12 @@ interface PointerGuardState {
 let mountedSelectCount = 0;
 let lastKnownPointer: PointerPoint | null = null;
 
+function shouldIgnorePointerEvent(event: PointerLikeEvent): boolean {
+  return event.pointerType === "touch" || (event.clientX === 0 && event.clientY === 0);
+}
+
 function recordWindowPointer(event: MouseEvent | PointerEvent) {
+  if (shouldIgnorePointerEvent(event)) return;
   lastKnownPointer = { x: event.clientX, y: event.clientY };
 }
 
@@ -94,7 +105,10 @@ function retainPointerTracking(): () => void {
     window.addEventListener("mousedown", recordWindowPointer, { passive: true, capture: true });
   }
   mountedSelectCount += 1;
+  let released = false;
   return () => {
+    if (released) return;
+    released = true;
     mountedSelectCount = Math.max(0, mountedSelectCount - 1);
     if (mountedSelectCount === 0) {
       window.removeEventListener("pointermove", recordWindowPointer, { capture: true });
@@ -335,13 +349,14 @@ export function NativeSelect({
     }
   };
 
-  const handleListboxPointerMove = (event: { clientX: number; clientY: number }) => {
+  const handleListboxPointerMove = (event: PointerLikeEvent) => {
+    if (shouldIgnorePointerEvent(event)) return;
     const guard = pointerGuardRef.current;
     if (!guard.guarded) return;
     if (guard.origin === null) {
       const point = { x: event.clientX, y: event.clientY };
       guard.origin = point;
-      if (event.clientX !== 0 || event.clientY !== 0) lastKnownPointer = point;
+      lastKnownPointer = point;
       return;
     }
     if (movedPastThreshold(guard.origin, event.clientX, event.clientY)) {
@@ -352,25 +367,20 @@ export function NativeSelect({
   const handleOptionPointer = (
     index: number,
     option: NativeSelectOption,
-    event: { clientX: number; clientY: number },
-    kind: "enter" | "move",
+    event: PointerLikeEvent,
   ) => {
+    if (shouldIgnorePointerEvent(event)) return;
     const guard = pointerGuardRef.current;
     if (guard.guarded) {
       if (guard.origin === null) {
-        if (kind === "enter" || (event.clientX === 0 && event.clientY === 0)) {
-          const point = { x: event.clientX, y: event.clientY };
-          guard.origin = point;
-          if (event.clientX !== 0 || event.clientY !== 0) lastKnownPointer ??= point;
-          return;
-        }
-        unlockGuard(guard, event.clientX, event.clientY);
-      } else if (movedPastThreshold(guard.origin, event.clientX, event.clientY)) {
-        unlockGuard(guard, event.clientX, event.clientY);
-      } else {
+        const point = { x: event.clientX, y: event.clientY };
+        guard.origin = point;
+        lastKnownPointer ??= point;
         return;
       }
-    } else if (event.clientX !== 0 || event.clientY !== 0) {
+      if (!movedPastThreshold(guard.origin, event.clientX, event.clientY)) return;
+      unlockGuard(guard, event.clientX, event.clientY);
+    } else {
       lastKnownPointer = { x: event.clientX, y: event.clientY };
     }
     if (!option.disabled) {
@@ -398,12 +408,12 @@ export function NativeSelect({
         data-dialog-focus={dataDialogFocus ? "" : undefined}
         data-open={open ? "true" : "false"}
         onPointerDown={(event) => {
-          if (event.clientX !== 0 || event.clientY !== 0) {
+          if (!shouldIgnorePointerEvent(event)) {
             lastKnownPointer = { x: event.clientX, y: event.clientY };
           }
         }}
         onClick={(event) => {
-          if (event.clientX !== 0 || event.clientY !== 0) {
+          if (event.detail > 0 && !shouldIgnorePointerEvent(event)) {
             lastKnownPointer = { x: event.clientX, y: event.clientY };
           }
           if (open) dismiss("escape");
@@ -470,10 +480,10 @@ export function NativeSelect({
                     className="native-select-option"
                     data-selected={isSelected ? "true" : "false"}
                     tabIndex={index === activeIndex ? 0 : -1}
-                    onPointerEnter={(event) => handleOptionPointer(index, option, event, "enter")}
-                    onMouseEnter={(event) => handleOptionPointer(index, option, event, "enter")}
-                    onPointerMove={(event) => handleOptionPointer(index, option, event, "move")}
-                    onMouseMove={(event) => handleOptionPointer(index, option, event, "move")}
+                    onPointerEnter={(event) => handleOptionPointer(index, option, event)}
+                    onMouseEnter={(event) => handleOptionPointer(index, option, event)}
+                    onPointerMove={(event) => handleOptionPointer(index, option, event)}
+                    onMouseMove={(event) => handleOptionPointer(index, option, event)}
                     onClick={() => handleSelect(option)}
                   >
                     {option.icon ? (
