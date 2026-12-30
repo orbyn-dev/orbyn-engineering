@@ -82,9 +82,13 @@ impl Core {
     pub fn crew_maintenance_state(&self, project_id: &str) -> Result<CrewMaintenanceState> {
         self.maintenance_access(project_id)?;
         let features = self.store.list_crew_feature_health(project_id)?;
+        let policy = self.store.get_maintenance_policy(project_id)?;
+        let jobs = self.store.list_maintenance_jobs(project_id)?;
         Ok(CrewMaintenanceState {
             project_id: project_id.to_owned(),
             features,
+            policy,
+            jobs,
         })
     }
 
@@ -404,9 +408,13 @@ impl Core {
         let features = self
             .store
             .set_all_crew_feature_watchers_enabled(project_id, enabled, "person", &ts)?;
+        let policy = self.store.get_maintenance_policy(project_id)?;
+        let jobs = self.store.list_maintenance_jobs(project_id)?;
         Ok(CrewMaintenanceState {
             project_id: project_id.to_owned(),
             features,
+            policy,
+            jobs,
         })
     }
 
