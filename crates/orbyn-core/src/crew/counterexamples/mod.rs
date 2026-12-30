@@ -84,7 +84,6 @@ struct CachedCapabilities {
 }
 
 /// Counterexamples runtime state: the approved runner, cached capabilities and per-run cancellation.
-#[derive(Default)]
 pub(crate) struct CounterexamplesRuntime {
     slot: Mutex<RunnerSlot>,
     cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
@@ -95,6 +94,12 @@ pub(crate) struct CounterexamplesRuntime {
     repair_dispatch: tokio::sync::Mutex<()>,
     /// Serialises independent gate verification for one comparison at a time.
     gate_verify: tokio::sync::Mutex<()>,
+}
+
+impl Default for CounterexamplesRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl std::fmt::Debug for CounterexamplesRuntime {
@@ -113,6 +118,21 @@ impl std::fmt::Debug for CounterexamplesRuntime {
 }
 
 impl CounterexamplesRuntime {
+    /// Initializes Counterexamples runtime state with the default production Bug Immunity evaluator.
+    pub(crate) fn new() -> Self {
+        Self {
+            slot: Mutex::new(RunnerSlot::default()),
+            cancels: Mutex::new(HashMap::new()),
+            immunity_cancels: Mutex::new(HashMap::new()),
+            capabilities: Mutex::new(None),
+            immunity_evaluator: Mutex::new(Some(Arc::new(
+                immunity::ProcessImmunityTargetEvaluator::new(),
+            ))),
+            repair_dispatch: tokio::sync::Mutex::new(()),
+            gate_verify: tokio::sync::Mutex::new(()),
+        }
+    }
+
     /// Installs the person-configured runner. `None` leaves execution unavailable.
     pub(crate) fn configure(&self, config: Option<CounterexampleRunnerConfig>) {
         let pinned = config

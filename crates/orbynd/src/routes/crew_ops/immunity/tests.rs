@@ -269,3 +269,82 @@ async fn immunity_routes_enforce_preview_auth_person_key_and_lifecycle_happy_pat
     assert_eq!(final_view["rules"][0]["state"], json!("retired"));
     assert_eq!(final_view["runs"].as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn immunity_evaluate_route_uses_default_production_evaluator_without_test_hook() {
+    let served = fixture::serve_crew_with(
+        "orbynd-crew-immunity-prod",
+        true,
+        false,
+        fixture::person_access("person-key"),
+    );
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let project = fixtures::project(
+        &served.core,
+        &repo_root.to_string_lossy(),
+        "ImmunityProd",
+        true,
+    );
+    served
+        .core
+        .store
+        .trust_project(&project.id, "test")
+        .unwrap();
+    served
+        .core
+        .crew_immunity_propose_rule(&project.id, sample_rule("rule-prod"))
+        .unwrap();
+
+    let eval_path = format!(
+        "/api/crew/projects/{}/counterexamples/immunity/evaluate",
+        project.id
+    );
+    let (status, report) = served
+        .call_person(
+            "POST",
+            &eval_path,
+            Some(json!({
+                "ruleId": "rule-prod",
+                "target": {
+                    "componentId": "diff_open_changed",
+                    "ownerTokenKind": "session_gen",
+                    "startOp": "start",
+                    "transferOp": "transfer",
+                    "completeOp": "complete",
+                    "stateProbeOp": "probe"
+                }
+            })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["verdict"], json!("fixVerifiedWithControls"));
+    assert_eq!(report["positiveControlPassed"], json!(true));
+    assert_eq!(report["negativeControlPassed"], json!(true));
+
+    // Missing revision fails explicitly via HTTP 404.
+    let (status, missing) = served
+        .call_person(
+            "POST",
+            &eval_path,
+            Some(json!({
+                "ruleId": "rule-prod",
+                "targetRevision": "0000000000deadbeef",
+                "target": {
+                    "componentId": "diff_open_changed",
+                    "ownerTokenKind": "session_gen",
+                    "startOp": "start",
+                    "transferOp": "transfer",
+                    "completeOp": "complete",
+                    "stateProbeOp": "probe"
+                }
+            })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 404, "{missing}");
+}

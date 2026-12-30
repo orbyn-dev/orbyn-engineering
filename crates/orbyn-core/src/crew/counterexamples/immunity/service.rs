@@ -338,7 +338,14 @@ impl Core {
         rule.effectiveness = EffectivenessLedger::default();
         let capability = to_engine_capability(&request.target)?;
         let run_report = self
-            .run_bug_immunity_transfer(project_id, &mut rule, &capability, evaluator, cancel)
+            .run_bug_immunity_transfer_at(
+                project_id,
+                &mut rule,
+                &capability,
+                request.target_revision.as_deref(),
+                evaluator,
+                cancel,
+            )
             .await?;
         let report = to_wire_report(
             run_id.to_owned(),
