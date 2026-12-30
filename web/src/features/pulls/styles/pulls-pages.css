@@ -451,3 +451,25 @@
   min-height: var(--control-h-sm);
   font-size: var(--control-fs-sm);
 }
+.pull-people-menu {
+  overflow-x: hidden;
+}
+.pull-people-status {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pull-people-menu > button {
+  min-width: 0;
+  max-width: 100%;
+  padding-block: 4px;
+}
+.pull-people-menu > button > svg {
+  flex-shrink: 0;
+}
+.pull-people-menu > button > span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

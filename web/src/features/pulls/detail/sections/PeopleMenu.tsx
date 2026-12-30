@@ -1,3 +1,4 @@
+import "../../styles/pulls-pages.css";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -23,12 +24,27 @@ function triggerAvailable(trigger: HTMLElement): boolean {
   return true;
 }
 
+const MENU_MARGIN = 8;
+const MENU_MIN_WIDTH = 160;
+const MENU_MAX_WIDTH = 320;
+const MENU_MAX_HEIGHT = 520;
+
 function placeMenu(element: HTMLElement, x: number, y: number) {
   const bounds = viewportBounds();
-  const maxLeft = Math.max(8, bounds.width - element.offsetWidth - 8);
-  const maxTop = Math.max(8, bounds.height - element.offsetHeight - 8);
-  element.style.left = `${Math.min(Math.max(8, x / bounds.scale), maxLeft)}px`;
-  element.style.top = `${Math.min(Math.max(8, y / bounds.scale), maxTop)}px`;
+  // Constrain width and height in local CSS pixels before measuring so `100vw`/`100dvh`
+  // under root `zoom` cannot widen or heighten the menu past the scaled viewport.
+  const availableWidth = Math.max(0, Math.floor(bounds.width - MENU_MARGIN * 2));
+  const availableHeight = Math.max(0, Math.floor(bounds.height - MENU_MARGIN * 2));
+  const maxWidth = Math.min(MENU_MAX_WIDTH, availableWidth);
+  const maxHeight = Math.min(MENU_MAX_HEIGHT, availableHeight);
+  element.style.minWidth = `${Math.min(MENU_MIN_WIDTH, maxWidth)}px`;
+  element.style.maxWidth = `${maxWidth}px`;
+  element.style.maxHeight = `${maxHeight}px`;
+
+  const maxLeft = Math.max(MENU_MARGIN, bounds.width - element.offsetWidth - MENU_MARGIN);
+  const maxTop = Math.max(MENU_MARGIN, bounds.height - element.offsetHeight - MENU_MARGIN);
+  element.style.left = `${Math.min(Math.max(MENU_MARGIN, x / bounds.scale), maxLeft)}px`;
+  element.style.top = `${Math.min(Math.max(MENU_MARGIN, y / bounds.scale), maxTop)}px`;
 }
 
 export function PeopleMenu({
@@ -67,6 +83,10 @@ export function PeopleMenu({
   const empty = !loading && !failed && list.length === 0;
   const kind = loading ? "loading" : failed ? "error" : empty ? "empty" : "ready";
 
+  const detail = state.error?.message?.trim();
+  const errorMessage = detail ? `Couldn\u2019t load ${noun}. ${detail}` : `Couldn\u2019t load ${noun}.`;
+  const statusText = loading ? `Loading ${noun}\u2026` : failed ? errorMessage : empty ? `No ${noun} available` : "";
+
   const syncAnchor = useCallback(() => {
     const element = menuRef.current;
     if (closing || !element) return true;
@@ -99,7 +119,7 @@ export function PeopleMenu({
     const first = element.querySelector<HTMLElement>(":scope > button:not(:disabled)");
     if (first && (active === element || lostToBody)) first.focus({ preventScroll: true });
     else if (!first && (inside || lostToBody)) element.focus({ preventScroll: true });
-  }, [kind, state.data, state.error, chosen, closing, syncAnchor]);
+  }, [kind, statusText, state.data, state.error, chosen, closing, syncAnchor]);
 
   useLayoutEffect(() => {
     if (closing) return;
@@ -109,7 +129,11 @@ export function PeopleMenu({
     viewport?.addEventListener("resize", onChange);
     window.addEventListener("scroll", onChange, true);
 
-    const resizeObserver = typeof ResizeObserver === "undefined" || !trigger ? null : new ResizeObserver(onChange);
+    const menuElement = menuRef.current;
+    const resizeObserver = typeof ResizeObserver === "undefined" || (!trigger && !menuElement)
+      ? null
+      : new ResizeObserver(onChange);
+    if (menuElement) resizeObserver?.observe(menuElement);
     for (let node: Element | null = trigger; node && node !== document.body; node = node.parentElement) {
       resizeObserver?.observe(node);
     }
@@ -145,14 +169,11 @@ export function PeopleMenu({
   };
 
   const { scale } = viewportBounds();
-  const detail = state.error?.message?.trim();
-  const errorMessage = detail ? `Couldn\u2019t load ${noun}. ${detail}` : `Couldn\u2019t load ${noun}.`;
-  const statusText = loading ? `Loading ${noun}\u2026` : failed ? errorMessage : empty ? `No ${noun} available` : "";
 
   return createPortal(
     <div
       ref={menuRef}
-      className="popup-menu"
+      className="popup-menu pull-people-menu"
       role="menu"
       tabIndex={-1}
       aria-label={title}
@@ -169,7 +190,7 @@ export function PeopleMenu({
     >
       <div
         id={statusId}
-        className={kind === "ready" ? "sr-only" : "menu-heading"}
+        className={kind === "ready" ? "sr-only" : "menu-heading pull-people-status"}
         role={failed ? "alert" : "status"}
         aria-live={failed ? "assertive" : "polite"}
       >

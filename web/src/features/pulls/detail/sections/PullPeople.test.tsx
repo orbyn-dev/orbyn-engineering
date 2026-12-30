@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -48,11 +50,14 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   Object.defineProperty(window, "innerWidth", { configurable: true, value: origWidth });
   Object.defineProperty(window, "innerHeight", { configurable: true, value: origHeight });
   document.documentElement.style.removeProperty("zoom");
   if (origOffsetW) Object.defineProperty(HTMLElement.prototype, "offsetWidth", origOffsetW);
+  else delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth;
   if (origOffsetH) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetH);
+  else delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
 });
 
 describe("PullPeople / People picker states (UX-586)", () => {
@@ -391,4 +396,153 @@ describe("PullPeople / People picker states (UX-586)", () => {
     expect(menu2).toHaveAttribute("inert");
     expect(document.activeElement).not.toBe(document.body);
   });
+
+  it("wraps people menu error detail and button labels inside the scaled width (UX-624)", () => {
+    const pagesCss = readFileSync(join(__dirname, "../../styles/pulls-pages.css"), "utf8");
+    const menuRule = pagesCss.match(/\.pull-people-menu\s*\{[^}]*\}/)?.[0] ?? "";
+    const statusRule = pagesCss.match(/\.pull-people-status\s*\{[^}]*\}/)?.[0] ?? "";
+    const buttonRule = pagesCss.match(/\.pull-people-menu > button\s*\{[^}]*\}/)?.[0] ?? "";
+    const spanRule = pagesCss.match(/\.pull-people-menu > button > span\s*\{[^}]*\}/)?.[0] ?? "";
+
+    expect(menuRule).toMatch(/overflow-x:\s*hidden;/);
+    expect(statusRule).toMatch(/min-width:\s*0;/);
+    expect(statusRule).toMatch(/max-width:\s*100%;/);
+    expect(statusRule).toMatch(/white-space:\s*normal;/);
+    expect(statusRule).toMatch(/overflow-wrap:\s*anywhere;/);
+    expect(buttonRule).toMatch(/min-width:\s*0;/);
+    expect(buttonRule).toMatch(/max-width:\s*100%;/);
+    expect(spanRule).toMatch(/min-width:\s*0;/);
+    expect(spanRule).toMatch(/white-space:\s*normal;/);
+    expect(spanRule).toMatch(/overflow-wrap:\s*anywhere;/);
+  });
+
+  it.each([
+    [320, "1.125", "268px"],
+    [320, "1.25", "240px"],
+    [390, "1.25", "296px"],
+    [320, "0.875", "320px"],
+    [1400, "1.25", "320px"],
+  ] as const)(
+    "clamps people menu maxWidth at %ipx @ zoom %s to %s (UX-624)",
+    async (innerWidth, zoom, expectedMaxWidth) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: innerWidth });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+      document.documentElement.style.setProperty("zoom", zoom);
+
+      const pending = deferred<{ name: string }[]>();
+      const { user, opener } = renderPeople("Reviewers", ["sam"], () => pending.promise);
+      await user.click(opener);
+
+      const menu = screen.getByRole("menu", { name: "Reviewers" });
+      expect(menu.style.maxWidth).toBe(expectedMaxWidth);
+      expect(menu.style.minWidth).toBe("160px");
+      expect(menu.style.maxHeight).toBe("520px");
+    },
+  );
+
+  it.each([
+    ["Reviewers", "Synthetic read unavailable"],
+    ["Labels", "Synthetic read unavailable"],
+    [
+      "Reviewers",
+      "FehlerbeimLadenderPrueferlisteohneLeerzeichen_https://example.invalid/extremely_long_unbroken_translated_error_detail_for_narrow_zoomed_viewports",
+    ],
+    [
+      "Labels",
+      "FehlerbeimLadenderEtikettenlisteohneLeerzeichen_https://example.invalid/extremely_long_unbroken_translated_error_detail_for_narrow_zoomed_viewports",
+    ],
+  ] as const)(
+    "clamps %s error menu width at 320px UI size 20, repositions on height growth, retries, and restores focus (%s, UX-624)",
+    async (title, detail) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 320 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+      document.documentElement.style.setProperty("zoom", "1.25");
+
+      const observed: Element[] = [];
+      const callbacks = new Set<() => void>();
+      vi.stubGlobal("ResizeObserver", class {
+        private cb: () => void;
+        constructor(cb: () => void) { this.cb = cb; callbacks.add(cb); }
+        observe(el: Element) { observed.push(el); }
+        disconnect() { callbacks.delete(this.cb); }
+      });
+
+      let menuHeight = 80;
+      const openerRect = title === "Reviewers" ? new DOMRect(20, 645.25, 55, 55) : new DOMRect(141.875, 736.25, 55, 55);
+      Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+        configurable: true,
+        get() {
+          const el = this as HTMLElement;
+          if (!el.classList.contains("popup-menu")) return 0;
+          const maxW = Number.parseFloat(el.style.maxWidth || "320");
+          return Math.min(300, maxW);
+        },
+      });
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+        configurable: true,
+        get() { return (this as HTMLElement).classList.contains("popup-menu") ? menuHeight : 0; },
+      });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const { scale } = viewportBounds();
+        if (this.getAttribute("aria-label") === `Change ${title.toLowerCase()}`) return openerRect;
+        if (!this.classList.contains("popup-menu")) return new DOMRect(0, 0, 0, 0);
+        const left = Number.parseFloat(this.style.left || "0") * scale;
+        const top = Number.parseFloat(this.style.top || "0") * scale;
+        return new DOMRect(left, top, this.offsetWidth * scale, this.offsetHeight * scale);
+      });
+
+      const first = deferred<{ name: string }[]>();
+      const second = deferred<{ name: string }[]>();
+      const load = vi.fn<() => Promise<{ name: string }[]>>()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      const { user, opener } = renderPeople(title, title === "Reviewers" ? ["sam"] : ["triage"], load);
+
+      await act(async () => { first.reject(new ApiFailure("unavailable", detail, 503)); });
+      await user.click(opener);
+
+      const menu = screen.getByRole("menu", { name: title });
+      expect(menu).toHaveClass("popup-menu", "pull-people-menu");
+      expect(menu.style.maxWidth).toBe("240px");
+      expect(menu.style.minWidth).toBe("160px");
+      expect(menu.style.maxHeight).toBe("520px");
+      expect(observed).toContain(menu);
+
+      const alert = within(menu).getByRole("alert");
+      expect(alert).toHaveClass("menu-heading", "pull-people-status");
+      expect(alert).toHaveTextContent(`Couldn’t load ${title.toLowerCase()}. ${detail}`);
+      const retry = within(menu).getByRole("menuitem", { name: "Retry" });
+      expect(retry).toHaveFocus();
+
+      const initialLeft = menu.style.left;
+      const initialTop = menu.style.top;
+      expect(initialLeft).toBe("8px");
+      expect(Number.parseFloat(initialTop)).toBeGreaterThanOrEqual(8);
+
+      const initialRect = menu.getBoundingClientRect();
+      expect(initialRect.left).toBeGreaterThanOrEqual(10 - 0.01);
+      expect(initialRect.right).toBeLessThanOrEqual(310 + 0.01);
+      expect(initialRect.bottom).toBeLessThanOrEqual(834 + 0.01);
+
+      // Growing wrapped height triggers repositioning via ResizeObserver so the menu stays inside the viewport.
+      menuHeight = 160;
+      act(() => { for (const cb of [...callbacks]) cb(); });
+      const grownRect = menu.getBoundingClientRect();
+      expect(menu.style.left).toBe("8px");
+      expect(Number.parseFloat(menu.style.top)).toBeLessThan(Number.parseFloat(initialTop));
+      expect(grownRect.top).toBeLessThan(initialRect.top);
+      expect(grownRect.bottom).toBeLessThanOrEqual(834 + 0.01);
+      expect(grownRect.right).toBeLessThanOrEqual(310 + 0.01);
+
+      // Retry populates choices and Escape returns focus to the trigger.
+      await user.click(retry);
+      const nextChoice = title === "Reviewers" ? "sam" : "triage";
+      await act(async () => { second.resolve([{ name: nextChoice }, { name: "extra" }]); });
+      expect(within(menu).getByRole("menuitem", { name: nextChoice })).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("menu", { name: title })).toBeNull();
+      expect(opener).toHaveFocus();
+    },
+  );
 });
