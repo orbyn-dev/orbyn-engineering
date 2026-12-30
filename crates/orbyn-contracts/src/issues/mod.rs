@@ -313,8 +313,10 @@ pub struct IssueList {
 }
 }
 
+mod matching;
 #[cfg(test)]
 mod tests;
 mod writes;
 
+pub use matching::*;
 pub use writes::*;

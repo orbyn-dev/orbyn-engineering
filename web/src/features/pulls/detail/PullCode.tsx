@@ -2,7 +2,7 @@ import { useSubmissionState, type ReviewRevision } from "./reviewRevision";
 import { ProviderNotice } from "./ProviderNotice";
 import { allows, canRequestChanges, matchedReviewHead, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
 import { pullChanged } from "../model/pullTopics";
 import { numberRows, parsePatch, splitRows, type Row, type SplitPair } from "../../../lib/diffPatch";
@@ -11,12 +11,13 @@ import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton } from "../../../ui/controls";
-import { DisclosureRow, NativeSelect } from "../../../ui/native";
+import { DisclosureRow, NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { openCodeLocation } from "../../../product/state/navigation/codeNavigation";
 import { pullsApi, pullsIn } from "../api";
 import { repoPart, useFileList, useFileReader, usePullRepo } from "./pullRepo";
+import "../styles/pulls-code.css";
 
 /** Numbers old and new lines of a unified patch, preserving hunk headers. */
 export function unifiedPatch(patch: string): Row[] {
@@ -308,6 +309,7 @@ export function PullCode({
   const [find, setFind] = useState("");
   const [openByKey, setOpenByKey] = useState<Record<string, boolean>>({});
   const root = useRef<HTMLDivElement>(null);
+  const revisionHintId = useId();
   const [layout, setLayout] = useState<"unified" | "split">("unified");
   const [busy, setBusy] = state.busy;
   const pushToast = useUi((state) => state.pushToast);
@@ -321,9 +323,44 @@ export function PullCode({
   const repoUntrusted = scopedRepo
     ? reposRead.data?.find((entry) => entry.id === scopedRepo)?.trusted === false || project?.trusted === false
     : project?.trusted === false;
-  if (files.status === "loading") return <Loading label="Loading files" rows={4} />;
-  if (files.status === "error") {
-    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.error.code === "pull_head_changed" && onStale ? onStale : files.reloadNow} />;
+  const revisionOptions: NativeSelectOption[] | null = revisions.data && revisions.data.length > 1
+    ? [
+        { value: "", label: "All changes" },
+        ...revisions.data.map((commit, at) => ({
+          value: commit.sha,
+          label: `${at + 1}. ${commit.message}`,
+          suffix: ` (${commit.sha.slice(0, 7)})`,
+        })),
+      ]
+    : null;
+  const selectedRevision = revisionOptions?.find((option) => option.value === revision);
+  const selectedRevisionLabel = selectedRevision ? `${selectedRevision.label}${selectedRevision.suffix ?? ""}` : "All changes";
+  const revisionSelect = revisionOptions ? (
+    <div className="pull-revision">
+      <NativeSelect
+        ariaLabel="Revision"
+        aria-describedby={revisionHintId}
+        title={selectedRevisionLabel}
+        value={revision}
+        options={revisionOptions}
+        onChange={setRevision}
+      />
+      <span id={revisionHintId} className="sr-only">
+        Selected revision: {selectedRevisionLabel}
+      </span>
+    </div>
+  ) : null;
+  if (files.status !== "ready") {
+    return (
+      <div className="pull-files" ref={root}>
+        {revisionSelect}
+        {files.status === "loading" ? (
+          <Loading label="Loading files" rows={4} />
+        ) : (
+          <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.error.code === "pull_head_changed" && onStale ? onStale : files.reloadNow} />
+        )}
+      </div>
+    );
   }
   const scoped = scopedHost(detail);
   const canMark = !scoped || (!!currentHead && files.data.every((file) => !!file.viewed_scope));
@@ -427,20 +464,7 @@ export function PullCode({
   };
   return (
     <div className="pull-files" ref={root}>
-      {revisions.data && revisions.data.length > 1 ? (
-        <NativeSelect
-          ariaLabel="Revision"
-          value={revision}
-          options={[
-            { value: "", label: "All changes" },
-            ...revisions.data.map((commit, at) => ({
-              value: commit.sha,
-              label: `${at + 1}. ${commit.message} (${commit.sha.slice(0, 7)})`,
-            })),
-          ]}
-          onChange={setRevision}
-        />
-      ) : null}
+      {revisionSelect}
       <div className="pull-filter">
         <label className="pull-filter-field">
           <Search size={14} aria-hidden />

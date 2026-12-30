@@ -1,7 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { KeyRound, Pencil, ShieldAlert, Trash2, Wrench, Zap } from "lucide-react";
-import type { ManagedProviderProfile, UpsertProfileSpec } from "../../../api/endpoints/harness";
+import { Ellipsis } from "lucide-react";
+import { ApiFailure } from "../../../api/client";
+import { Menu } from "../../../ui/Menu";
+import { HarnessKeyAction } from "./credentials/HarnessKeyAction";
+import type { HarnessSecretUpdate, ManagedProviderProfile, UpsertProfileSpec } from "../../../api/endpoints/harness";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { NativeButton, NativeSelect, StatusPill } from "../../../ui/native";
 import { HarnessSetupForm } from "./HarnessSetupForm";
@@ -18,10 +21,10 @@ export type ProbeKind = "connection" | "text" | "tools";
 export interface ProbeFeedback {
   tone: "ok" | "info" | "err";
   summary: string;
-  detail?: string;
 }
 
 export interface HarnessProfileCardProps {
+  localStore: boolean;
   profile: ManagedProviderProfile;
   existingProfileIds: readonly string[];
   isEditing: boolean;
@@ -31,32 +34,37 @@ export interface HarnessProfileCardProps {
   saving: boolean;
   offline: boolean;
   feedback?: ProbeFeedback & { profile: ManagedProviderProfile; model: string };
-  cardError?: string | null;
   onStartEdit(): void;
   onCancelEdit(): void;
   onSaveEdit(spec: UpsertProfileSpec): Promise<void>;
-  onReplaceSecret(profileId: string, apiKey: string): Promise<void>;
+  onReplaceSecret(profileId: string, apiKey: HarnessSecretUpdate): Promise<void>;
   onProbe(profile: ManagedProviderProfile, model: string, kind: ProbeKind): Promise<void>;
   onStopProbe(): void;
-  onRevokeKey(profile: ManagedProviderProfile): Promise<void>;
+  onRetry(): void;
   onInlineRevokeKey(profile: ManagedProviderProfile): Promise<void>;
   onRequestDelete(profile: ManagedProviderProfile): void;
 }
 
-function keyBadge(profile: ManagedProviderProfile): { label: string; kind: "ok" | "warn" | "err" | "muted" } {
-  if (profile.auth_mode === "none_local_trusted") {
-    return { label: "Local · no key", kind: "muted" };
+function credentialState(profile: ManagedProviderProfile) {
+  const status = profile.credential_status;
+  if (profile.auth_mode === "none_local_trusted") return { label: "No key required" };
+  if (status === "unavailable" || status === "damaged") {
+    const external = profile.credential_ref && !profile.credential_ref.startsWith("harness:");
+    return { label: external ? "Check access to the external credential and retry."
+      : status === "damaged" ? "Damaged auth.json. Restore a valid copy and retry."
+      : "Can’t read auth.json. Restore private access and retry.", action: "Retry" };
   }
-  if (profile.credential_revoked) {
-    return { label: "Revoked", kind: "err" };
-  }
-  if (profile.has_credential === true) {
-    return { label: "Key saved", kind: "ok" };
-  }
-  return { label: "No key", kind: "warn" };
+  if (profile.credential_revoked) return { label: "Key revoked", action: "Replace key" };
+  if (profile.verification === "restricted") return { label: "Key rejected", action: "Replace key" };
+  if (status === "revoked") return { label: "Key revoked", action: "Replace key" };
+  if (status === "binding_mismatch") return { label: "Endpoint changed", action: "Review destination" };
+  if (status === "legacy") return { label: "Key needed", action: "Enter key" };
+  if (!profile.has_credential) return { label: "No saved key", action: "Add API key" };
+  return { label: profile.verification === "configured" ? "Key saved" : "Connected" };
 }
 
 export function HarnessProfileCard({
+  localStore,
   profile,
   existingProfileIds,
   isEditing,
@@ -66,19 +74,19 @@ export function HarnessProfileCard({
   saving,
   offline,
   feedback,
-  cardError,
   onStartEdit,
   onCancelEdit,
   onSaveEdit,
   onReplaceSecret,
   onProbe,
   onStopProbe,
-  onRevokeKey,
+  onRetry,
   onInlineRevokeKey,
   onRequestDelete,
 }: HarnessProfileCardProps) {
   const brand = resolveHarnessProfileBrand(profile);
-  const keyState = keyBadge(profile);
+  const keyState = credentialState(profile);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement }>();
   const models = getProfileModels(profile);
   const usable = isProfileUsable(profile);
   const [selection, setSelection] = useState(profile.model_id);
@@ -96,169 +104,101 @@ export function HarnessProfileCard({
     }
   }, [isEditing]);
   const model = models.includes(selection) ? selection : profile.model_id;
-  const { verification, tools, unsupported } = modelProof(profile, model);
+  const { verification, unsupported } = modelProof(profile, model);
   const needsUpgrade = typeof profile.probe_generation !== "string";
   const disabled = needsUpgrade || offline || isBusy || anyProbing || isEditing || !usable || saving;
-  const canRevoke = profile.auth_mode !== "none_local_trusted" && profile.has_credential === true && !profile.credential_revoked;
+  const locked = offline || isBusy || isProbing || saving;
+  const showTests = usable && !needsUpgrade && !keyState.action;
+  const showLegacy = localStore && usable && profile.credential_status === "available" && profile.legacy_key_possible
+    && profile.credential_ref === `harness:${profile.profile_id}/API_KEY`;
+  const more = `More actions for ${profile.name}`;
 
   return (
     <article className="oh-card oh-profile-card" aria-label={`API provider ${profile.name}`}>
       <div className="oh-profile-head">
         <div className="oh-profile-id">
-          <span className="oh-logo-tile" aria-hidden="true">
-            <ProviderLogo provider={brand} size={20} decorative />
-          </span>
-          <div className="oh-profile-copy">
-            <div className="oh-profile-title-row">
-              <h3 className="oh-profile-name">{profile.name}</h3>
-              <span className="oh-chip">{PROTOCOL_LABELS[profile.protocol]}</span>
-              <span className="oh-key-chip" data-kind={keyState.kind}>
-                <KeyRound size={11} aria-hidden />
-                {keyState.label}
-              </span>
-            </div>
-            <div className="oh-profile-meta">
-              <code className="oh-mono oh-route-code">{profile.normalized_route}</code>
-              <span className="oh-meta-sep" aria-hidden="true">·</span>
-              <span className="oh-models-summary">
-                {models.length} {models.length === 1 ? "model" : "models"} · Default:{" "}
-                <code className="oh-mono">{profile.model_id}</code>
-              </span>
-            </div>
-          </div>
+          <ProviderLogo provider={brand} size={20} decorative />
+          <h3 className="oh-profile-name">{profile.name}</h3>
         </div>
+        <NativeButton ref={editButtonRef} size="sm" variant="ghost" type="button"
+          aria-label={isEditing ? `Close edit for ${profile.name}` : `Edit ${profile.name}`}
+          disabled={offline || isBusy || isProbing} aria-expanded={isEditing}
+          onClick={isEditing ? onCancelEdit : onStartEdit}>
+          {isEditing ? "Close edit" : "Edit"}
+        </NativeButton>
+        <button className="oh-icon-btn" type="button" aria-label={more} disabled={locked}
+          aria-haspopup="menu" aria-expanded={!!menu} onClick={({ currentTarget }) => {
+            const { left, bottom } = currentTarget.getBoundingClientRect();
+            setMenu({ x: left, y: bottom, trigger: currentTarget });
+          }}>
+          <Ellipsis size={16} aria-hidden />
+        </button>
+        {menu && <Menu {...menu} label={more} onClose={() => setMenu(undefined)} items={[{
+          label: `Delete provider ${profile.name}`, content: "Delete provider", destructive: true,
+          disabled: locked, onSelect: () => onRequestDelete(profile),
+        }]} />}
       </div>
-      <div className="oh-action-cluster">
-        {models.length > 1 && (
-          <label className="oh-field-label oh-probe-model">
-            Test model
-            <NativeSelect
-              ariaLabel="Test model"
-              value={model}
-              options={models.map((value) => ({ value, label: value }))}
-              onChange={setSelection}
-              disabled={disabled}
-            />
-          </label>
-        )}
-        <StatusPill tone={verification.tone} label={verification.label} />
-      </div>
-
-      {needsUpgrade ? (
-        <p className="oh-field-hint" role="note">Update the Orbyn service to test individual models.</p>
-      ) : !tools ? (
-        <p className="oh-tools-callout" data-tone={profile.credential_revoked ? "err" : "warn"} role="note">
-          {profile.credential_revoked || profile.verification === "restricted" ? (
-            <>
-              <ShieldAlert size={14} aria-hidden />
-              <span>API key revoked. Save a new key and verify coding tools to resume runs on this provider.</span>
-            </>
-          ) : !usable ? (
-            <>
-              <KeyRound size={14} aria-hidden />
-              <span>No API key saved yet. Edit this provider to save a key in your OS Keychain.</span>
-            </>
-          ) : (
-            <>
-              <Wrench size={14} aria-hidden />
-              <span>
-                {unsupported ? "Coding tools are unavailable for this model." : "Verify this model before using coding tools."}
-              </span>
-            </>
-          )}
-        </p>
-      ) : null}
-
-      {cardError ? <p className="field-error" role="alert">{cardError}</p> : null}
-
-      {feedback?.profile === profile && feedback.model === model ? (
-        <div className="oh-probe-banner" data-tone={feedback.tone} role={feedback.tone === "err" ? "alert" : "status"}>
-          <span>{feedback.summary}</span>
-          {feedback.detail ? <code className="oh-mono">{feedback.detail}</code> : null}
-        </div>
-      ) : null}
-
-      <div className="oh-profile-actions">
+      <div className="oh-profile-meta">
+        <span>Default · {profile.model_id} · {models.length} {models.length === 1 ? "model" : "models"}</span>
         <div className="oh-action-cluster">
+          <span role="status">{keyState.label}</span>
           {isProbing ? (
-            <NativeButton size="sm" type="button" aria-label={`Stop probe for ${profile.name}`} onClick={onStopProbe}>
-              Stop probe
+            <NativeButton size="sm" type="button" aria-label={`Stop test for ${profile.name}`} onClick={onStopProbe}>Stop test</NativeButton>
+          ) : keyState.action ? (
+            !isEditing && <NativeButton size="sm" type="button" aria-label={`${keyState.action} for ${profile.name}`}
+              disabled={locked || anyProbing} onClick={keyState.action === "Retry" ? onRetry : onStartEdit}>
+              {keyState.action}
             </NativeButton>
-          ) : (
-            <>
-              <NativeButton
-                size="sm"
-                type="button"
-                aria-label={`Test connection for ${profile.name}`}
-                disabled={disabled}
-                icon={<Zap size={13} aria-hidden />}
-                onClick={() => void onProbe(profile, model, "connection")}
-              >
-                Test connection
-              </NativeButton>
-              <NativeButton
-                size="sm"
-                type="button"
-                aria-label={`Verify text for ${profile.name}`}
-                disabled={disabled}
-                onClick={() => setPending({ profile, model, kind: "text" })}
-              >
-                Verify text
-              </NativeButton>
-              <NativeButton
-                size="sm"
-                variant={usable && !tools ? "primary" : "secondary"}
-                type="button"
-                aria-label={`Verify coding tools for ${profile.name}`}
-                disabled={disabled || unsupported}
-                icon={<Wrench size={13} aria-hidden />}
-                onClick={() => setPending({ profile, model, kind: "tools" })}
-              >
-                Verify coding tools
-              </NativeButton>
-            </>
+          ) : showTests && (
+            <NativeButton size="sm" type="button" aria-label={`Test connection for ${profile.name}`}
+              disabled={disabled} onClick={() => void onProbe(profile, model, "connection")}>Test connection</NativeButton>
           )}
         </div>
-
-        <div className="oh-action-cluster">
-          <NativeButton
-            ref={editButtonRef}
-            size="sm"
-            variant="ghost"
-            type="button"
-            aria-label={isEditing ? `Close edit for ${profile.name}` : `Edit ${profile.name}`}
-            disabled={offline || isBusy || isProbing}
-            aria-expanded={isEditing}
-            icon={<Pencil size={13} aria-hidden />}
-            onClick={() => (isEditing ? onCancelEdit() : onStartEdit())}
-          >
-            {isEditing ? "Close edit" : "Edit"}
-          </NativeButton>
-          {canRevoke ? (
-            <NativeButton
-              size="sm"
-              variant="ghost"
-              type="button"
-              aria-label={`Revoke key for ${profile.name}`}
-              disabled={offline || isBusy || isProbing}
-              onClick={() => void onRevokeKey(profile)}
-            >
-              Revoke key
-            </NativeButton>
-          ) : null}
-          <NativeButton
-            size="sm"
-            variant="danger"
-            type="button"
-            aria-label={`Delete ${profile.name}`}
-            disabled={offline || isBusy || isProbing}
-            icon={<Trash2 size={13} aria-hidden />}
-            onClick={() => onRequestDelete(profile)}
-          >
-            Delete
-          </NativeButton>
-        </div>
       </div>
+      {needsUpgrade && usable && <p className="oh-field-hint">Update the Orbyn service to test individual models.</p>}
+      {feedback?.profile === profile && feedback.model === model && (
+        <div className="oh-probe-banner" data-tone={feedback.tone} role={feedback.tone === "err" ? "alert" : "status"}>
+          {feedback.summary}
+        </div>
+      )}
+      <details className="oh-details">
+        <summary aria-label={`Details for ${profile.name}`}>Details</summary>
+        <div className="oh-profile-copy">
+          <span>{PROTOCOL_LABELS[profile.protocol]}</span>
+          <code className="oh-route-code">{profile.normalized_route}</code>
+          {showTests && (
+            <div className="oh-action-cluster">
+              {models.length > 1 && (
+                <label className="oh-field-label oh-probe-model">
+                  Test model
+                  <NativeSelect ariaLabel={`Test model for ${profile.name}`} value={model}
+                    options={models.map((value) => ({ value, label: value }))} onChange={setSelection} disabled={disabled} />
+                </label>
+              )}
+              <StatusPill tone={verification.tone} label={verification.label} />
+              <NativeButton size="sm" type="button" aria-label={`Test text for ${profile.name}`} disabled={disabled}
+                onClick={() => setPending({ profile, model, kind: "text" })}>Test text</NativeButton>
+              {unsupported ? <span>Tools unsupported</span> : (
+                <NativeButton size="sm" type="button" aria-label={`Test coding tools for ${profile.name}`} disabled={disabled}
+                  onClick={() => setPending({ profile, model, kind: "tools" })}>Test coding tools</NativeButton>
+              )}
+            </div>
+          )}
+          {showLegacy && !isEditing && (
+            <div className="oh-action-cluster">
+              A copy may remain in Keychain.
+              <HarnessKeyAction profile={profile} action="remove_legacy" disabled={locked || anyProbing}
+                onConfirm={async () => {
+                  try {
+                    await onReplaceSecret(profile.profile_id, { action: "remove_legacy", expected_revision: profile.revision });
+                  } catch {
+                    throw new ApiFailure("remove_failed", "Couldn’t confirm removal. A copy may remain in Keychain.", 503);
+                  }
+                }} />
+            </div>
+          )}
+        </div>
+      </details>
 
       {pending?.profile === profile && pending.model === model && (
         <ConfirmDialog
@@ -278,7 +218,7 @@ export function HarnessProfileCard({
       {isEditing ? (
         <div className="oh-inline-edit-wrap">
           <HarnessSetupForm
-            key={`${profile.profile_id}:${profile.revision}:${profile.has_credential ? "k" : "n"}:${profile.credential_revoked ? "r" : "a"}`}
+            localStore={localStore}
             initial={profile}
             existingProfileIds={existingProfileIds}
             saving={saving}

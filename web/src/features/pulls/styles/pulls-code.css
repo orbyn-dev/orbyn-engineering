@@ -1,0 +1,44 @@
+/* Bounded Revision selector and files toolbar inside PullCode (UX-610). */
+.pull-files {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pull-revision {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  margin-bottom: 8px;
+}
+
+.pull-files .pull-revision .native-select-trigger {
+  flex: 0 1 auto;
+  min-width: min(140px, 100%);
+  max-width: 100%;
+}
+
+.pull-files .pull-revision .native-select-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pull-files .pull-revision .native-select-suffix {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.pull-files .pull-revision .native-select-chevron {
+  flex: 0 0 auto;
+}
+
+.pull-files .pull-filter {
+  min-width: 0;
+  max-width: 100%;
+}

@@ -19,7 +19,7 @@ describe("createHarnessMock", () => {
     // Starts empty with empty catalog.
     expect(mock.handle("GET", "/api/harness/profiles", q(), undefined)).toEqual({
       status: 200,
-      body: { profiles: [] },
+      body: { profiles: [], local_credential_store: true },
     });
 
     // Discovery requires key for remote provider, succeeds with write-only api_key without persisting.
@@ -150,6 +150,16 @@ describe("createHarnessMock", () => {
       has_credential: false,
     });
 
+    expect(mock.handle("PUT", "/api/harness/profiles/openai/secret", q(), {
+      api_key: "test-only", expected_revision: 1,
+    })?.status).toBe(409);
+    expect(mock.handle("POST", "/api/harness/profiles", q(), {
+      profile_id: "openai", name: "OpenAI", expected_revision: 0, model_id: "o4-mini",
+      protocol: "open_ai_responses", url_mode: "base_url", endpoint_url: "https://api.openai.com/v1",
+      auth_mode: "bearer_key", explicit_local_trust: false,
+    })?.status).toBe(409);
+    expect(mock.handle("DELETE", "/api/harness/profiles/openai", q("expected_revision=1"), undefined)?.status).toBe(409);
+    expect(mock.handle("POST", "/api/harness/profiles/openai/revoke", q("expected_revision=1"), undefined)?.status).toBe(409);
     // PUT /secret re-stores write-only key.
     const rekey = mock.handle("PUT", "/api/harness/profiles/openai/secret", q(), { api_key: "sk-new-key" });
     expect(rekey?.status).toBe(200);

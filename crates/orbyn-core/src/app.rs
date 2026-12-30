@@ -194,7 +194,8 @@ impl Core {
         let harness_credentials: Arc<
             dyn crate::agents::driver::harness::HarnessCredentialResolver,
         > = Arc::new(
-            crate::agents::driver::harness::InstanceSecretHarnessResolver::new(
+            crate::agents::driver::harness::credentials::LocalHarnessCredentialResolver::new(
+                &config.data_dir,
                 crate::credentials::InstanceSecrets::new(
                     harness_backend,
                     crate::credentials::default_instance_env_service(),
@@ -452,6 +453,7 @@ impl Core {
         core.crew_backtest_recover();
         core.code_runs_recover();
         core.repos_recover();
+        core.compat_recover();
         // Settled here, with nothing left in this function that can fail before the held tasks get their results: a failed open after
         // this commit would leave them with no result and their leases granted, since the next open finds no run to recover.
         let background_starts = core.store.recover_background_starts()?;

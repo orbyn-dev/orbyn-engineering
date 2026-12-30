@@ -34,7 +34,9 @@ Put measurements below the images. Local paths, design links and text cannot rep
 you paste or drop a screenshot. Use one row per changed screen or state. Match window size,
 theme and sample data. For a new screen, show the previous entry point. Check Preview, then reopen the saved PR.
 Check the box even for a visible change without a named frame. For no visible changes,
-replace this section’s contents with "n/a" followed by "(no UI changes)". -->
+replace this section’s contents with "n/a" followed by "(no UI changes)".
+For ambiguous styling or control edits, add a line explaining the unchanged appearance:
+Nonvisual reason: ... -->
 
 | Before | After |
 | :---: | :---: |

@@ -40,7 +40,7 @@ jobs:
           python3 - <<'PY'
           import json, os, subprocess, sys
           sys.path.insert(0, "scripts/ci")
-          from check_ui_evidence import visible_change, has_screenshots
+          from check_ui_evidence import inspect_pr
 
           repo = "repos/" + os.environ["GITHUB_REPOSITORY"]
           if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
@@ -58,12 +58,7 @@ jobs:
                   ]))
                   if pr["state"] != "open":
                       continue
-                  result, reason = "skipped", "No visible change declared."
-                  if visible_change(pr["body"] or ""):
-                      if has_screenshots(pr["body_html"] or ""):
-                          result, reason = "success", "Distinct before and after images found."
-                      else:
-                          result, reason = "failure", "Embed distinct screenshots in each Before / After row."
+                  result, reason = inspect_pr(repo, pr)
                   check = {
                       "name": "UI screenshots", "head_sha": pr["head"]["sha"],
                       "status": "completed", "conclusion": result,

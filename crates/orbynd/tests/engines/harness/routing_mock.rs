@@ -44,6 +44,16 @@ impl LoopbackProviderServer {
     where
         F: Fn(usize, &RecordedReq) -> MockReply + Send + Sync + 'static,
     {
+        Self::start_observing_auth(handler, |_| {}).await
+    }
+
+    // Inspect authorization at the socket boundary without retaining it in RecordedReq.
+    pub(super) async fn start_observing_auth<F, A>(handler: F, observe: A) -> Self
+    where
+        F: Fn(usize, &RecordedReq) -> MockReply + Send + Sync + 'static,
+        A: Fn(&str) + Send + Sync + 'static,
+    {
+        let observe = Arc::new(observe);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("local addr");
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -66,8 +76,9 @@ impl LoopbackProviderServer {
                     Arc::clone(&handler),
                     Arc::clone(&counter),
                 );
+                let observe = Arc::clone(&observe);
                 tokio::spawn(async move {
-                    let Some(req) = read_http_request(&mut stream).await else {
+                    let Some(req) = read_http_request(&mut stream, &*observe).await else {
                         return;
                     };
                     let idx = cc.fetch_add(1, Ordering::SeqCst);
@@ -366,7 +377,10 @@ async fn write_reply(stream: &mut tokio::net::TcpStream, reply: MockReply) {
     }
 }
 
-async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<RecordedReq> {
+async fn read_http_request(
+    stream: &mut tokio::net::TcpStream,
+    observe: &(dyn Fn(&str) + Sync),
+) -> Option<RecordedReq> {
     let (mut buf, mut tmp) = (Vec::new(), [0u8; 4096]);
     let header_end = loop {
         let n = stream.read(&mut tmp).await.ok()?;
@@ -383,11 +397,19 @@ async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<Recorde
     let mut req_line = lines.next()?.split_whitespace();
     let (method, path) = (req_line.next()?.to_owned(), req_line.next()?.to_owned());
     let mut content_len = 0usize;
+    let mut auth = "";
     for (k, v) in lines.filter_map(|line| line.split_once(':')) {
         if k.trim().eq_ignore_ascii_case("content-length") {
             content_len = v.trim().parse().unwrap_or(0);
+        } else if k.trim().eq_ignore_ascii_case("authorization") {
+            if !auth.is_empty() {
+                observe("[invalid duplicate authorization]");
+                return None;
+            }
+            auth = v.trim();
         }
     }
+    observe(auth);
     let mut body = buf[header_end..].to_vec();
     while body.len() < content_len {
         let n = stream.read(&mut tmp).await.ok()?;

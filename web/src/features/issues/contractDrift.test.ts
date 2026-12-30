@@ -21,10 +21,18 @@ import type { IssueTemplate as WireTemplate } from "../../generated/IssueTemplat
 import type { IssueUpdateInput as WireUpdate } from "../../generated/IssueUpdateInput";
 import type { LinkedPullState } from "../../generated/LinkedPullState";
 import type { StartIssueThread } from "../../generated/StartIssueThread";
+import type { DismissIssueMatch as WireDismissIssueMatch } from "../../generated/DismissIssueMatch";
+import type { IssueMatchCandidate as WireMatchCandidate } from "../../generated/IssueMatchCandidate";
+import type { IssueMatchConfidence as WireMatchConfidence } from "../../generated/IssueMatchConfidence";
+import type { IssueMatchCoverage as WireMatchCoverage } from "../../generated/IssueMatchCoverage";
+import type { IssueMatchCoverageStatus as WireMatchCoverageStatus } from "../../generated/IssueMatchCoverageStatus";
+import type { IssueMatchResult as WireMatchResult } from "../../generated/IssueMatchResult";
+import type { IssueMatchSignal as WireMatchSignal } from "../../generated/IssueMatchSignal";
+import type { IssueMatchSignalKind as WireMatchSignalKind } from "../../generated/IssueMatchSignalKind";
 import type { TrackerKind as WireTrackerKind } from "../../generated/TrackerKind";
 import type { TrackerRow as WireTrackerRow } from "../../generated/TrackerRow";
 import type {
-  CreateIssueInput, IssueActor, IssueCandidates, IssueComment, IssueDetail, IssueLabel, IssueList, IssueReaction, IssueReactionCount, IssueRef,
+  CreateIssueInput, DismissIssueMatch, IssueActor, IssueCandidates, IssueComment, IssueDetail, IssueLabel, IssueList, IssueMatchCandidate, IssueMatchConfidence, IssueMatchCoverage, IssueMatchCoverageStatus, IssueMatchResult, IssueMatchSignal, IssueMatchSignalKind, IssueReaction, IssueReactionCount, IssueRef,
   IssueState, IssueSummary, IssueTarget, IssueTemplate, IssueUpdateInput, LinkedPullRequest, StartThreadInput, StartedThread, ThreadDraft,
   TrackerConnectInput, TrackerKind, TrackerRow,
 } from "./contract";
@@ -63,6 +71,14 @@ it("keeps every shape the service sends the same type in the hand contract", () 
   // The linked pull request is IssueLinkedPull under the client's own name; its state words are the wire's.
   expectTypeOf(is<Same<LinkedPullRequest, IssueLinkedPull>>()).toEqualTypeOf<true>();
   expectTypeOf(is<Same<LinkedPullRequest["state"], LinkedPullState>>()).toEqualTypeOf<true>();
+  expectTypeOf(is<Same<IssueMatchConfidence, WireMatchConfidence>>()).toEqualTypeOf<true>();
+  expectTypeOf(is<Same<IssueMatchSignalKind, WireMatchSignalKind>>()).toEqualTypeOf<true>();
+  expectTypeOf(is<Same<IssueMatchSignal, WireMatchSignal>>()).toEqualTypeOf<true>();
+  expectTypeOf(is<Same<IssueMatchCandidate, WireMatchCandidate>>()).toEqualTypeOf<true>();
+  expectTypeOf(is<Same<IssueMatchCoverageStatus, WireMatchCoverageStatus>>()).toEqualTypeOf<true>();
+  expectTypeOf(is<Same<IssueMatchCoverage, WireMatchCoverage>>()).toEqualTypeOf<true>();
+  expectTypeOf(is<Same<IssueMatchResult, WireMatchResult>>()).toEqualTypeOf<true>();
+  expectTypeOf(is<Same<DismissIssueMatch, WireDismissIssueMatch>>()).toEqualTypeOf<true>();
 });
 
 it("lists the differences that are on purpose, each with the relation it keeps", () => {

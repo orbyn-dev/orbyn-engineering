@@ -32,3 +32,27 @@ describe("applyTheme presets", () => {
     expect(root.dataset.preset).toBeUndefined();
   });
 });
+
+describe("applyTheme ui scale", () => {
+  it.each([
+    { uiSize: 14, zoom: "0.875", scale: "0.875" },
+    { uiSize: 16, zoom: "", scale: "1" },
+    { uiSize: 18, zoom: "1.125", scale: "1.125" },
+    { uiSize: 20, zoom: "1.25", scale: "1.25" },
+  ])("sets --ui-scale=$scale and zoom='$zoom' for uiSize=$uiSize", ({ uiSize, zoom, scale }) => {
+    const base = useUi.getState().typography;
+    useUi.setState({ typography: { ...base, uiSize } });
+    applyTheme("light");
+    expect(root.style.getPropertyValue("zoom")).toBe(zoom);
+    expect(root.style.getPropertyValue("--ui-scale")).toBe(scale);
+  });
+
+  it("falls back to scale 1 when uiSize is not positive or finite", () => {
+    const base = useUi.getState().typography;
+    useUi.setState({ typography: { ...base, uiSize: 0 } });
+    applyTheme("light");
+    expect(root.style.getPropertyValue("zoom")).toBe("");
+    expect(root.style.getPropertyValue("--ui-scale")).toBe("1");
+    useUi.setState({ typography: { ...base, uiSize: 16 } });
+  });
+});

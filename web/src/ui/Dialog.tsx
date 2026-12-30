@@ -3,6 +3,7 @@ import { toFailure } from "../lib/useAsync";
 import { X } from "lucide-react";
 import { Button, IconButton, type ButtonTone } from "./controls";
 import { tabbables } from "./focusReturn";
+import { viewportBounds } from "./usePopover";
 
 type DialogProps = Omit<DialogHTMLAttributes<HTMLDialogElement>, "title" | "onClose"> & {
   title: ReactNode;
@@ -58,6 +59,10 @@ export function Dialog({ title, subtitle, id, describedBy, onClose, busy, showCl
     const dialog = ref.current;
     if (!dialog) return;
     mounted.current = true;
+    const syncScale = () => {
+      document.documentElement.style.setProperty("--ui-scale", String(viewportBounds().scale));
+    };
+    syncScale();
     if (!dialog.open) {
       openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       dialog.showModal();
@@ -67,7 +72,11 @@ export function Dialog({ title, subtitle, id, describedBy, onClose, busy, showCl
       if (preferred) preferred.focus();
       else tabbables(dialog)[0]?.focus();
     }
+    window.addEventListener("resize", syncScale);
+    window.visualViewport?.addEventListener("resize", syncScale);
     return () => {
+      window.removeEventListener("resize", syncScale);
+      window.visualViewport?.removeEventListener("resize", syncScale);
       mounted.current = false;
       // StrictMode tears down and re-runs layout effects synchronously on the same <dialog>;
       // closing immediately would blur the auto-focused first field and fire premature validation.

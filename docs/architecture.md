@@ -51,6 +51,33 @@ reset. Explicit effort defaults on the incoming selection stay intact.
 A later reset marker retires an in-flight run's context updates in the same
 transaction as its usage write. The request ledger and run totals still update.
 
+Direct Harness connections keep managed API keys in the active service data
+folder at `harness/auth.json`. This versioned file contains plaintext. Programs
+running as the same user and system backups can read it. Core requires an
+owner-only directory and file (0700 and 0600 on Unix, a private Windows ACL),
+serializes updates under a separate lock and replaces the file atomically.
+Only `harness:{profile_id}/API_KEY` uses this store. External references,
+vendor sign-ins, engine credentials and other keychain users stay separate.
+
+Core checks the destination, authentication scheme and saved revision before
+releasing a key. Clients receive status only. `GET /api/harness/profiles`
+returns `local_credential_store: true` even for an empty profile list. This
+identifies the storage method. Each profile reports key availability
+separately. Keep the file out of Orbyn
+exports, sync, diagnostics and agent context. Ordinary saves and reads never
+consult the legacy keychain slot. A local person can enter a new key or
+explicitly import an eligible old key. Import leaves the original in place.
+Removing that copy requires a working local key and a separate request. Both legacy actions use
+`PUT /api/harness/profiles/{id}/secret` with the current `expected_revision`
+and an `action` of `import_legacy` or `remove_legacy`. A normal save sends
+`api_key`. Key replacements and profile edits also send `expected_revision`
+to reject stale changes. Delete and revoke actions pass the revision shown
+at confirmation as the `expected_revision` query parameter. Older clients can
+omit it. Revoking a managed local key advances the revision, so an earlier
+editor cannot silently restore the key. A `local_credential_sync`
+error leaves the prior profile active. A `local_credential_cleanup` error
+means the profile change committed but an old key may remain on disk.
+
 Harness connections store model declarations and preferences under each exact enabled ID.
 On the same route, omitting the map preserves settings and an empty map clears all.
 A nonempty map replaces only named entries. Send an empty entry for one ID
@@ -130,7 +157,8 @@ inherit the parent's admitted effort and limits when restricting their tools.
    without explicit binding; the native login path never shows a credential prompt. Under
    Option B, Orbyn supports two opt-in per-instance auth mechanisms while keeping a strict
    zero-leak invariant — **zero secrets ever appear in responses, logs, traces, frames,
-   SQLite, or plain `settings.json`**:
+   SQLite, or plain `settings.json`**. Direct Harness API keys follow the private
+   `harness/auth.json` rule above. The following rules apply to spawned engine instances.
    - **OS-keychain secret storage** (`orbyn-core` `credentials`): API keys and per-instance
      secret environment variables the person explicitly saves for a provider instance. They
      live in the OS keychain alone, are write-only (never echoed back by any route), and
@@ -3560,6 +3588,10 @@ then `text_generation_model`, then its small model, then the thread's. A thread 
 chosen title, a delegated thread, and a goal
 command are left alone. A failure keeps the default title, and a rename that lands first
 wins.
+
+## Issue matching
+
+[Issue matching](issues.md#issue-matching) uses the cached list only to select candidates. Each result needs an accessible, identity-checked detail and a fresh source revision check. Local dismissals apply only to distinct issues in the same tracker and scope.
 
 ## Automations
 
@@ -7212,7 +7244,7 @@ for older shells. Environment (local startup config in `crates/orbynd/src/main.r
 `workspace-write`), `ORBYN_APPROVAL_TIMEOUT_SECS` (default 1800),
 `ORBYN_AGENT_DESKTOP`, `ORBYN_BROWSER`, `ORBYN_BROWSER_HEADLESS`,
 `ORBYN_BROWSER_IN_PROCESS_GPU`, `ORBYN_OFFLINE`
-(skip latest-version lookups), `ORBYN_NO_LOGIN_SHELL` (`1` skips the login-shell `PATH` read), `ORBYN_KNOWN_ENGINE_IDS` (JSON array), `ORBYN_ENGINE_HOST` (path to `orbyn-engine-host`), `ORBYN_ENGINE_HOST_ACP` (`0` or `false` opts out; default on), `ORBYN_ENGINE_HOST_CURSOR` (`1` enables), `ORBYN_ENGINE_HOST_PI` (`1` enables), `ORBYN_CREW_PREVIEW` (`0` or `false` opts out; default on), `ORBYN_CREW_REQUIRED_CHECKS` (JSON array), `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`, `ORBYN_CODE_MODE` (`0` or `false` opts out; default on), `ORBYN_ISSUES` (`0` or `false` opts out; default on), `ORBYN_MULTI_REPO` (`0` or `false` opts out; default on), `ORBYN_KERNEL_READS` (`legacy`/`0`/`false`/`off` or blank keeps every original read; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the Kernel; a comma list selects exact query keys (keywords are recognized only as the whole value; mixing a keyword with keys is refused at startup); case-insensitive keywords; unset keeps the compiled default: both pilot reads), `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` enables ordered turn context; `legacy`/`0`/`false`/`off` keeps legacy context even with a `*` read wildcard; unset follows `ORBYN_KERNEL_READS`), `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` (`legacy`/`0`/`false`/`off`/unset keeps legacy driver/provider paths; `registered`/`1`/`true`/`on`/`*` selects all compiled factories/adapters; a comma list selects exact families), `ORBYN_TELEMETRY_INTERVAL_MS`, `ORBYN_LOG`, and (debug builds only) `ORBYN_ACCOUNT_DEV`, `ORBYN_ENGINE_URL` (requires `--features engine-client`), `ORBYN_DEV_DISABLE_PERSON_KEY`, `ORBYN_DEV_SEED_PROPOSALS`, `ORBYN_DEV_SEED_MERGES`, `ORBYN_AUTO_CLEANUP_CHECK_MS`, `ORBYN_CREW_WATCH_WINDOW_SECS`, and `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`. `orbynd` reads these local startup variables in `crates/orbynd/src/main.rs` and `crates/orbynd/src/config_env.rs`; none is a user setting or reachable from HTTP or a tool.
+(skip latest-version lookups), `ORBYN_NO_LOGIN_SHELL` (`1` skips the login-shell `PATH` read), `ORBYN_KNOWN_ENGINE_IDS` (JSON array), `ORBYN_ENGINE_HOST` (path to `orbyn-engine-host`), `ORBYN_ENGINE_HOST_ACP` (`0` or `false` opts out; default on), `ORBYN_ENGINE_HOST_CURSOR` (`1` enables), `ORBYN_ENGINE_HOST_PI` (`1` enables), `ORBYN_CREW_PREVIEW` (`0` or `false` opts out; default on), `ORBYN_CREW_REQUIRED_CHECKS` (JSON array), `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`, `ORBYN_CODE_MODE` (`0` or `false` opts out; default on), `ORBYN_ISSUES` (`0` or `false` opts out; default on), `ORBYN_ISSUE_MATCHING` (`0` or `false` opts out; default on), `ORBYN_MULTI_REPO` (`0` or `false` opts out; default on), `ORBYN_REPO_COMPATIBILITY` (`0` or `false` opts out; default on; requires `ORBYN_MULTI_REPO`), `ORBYN_KERNEL_READS` (`legacy`/`0`/`false`/`off` or blank keeps every original read; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the Kernel; a comma list selects exact query keys (keywords are recognized only as the whole value; mixing a keyword with keys is refused at startup); case-insensitive keywords; unset keeps the compiled default: both pilot reads), `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` enables ordered turn context; `legacy`/`0`/`false`/`off` keeps legacy context even with a `*` read wildcard; unset follows `ORBYN_KERNEL_READS`), `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` (`legacy`/`0`/`false`/`off`/unset keeps legacy driver/provider paths; `registered`/`1`/`true`/`on`/`*` selects all compiled factories/adapters; a comma list selects exact families), `ORBYN_TELEMETRY_INTERVAL_MS`, `ORBYN_LOG`, and (debug builds only) `ORBYN_ACCOUNT_DEV`, `ORBYN_ENGINE_URL` (requires `--features engine-client`), `ORBYN_DEV_DISABLE_PERSON_KEY`, `ORBYN_DEV_SEED_PROPOSALS`, `ORBYN_DEV_SEED_MERGES`, `ORBYN_AUTO_CLEANUP_CHECK_MS`, `ORBYN_CREW_WATCH_WINDOW_SECS`, and `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`. `orbynd` reads these local startup variables in `crates/orbynd/src/main.rs` and `crates/orbynd/src/config_env.rs`; none is a user setting or reachable from HTTP or a tool.
 
 ## HTTP API
 
@@ -7484,7 +7516,9 @@ every method, path and which routes need a credential.
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
 
-Feature-specific route families (Crew, execution profiles & library, devices, issues, multi-repo, command blocks) are detailed in their own design notes (`docs/crew.md`, [execution-profiles-and-library.md](execution-profiles-and-library.md), [devices.md](devices.md), [issues.md](issues.md), [multi-repo.md](multi-repo.md), [command-blocks.md](command-blocks.md)) and pinned completely in `crates/orbynd/tests/routes.json`.
+Cross-repository compatibility runs recheck pinned revisions and executable metadata at admission and settlement. Lost access cancels active work. Only a running cell can accept a result, and both endpoints must pass to recommend an order. Stateful rollback requires separate evidence. See [multi-repository compatibility](multi-repo.md#cross-repository-compatibility-6090).
+
+Feature-specific route families (Crew, execution profiles & library, devices, issues, multi-repo and cross-repo compatibility, command blocks) are detailed in their own design notes (`docs/crew.md`, [execution-profiles-and-library.md](execution-profiles-and-library.md), [devices.md](devices.md), [issues.md](issues.md), [multi-repo.md](multi-repo.md), [command-blocks.md](command-blocks.md)) and pinned completely in `crates/orbynd/tests/routes.json`.
 
 The diagnostics process routes act only on this service's own tree. `/pause` and `/resume` take
 `{ "started": <u64> }`, the start time the caller saw, and answer `204`; a missing or invalid body
