@@ -1,5 +1,5 @@
 import { Plus, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CreateMemoryInput } from "../../generated/CreateMemoryInput";
 import type { MemoryEntry } from "../../generated/MemoryEntry";
 import type { MemoryList } from "../../generated/MemoryList";
@@ -24,6 +24,7 @@ import {
 } from "./api";
 import { formatStamp, MemoryDrawer, statusLabel, statusTone } from "./MemoryDrawer";
 import { MemoryForgetDialog } from "./MemoryForgetDialog";
+import { useMemoryRetryFocus } from "./useMemoryRetryFocus";
 import "./memory.css";
 
 export type MemoryScopeFilter = "all" | "project" | "personal";
@@ -80,7 +81,7 @@ export function MemoryView({
   onSelectEntry,
   onOpenAdd,
   onRequestForget,
-  onRetry,
+  onRetry: onRetryProp,
   onCreate,
   onUpdate,
   onApprove,
@@ -90,6 +91,19 @@ export function MemoryView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const savedHeadingId = useId();
+  const needsYouHeadingRef = useRef<HTMLHeadingElement>(null);
+  const savedHeadingRef = useRef<HTMLHeadingElement>(null);
+  const viewQueryKey = `${scope}\0${scope === "project" ? (selectedProjectId ?? "") : ""}\0${search}`;
+  const retryFocus = useMemoryRetryFocus({
+    queryKey: viewQueryKey,
+    isLoading: loading && !data,
+    isError: !loading && Boolean(error) && !data,
+    error,
+    onRetry: onRetryProp,
+    primaryTargetRef: needsYouHeadingRef,
+    fallbackTargetRef: savedHeadingRef,
+  });
+  const onRetry = retryFocus.onRetry;
 
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -195,13 +209,15 @@ export function MemoryView({
         {loading && !data ? (
           <Loading label="Loading memory" rows={4} />
         ) : error && !data ? (
+          <div ref={retryFocus.errorHostRef}>
           <ErrorState title="Couldn't load memory" failure={error} onRetry={onRetry} />
+          </div>
         ) : (
           <>
             {pendingEntries.length > 0 ? (
               <section className="mem-needs-you" aria-labelledby="mem-needs-you-heading">
                 <div className="mem-section-head">
-                  <h2 id="mem-needs-you-heading">Needs you</h2>
+                  <h2 ref={needsYouHeadingRef} id="mem-needs-you-heading" tabIndex={-1}>Needs you</h2>
                   <StatusPill tone="waiting" label={String(pendingEntries.length)} />
                 </div>
                 <ul className="mem-pending-list" aria-label="Pending memory suggestions">
@@ -254,7 +270,7 @@ export function MemoryView({
 
             <section className="mem-section" aria-labelledby={savedHeadingId}>
               <div className="mem-section-head">
-                <h2 id={savedHeadingId}>Saved memories</h2>
+                <h2 ref={savedHeadingRef} id={savedHeadingId} tabIndex={-1}>Saved memories</h2>
               </div>
               {!savedEntries.length && pendingEntries.length ? (
                 <p className="mem-row-meta">Suggestions appear here after you save them.</p>
