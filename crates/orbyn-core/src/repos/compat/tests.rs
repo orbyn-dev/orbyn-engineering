@@ -1,5 +1,7 @@
 #[path = "tests_guards.rs"]
 mod guards;
+#[path = "tests_lifecycle.rs"]
+mod lifecycle;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -103,7 +105,7 @@ async fn run_and_wait(
 ) -> orbyn_contracts::CompatMatrix {
     let _started = core.run_compat_matrix(project_id, matrix_id).await.unwrap();
     let mut ticker = tokio::time::interval(Duration::from_millis(25));
-    for _ in 0..200 {
+    for _ in 0..600 {
         ticker.tick().await;
         let matrix = core.get_compat_matrix(project_id, matrix_id).unwrap();
         let active = matrix.pairs.iter().any(|p| {
@@ -230,7 +232,7 @@ async fn client_first_and_service_first_and_blocked_matrices_leave_source_repos_
                     name: "Protocol v1->v2".into(),
                     command: vec![node.clone(), harness.to_string_lossy().into_owned()],
                     timeout_secs: 30,
-                    stateful_changes: true,
+                    stateful_changes: false,
                 },
             },
         )

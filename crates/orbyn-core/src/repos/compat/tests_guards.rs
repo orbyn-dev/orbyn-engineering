@@ -2,7 +2,6 @@ use super::{
     commit_file, init_git_repo, node_program, open_core, pair_outcome, run_and_wait,
     setup_two_repos,
 };
-use std::time::Duration;
 
 use orbyn_contracts::{
     AddRepoFolder, CompatCheckSpec, CompatOrder, CompatPairKind, CompatPairOutcome,
@@ -195,9 +194,32 @@ async fn selective_invalidation_late_result_rejection_and_restart_recovery() {
     std::fs::create_dir_all(&leaked).unwrap();
     std::fs::write(leaked.join("leftover"), "x").unwrap();
 
+    let linked = leaked.join("service");
+    run_git(
+        &svc,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            linked.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let unrelated = core.config.data_dir.join("compat/other-owner");
+    std::fs::create_dir_all(&unrelated).unwrap();
+    std::fs::write(unrelated.join("keep"), "preserve").unwrap();
     core.compat_recover();
 
-    assert!(!core.config.data_dir.join("compat").exists());
+    assert!(!leaked.exists());
+    assert_eq!(
+        std::fs::read_to_string(unrelated.join("keep")).unwrap(),
+        "preserve"
+    );
+    let worktrees =
+        crate::source_control::git::git_hardened(&svc, &["worktree", "list", "--porcelain"])
+            .await
+            .unwrap();
+    assert!(!String::from_utf8_lossy(&worktrees).contains(&matrix.id));
     let recovered = core.get_compat_matrix(&project_id, &matrix.id).unwrap();
     let rec_cc = recovered
         .pairs
@@ -344,7 +366,7 @@ async fn mismatched_project_cannot_stop_active_run_and_concurrent_run_returns_bu
         .unwrap();
 
     let _started = core.run_compat_matrix(&project_id, &slow.id).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::task::yield_now().await;
 
     // Concurrent run -> 409 CrewTaskBusy
     let busy = core
@@ -429,15 +451,24 @@ fn recommendation_planner_handles_either_order_and_missing_evidence() {
         stale_reason: None,
         finished_at: None,
     };
-    let either = compute_recommendation(
-        &[
-            make(CompatPairKind::CurrentCurrent, CompatPairOutcome::Pass),
-            make(CompatPairKind::CurrentCandidate, CompatPairOutcome::Pass),
-            make(CompatPairKind::CandidateCurrent, CompatPairOutcome::Pass),
-            make(CompatPairKind::CandidateCandidate, CompatPairOutcome::Pass),
-        ],
-        false,
+    let mut cells = [
+        make(CompatPairKind::CurrentCurrent, CompatPairOutcome::Pass),
+        make(CompatPairKind::CurrentCandidate, CompatPairOutcome::Pass),
+        make(CompatPairKind::CandidateCurrent, CompatPairOutcome::Pass),
+        make(CompatPairKind::CandidateCandidate, CompatPairOutcome::Pass),
+    ];
+    let either = compute_recommendation(&cells, false);
+    assert_eq!(
+        compute_recommendation(&cells, true).rollback_order,
+        CompatOrder::Unknown
     );
+    for (outcome, order) in [
+        (CompatPairOutcome::Unknown, CompatOrder::Unknown),
+        (CompatPairOutcome::ContractFail, CompatOrder::Blocked),
+    ] {
+        cells[3].outcome = outcome;
+        assert_eq!(compute_recommendation(&cells, false).rollback_order, order);
+    }
     assert_eq!(either.rollout_order, CompatOrder::EitherOrder);
     assert_eq!(either.rollback_order, CompatOrder::EitherOrder);
 }

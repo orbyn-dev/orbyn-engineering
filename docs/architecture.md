@@ -7512,6 +7512,8 @@ every method, path and which routes need a credential.
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
 
+Cross-repository compatibility runs recheck pinned revisions and executable metadata at admission and settlement. Lost access cancels active work. Only a running cell can accept a result, and both endpoints must pass to recommend an order. Stateful rollback requires separate evidence. See [multi-repository compatibility](multi-repo.md#cross-repository-compatibility-6090).
+
 Feature-specific route families (Crew, execution profiles & library, devices, issues, multi-repo and cross-repo compatibility, command blocks) are detailed in their own design notes (`docs/crew.md`, [execution-profiles-and-library.md](execution-profiles-and-library.md), [devices.md](devices.md), [issues.md](issues.md), [multi-repo.md](multi-repo.md), [command-blocks.md](command-blocks.md)) and pinned completely in `crates/orbynd/tests/routes.json`.
 
 The diagnostics process routes act only on this service's own tree. `/pause` and `/resume` take
