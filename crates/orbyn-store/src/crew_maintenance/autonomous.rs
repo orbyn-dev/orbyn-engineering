@@ -92,6 +92,69 @@ impl Store {
         })
     }
 
+    /// Retire one interrupted attempt. A person's receipt is not a verified check.
+    pub fn resolve_maintenance_effect(
+        &self,
+        previous: &AutonomousMaintenancePolicy,
+        job_key: &str,
+        discard: bool,
+        policy_version: &str,
+        updated_at: &str,
+    ) -> Result<AutonomousMaintenancePolicy> {
+        let project_id = &previous.project_id;
+        let mut policy = previous.clone();
+        if discard {
+            policy.revoked = true;
+        } else {
+            policy.paused = false;
+        }
+        policy.policy_version = policy_version.into();
+        policy.updated_at = updated_at.into();
+        self.commit(|tx, _| {
+            check_trusted_conn(tx, project_id)?;
+            let raw: Option<String> = tx.query_row(
+                "SELECT policy_json FROM crew_maintenance_policies WHERE project_id = ?1",
+                [project_id], |row| row.get(0),
+            ).optional()?;
+            let current = raw.as_deref().map(serde_json::from_str::<AutonomousMaintenancePolicy>).transpose()?;
+            if current.as_ref() != Some(previous) {
+                return Err(CoreError::Invalid("maintenance policy changed, refresh before resolving".into()));
+            }
+            audit(tx, project_id, "resolve_interrupted_effect", "person",
+                json!({"jobKey": job_key, "receiptConfirmed": !discard, "policyVersion": policy_version, "revoked": policy.revoked}))?;
+            let summary = if discard {
+                "Interrupted attempt discarded by person, effect unconfirmed"
+            } else {
+                "Prior effect confirmed by person, interrupted attempt retired without verification"
+            };
+            let changed = tx.execute(
+                "UPDATE crew_maintenance_jobs
+                 SET status = 'cancelled', receipt_confirmed = ?3, summary = ?4 || ' · ' || summary,
+                     escalation_reason = NULL, updated_at = ?5
+                 WHERE project_id = ?1 AND job_key = ?2 AND status = 'paused_uncertain_effect'
+                     AND had_external_side_effect = 1 AND receipt_confirmed = 0",
+                params![project_id, job_key, !discard, summary, updated_at],
+            )?;
+            if changed != 1 {
+                return Err(CoreError::Invalid("job has no uncertain effect to resolve".into()));
+            }
+            tx.execute(
+                "UPDATE crew_maintenance_policies SET policy_json = ?2, policy_version = ?3,
+                     updated_by = 'person', updated_at = ?4 WHERE project_id = ?1",
+                params![project_id, serde_json::to_string(&policy)?, policy_version, updated_at],
+            )?;
+            if discard {
+                tx.execute(
+                    "UPDATE crew_maintenance_jobs SET status = 'cancelled',
+                         escalation_reason = 'revoked by person', updated_at = ?2
+                     WHERE project_id = ?1 AND status IN ('queued', 'running', 'deferred')",
+                    params![project_id, updated_at],
+                )?;
+            }
+            Ok(policy)
+        })
+    }
+
     pub fn get_maintenance_policy(
         &self,
         project_id: &str,
@@ -281,6 +344,9 @@ impl Store {
             check_trusted_conn(tx, project_id)?;
             let current = fetch_job(tx, project_id, job_key)?
                 .ok_or_else(|| CoreError::NotFound("maintenance_job".into()))?;
+            if matches!(current.status, AutonomousJobStatus::PausedUncertainEffect | AutonomousJobStatus::Cancelled) {
+                return Err(CoreError::Invalid("job is awaiting reconciliation or retired".into()));
+            }
             audit(
                 tx,
                 project_id,
@@ -325,13 +391,16 @@ impl Store {
             check_trusted_conn(tx, project_id)?;
             let current = fetch_job(tx, project_id, job_key)?
                 .ok_or_else(|| CoreError::NotFound("maintenance_job".into()))?;
+            if current.status == AutonomousJobStatus::PausedUncertainEffect {
+                return Err(CoreError::Invalid("job is awaiting reconciliation".into()));
+            }
             let cancelled = current.status == AutonomousJobStatus::Cancelled;
             let next_status = if cancelled {
                 AutonomousJobStatus::Cancelled
             } else {
                 status
             };
-            let next_receipt = !cancelled && receipt_confirmed;
+            let next_receipt = if cancelled { current.receipt_confirmed } else { receipt_confirmed };
             let next_sum = if cancelled { &current.summary } else { summary };
             let next_esc = if cancelled {
                 current.escalation_reason.as_deref()

@@ -396,12 +396,65 @@ async fn autonomous_maintenance_http_policy_pause_revoke_and_trigger() {
     assert_eq!(triggered["decision"], json!("block"));
     assert_eq!(triggered["status"], json!("blocked"));
 
+    // A stale decision must never fall back to an ordinary policy change.
+    for (url, body) in [
+        (&pause_url, json!({ "paused": false, "jobKey": "missing" })),
+        (&revoke_url, json!({ "jobKey": "missing" })),
+    ] {
+        assert_eq!(
+            served.call("POST", url, false, Some(body.clone())).await.0,
+            403
+        );
+        assert_eq!(served.call("POST", url, true, Some(body)).await.0, 400);
+    }
+    let (_, unchanged) = served.call("GET", &base, false, None).await;
+    assert_eq!(unchanged["policy"], saved);
+
     // Pause and revoke update policy state cleanly.
     for (p, exp) in [(true, true), (false, false)] {
         let (s, v) = served
             .call("POST", &pause_url, true, Some(json!({ "paused": p })))
             .await;
         assert_eq!((s, v["paused"].clone()), (200, json!(exp)));
+    }
+    // Resolve two interrupted attempts through the person routes, without replay.
+    for (key, url, body, confirmed) in [
+        (
+            "confirm",
+            &pause_url,
+            json!({"paused": false, "jobKey": "confirm"}),
+            true,
+        ),
+        ("discard", &revoke_url, json!({"jobKey": "discard"}), false),
+    ] {
+        let job = serde_json::from_value(json!({
+            "jobKey": key, "projectId": project.id, "workflow": "counterexamples",
+            "sourceRevision": "rev-1", "triggerOrigin": "reproducible_regression",
+            "status": "paused_uncertain_effect", "provisionalOnly": false,
+            "hadExternalSideEffect": true, "receiptConfirmed": false,
+            "spentTimeSecs": 1, "spentCostCents": 1, "summary": "interrupted",
+            "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        served
+            .core
+            .store
+            .insert_or_coalesce_maintenance_job(&job)
+            .unwrap();
+        let (status, result) = served.call("POST", url, true, Some(body)).await;
+        assert_eq!(status, 200, "{result}");
+        assert_eq!(result["revoked"], json!(!confirmed));
+        let jobs = served
+            .core
+            .store
+            .list_maintenance_jobs(&project.id)
+            .unwrap();
+        let resolved = jobs.iter().find(|job| job.job_key == key).unwrap();
+        assert_eq!(
+            serde_json::to_value(resolved.status).unwrap(),
+            json!("cancelled")
+        );
+        assert_eq!(resolved.receipt_confirmed, confirmed);
     }
     let (status, revoked) = served.call("POST", &revoke_url, true, None).await;
     assert_eq!((status, revoked["revoked"].clone()), (200, json!(true)));

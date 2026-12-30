@@ -33,12 +33,15 @@ export function setAutonomousPolicy(
 export function pauseAutonomousMaintenance(
   projectId: string,
   paused = true,
+  jobKey?: string,
 ): Promise<AutonomousMaintenancePolicy> {
-  return request<AutonomousMaintenancePolicy>("POST", `${projectBase(projectId)}/maintenance/pause`, { paused });
+  return request<AutonomousMaintenancePolicy>("POST", `${projectBase(projectId)}/maintenance/pause`, jobKey === undefined ? { paused } : { paused, jobKey });
 }
 
-export function revokeAutonomousMaintenance(projectId: string): Promise<AutonomousMaintenancePolicy> {
-  return request<AutonomousMaintenancePolicy>("POST", `${projectBase(projectId)}/maintenance/revoke`);
+export function revokeAutonomousMaintenance(projectId: string, jobKey?: string): Promise<AutonomousMaintenancePolicy> {
+  const path = `${projectBase(projectId)}/maintenance/revoke`;
+  return jobKey === undefined ? request<AutonomousMaintenancePolicy>("POST", path)
+    : request<AutonomousMaintenancePolicy>("POST", path, { jobKey });
 }
 
 export function triggerAutonomousMaintenance(

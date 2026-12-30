@@ -123,6 +123,30 @@ impl Core {
         self.update_policy_hold(project_id, None, true, actor, Some("revoked by person"))
     }
 
+    /// Person-only receipt resolution, never a retry or a verification verdict.
+    pub fn resolve_autonomous_effect(
+        &self,
+        project_id: &str,
+        job_key: &str,
+        discard: bool,
+    ) -> Result<AutonomousMaintenancePolicy> {
+        self.maintenance_access(project_id)?;
+        let previous = self
+            .store
+            .get_maintenance_policy(project_id)?
+            .filter(|p| p.project_id == project_id)
+            .ok_or_else(|| CoreError::Invalid("missing maintenance policy".into()))?;
+        let mut next = previous.clone();
+        if discard {
+            next.revoked = true;
+        } else {
+            next.paused = false;
+        }
+        let version = policy_to_engine(&next, true)?.policy_version();
+        self.store
+            .resolve_maintenance_effect(&previous, job_key, discard, &version, &now())
+    }
+
     pub fn trigger_autonomous_maintenance(
         &self,
         project_id: &str,

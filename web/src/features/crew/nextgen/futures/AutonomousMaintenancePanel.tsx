@@ -91,6 +91,8 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
   const [error, setError] = useState<string | null>(null);
   const [lastFailedAction, setLastFailedAction] = useState<"save" | "pause" | "revoke" | null>(null);
   const [lastPauseTarget, setLastPauseTarget] = useState(true);
+  const [lastJobKey, setLastJobKey] = useState<string>();
+  const [resolvedKeys, setResolvedKeys] = useState<string[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [confirmKind, setConfirmKind] = useState<"revoke" | "continuous" | null>(null);
   const [dismissedCauses, setDismissedCauses] = useState<string[]>([]);
@@ -106,6 +108,7 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
     setQuietEnd(next.quietHoursEnd !== undefined ? String(next.quietHoursEnd) : "");
     setContinuousInterval(String(next.continuousIntervalSecs ?? 3600));
     setRunnerDigest(next.approvedRunnerDigest ?? ""); setAllowedPaths(next.allowedPaths.join(", "));
+    setResolvedKeys([]); setLastJobKey(undefined);
     setBusy(false); setError(null); setLastFailedAction(null); setStatusMsg(null); setConfirmKind(null);
     return () => { tokenRef.current += 1; };
   }, [projectId, initialPolicy]);
@@ -117,9 +120,10 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
     return () => window.removeEventListener("keydown", onKey);
   }, [confirmKind]);
 
-  const uncertainJobs = initialJobs.filter((j) => j.status === "paused_uncertain_effect" || (j.hadExternalSideEffect && !j.receiptConfirmed));
+  const uncertainJobs = initialJobs.filter((j) => j.status === "paused_uncertain_effect" && !j.receiptConfirmed && !resolvedKeys.includes(j.jobKey));
   const escalations = new Map<string, AutonomousMaintenanceJob[]>();
   for (const job of initialJobs) {
+    if (resolvedKeys.includes(job.jobKey)) continue;
     if (job.status !== "escalated" && !job.escalationReason) continue;
     const causeKey = job.parentJobKey || job.featureKey || job.workflow;
     if (!dismissedCauses.includes(causeKey)) escalations.set(causeKey, [...(escalations.get(causeKey) ?? []), job]);
@@ -146,12 +150,14 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
     paused: policy.paused, revoked: false,
   });
 
-  const runAction = async (kind: "save" | "pause" | "revoke", op: () => Promise<AutonomousMaintenancePolicy>, msg: (p: AutonomousMaintenancePolicy) => string, errFallback: string) => {
+  const runAction = async (kind: "save" | "pause" | "revoke", op: () => Promise<AutonomousMaintenancePolicy>, msg: (p: AutonomousMaintenancePolicy) => string, errFallback: string, jobKey?: string) => {
     const token = ++tokenRef.current;
+    setLastJobKey(jobKey);
     setBusy(true); setError(null); setLastFailedAction(null); setStatusMsg(null);
     try {
       const updated = await op();
       if (tokenRef.current !== token) return;
+      if (jobKey !== undefined) setResolvedKeys((keys) => [...keys, jobKey]);
       setPolicy(updated); setMode(updated.mode); setConfirmKind(null); setStatusMsg(msg(updated)); onPolicyUpdated?.(updated);
     } catch (err) {
       if (tokenRef.current !== token) return;
@@ -162,11 +168,17 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
 
   const executeSave = () => { setConfirmKind(null); void runAction("save", () => setAutonomousPolicy(projectId, buildPayload()), (s) => `Saved policy (${s.mode}).`, "Could not save autonomous maintenance policy."); };
   const handleSave = () => { if (mode === "continuous" && policy.mode !== "continuous") { setConfirmKind("continuous"); return; } executeSave(); };
-  const handlePause = (nextPaused: boolean) => { setLastPauseTarget(nextPaused); void runAction("pause", () => pauseAutonomousMaintenance(projectId, nextPaused), (u) => (u.paused ? "Maintenance paused." : "Maintenance resumed."), "Could not update pause state."); };
-  const handleRevoke = () => void runAction("revoke", () => revokeAutonomousMaintenance(projectId), () => "Autonomous maintenance revoked and active runs halted.", "Could not revoke maintenance.");
+  const handlePause = (nextPaused: boolean, jobKey?: string) => {
+    setLastPauseTarget(nextPaused);
+    void runAction("pause", () => pauseAutonomousMaintenance(projectId, nextPaused, jobKey),
+      (u) => u.revoked ? "Maintenance remains revoked." : u.paused ? "Maintenance paused." : "Maintenance resumed.",
+      "Could not update pause state.", jobKey);
+  };
+  const handleRevoke = (jobKey?: string) => void runAction("revoke", () => revokeAutonomousMaintenance(projectId, jobKey),
+    () => "Maintenance revoked. Active workers may take time to stop.", "Could not revoke maintenance.", jobKey);
   const retryFailed = () => {
-    if (lastFailedAction === "revoke") { handleRevoke(); return; }
-    if (lastFailedAction === "pause") { handlePause(lastPauseTarget); return; }
+    if (lastFailedAction === "revoke") { handleRevoke(lastJobKey); return; }
+    if (lastFailedAction === "pause") { handlePause(lastPauseTarget, lastJobKey); return; }
     executeSave();
   };
   const locked = disabled || busy;
@@ -184,11 +196,11 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
         <div key={job.jobKey} className="ef-banner ef-banner-warn" role="status" aria-live="polite">
           <div>
             <strong>Paused — prior effect uncertain after restart</strong> <span className="ef-pill ef-pill-warn">PausedUncertainEffect</span>
-            <p className="cng-muted">Job <span className="cng-mono">{job.jobKey}</span> ({job.workflow} · rev <span className="cng-mono">{job.sourceRevision}</span>) requires human reconciliation before dispatch resumes.</p>
+            <p className="cng-muted">Job <span className="cng-mono">{job.jobKey}</span> ({job.workflow} · rev <span className="cng-mono">{job.sourceRevision}</span>) needs your decision about the prior effect. Other jobs can still run.</p>
           </div>
           <div className="cng-actions">
-            <button type="button" className="cng-btn cng-btn-primary" disabled={locked} onClick={() => handlePause(false)}>Confirm effect &amp; resume</button>
-            <button type="button" className="cng-btn cng-btn-danger" disabled={locked} onClick={handleRevoke}>Discard &amp; revoke</button>
+            <button type="button" className="cng-btn cng-btn-primary" disabled={locked} onClick={() => handlePause(false, job.jobKey)}>Confirm effect &amp; resume</button>
+            <button type="button" className="cng-btn cng-btn-danger" disabled={locked} onClick={() => handleRevoke(job.jobKey)}>Discard &amp; revoke</button>
           </div>
         </div>
       ))}
@@ -231,10 +243,10 @@ export function AutonomousMaintenancePanel({ projectId, initialPolicy, initialJo
       {confirmKind ? (
         <div className="ef-alertdialog" role="alertdialog" aria-label={confirmKind === "revoke" ? "Confirm revoke autonomous maintenance" : "Confirm continuous autonomous maintenance"}>
           <strong className="cng-lead">{confirmKind === "revoke" ? "Pause & Revoke autonomous maintenance?" : "Enable continuous scheduled maintenance?"}</strong>
-          <p className="cng-body">{confirmKind === "revoke" ? "Cancels queued runs, stops active workers, and locks dispatch until a person re-enables maintenance." : `Scheduled rechecks will run every ${Math.max(1, Number(continuousInterval) || 3600)}s within your budget caps; charges apply.`}</p>
+          <p className="cng-body">{confirmKind === "revoke" ? "Marks queued and active runs cancelled and blocks new dispatch. Active workers may take time to stop." : `Scheduled rechecks will run every ${Math.max(1, Number(continuousInterval) || 3600)}s within your budget caps; charges apply.`}</p>
           <div className="cng-actions">
             <button type="button" className="cng-btn" disabled={locked} onClick={() => setConfirmKind(null)}>{confirmKind === "revoke" ? "Keep paused" : "Cancel"}</button>
-            <button type="button" className={confirmKind === "revoke" ? "cng-btn cng-btn-danger" : "cng-btn cng-btn-primary"} disabled={locked} onClick={confirmKind === "revoke" ? handleRevoke : executeSave}>
+            <button type="button" className={confirmKind === "revoke" ? "cng-btn cng-btn-danger" : "cng-btn cng-btn-primary"} disabled={locked} onClick={confirmKind === "revoke" ? () => handleRevoke() : executeSave}>
               {confirmKind === "revoke" ? "Confirm revoke" : "Confirm continuous mode"}
             </button>
           </div>
