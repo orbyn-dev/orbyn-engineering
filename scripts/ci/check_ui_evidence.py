@@ -126,6 +126,11 @@ def file_signal(item):
     if labels("-") != labels("+"):
         # Extracting a dynamic label into a named variable can preserve the text.
         # Adding a new element or replacing literal text is a stronger signal.
+        def inline_shape(changes):
+            return [re.sub(r">\s*\{\s*[\w$.]+\s*\}\s*<", ">{binding}<", line) for line in changes]
+
+        if inline_shape(removed) == inline_shape(added):
+            return "ambiguous"
         if (removed and all(line.strip().startswith("{") for line in removed if line.strip())
                 and any(line.strip().startswith("{") for line in added)
                 and not any(re.search(r"<[A-Za-z]", line) for line in added)):

@@ -45,6 +45,10 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(classify([label]), "visible")
         binding = change("web/src/page.tsx", " <button>\n-  {n > 0 ? count : text}\n+  {label}\n </button>")
         self.assertEqual(classify([binding]), "ambiguous")
+        inline = change("web/src/page.tsx", "-<span>{oldName}</span>\n+<span>{newName}</span>")
+        self.assertEqual(classify([inline]), "ambiguous")
+        literal = change("web/src/page.tsx", "-<span>Retry</span>\n+<span>Continue</span>")
+        self.assertEqual(classify([literal]), "visible")
         css = change("web/src/usage.css", "-  display: none;\n"
                      "+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; "
                      "overflow: hidden; clip-path: inset(50%); white-space: nowrap;")
