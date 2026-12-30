@@ -415,7 +415,7 @@ it("wraps check row and failed-banner actions so View log, Re-run, and Fix in a 
 
   const pullsCss = readFileSync(join(__dirname, "../pulls.css"), "utf8");
   const banner = pullsCss.match(/\.pulls-banner\s*\{[^}]*\}/)?.[0] ?? "";
-  const bannerBody = pullsCss.match(/\.pulls-banner > span:not\(\.pulls-banner-end\)\s*\{[^}]*\}/)?.[0] ?? "";
+  const bannerBody = pullsCss.match(/\.pulls-banner > \.pulls-banner-body\s*\{[^}]*\}/)?.[0] ?? "";
   const bannerEnd = pullsCss.match(/\.pulls-banner-end\s*\{[^}]*\}/)?.[0] ?? "";
   expect(banner).toMatch(/flex-wrap:\s*wrap;/);
   expect(bannerBody).toMatch(/flex:\s*1 1 160px;/);
