@@ -38,7 +38,7 @@ export function routeLine(mode: Mode, line: string, engine: EngineTarget, keepIn
       ? { target: "blocked", why: "secret", canRunInShell: true, note: `Looks like a secret, so it is not sent to ${engine.name}. Switch to Shell to run it.` }
       : { target: "shell", note: `Looks like a secret. It runs in the shell only and is never sent to ${engine.name}.` };
   }
-  const effective: Mode = keepInShell ? "shell" : mode;
+  const effective: Mode = mode === "suggest" && keepInShell ? "shell" : mode;
   if (effective === "shell") return { target: "shell", note: `Runs in the shell only — not sent to ${engine.name}.` };
   const { verdict, reason } = classifyLine(line);
   if (effective === "engine") {

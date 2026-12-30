@@ -22,6 +22,13 @@ describe("routeLine", () => {
   it("Esc keeps a suggested prompt in the shell", () => {
     expect(routeLine("suggest", "why is it slow?", ready, true).target).toBe("shell");
   });
+  it("UX-682: Engine mode ignores a stale keepInShell flag while preserving secret protection", () => {
+    const secret = "why does export OPENAI_API_KEY=abc123 fail?";
+    expect(routeLine("engine", "why is it slow?", ready, true)).toMatchObject({ target: "engine", confirm: false });
+    expect(routeLine("engine", "git status", ready, true)).toMatchObject({ target: "engine", confirm: true });
+    expect(routeLine("engine", "why is it slow?", off, true)).toMatchObject({ target: "blocked", why: "offline" });
+    expect(routeLine("engine", secret, ready, true)).toMatchObject({ target: "blocked", why: "secret" });
+  });
   it("Shell mode never sends, even a sentence", () => {
     expect(routeLine("shell", "why is it slow?", ready).target).toBe("shell");
   });
