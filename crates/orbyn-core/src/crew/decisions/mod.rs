@@ -14,24 +14,25 @@ use orbyn_contracts::{
 };
 use serde_json::json;
 
-use crate::app::Core;
-use crate::crew::guard::find_secret;
 use crate::error::{CoreError, Result};
-
-mod skill_ledger;
+use crate::{app::Core, crew::guard::find_secret};
 
 mod evidence;
 mod format;
+mod intent_debugger;
+mod intent_trigger;
+mod skill_ledger;
 pub(crate) mod telemetry;
 mod verify_link;
-
+pub use self::intent_debugger::InvestigateDecisionInput;
+pub use self::intent_trigger::{IntentDebugTriggerMatch, match_intent_debug_trigger};
 pub use self::{format::format_decision_context, verify_link::skill_verification_checks};
-
+#[cfg(test)]
+mod intent_debugger_tests;
 #[cfg(test)]
 mod phase1b_tests;
 #[cfg(test)]
 mod tests;
-
 pub(crate) const MAX_TITLE_CHARS: usize = 160;
 pub(crate) const MAX_RULE_CHARS: usize = 400;
 pub(crate) const MAX_RATIONALE_CHARS: usize = 1000;
@@ -61,7 +62,6 @@ impl DecisionResolution {
         self.matches.is_empty() && self.conflicts.is_empty()
     }
 }
-
 pub(crate) fn validate_safe_text(
     text: &str,
     max_chars: usize,
@@ -340,7 +340,7 @@ fn actionable_clause(terms: &[&str]) -> bool {
     })
 }
 
-fn normalize_path(path: &str) -> String {
+pub(super) fn normalize_path(path: &str) -> String {
     let mut normalized = path.trim().replace('\\', "/").to_ascii_lowercase();
     while let Some(stripped) = normalized.strip_prefix("./") {
         normalized = stripped.to_owned();
@@ -351,7 +351,7 @@ fn normalize_path(path: &str) -> String {
     normalized
 }
 
-fn glob_matches(pattern: &str, path: &str) -> bool {
+pub(super) fn glob_matches(pattern: &str, path: &str) -> bool {
     let pat = normalize_path(pattern);
     let candidate = normalize_path(path);
     glob_match_parts(
