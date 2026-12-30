@@ -319,12 +319,18 @@ it("shows a desktop breadcrumb back to Skills on detail pages and keeps category
   expect(css).toMatch(/\.skills-heading-detail,\s*\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s+\.skills-page\s*>\s*\.skills-heading-detail\s*\{\s*align-items:\s*stretch;\s*padding:\s*8px 16px 6px;/s);
 });
 
-it("keeps floating titlebar clearance and clean narrow wrapping on skill detail headings (UX-207)", () => {
+it("keeps floating titlebar clearance and clean narrow wrapping on skill detail headings (UX-207, UX-701)", () => {
   const css = readFileSync(join(process.cwd(), "src/features/skills/skills.css"), "utf8");
   expect(css).toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s+\.skills-page\s*>\s*\.skills-heading\s*\{\s*padding-right:\s*max\(32px,\s*calc\(var\(--bar-end-w,\s*0px\)\s*\+\s*26px\)\);/);
   expect(css).not.toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s+\.skills-page\s*>\s*\.skills-heading-detail\s*\{\s*padding-right:\s*32px;/);
   expect(css).toMatch(/\.skills-actions\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
   expect(css).toMatch(/@media \(max-width: 599px\)[\s\S]*?\.skills-heading-detail\s+\.skills-actions\s*\{\s*margin-left:\s*0;\s*flex:\s*1 1 100%;\s*\}/s);
+  expect(css).toMatch(/\.skills-heading-row\s*\{[^}]*flex-wrap:\s*wrap;[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  expect(css).toMatch(/\.skills-crumbs\s*\{[^}]*flex-wrap:\s*wrap;[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  expect(css).toMatch(/\.skills-crumbs\s+span\[aria-current="page"\]\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s);
+  expect(css).toMatch(/\.skills-subtitle\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+  expect(css).toMatch(/\.skills-heading-detail\s+\.skills-actions\s+\.native-btn\s*\{[^}]*max-width:\s*100%;[^}]*white-space:\s*normal;/s);
+  expect(css).toMatch(/\.skills-heading-detail\s+\.skills-actions\s+\.native-btn-label\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
 });
 
 it("announces a stale skill bookmark once via toast while repairing the URL and leaves valid bookmarks quiet (UX-258)", async () => {
