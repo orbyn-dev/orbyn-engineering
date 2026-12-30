@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -377,4 +377,174 @@ it("UX-206: portals the engine menu outside .dialog-body, flips upward near the 
   } finally {
     Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight });
   }
+});
+
+async function expectEmptyPickerBlocked(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  expectedDescription: string,
+) {
+  const combo = await screen.findByRole("combobox", { name });
+  expect(combo).toHaveAttribute("aria-expanded", "false");
+  expect(combo).toHaveAttribute("aria-disabled", "true");
+  expect(combo).toHaveAttribute("aria-describedby");
+  expect(combo).toHaveAccessibleDescription(new RegExp(expectedDescription.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  expect(screen.getByRole("button", { name: "Import as new thread" })).toBeDisabled();
+
+  await user.click(combo);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(combo).toHaveAttribute("aria-expanded", "false");
+  expect(combo).toHaveFocus();
+
+  await user.keyboard("{ArrowDown}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(combo).toHaveAttribute("aria-expanded", "false");
+  expect(combo).toHaveFocus();
+
+  await user.keyboard("{ArrowUp}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(combo).toHaveFocus();
+
+  const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  combo.dispatchEvent(escape);
+  expect(escape.defaultPrevented).toBe(false);
+  return combo;
+}
+
+it("UX-711: prevents opening an empty listbox when no engines are installed, associates the message, and recovers when one installs", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({
+    engines: { data: [engine("claude", "Claude Code", { installed: false })], error: null, loading: false },
+  });
+  vi.mocked(transcriptApi.importTranscript).mockResolvedValue(answer() as never);
+  open();
+
+  await expectEmptyPickerBlocked(
+    user,
+    "Engine: No engines installed",
+    "No engines are installed. Install an engine in Settings to import a thread.",
+  );
+
+  act(() => {
+    useWorkspace.setState({
+      engines: { data: [engine("claude", "Claude Code")], error: null, loading: false },
+    });
+  });
+
+  const recovered = await screen.findByRole("combobox", { name: "Engine: Claude Code" });
+  expect(recovered).not.toHaveAttribute("aria-disabled");
+  expect(screen.queryByText("No engines are installed. Install an engine in Settings to import a thread.")).toBeNull();
+  expect(screen.getByRole("button", { name: "Import as new thread" })).toBeEnabled();
+
+  await user.click(recovered);
+  expect(screen.getByRole("listbox", { name: "Engine" })).toBeVisible();
+  expect(screen.getByRole("option", { name: /Claude Code/ })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(recovered).toHaveFocus();
+  expect(transcriptApi.importTranscript).not.toHaveBeenCalledWith(expect.objectContaining({ dryRun: false }));
+});
+
+it("UX-711: prevents opening an empty listbox when all installed engines are disabled and recovers when an allowed engine arrives", async () => {
+  const user = userEvent.setup();
+  vi.mocked(transcriptApi.readProjectPreferences).mockResolvedValue(preferences("", ["claude", "codex", "kimi"]));
+  vi.mocked(transcriptApi.importTranscript).mockResolvedValue(answer() as never);
+  open();
+
+  await expectEmptyPickerBlocked(
+    user,
+    "Engine: All engines disabled",
+    "All installed engines are disabled for this project.",
+  );
+
+  act(() => {
+    useWorkspace.setState({
+      engines: {
+        data: [...(useWorkspace.getState().engines.data ?? []), engine("opencode", "OpenCode")],
+        error: null,
+        loading: false,
+      },
+    });
+  });
+
+  const recovered = await screen.findByRole("combobox", { name: "Engine: Choose an engine" });
+  expect(recovered).not.toHaveAttribute("aria-disabled");
+  expect(screen.queryByText("All installed engines are disabled for this project.")).toBeNull();
+  expect(screen.getByRole("button", { name: "Import as new thread" })).toBeDisabled();
+
+  recovered.focus();
+  await user.keyboard("{ArrowDown}");
+  const option = screen.getByRole("option", { name: /OpenCode/ });
+  expect(option).toHaveFocus();
+  await user.click(option);
+  expect(screen.getByRole("combobox", { name: "Engine: OpenCode" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Import as new thread" })).toBeEnabled();
+  expect(transcriptApi.importTranscript).not.toHaveBeenCalledWith(expect.objectContaining({ dryRun: false }));
+});
+
+it("UX-711: exposes loading and unavailable engine states with aria-describedby, handles Escape and focus, and recovers on valid data", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: null, error: null, loading: true } });
+  vi.mocked(transcriptApi.importTranscript).mockResolvedValue(answer() as never);
+
+  function Harness() {
+    const [shown, setShown] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setShown(true)}>
+          Open import
+        </button>
+        {shown ? (
+          <ImportTranscriptDialog
+            project={project}
+            file={file("Redirect loop on logout.orbyn.json")}
+            onClose={() => setShown(false)}
+            onChooseAnother={() => undefined}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  render(<Harness />);
+  const trigger = screen.getByRole("button", { name: "Open import" });
+  Object.defineProperty(trigger, "offsetParent", { configurable: true, get: () => document.body });
+  await user.click(trigger);
+
+  await expectEmptyPickerBlocked(user, "Engine: Loading engines…", "Loading available engines…");
+
+  act(() => {
+    useWorkspace.setState({
+      engines: { data: null, error: new ApiFailure("network", "Offline.", 0), loading: false },
+    });
+  });
+
+  await expectEmptyPickerBlocked(user, "Engine: Engines unavailable", "Engine list is unavailable right now.");
+
+  act(() => {
+    useWorkspace.setState({
+      engines: { data: null, error: null, loading: false },
+    });
+  });
+
+  await expectEmptyPickerBlocked(user, "Engine: Engines unavailable", "Engine list is unavailable right now.");
+
+  act(() => {
+    useWorkspace.setState({
+      engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex")], error: null, loading: false },
+    });
+  });
+
+  const recovered = await screen.findByRole("combobox", { name: "Engine: Claude Code" });
+  expect(recovered).not.toHaveAttribute("aria-disabled");
+  await user.click(recovered);
+  expect(screen.getByRole("listbox", { name: "Engine" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(recovered).toHaveFocus();
+
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(trigger).toHaveFocus();
+  expect(transcriptApi.importTranscript).not.toHaveBeenCalledWith(expect.objectContaining({ dryRun: false }));
 });

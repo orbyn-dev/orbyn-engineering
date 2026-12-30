@@ -141,15 +141,21 @@ export function ImportTranscriptDialog({ project, file, onClose, onChooseAnother
     const value = preference(preferences, "disabled_engines");
     return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
   }, [preferences]);
+  const installed = useMemo(
+    () => (engines.data ?? []).filter((engine) => engine.installed),
+    [engines.data],
+  );
   const allowed = useMemo(
-    () => (engines.data ?? []).filter((engine) => engine.installed && !disabledEngines.includes(engine.id)),
-    [engines.data, disabledEngines],
+    () => installed.filter((engine) => !disabledEngines.includes(engine.id)),
+    [installed, disabledEngines],
   );
   const defaultEngine = useMemo(() => {
     const value = preference(preferences, "default_engine");
     return typeof value === "string" && value !== "" && allowed.some((engine) => engine.id === value) ? value : null;
   }, [preferences, allowed]);
+  const enginesLoading = engines.loading && allowed.length === 0;
   const enginesReady = engines.data !== null || engines.error !== null;
+  const enginesUnavailable = !enginesLoading && (engines.data === null || (engines.error !== null && allowed.length === 0));
 
   useEffect(() => {
     if (preferences === null || !enginesReady) return;
@@ -166,7 +172,10 @@ export function ImportTranscriptDialog({ project, file, onClose, onChooseAnother
       controller.signal,
     ).then(
       (result) => {
-        if (!controller.signal.aborted && live.current) setAnswer(result);
+        if (!controller.signal.aborted && live.current) {
+          setFailure(null);
+          setAnswer(result);
+        }
       },
       (error: unknown) => {
         if (controller.signal.aborted || !live.current) return;
@@ -177,11 +186,44 @@ export function ImportTranscriptDialog({ project, file, onClose, onChooseAnother
     return () => controller.abort();
   }, [preferences, enginesReady, engines.data, project.id, file]);
 
-  const chosen = pickedEngine ?? defaultEngine ?? "";
+  const validPicked = pickedEngine && allowed.some((engine) => engine.id === pickedEngine) ? pickedEngine : null;
+  const chosen = validPicked ?? defaultEngine ?? "";
   const refusal = failure ? refusalFor(failure) : null;
   const fileEngineLabel = fileEngine.value
     ? (engines.data?.find((engine) => engine.id === fileEngine.value)?.name ?? fileEngine.value)
     : null;
+  const engineState: {
+    placeholder: string;
+    statusTone?: "loading" | "unavailable" | "empty";
+    statusMessage: string | null;
+  } = enginesLoading
+    ? {
+        placeholder: "Loading engines…",
+        statusTone: "loading",
+        statusMessage: "Loading available engines…",
+      }
+    : enginesUnavailable
+      ? {
+          placeholder: "Engines unavailable",
+          statusTone: "unavailable",
+          statusMessage: "Engine list is unavailable right now.",
+        }
+      : allowed.length === 0
+        ? installed.length === 0
+          ? {
+              placeholder: "No engines installed",
+              statusTone: "empty",
+              statusMessage: "No engines are installed. Install an engine in Settings to import a thread.",
+            }
+          : {
+              placeholder: "All engines disabled",
+              statusTone: "empty",
+              statusMessage: "All installed engines are disabled for this project.",
+            }
+        : {
+            placeholder: "Choose an engine",
+            statusMessage: null,
+          };
   const note =
     defaultEngine === null
       ? fileEngine.read
@@ -197,7 +239,7 @@ export function ImportTranscriptDialog({ project, file, onClose, onChooseAnother
             ? `Project default. The file was made with ${fileEngineLabel}.`
             : "Project default.";
   const shownProblems = answer?.problems.filter((problem) => problem.kind === "message") ?? [];
-  const canImport = answer !== null && refusal === null && chosen !== "" && !importing;
+  const canImport = answer !== null && refusal === null && !enginesLoading && chosen !== "" && !importing;
 
   const importNow = async () => {
     if (!answer || importing || chosen === "") return;
@@ -252,48 +294,57 @@ export function ImportTranscriptDialog({ project, file, onClose, onChooseAnother
             {refusal.detail ? <p className="transcript-refusal-detail">{refusal.detail}</p> : null}
           </div>
         </div>
-      ) : answer === null ? (
-        <p className="transcript-reading" role="status">
-          <Loader2 size={13} className="spin" aria-hidden />
-          Reading file…
-        </p>
       ) : (
         <>
-          <div className="transcript-preview">
-            <Row label="Title">
-              <span>{answer.title}</span>
-            </Row>
-            <Row label="Messages">{answer.message_count}</Row>
-          </div>
-          {answer.dropped > 0 && shownProblems.length > 0 ? (
-            <div className="transcript-problems">
-              <div className="transcript-problems-head">
-                <span className="transcript-dropped">{answer.dropped} dropped</span>
-                <span className="transcript-problems-note">Their text is not shown. The rest imports.</span>
+          {answer === null ? (
+            <p className="transcript-reading" role="status">
+              <Loader2 size={13} className="spin" aria-hidden />
+              Reading file…
+            </p>
+          ) : (
+            <>
+              <div className="transcript-preview">
+                <Row label="Title">
+                  <span>{answer.title}</span>
+                </Row>
+                <Row label="Messages">{answer.message_count}</Row>
               </div>
-              <ul className="transcript-problem-list" aria-label="Dropped messages">
-                {shownProblems.map((problem, at) =>
-                  problem.index === null ? null : (
-                    <li key={`${problem.index}-${problem.code}-${at}`}>
-                      <span className="transcript-problem-where">Message {problem.index + 1}</span>
-                      <span className="transcript-problem-reason">
-                        <span>{problemReason(problem.code)}</span>
-                        <code title={`Diagnostic code: ${problem.code}`}>{problem.code}</code>
-                      </span>
-                    </li>
-                  ),
-                )}
-              </ul>
-            </div>
+              {answer.dropped > 0 && shownProblems.length > 0 ? (
+                <div className="transcript-problems">
+                  <div className="transcript-problems-head">
+                    <span className="transcript-dropped">{answer.dropped} dropped</span>
+                    <span className="transcript-problems-note">Their text is not shown. The rest imports.</span>
+                  </div>
+                  <ul className="transcript-problem-list" aria-label="Dropped messages">
+                    {shownProblems.map((problem, at) =>
+                      problem.index === null ? null : (
+                        <li key={`${problem.index}-${problem.code}-${at}`}>
+                          <span className="transcript-problem-where">Message {problem.index + 1}</span>
+                          <span className="transcript-problem-reason">
+                            <span>{problemReason(problem.code)}</span>
+                            <code title={`Diagnostic code: ${problem.code}`}>{problem.code}</code>
+                          </span>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                </div>
+              ) : null}
+            </>
+          )}
+          {answer !== null || enginesLoading || enginesUnavailable ? (
+            <EngineSelect
+              engines={allowed}
+              value={chosen}
+              defaultEngine={defaultEngine}
+              note={answer !== null ? note : null}
+              statusMessage={engineState.statusMessage}
+              statusTone={engineState.statusTone}
+              placeholder={engineState.placeholder}
+              disabled={importing}
+              onChange={setPickedEngine}
+            />
           ) : null}
-          <EngineSelect
-            engines={allowed}
-            value={chosen}
-            defaultEngine={defaultEngine}
-            note={note}
-            disabled={importing}
-            onChange={setPickedEngine}
-          />
         </>
       )}
     </Dialog>
