@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -116,6 +116,7 @@ it("opens Publish on the private repository step and requires a chosen GitHub de
 });
 
 it("keeps the created project when the icon write fails, and says so in the dialog", async () => {
+  const createSpy = vi.spyOn(client, "createProject");
   mock.fail("/api/settings/projects/icon", 1, 500, "icon_failed", "The icon could not be saved.");
   const onClose = vi.fn();
   const { user, dialog } = await openNew(onClose);
@@ -124,15 +125,18 @@ it("keeps the created project when the icon write fails, and says so in the dial
   await user.click(within(dialog).getByRole("button", { name: "Create project" }));
   expect(await within(dialog).findByRole("alert"))
     .toHaveTextContent("The project was created, but its icon could not be saved. The icon could not be saved.");
+  expect(within(dialog).getByRole("button", { name: "Done" })).toHaveFocus();
   expect(listed("icon-fail")).toBeDefined();
   expect(useWorkspace.getState().projects.data?.some((project) => project.name === "icon-fail")).toBe(true);
   expect(onClose).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole("button", { name: "Done" }));
-  expect(onClose).toHaveBeenCalled();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(createSpy).toHaveBeenCalledTimes(1);
   expect(useWorkspace.getState().projects.data?.some((project) => project.name === "icon-fail")).toBe(true);
 });
 
 it("finishes the create and says to publish later when the new repository cannot be read", async () => {
+  const createSpy = vi.spyOn(client, "createProject");
   setReposApi(createReposMock({ repositories: null }));
   const onClose = vi.fn();
   const { user, dialog } = await openNew(onClose);
@@ -142,14 +146,17 @@ it("finishes the create and says to publish later when the new repository cannot
   expect(await within(dialog).findByText(
     "The project was created. Publish it later from Repositories. The project's repository was not listed yet.",
   )).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Done" })).toHaveFocus();
   expect(listed("no-repo")).toBeDefined();
   expect(useWorkspace.getState().projects.data?.some((project) => project.name === "no-repo")).toBe(true);
   expect(onClose).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole("button", { name: "Done" }));
-  expect(onClose).toHaveBeenCalled();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(createSpy).toHaveBeenCalledTimes(1);
 });
 
 it("says why the repository read failed when the project was created but cannot be published", async () => {
+  const createSpy = vi.spyOn(client, "createProject");
   const repos = createReposMock();
   vi.spyOn(repos, "list").mockRejectedValue(new ApiFailure("repo_unavailable", "The repository list could not be read.", 503));
   setReposApi(repos);
@@ -161,11 +168,13 @@ it("says why the repository read failed when the project was created but cannot 
   expect(await within(dialog).findByText(
     "The project was created. Publish it later from Repositories. The repository list could not be read.",
   )).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Done" })).toHaveFocus();
   expect(listed("unread-repo")).toBeDefined();
   expect(useWorkspace.getState().projects.data?.some((project) => project.name === "unread-repo")).toBe(true);
   expect(onClose).not.toHaveBeenCalled();
-  await user.click(within(dialog).getByRole("button", { name: "Done" }));
-  expect(onClose).toHaveBeenCalled();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(createSpy).toHaveBeenCalledTimes(1);
 });
 
 it("does not leave the New project dialog through Change while the create is running", async () => {
