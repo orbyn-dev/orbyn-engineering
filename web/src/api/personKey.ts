@@ -417,6 +417,11 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/projects/{id}/repo-threads"],
   ["POST", "/api/threads/{id}/repos"],
   ["DELETE", "/api/threads/{id}/repos/{repo_id}"],
+  ["POST", "/api/projects/{id}/compat"],
+  ["POST", "/api/projects/{id}/compat/{matrix_id}/run"],
+  ["POST", "/api/projects/{id}/compat/{matrix_id}/update"],
+  ["POST", "/api/projects/{id}/compat/{matrix_id}/cancel"],
+  ["DELETE", "/api/projects/{id}/compat/{matrix_id}"],
   // Code Mode (docs/code-mode.md): switching an engine's Code Mode changes what the engine may call; cancelling a run is the person's stop.
   ["PUT", "/api/engines/{id}/code-mode"],
   ["POST", "/api/code-runs/{id}/cancel"],

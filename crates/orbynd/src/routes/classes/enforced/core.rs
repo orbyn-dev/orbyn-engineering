@@ -267,6 +267,11 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/repos/{repo_id}/setup-git"),
     ("POST", "/api/projects/{id}/repos/{repo_id}/remove"),
     ("POST", "/api/projects/{id}/repos/{repo_id}/clone/cancel"),
+    ("POST", "/api/projects/{id}/compat"),
+    ("POST", "/api/projects/{id}/compat/{matrix_id}/run"),
+    ("POST", "/api/projects/{id}/compat/{matrix_id}/update"),
+    ("POST", "/api/projects/{id}/compat/{matrix_id}/cancel"),
+    ("DELETE", "/api/projects/{id}/compat/{matrix_id}"),
     // The personal library (docs/execution-profiles-and-library.md, Part 2).
     ("POST", "/api/library/workflows"),
     ("PATCH", "/api/library/workflows/{id}"),

@@ -271,4 +271,29 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/projects/{id}/repos/{repo_id}/clone/cancel",
         "the person stops a running clone",
     ),
+    (
+        "POST",
+        "/api/projects/{id}/compat",
+        "the person creates a cross-repository compatibility matrix with an explicit command",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/compat/{matrix_id}/run",
+        "the person runs the compatibility verification matrix across all four revision pairs",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/compat/{matrix_id}/update",
+        "the person updates pinned revisions or check command on a compatibility matrix",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/compat/{matrix_id}/cancel",
+        "the person cancels a running compatibility verification matrix",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{id}/compat/{matrix_id}",
+        "the person deletes a cross-repository compatibility matrix",
+    ),
 ];
