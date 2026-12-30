@@ -25,6 +25,11 @@
     opacity var(--m-base) var(--m-out),
     translate var(--m-base) var(--m-out);
 }
+.field-error-placeholder {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
 @starting-style {
   .field-error {
     opacity: 0;
