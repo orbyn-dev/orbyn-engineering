@@ -106,44 +106,82 @@ Continue the existing work in place. Engine work can proceed independently. Each
 
 ## Delivery & Pilot Evidence
 
-### Delivery map (19 Draft PRs, human-reviewed before merge)
+### 1. Complete PR stack & branch topology (27 Open Draft PRs)
 
-All 19 implementation PRs remain in Draft awaiting human review and sequential merge to `main` (zero merges or deploys without human authorization).
+All 27 PRs (**26 in `orbyn-dev/orbyn-engineering` + 1 in `orbyn-dev/orbyn-designs`**) remain **Draft** and unmerged pending human review and explicit merge authorization. Every implementation PR is `< 2,000` lines. Design handoff brief: [`design-briefs.md`](./design-briefs.md) (`541315de75`).
 
-| Initiative | Engine | Store / Runtime / Contracts & Routes | Head SHA / Notes |
-| --- | --- | --- | --- |
-| `#6038` Maintenance (P0) | `#6039` → PR #6046 (`12a4b69ba9`) | `#6040` → PR #6047 (`2e79f2104d`, Migration 171 + store/contracts) → PR #6063 (`2871237663`) | Runtime, Person routes, 10-step unattended pilot + 9 adversarial controls |
-| `#6019` Bug Immunity (P0) | `#6027` → PR #6043 (`a628e634e4`) | `#6028` → PR #6050 (`029e09ed37`) → PR #6059 (`9a04b5a49c`) | Real voice `09b225ae81` → billing `d378272dd3` & permissions `abcfa5eac3` benchmark (Node v26.13.1); contracts, lifecycle routes, fix trigger |
-| `#6020` Future State Simulator (P0) | `#6029` → PR #6041 (`66b70de57f`) | `#6030` → PR #6051 (`4877c98bfd`) → PR #6058 (`a15668dc0c`) | Disposable SQLite `Store::open` rehearsal; contracts, rehearsal route, migration trigger |
-| `#6021` Intent Debugger (P1) | `#6031` → PR #6044 (`dde8bfa349`) | `#6032` → PR #6048 (`6308bd6e66`) → PR #6061 (`68f1198d92`) | Live `CrewDecision` + `CrewFeatureHealth` analysis; contracts, read-only route, trigger |
-| `#6022` Complexity Reduction (P1) | `#6033` → PR #6045 (`e289693669`) | `#6034` → PR #6049 (`2bdfe7e18c`) → PR #6056 (`1462819cab`) | Read-only Git `CrewRealityRun` evaluation; contracts, route, trigger |
-| `#6023` Engineering Time Machine (Research) | `#6035` → PR #6042 (`80c71eec5f`) | `#6036` → PR #6053 (`3d8be852b6`) → PR #6057 (`6dacc500e0`) | Disposable Git checkout replay; contracts, route, regression trigger |
-| `#6037` Cross-Feature Integration | — | PR #6070 (`ae5467d959` on 6-stack base `0f9455b7bf`) | Unified 6-workflow bridge, `Observe`/`Autonomous`/`Continuous`, Bug Immunity → Future State upgrade replay + revision invalidation, Intent Debugger → Time Machine read-only trace, Complexity → Reality, adversarial controls, non-visual Web API client (`web/src/features/crew/nextgen/api/engineeringFuturesApi.ts`) + Vitest |
-| Design Handoff | — | [`design-briefs.md`](./design-briefs.md) (`541315de75`) | 6 embedded Crew surfaces, zero standalone dashboards, zero frame-ID collisions |
+| Initiative | PR | Branch → Base | Size | Scope / Notes |
+| --- | --- | --- | --- | --- |
+| `#6038` Maintenance | `#6046` | `feat/6038-maintenance-policy-engine` → `main` | 494L | Policy & budget engine |
+| `#6038` Maintenance | `#6047` | `feat/6038-maintenance-store-contracts` → `#6046` | 894L | Migration 171 + store & wire contracts |
+| `#6038` Maintenance | `#6063` | `feat/6038-maintenance-runtime` → `#6047` | 1,988L | Runtime, Person routes, 10-step pilot + 9 controls |
+| `#6038` Maintenance | `#6116` | `feat/6038-production-automation` → `#6063` | 1,997L | `Closes #6074`, Findings A/B/C (Continuous timer, restart reconciliation, real dispatch + verifier) |
+| `#6019` Bug Immunity | `#6043` | `feat/6019-immunity-engine` → `main` | 494L | Rule transfer engine |
+| `#6019` Bug Immunity | `#6050` | `feat/6019-immunity-benchmark` → `#6043` | 490L | Historical voice `09b225ae81` → billing `d378272dd3` & permissions `abcfa5eac3` benchmark (Node v26.13.1) |
+| `#6019` Bug Immunity | `#6059` | `feat/6019-immunity-routes` → `#6050` | 1,876L | Contracts, lifecycle routes, fix trigger |
+| `#6019` Bug Immunity | `#6110` | `feat/6019-immunity-prod-evaluator` → `#6059` | 1,471L | `Closes #6075`, Finding D (production evaluator) |
+| `#6020` Future State | `#6041` | `feat/6020-future-state-engine` → `main` | 493L | Rehearsal engine |
+| `#6020` Future State | `#6051` | `feat/6020-future-state-store-rehearsal` → `#6041` | 487L | Disposable SQLite `Store::open` rehearsal |
+| `#6020` Future State | `#6058` | `feat/6020-future-state-routes` → `#6051` | 1,198L | Contracts, rehearsal route, migration trigger |
+| `#6020` Future State | `#6115` | `feat/6020-future-state-completeness` → `#6058` | 1,803L | `Closes #6076`, Finding G (completeness & `StoreFixturesOnlyUnverified` honesty) |
+| `#6021` Intent Debugger | `#6044` | `feat/6021-intent-debugger-engine` → `main` | 494L | Premise classification engine |
+| `#6021` Intent Debugger | `#6048` | `feat/6021-intent-debugger-core` → `#6044` | 416L | Live `CrewDecision` + `CrewFeatureHealth` analysis |
+| `#6021` Intent Debugger | `#6061` | `feat/6021-intent-debugger-routes` → `#6048` | 1,363L | Contracts, read-only route, trigger |
+| `#6021` Intent Debugger | `#6109` | `feat/6021-intent-auto-discovery` → `#6061` | 1,372L | `Closes #6077`, Finding H (auto-discovery) |
+| `#6022` Complexity | `#6045` | `feat/6022-complexity-engine` → `main` | 496L | Decision-point delta engine |
+| `#6022` Complexity | `#6049` | `feat/6022-complexity-reality-core` → `#6045` | 485L | Read-only Git `CrewRealityRun` evaluation |
+| `#6022` Complexity | `#6056` | `feat/6022-complexity-routes` → `#6049` | 1,182L | Contracts, route, trigger |
+| `#6022` Complexity | `#6114` | `feat/6022-complexity-evidence-integrity` → `#6056` | 1,566L | `Closes #6078`, Finding E (evidence integrity) |
+| `#6023` Time Machine | `#6042` | `feat/6023-time-machine-engine` → `main` | 493L | Bounded replay engine |
+| `#6023` Time Machine | `#6053` | `feat/6023-time-machine-git-runtime` → `#6042` | 689L | Disposable Git checkout replay |
+| `#6023` Time Machine | `#6057` | `feat/6023-time-machine-routes` → `#6053` | 686L | Contracts, route, regression trigger |
+| `#6023` Time Machine | `#6113` | `feat/6023-time-machine-verification` → `#6057` | 1,093L | `Closes #6079`, Finding F (verification & read-only trace) |
+| `#6037` Integration | `#6070` | `feat/6018-cross-feature-integration` → `#6063` | — | Merged staging base of all 6 stacks (retire/fast-forward to `main` after the 6 independent stacks land) |
+| `#6037` Integration | `#6131` | `feat/6037-autonomous-workflows-e2e` → `#6070` | 1,981L | Real 6-workflow executors, `Continuous` revalidation, 5 restored `STATE_CHANGING` guards, Section 9 Scenarios 1–4 E2E |
+| `#6037` Embedded UI | `#6085` | `feat/6018-crew-ui-integration` → `#6131` | 1,837L | `Part of #6080`; all 6 embedded React panels + real DTO alignment |
+| Design (`orbyn-designs`) | `#1172` | `design/6018-engineering-futures` → `main` | — | 29 embedded Crew surface frames; Chrome Light/Dark/Dim 0 contrast/overlap/clip issues across 793 text rects |
 
-### Measured pilot outcomes & verification status
+### 2. Requirements traceability matrix (Section 3)
 
-Status on combined `#6037` tree (`ae5467d959`): **macOS locally verified & experimentally validated**; **Windows, Linux CI, desktop recovery binaries, and visual UI frames remain unverified / pending**.
+| Requirement | Owning issue | Production implementation | Actual production caller | Trigger | Persistent state | User-facing surface | Verification method | Evidence | Remaining gap | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Finding A: `Continuous` timer & scheduler | `#6074` (`#6038`) | PR `#6116` maintenance scheduler + coalesced interval dispatch | Maintenance background listener & scheduler | Scheduled idle interval + watched-feature event | SQLite Migration `171` maintenance policy & job receipts | `CrewSettingsPage` (`Continuous` mode) + `ReturnBriefingCard` | Unit, integration & listener tests | `crew::maintenance` `26/26`, `crew::tests::background::listeners` `19/19` | Linux/Windows CI pending; Draft PR | Production-wired · Automatically triggered · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
+| Finding B: Restart reconciliation & `PausedUncertainEffect` | `#6074` (`#6038`) | PR `#6116` startup receipt reconciliation & uncertain-effect pause | Daemon startup & job dispatch pre-check | Service restart with in-flight / unreconciled receipt | SQLite Migration `171` receipts & pause checkpoints | `NeedsYou` (`PausedUncertainEffect`) + `CrewSettingsPage` | 10-step unattended pilot + restart injection | `crew::maintenance` `26/26`, `orbyn-store` `596/596` | Linux/Windows CI pending; Draft PR | Production-wired · End-to-end verified · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
+| Finding C: Real dispatch & independent verifier (`#6038` foundation) | `#6038` / `#6074` | PRs `#6046`, `#6047`, `#6063`, `#6116`, `#6131` (policy, budget, 2-attempt cap, verifier loop, `STATE_CHANGING` guards) | Crew maintenance dispatcher + Person routes | Eligible observation, CI failure, or repair completion | SQLite Migration `171` jobs, leases, attempts & briefing ledger | `CrewSettingsPage`, `ReturnBriefingCard`, `NeedsYou` | Pilot + 9 adversarial controls + route tests | `crew::maintenance` `26/26`, `orbynd --bin orbynd crew` `237/237` | Linux/Windows CI pending; Draft PR stack | Production-wired · Automatically triggered · End-to-end verified · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
+| Finding D: Bug Immunity production evaluator (`#6019`) | `#6019` / `#6075` | PRs `#6043`, `#6050`, `#6059`, `#6110` (rule transfer, benchmark, lifecycle routes, prod evaluator) | Counterexamples fix listener + `orbynd` immunity routes | Confirmed Counterexamples fix | Project preferences JSON (atomic delta accumulation) | Counterexamples embedded `Immunity` panel (`#6085`, `cx-immunity-*`) | Historical voice → billing/permissions replay + prod evaluator tests | `immunity` `9/9` default (`10/10` `--include-ignored`), `counterexamples` `119/119` | Linux/Windows CI pending; Draft PR stack | Production-wired · Automatically triggered · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
+| Finding G: Future State Simulator completeness (`#6020`) | `#6020` / `#6076` | PRs `#6041`, `#6051`, `#6058`, `#6115` (`Store::open` `vA→vB→interrupt→vA→vB`, downgrade refusal) | Maintenance migration listener + Futures routes | Migration, persistence, or lifecycle change | Disposable SQLite rehearsal + `FuturesExperiment` `originRevision` | Futures embedded upgrade timeline (`#6085`, `crew-futures-upgrade-*`) | Store-fixture rehearsal + revision invalidation tests | `crew::futures` `27/27`, `orbyn-store` `596/596` | `FutureStateBinaryCompatibility` = `StoreFixturesOnlyUnverified` until historical desktop binaries are supplied; Linux/Windows CI pending | Implemented · Production-wired · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
+| Finding H: Intent Debugger auto-discovery (`#6021`) | `#6021` / `#6077` | PRs `#6044`, `#6048`, `#6061`, `#6109` (premise classification, missing-citation `Unknown`, consumer discovery) | Maintenance dependency/premise listener + read-only Decisions route | Dependency or documented premise change | Read-only intent trace over `CrewDecision` + `CrewFeatureHealth` | Decisions drawer intent trace (`#6085`, `crew-decisions-intent-*`) | Premise + missing-citation + consumer obligation tests | `crew::decisions::intent` `7/7` | Linux/Windows CI pending; Draft PR stack | Production-wired · Automatically triggered · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
+| Finding E: Complexity Reduction evidence integrity (`#6022`) | `#6022` / `#6078` | PRs `#6045`, `#6049`, `#6056`, `#6114` (helper-inclusive decision points, cancellation-drop rejection) | Maintenance completion/threshold listener + Reality routes | Feature completion or complexity threshold crossing | `CrewRealityRun` / candidate complexity metrics | `RealityCompareCard` complexity delta (`#6085`, `crew-reality-complexity-*`) | Read-only Git `CrewRealityRun` + shortcut rejection tests | `crew::reality::complexity` `8/8` | Linux/Windows CI pending; Draft PR stack | Production-wired · Automatically triggered · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
+| Finding F: Engineering Time Machine verification (`#6023`) | `#6023` / `#6079` | PRs `#6042`, `#6053`, `#6057`, `#6113` (disposable checkout replay, read-only conflict trace) | Maintenance regression listener + Workspace Time Machine routes | Reproducible regression or explicit investigation request | Disposable Git checkout + read-only replay report (source untouched) | Workspace Time Machine drawer (`#6085`, `crew-workspace-time-machine-*`) | Synthetic history replay + conflict-stop tests | `crew::time_machine` `8/8` | Linux/Windows CI pending; Draft PR stack | Production-wired · Automatically triggered · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
+| Section 8: Embedded Crew UI & Design Frames | `#6080` | PR `#6085` (6 React panels + real DTO alignment) + `orbyn-designs#1172` (29 frames) | Existing Crew Settings, Briefing, Needs You, Counterexamples, Futures, Decisions, Reality, Workspaces | User navigation / DTO load via `#6046`–`#6063` routes | Client state synced to local `orbynd` SQLite/JSON APIs | 6 embedded Crew surfaces (Light/Dark/Dim, zero standalone dashboards) | `tsc`/`eslint`/`arch-check`, Vite build, Vitest, Chrome Light/Dark/Dim audit | `web` `1,266/1,266` files (`14,063/14,063`), `build` `913ms`, Chrome `0` issues (793 text rects; min contrast `4.51`/`5.29`/`6.07`) | Linux/Windows CI pending; Draft PRs | UI integrated · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
+| Section 9: Scenarios 1–4 E2E Integration | `#6037` | PRs `#6070` + `#6131` (real 6-workflow executors, `Observe`/`Autonomous`/`Continuous`, 5 `STATE_CHANGING` guards, cross-workflow chains) | Maintenance background runtime + real event producers | Single project enablement + live event injection across all 6 workflows | SQLite Migration `171`, `FuturesExperiment`, `CrewDecision`, `CrewRealityRun`, disposable worktrees | `ReturnBriefingCard`, `NeedsYou`, `orbynd` HTTP routes | Combined 6-workflow E2E + adversarial controls (`Observe` read-only, `Continuous` recheck, Immunity→Futures upgrade, Intent→Time Machine trace) | `orbyn-crew` `301/301`, `crew::maintenance` `26/26`, `crew::briefing` `32/32`, `orbynd` `237/237`, `engine-host` `543/543` | Linux/Windows CI & packaged historical desktop binaries pending; Draft PR | End-to-end verified · Automatically triggered · Locally verified on macOS · CI pending on Linux & Windows · Ready for human merge review |
 
-| Suite / Gate | Observed Result | Scope covered |
+### 3. Verified test & platform evidence (honest scope)
+
+#### macOS local verification results
+
+| Layer / Check | Observed Result | Scope covered |
 | --- | --- | --- |
-| `orbyn-crew` | 300/300 pass | Core workflow engines and guards |
-| `orbyn-store crew_maintenance` | 5/5 pass | Migration 171 + maintenance store persistence |
-| `crew::maintenance` | 19/19 pass | 10-step pilot + 9 adversarial controls + 6-workflow unattended run |
-| `crew::counterexamples::immunity` | 7/7 pass | Voice → billing/permissions transfer reproduced twice on broken parents, clean on fixes, valid current-owner replies pass |
-| `crew::futures` | 21/21 pass | Disposable upgrade/downgrade rehearsal and revision invalidation |
-| `crew::decisions::intent_debugger` | 4/4 pass | Premise classification, missing-citation `Unknown`, consumer obligations |
-| `crew::reality::complexity` | 5/5 pass | Decision-point delta (incl. extracted helpers) + cancellation-shortcut rejection |
-| `crew::time_machine` | 4/4 pass | Bounded disposable checkout replay + read-only conflict trace |
-| `crew::briefing` | 32/32 pass | Return briefing ledger and routine chains |
-| `orbynd routes::tests` / `service_routes` | 6/6 / 97/97 pass | Local read / Person write route enforcement |
-| `web` (`npm run check` + Vitest) | Pass + 32/32 pass | Generated contracts + `engineeringFuturesApi.ts` |
-| Architecture & structure checks | Exit 0 | `check_rust_arch.py`, `structure_audit.py`, `node web/scripts/arch-check.mjs` |
+| `orbyn-crew` | `301/301` pass | Core workflow engines, policies, and guards |
+| `orbyn-store` | `596/596` pass | Migration `171`, disposable `Store::open` rehearsal, persistence |
+| `orbyn-core` (`crew::maintenance`) | `26/26` pass | Unattended 6-workflow E2E, `Observe`/`Autonomous`/`Continuous`, 10-step pilot + 9 adversarial controls |
+| `orbyn-core` (`crew::counterexamples`) | `119/119` pass | Counterexamples core & provisional path |
+| `orbyn-core` (`crew::counterexamples::immunity`) | `9/9` default (`10/10` `--include-ignored`) pass | Voice → billing/permissions transfer, parent failure & fix checks, valid current-owner replies |
+| `orbyn-core` (`crew::futures`) | `27/27` pass | Future State Simulator rehearsal, downgrade refusal, revision invalidation |
+| `orbyn-core` (`crew::decisions::intent`) | `7/7` pass | Premise classification, missing-citation `Unknown`, consumer obligations |
+| `orbyn-core` (`crew::reality::complexity`) | `8/8` pass | Helper-inclusive decision-point delta + cancellation-shortcut rejection |
+| `orbyn-core` (`crew::time_machine`) | `8/8` pass | Bounded disposable checkout replay + read-only conflict dependency trace |
+| `orbyn-core` (`crew::briefing`) | `32/32` pass | Deterministic return briefing ledger and routine chains |
+| `orbyn-core` (`crew::tests::background::listeners`) | `19/19` pass | Background listener & `Continuous` revalidation triggers |
+| `orbynd --bin orbynd crew` | `237/237` pass | Crew HTTP routes, Person authorization, local-only enforcement |
+| Rust static & hygiene gates | Exit `0` | `clippy -D warnings`, `cargo fmt`, `check_rust_arch.py`, `structure_audit.py`, `check_ci_and_test_hygiene.py` |
+| `engine-host` (`npm test`) | `543/543` pass | Engine host adapters and protocol tests |
+| `web` (`npm run check`, `npm run build`, Vitest) | Pass · `913ms` · `1,266/1,266` files (`14,063/14,063` tests) | `tsc`, `eslint`, `arch-check`, `assert-no-mock` / `assert-no-previews` / `assert-no-inlined-fonts`, 6 embedded panels & `engineeringFuturesApi.ts` |
+| `orbyn-designs` (`#1172`) | `23/23` catalog SHA-256 identical · `10/10` preview/server tests · `0` Chrome issues | 29 embedded frames; 793 text rects checked across Light (`minContrast: 4.51`), Dark (`5.29`), Dim (`6.07`) |
 
-### Architecture decisions, known limitations & remaining risks
+#### Platform & merge limitations
 
-- **Owner reuse:** Built directly on existing Crew, Counterexamples, Futures, Decisions, Reality, and Return Briefing owners without introducing a competing orchestration framework.
-- **Storage isolation:** Uses a single SQLite migration (`171_crew_autonomous_maintenance.sql`); Bug Immunity stores state in project preferences JSON with atomic delta accumulation to avoid migration collisions.
-- **Platform & binary coverage:** Windows and Linux CI have not run on the Draft PRs; desktop binary upgrade/downgrade recovery is unverified (store-fixture rehearsal only, per the `#6020` stop condition).
-- **Runtime evaluator & UI gate:** Bug Immunity production evaluator binary plug-in is pending (`crew_immunity_evaluate` fails closed when unconfigured); visible UI panels are gated on `orbyn-designs` frame authoring ([`design-briefs.md`](./design-briefs.md)).
-- **Merge readiness:** All 19 Draft PRs await human review and sequential landing onto `main`.
+- **CI pending on Linux & Windows:** Linux and Windows CI matrix builds (`ci.yml`) and Tauri desktop packaging have **not** run locally (macOS host only); full cross-platform CI runs are required on GitHub Actions when PRs are marked Ready and merged to `main`.
+- **Desktop recovery binaries unverified:** `FutureStateBinaryCompatibility` remains explicitly `StoreFixturesOnlyUnverified` until packaged historical desktop binaries are supplied.
+- **Unrelated ambient failure:** Pre-existing `orbynd --test crew` test `crew_live_delegation::models_effort::crew_probe_proposes_real_model_ids_and_resolves_unique_display_label` fails on ambient codex probe (unrelated to `#6018`–`#6085`).
+- **Merge state:** **No PRs have been merged** — all 27 PRs (26 in `orbyn-engineering`, 1 in `orbyn-designs`) remain Draft pending human review and explicit merge authorization. Once the 6 independent stacks merge to `main`, retire/fast-forward `#6070` (`feat/6018-cross-feature-integration`) onto `main`.
