@@ -2818,6 +2818,14 @@ An explicit job must resolve its own target. A revalidated feature links to a
 Reality run through `reality:<run-id>` in its bound check IDs. An escape alone
 does not establish a Bug Immunity rule or component. A confirmed fix needs
 `<rule-id>:<component-id>` for that evaluation. Missing bindings block the job.
+A change to the voice session source can supply this binding when the current
+commit changed its tracked blob and exactly one proposed or active ownership
+rule validates for that source revision. Only supported, tracked target files
+within policy scope receive provisional checks. Without a rule, the producer
+can propose one only if both the guarded handoff and its stale-driver redial
+regression test appear together in the committed change and both paths are
+allowed. A proposal makes no claim that the new test passed. The hook never
+reverses a rejection or adopts a rule.
 Scheduled revalidation can choose an eligible target when none was requested.
 The worker claims pending work only while its saved policy version, trust,
 quota, quiet hours and remaining budget allow it. Time spent on failed and

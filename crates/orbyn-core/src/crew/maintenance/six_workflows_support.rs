@@ -1,5 +1,10 @@
 //! Fixtures and deterministic mock evaluators for `six_workflows_tests`.
 
+#[path = "tests/workflow_history.rs"]
+mod workflow_history;
+pub(super) use workflow_history::setup_cache_history_and_decision;
+use workflow_history::stage_redial_fixture;
+
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -9,10 +14,9 @@ use async_trait::async_trait;
 use orbyn_contracts::{
     AgUiEvent, AutonomousJobStatus, AutonomousMaintenanceMode, AutonomousTriggerOutcome,
     AutonomousWorkflow, FutureStateFaultMode, FutureStateOperation, FutureStateProfileVersion,
-    FutureStateRehearsalRequest, FutureStateScenarioKind, ImmunityRuleState, PermissionMode,
-    ProviderHoldReason, RealityComplexityMeasuredCheck, RealityComplexityRequest,
-    RecordDecisionRequest, RegisterFeatureHealthRequest, SetMaintenancePolicyRequest,
-    StartRealityRunRequest,
+    FutureStateRehearsalRequest, FutureStateScenarioKind, PermissionMode, ProviderHoldReason,
+    RealityComplexityMeasuredCheck, RealityComplexityRequest, RegisterFeatureHealthRequest,
+    SetMaintenancePolicyRequest, StartRealityRunRequest,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -113,7 +117,7 @@ pub(super) fn configure_all_workflows(env: &PilotEnv, mode: AutonomousMaintenanc
             "counterexamples", "bug_immunity", "future_state_simulator",
             "intent_debugger", "complexity_reduction", "time_machine"
         ],
-        "allowedPaths": ["crates/", "src/", "cache.rs"],
+        "allowedPaths": ["crates/", "src/", "cache.rs", "web/src/features/usage/orgBilling/"],
         "allowedTools": ["cargo_test", "time_machine_node_test"],
         "allowedRoles": ["builder", "reviewer"],
         "approvedRunnerDigest": "pilot-digest",
@@ -201,34 +205,6 @@ pub(super) fn setup_complexity_run(env: &PilotEnv) -> String {
         .create_reality_run(&env.project, req, "person")
         .unwrap()
         .id
-}
-
-pub(super) fn setup_cache_history_and_decision(env: &PilotEnv) -> (String, String, String) {
-    let dir = &env.project_dir;
-    commit_file(dir, "pipeline.rs", "fn r() {\n init();\n}\n", "base-pipe");
-    let cache_c = commit_file(dir, "cache.rs", "fn get() -> i32 { 1 }\n", "add-cache");
-    commit_file(dir, "search.rs", "fn q() -> bool { true }\n", "add-search");
-    let head = commit_file(
-        dir,
-        "cache.rs",
-        "fn get() -> i32 { 2 }\nfn export() -> i32 { get() }\n",
-        "add-export",
-    );
-    let req: RecordDecisionRequest = serde_json::from_value(json!({
-        "domain": "caching",
-        "settingKey": "read_cache_ttl",
-        "title": "Cache reads while upstream limit is 100 req/min",
-        "ruleSummary": "Cache reads locally",
-        "choiceKind": "cache",
-        "rationale": "Upstream ceiling 100 req/min",
-        "sourceKind": "person_direct",
-        "sourceRefId": "ADR-042",
-        "originRevision": head,
-        "scopes": [{ "scopeKind": "repo_path", "scopeValue": "cache.rs" }]
-    }))
-    .unwrap();
-    let dec = env.core.crew_record_decision(&env.project, req).unwrap();
-    (cache_c, head, dec.id)
 }
 
 pub(super) fn complexity_checks() -> RealityComplexityRequest {
@@ -515,17 +491,14 @@ test('parent still has the original cache', () => {
 });",
         "verify reconstructed cache",
     );
+    stage_redial_fixture(&env.project_dir, false);
+    run_git(
+        &env.project_dir,
+        &["commit", "-q", "-m", "before-redial-fix"],
+    );
     let reality_id = setup_complexity_run(env);
     let (_, head, decision_id) = setup_cache_history_and_decision(env);
     env.head = head.clone();
-    assert_eq!(
-        env.core
-            .crew_immunity_propose_rule(&env.project, immunity_rule("rule-prod-e2e", &head))
-            .unwrap()
-            .state,
-        ImmunityRuleState::Proposed
-    );
-
     let task =
         crate::crew::counterexamples::test_support::crew_task(&env.core, &env.thread_id, "fix");
     let st = &env.core.store;

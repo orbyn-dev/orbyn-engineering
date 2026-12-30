@@ -2,12 +2,15 @@
 
 use orbyn_contracts::{
     AlwaysOnObservation, AlwaysOnObservationKind, AutonomousMaintenanceMode,
-    AutonomousTriggerRequest, AutonomousWorkflow, CrewFeatureHealth,
+    AutonomousTriggerRequest, AutonomousWorkflow, CrewFeatureHealth, ImmunityRuleRecord,
+    ImmunityRuleState,
 };
 use serde_json::json;
 
 use super::MaintenanceContextOverrides;
+use super::executors::IMMUNITY_TARGETS;
 use crate::app::Core;
+use crate::crew::counterexamples::immunity::{ImmunityRule, RulePattern};
 use crate::store::{AuditRecord, EscapeRecord};
 use crate::util::{now, sha256_hex};
 
@@ -32,6 +35,156 @@ fn bound_reality_run(features: &[CrewFeatureHealth]) -> Option<String> {
         .filter_map(|check| check.strip_prefix("reality:"));
     let id = ids.next()?;
     (!id.is_empty() && ids.all(|other| other == id)).then(|| id.to_owned())
+}
+
+pub(super) const VOICE_SOURCE: &str = "crates/orbyn-core/src/plugins/voice/live/session.rs";
+
+pub(super) const REDIAL_TEST: &str =
+    "crates/orbyn-core/src/plugins/voice/live_hybrid_router/playback_tests.rs";
+
+// Match the paired change from 09b225ae81, independent of surrounding edits.
+// Only regular, size-bounded blobs from ls-tree can reach this read.
+fn ownership_text(root: &std::path::Path, oid: &str) -> Option<String> {
+    let output = crate::source_control::git::command(root)
+        .into_std()
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["--no-replace-objects", "cat-file", "blob", oid])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
+
+fn ordered_lines(text: &str, expected: &[&str]) -> bool {
+    let mut lines = text.lines().map(str::trim);
+    expected
+        .iter()
+        .all(|needle| lines.any(|line| line == *needle))
+}
+
+fn has_guard(source: &str) -> bool {
+    let Some((_, body)) = source.split_once(" fn finish_session(") else {
+        return false;
+    };
+    let body = body.split("\n    }").next().unwrap_or_default();
+    ordered_lines(
+        body,
+        &[
+            "let _playback = self.hybrid_cancel.playback_guard();",
+            "if state.session_id.as_deref() != Some(session_id) {",
+            "return None;",
+            "}",
+            "state.active = false;",
+            "state.session_id = None;",
+            "let _ = tts.stop();",
+        ],
+    )
+}
+
+fn has_regression(source: &str) -> bool {
+    let Some((_, body)) = source.split_once(
+        "async fn controller_drop_stops_playback_but_deferred_close_cannot_stop_redial() {",
+    ) else {
+        return false;
+    };
+    let body = body.split("\n}").next().unwrap_or_default();
+    ordered_lines(
+        body,
+        &[
+            "let first_id = start().await.unwrap().session_id.unwrap();",
+            "let late_driver = Arc::clone(&old);",
+            "controller.deactivate_now(&tts);",
+            "start().await.unwrap();",
+            "super::super::live_capture::drive_live_events(",
+            "first_id,",
+            "late_driver,",
+            ".await;",
+            "assert!(tts.is_speaking());",
+        ],
+    )
+}
+
+fn known_redial_fix(
+    root: &std::path::Path,
+    before: &str,
+    after: &str,
+    old_test: Option<&String>,
+    new_test: Option<&String>,
+) -> bool {
+    let (Some(old), Some(new)) = (old_test, new_test) else {
+        return false;
+    };
+    old != new
+        && ownership_text(root, before).is_some_and(|s| !has_guard(&s))
+        && ownership_text(root, after).is_some_and(|s| has_guard(&s))
+        && ownership_text(root, old).is_some_and(|s| !has_regression(&s))
+        && ownership_text(root, new).is_some_and(|s| has_regression(&s))
+}
+
+// Only exact paths from the built-in ownership adapters are read. ls-tree reads
+// committed object IDs without checkout, filters, text conversion, or file content.
+fn ownership_blobs(
+    root: &std::path::Path,
+    revision: &str,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    let output = crate::source_control::git::command(root)
+        .into_std()
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args([
+            "--no-replace-objects",
+            "--literal-pathspecs",
+            "ls-tree",
+            "-lz",
+            revision,
+            "--",
+            VOICE_SOURCE,
+            REDIAL_TEST,
+        ])
+        .args(IMMUNITY_TARGETS.map(|(_, path)| path))
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut blobs = std::collections::BTreeMap::new();
+    for row in std::str::from_utf8(&output.stdout)
+        .ok()?
+        .split_terminator('\0')
+    {
+        let (meta, path) = row.split_once('\t')?;
+        if let Some(oid) = meta
+            .strip_prefix("100644 blob ")
+            .or_else(|| meta.strip_prefix("100755 blob "))
+        {
+            let mut fields = oid.split_whitespace();
+            let id = fields.next()?;
+            let size = fields.next()?.parse::<usize>().ok()?;
+            if size <= 512 * 1024 {
+                blobs.insert(path.to_owned(), id.to_owned());
+            }
+        }
+    }
+    Some(blobs)
+}
+
+fn confirmed_voice_rule(rule: &ImmunityRuleRecord, head: &str) -> bool {
+    rule.source_component == "voice"
+        && rule.source_revision == head
+        && rule.id != "escape"
+        && matches!(
+            rule.state,
+            ImmunityRuleState::Proposed | ImmunityRuleState::Active
+        )
+        && ImmunityRule::extract(
+            &rule.id,
+            &rule.title,
+            "voice",
+            head,
+            RulePattern::OwnershipHandoff,
+        )
+        .is_ok_and(|derived| derived.digest == rule.digest)
 }
 
 impl Core {
@@ -132,12 +285,119 @@ impl Core {
         self.trigger_autonomous_hook_failsafe(pid, wf, orig, rev, &digest, fk, caller);
     }
 
+    fn hook_ownership_fix(&self, pid: &str, changed: &[String]) {
+        if !changed.iter().any(|path| path == VOICE_SOURCE) || !self.crew_enabled() {
+            return;
+        }
+        let Ok(project) = self.store.project(pid) else {
+            return;
+        };
+        if !project.trusted || !project.is_git {
+            return;
+        }
+        let Ok(Some(policy)) = self.store.get_maintenance_policy(pid) else {
+            return;
+        };
+        if policy.paused
+            || policy.revoked
+            || policy.mode == AutonomousMaintenanceMode::Off
+            || !policy
+                .enabled_workflows
+                .contains(&AutonomousWorkflow::BugImmunity)
+        {
+            return;
+        }
+        let in_scope = |path: &str| {
+            policy.allowed_paths.iter().any(|allowed| {
+                !allowed.is_empty() && std::path::Path::new(path).starts_with(allowed)
+            })
+        };
+        if !in_scope(VOICE_SOURCE) {
+            return;
+        }
+        let Ok(rules) = self.store.crew_immunity_rules(pid) else {
+            return;
+        };
+        let Ok(head) = self.scenario_revision_blocking(pid, None) else {
+            return;
+        };
+        let root = std::path::Path::new(&project.path);
+        let Some(current) = ownership_blobs(root, &head) else {
+            return;
+        };
+        let Some(parent) = ownership_blobs(root, &format!("{head}^")) else {
+            return;
+        };
+        let (Some(before), Some(after)) = (parent.get(VOICE_SOURCE), current.get(VOICE_SOURCE))
+        else {
+            return;
+        };
+        if before == after
+            || !IMMUNITY_TARGETS
+                .iter()
+                .any(|(_, path)| in_scope(path) && current.contains_key(*path))
+        {
+            return;
+        }
+        // A rejected, retired, malformed or ambiguous source must never be replaced.
+        let mut matching = rules
+            .iter()
+            .filter(|r| r.source_component == "voice" && r.source_revision == head);
+        let rule = match (matching.next(), matching.next()) {
+            (Some(rule), None) if confirmed_voice_rule(rule, &head) => rule.clone(),
+            (None, None)
+                if in_scope(REDIAL_TEST)
+                    && known_redial_fix(
+                        root,
+                        before,
+                        after,
+                        parent.get(REDIAL_TEST),
+                        current.get(REDIAL_TEST),
+                    ) =>
+            {
+                let Ok(proposal) = ImmunityRule::extract(
+                    &format!("voice-redial-{head}"),
+                    "Keep stale drivers from stopping a redial",
+                    "voice",
+                    &head,
+                    RulePattern::OwnershipHandoff,
+                ) else {
+                    return;
+                };
+                let Ok(saved) = self.crew_immunity_propose_rule(pid, proposal) else {
+                    return;
+                };
+                saved
+            }
+            _ => return,
+        };
+        for (component, path) in IMMUNITY_TARGETS {
+            if in_scope(path)
+                && let Some(target) = current.get(path)
+            {
+                self.emit(
+                    pid,
+                    AutonomousWorkflow::BugImmunity,
+                    "confirmed_fix",
+                    Some(&head),
+                    &format!(
+                        "ownership:{}:{before}:{after}:{component}:{target}",
+                        rule.digest
+                    ),
+                    Some(format!("{}:{component}", rule.id)),
+                    "mark_features_at_risk_for_change",
+                );
+            }
+        }
+    }
+
     pub(super) fn hook_features_marked_at_risk(
         &self,
         pid: &str,
         changed: &[String],
         affected: &[CrewFeatureHealth],
     ) {
+        self.hook_ownership_fix(pid, changed);
         let mut paths: Vec<&str> = changed
             .iter()
             .map(String::as_str)
