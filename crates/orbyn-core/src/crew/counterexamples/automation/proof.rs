@@ -1,6 +1,7 @@
 //! Bind an unattended repair to the isolated checkout that the channel actually launched.
 //! Only Core derives these snapshots. A worker's text is never execution evidence.
 use std::path::Path;
+use std::sync::Arc;
 
 use orbyn_contracts::{
     ComparisonVariant, CounterexampleFinding, FindingState, RunnerCandidate, RunnerVariant,
@@ -45,6 +46,77 @@ async fn snapshot(path: &str) -> Result<(String, String)> {
 }
 
 impl Core {
+    /// Called for every settled channel bot task. A task linked to a finding advances the loop:
+    /// the owner's task queues the independent verifier; the verifier's task claims and runs the
+    /// fresh verification. Unrelated tasks are ignored.
+    pub(crate) fn counterexample_task_settled(
+        self: &Arc<Self>,
+        task_id: &str,
+        success: bool,
+        path: Option<&str>,
+    ) {
+        let path = path.map(str::to_owned);
+        let task_id = task_id.to_owned();
+        let core = self.clone();
+        tokio::spawn(async move {
+            for attempt in 0..16 {
+                match core
+                    .counterexample_handle_task_settled(&task_id, success, path.as_deref())
+                    .await
+                {
+                    Ok(true) => return,
+                    Ok(false) if attempt < 15 => tokio::task::yield_now().await,
+                    Ok(false) => return,
+                    Err(error) => {
+                        tracing::warn!(%error, task = %task_id, "could not advance a Counterexample repair task");
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    async fn counterexample_handle_task_settled(
+        self: &Arc<Self>,
+        task_id: &str,
+        success: bool,
+        path: Option<&str>,
+    ) -> Result<bool> {
+        let Some(finding) = self.store.counterexample_finding_by_task(task_id)? else {
+            return Ok(false);
+        };
+        let Some(assignment) = finding.assignment.as_ref() else {
+            return Ok(true);
+        };
+        if guarded(&finding) && !success {
+            self.block_repair_task(&finding, task_id)?;
+            return Ok(true);
+        }
+        if assignment.task_id.as_deref() == Some(task_id) && finding.state == FindingState::Assigned
+        {
+            let commit = if guarded(&finding) {
+                let Ok(commit) = self
+                    .repaired_commit(&finding, path.unwrap_or_default())
+                    .await
+                else {
+                    self.block_repair_task(&finding, task_id)?;
+                    return Ok(true);
+                };
+                Some(commit)
+            } else {
+                None
+            };
+            self.counterexample_dispatch_verifier(&finding, commit)
+                .await?;
+        } else if assignment.verifier_task_id.as_deref() == Some(task_id)
+            && finding.state == FindingState::Verifying
+        {
+            self.counterexample_verify_with_runs(&finding, task_id)
+                .await?;
+        }
+        Ok(true)
+    }
+
     pub(crate) async fn freeze_repair_checkout(
         &self,
         task: &str,
@@ -143,7 +215,7 @@ impl Core {
     }
 
     pub(super) fn block_repair_task(
-        self: &std::sync::Arc<Self>,
+        self: &Arc<Self>,
         finding: &CounterexampleFinding,
         task: &str,
     ) -> Result<()> {

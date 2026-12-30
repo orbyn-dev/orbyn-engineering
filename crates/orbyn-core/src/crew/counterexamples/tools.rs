@@ -514,25 +514,22 @@ impl Core {
             .filter(|bot| bot.enabled && !is_chief_bot(bot))
             .cloned()
             .collect();
-        let eligible = |bot: &&CrewBotConfig| {
-            !guarded
-                || (bot.worktree_isolated
-                    && self.config.crew_writer_worktrees
-                    && crate::crew::channel_runner::is_writer_bot_config(bot))
-        };
         let owner = enabled
             .iter()
-            .filter(eligible)
-            .find(|bot| bot.role == CrewBotRole::Builder)
-            .or_else(|| {
-                enabled
-                    .iter()
-                    .filter(eligible)
-                    .find(|bot| crate::crew::channel_runner::is_writer_bot_config(bot))
+            .filter(|bot| {
+                !guarded
+                    || (bot.worktree_isolated
+                        && self.config.crew_writer_worktrees
+                        && crate::crew::channel_runner::is_writer_bot_config(bot))
             })
-            .or_else(|| enabled.first().filter(eligible))
+            .min_by_key(|bot| {
+                (
+                    bot.role != CrewBotRole::Builder,
+                    !crate::crew::channel_runner::is_writer_bot_config(bot),
+                )
+            })
             .cloned()
-            .ok_or_else(|| invalid("No enabled specialist bot can own the repair."))?;
+            .ok_or_else(|| invalid("No eligible repair writer is available."))?;
         let verifier = enabled
             .iter()
             .find(|bot| bot.id != owner.id && bot.role == CrewBotRole::Reviewer)
