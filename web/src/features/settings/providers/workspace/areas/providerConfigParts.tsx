@@ -82,6 +82,7 @@ export interface ConfigNotice {
   tone: "ok" | "warn" | "alert";
   title: string;
   text: string;
+  placement?: "top" | "inline";
 }
 
 export const changeText = (value: string | null): string => (value === null ? "(removed)" : value === "" ? "(empty)" : value);

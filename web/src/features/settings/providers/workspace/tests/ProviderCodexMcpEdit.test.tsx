@@ -410,7 +410,7 @@ describe("Codex MCP server editing in Config (Round-28)", () => {
       expected_generation: "sha256:codex-7f3a",
     });
 
-    // All add/edit/remove/discard/apply controls must be disabled while Apply is in flight.
+    // All add/edit/remove/discard controls must be disabled while Apply is in flight; Apply stays focusable with aria-disabled/aria-busy.
     for (const label of [
       "Add MCP server",
       "Edit filesystem",
@@ -420,13 +420,18 @@ describe("Codex MCP server editing in Config (Round-28)", () => {
       "Edit notion",
       "Remove notion",
       "Discard Remove linear",
-      "Apply changes",
       "Discard preview",
     ]) {
       expect(screen.getByRole("button", { name: label })).toBeDisabled();
     }
+    const applyBtn = screen.getByRole("button", { name: "Apply changes" });
+    expect(applyBtn).not.toBeDisabled();
+    expect(applyBtn).toHaveAttribute("aria-disabled", "true");
+    expect(applyBtn).toHaveAttribute("aria-busy", "true");
 
-    // Even if triggered programmatically while applying, mutations are ignored.
+    // Even if triggered programmatically while applying, mutations and duplicate applies are ignored.
+    fireEvent.click(applyBtn);
+    expect(puts()).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Remove notion" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit notion" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard Remove linear" }));

@@ -390,6 +390,9 @@
 .pw-mcp-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
 .pw-mcp-actions { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; margin-left: auto; }
 .pw-mcp-form { margin-top: 0.5rem; }
+.pw-config-inline-notice { margin-top: 8px; }
+.pw-config-inline-notice:focus { outline: none; }
+.pw-config-inline-notice:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-lg); }
 
 /* Model visibility and order controls in the Models table. */
 .pw-model-order { white-space: nowrap; }
