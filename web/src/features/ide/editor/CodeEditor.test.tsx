@@ -330,11 +330,13 @@ describe("CodeEditor", () => {
     fireEvent.pointerDown(external);
     external.focus();
     fireEvent.click(external);
+    await waitFor(() => {
+      expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     });
 
-    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
     expect(external).toHaveFocus();
     expect(view.contentDOM).not.toHaveFocus();
   });
