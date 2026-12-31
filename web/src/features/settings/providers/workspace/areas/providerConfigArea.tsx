@@ -1,7 +1,6 @@
 /** Settings → Providers → Config ownership (frames provider-config, provider-config-conflict): read effective config, preview, write, reset and show a real 409 conflict from the W10 config endpoints. */
 import { useEffect, useRef, useState } from "react";
 import type { EngineStatus } from "../../../../../api/types";
-import type { ConfigChange } from "../../../../../generated/ConfigChange";
 import type { ConfigEdit } from "../../../../../generated/ConfigEdit";
 import type { ProviderConfigPreview } from "../../../../../generated/ProviderConfigPreview";
 import type { ProviderConfigView } from "../../../../../generated/ProviderConfigView";
@@ -13,9 +12,10 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
 import { useConfigPreview, withoutAcknowledgedDrafts, withoutAcknowledgedMcpEdits } from "./mcp/useConfigPreview";
 import { useDraftValue } from "../state/providerDrafts";
-import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, resetBlockedReasonOf, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
-import { ConfigMcpSection, McpPreviewTable, configMcpOf, type ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
+import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, closedKeyErrors, configOwnershipOf, editsFor, resetBlockedReasonOf, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
+import { ConfigMcpSection, configMcpOf, type ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
 import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, configEditingSummary, ownershipFacts } from "./providerConfigOwnershipUi";
+import { ConfigNoticeBanner, ConfigPreviewSection, useApplyFocus } from "./providerConfigPreviewUi";
 import {
   PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore, writeSuccessText,
 } from "./providerConfigRestore";
@@ -37,7 +37,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
   const [storedTarget, setTarget] = useDraftValue<string>(`config-target:${engine.id}`, engine.id);
   const target = targets.some((entry) => entry.id === storedTarget) ? storedTarget : engine.id;
   useEffect(() => { if (storedTarget !== target) setTarget(target); }, [storedTarget, target, setTarget]);
-  const config = useAsync<ProviderConfigView>(`provider-config:${target}`, (signal) => api.providerConfig(target, signal), { enabled: !isAntigravity, fresh: true });
+  const config = useAsync<ProviderConfigView>(`provider-config:${target}`, (signal) => api.providerConfig(target, signal), { enabled: !isAntigravity, fresh: true, keepOnManual: true });
   const view = isAntigravity ? ANTIGRAVITY_CONFIG : config.data;
   const slot = `config:${engine.id}:${target}`;
   const [ownership, setOwnership] = useDraftValue<"orbyn" | "edit">(`${slot}:ownership`, "orbyn");
@@ -66,6 +66,14 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
 
   const configOwnership = view ? configOwnershipOf(view, isCodex) : null;
   const readOnlyConfig = configOwnership?.readOnly === true;
+  const { applyButtonRef, inlineNoticeRef, beginApply, consumeStillOnApply, onApplyBlur, onApplyFocus, requestFocus } = useApplyFocus({
+    target,
+    busy,
+    conflict,
+    notice,
+    preview,
+    readOnly: readOnlyConfig,
+  });
   useEffect(() => {
     if (!conflict) { if (busy === null) { focusConflictRef.current = false; conflictTriggerRef.current = null; } return; }
     if (!focusConflictRef.current || readOnlyConfig || busy !== null) return;
@@ -115,37 +123,40 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
     }
   };
 
-  const reportFailure = (failure: unknown, fallbackTitle: string) => {
+  const reportFailure = (failure: unknown, fallbackTitle: string, placement: "top" | "inline" = "top") => {
     const apiFailure = describeFailure(failure);
     if (apiFailure.code === "config_conflict") return null;
     // Round-22 B2: a stale editable view may still reach the service; it refuses with 409 and writes nothing.
     // Surface the service's reason, re-read so the editor becomes read-only, and keep the failed action unpinned.
     if (apiFailure.code === "config_read_only" || apiFailure.code === "config_locks_unknown") {
-      setConfigNotice({ tone: "alert", title: "Read-only · nothing was written", text: apiFailure.message });
-      void config.reload();
+      setConfigNotice({ tone: "alert", title: "Read-only · nothing was written", text: apiFailure.message, placement });
+      void config.reloadNow();
       return apiFailure;
     }
     if (apiFailure.code === "config_locked") {
-      setConfigNotice({ tone: "alert", title: "Locked key · nothing was written", text: apiFailure.message });
-      void config.reload();
+      setConfigNotice({ tone: "alert", title: "Locked key · nothing was written", text: apiFailure.message, placement });
+      void config.reloadNow();
       return apiFailure;
     }
     if (apiFailure.code === "config_structured_value") {
-      setConfigNotice({ tone: "alert", title: "Structured value · nothing was written", text: apiFailure.message });
-      void config.reload();
+      setConfigNotice({ tone: "alert", title: "Structured value · nothing was written", text: apiFailure.message, placement });
+      void config.reloadNow();
       return apiFailure;
     }
-    setConfigNotice({ tone: "alert", title: fallbackTitle, text: apiFailure.message });
+    setConfigNotice({ tone: "alert", title: fallbackTitle, text: apiFailure.message, placement });
     return apiFailure;
   };
   const applyPreview = async (edits: ConfigEdit[], previewed: ProviderConfigPreview) => {
-    if (busyRef.current !== null) return;
+    if (busyRef.current !== null || previewed.unchanged || !previewed.config.generation) return;
     captureTrigger();
+    beginApply();
+    setConfigNotice(null);
     setBusy("apply");
     const sentDrafts = drafts;
     const sentMcpEdits = mcpEdits;
     try {
       const result = await api.writeProviderConfig(target, { edits, expected_generation: previewed.config.generation ?? "", ...configMcp(sentMcpEdits) });
+      if (consumeStillOnApply()) requestFocus("success");
       config.setData(result.config);
       setDrafts((current) => withoutAcknowledgedDrafts(current, sentDrafts));
       setMcpEdits((current) => withoutAcknowledgedMcpEdits(current, sentMcpEdits));
@@ -154,11 +165,23 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       setEdits((current) => (current === edits ? null : current));
       setConflict(null);
       const totalChanges = result.changes.length + (result.mcp_changes?.length ?? 0);
-      setConfigNotice({ tone: "ok", title: result.unchanged ? "Nothing changed" : `Written · ${totalChanges} change${totalChanges === 1 ? "" : "s"}`, text: writeSuccessText(result) });
+      setConfigNotice({
+        tone: "ok",
+        title: result.unchanged ? "Nothing changed" : `Written · ${totalChanges} change${totalChanges === 1 ? "" : "s"}`,
+        text: writeSuccessText(result),
+        placement: "inline",
+      });
     } catch (failure) {
+      const stillOnApply = consumeStillOnApply();
       const apiFailure = describeFailure(failure);
       if (apiFailure.code === "config_conflict") await enterConflict(apiFailure, edits, false, sentMcpEdits);
-      else { reportFailure(apiFailure, "Couldn't write the profile"); void config.reload(); }
+      else {
+        if (stillOnApply) {
+          requestFocus((apiFailure.code === "config_read_only" || apiFailure.code === "config_locks_unknown") ? "readonly" : "retry");
+        }
+        reportFailure(apiFailure, "Couldn't write the profile", "inline");
+        void config.reloadNow();
+      }
     } finally {
       setBusy(null);
     }
@@ -166,7 +189,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
   const runPreview = async () => {
     if (busyRef.current !== null) return;
     if (!view || totalPending === 0 || blocked) {
-      setConfigNotice({ tone: "warn", title: invalid || mcpError ? "Fix the highlighted value" : "Nothing to preview", text: invalid || mcpError ? "Fix the highlighted value before previewing. Nothing is written." : "Change at least one managed value or stage an MCP server change first." });
+      setConfigNotice({ tone: "warn", title: invalid || mcpError ? "Fix the highlighted value" : "Nothing to preview", text: invalid || mcpError ? "Fix the highlighted value before previewing. Nothing is written." : "Change at least one managed value or stage an MCP server change first.", placement: "inline" });
       return;
     }
     setBusy("preview");
@@ -179,7 +202,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       setEdits(submittedEdits);
       setConflict(null);
     } catch (failure) {
-      reportFailure(failure, "Couldn't preview the change");
+      reportFailure(failure, "Couldn't preview the change", "inline");
     } finally {
       setBusy(null);
     }
@@ -336,13 +359,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
         <span>Config editing <b>{configEditingSummary(view.supported, own)}</b></span>
       </SummaryStrip>
       {config.error ? <p className="pw-error" role="alert" data-config-error="load">{config.error.message}</p> : null}
-      {notice ? (
-        <div data-config-error={notice.tone} role={notice.tone === "ok" ? "status" : "alert"}>
-          <Callout title={notice.title} tone={notice.tone}>
-            <p>{notice.text}</p>
-          </Callout>
-        </div>
-      ) : null}
+      {notice && notice.placement !== "inline" ? <ConfigNoticeBanner notice={notice} /> : null}
       {own.relevant ? <ConfigOwnershipCallouts own={own} /> : null}
       {!supported ? (
         <>
@@ -446,6 +463,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
           onError={setMcpError}
         />
       ) : null}
+      {notice?.placement === "inline" && (conflict || !preview || readOnly) ? <ConfigNoticeBanner notice={notice} inline noticeRef={inlineNoticeRef} /> : null}
       {conflict && !readOnly ? (
         <>
           <Callout title={`${fileLabel} changed on disk`} tone="alert" role="alert">
@@ -492,49 +510,19 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
           </Callout>
         </>
       ) : preview && !readOnly ? (
-        <>
-          <h3 className="pw-h">Preview changes</h3>
-          <div className="pw-box">
-            <b>{fileLabel}</b>
-            <p>
-              {preview.unchanged
-                ? "No change: the profile already has these values. Nothing would be written."
-                : `${[preview.changes.length > 0 ? `${preview.changes.length} managed key${preview.changes.length === 1 ? "" : "s"}` : null, (preview.mcp_changes?.length ?? 0) > 0 ? `${preview.mcp_changes?.length} MCP server change${preview.mcp_changes?.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ")} ${preview.changes.length + (preview.mcp_changes?.length ?? 0) === 1 ? "is" : "are"} pending. Nothing is written yet.`}
-            </p>
-            {preview.mcp_changes && preview.mcp_changes.length > 0 ? <McpPreviewTable changes={preview.mcp_changes} /> : null}
-            {preview.changes.length > 0 ? (
-              <div className="pw-table-wrap">
-                <table className="pw-table pw-preview-table" aria-label="Preview changes">
-                  <thead>
-                    <tr><th scope="col">Key</th><th scope="col">Profile before</th><th scope="col">Profile after</th><th scope="col">Effective before</th><th scope="col">Effective after</th></tr>
-                  </thead>
-                  <tbody>
-                    {preview.changes.map((change: ConfigChange) => (
-                      <tr key={change.key}>
-                        <th scope="row"><b>{view.managed_keys.find((entry) => entry.key === change.key)?.label ?? change.key}</b><small>{change.key}</small></th>
-                        <td data-label="Profile before">{changeText(change.before)}</td>
-                        <td data-label="Profile after"><b>{changeText(change.after)}</b></td>
-                        <td data-label="Effective before">{changeText(change.effective_before)}</td>
-                        <td data-label="Effective after">{changeText(change.effective_after)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
-            <div className="pw-tags">
-              <TonePill tone={preview.preserves_comments ? "good" : "muted"} label={preview.preserves_comments ? "Comments preserved" : "Comments not applicable (JSON)"} />
-              <TonePill tone="good" label="Unknown fields preserved" />
-            </div>
-            {preview.config.generation !== view.generation ? (
-              <p className="pw-muted">This preview was prepared against an older generation; apply will ask the service to re-check it.</p>
-            ) : null}
-          </div>
-          <div className="pw-controls">
-            <NativeButton size="sm" variant="primary" data-config-save busy={busy === "apply"} disabled={busy !== null || preview.unchanged || !preview.config.generation} onClick={() => void applyPreview(edits ?? pendingEdits, preview)}>Apply changes</NativeButton>
-            <NativeButton size="sm" disabled={busy !== null} onClick={discardPreview}>Discard preview</NativeButton>
-          </div>
-        </>
+        <ConfigPreviewSection
+          view={view}
+          fileLabel={fileLabel}
+          preview={preview}
+          busy={busy}
+          inlineNotice={notice?.placement === "inline" ? notice : null}
+          applyButtonRef={applyButtonRef}
+          inlineNoticeRef={inlineNoticeRef}
+          onApply={() => void applyPreview(edits ?? pendingEdits, preview)}
+          onApplyBlur={() => { if (busyRef.current === "apply") onApplyBlur(); }}
+          onApplyFocus={() => { if (busyRef.current === "apply") onApplyFocus(); }}
+          onDiscard={discardPreview}
+        />
       ) : null}
 
       {!editing && supported && !readOnly ? (
