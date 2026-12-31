@@ -1,7 +1,7 @@
-import { supportsVoiceFeature } from "../../voice";
+import { supportsVoiceFeature, VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
 import { SmartDictationSettings } from "./SmartDictationSettings";
-import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Loader2, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type {
   LiveTalkerProvider,
   PluginDescriptor,
@@ -10,7 +10,6 @@ import type {
   VoiceInputMode,
   VoiceRoutingMode,
 } from "../../../api/types";
-import { requireChiefChat, VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
 import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
@@ -26,8 +25,10 @@ import {
   ROUTING_MODE_OPTIONS,
   validateFastTalkerModel,
 } from "../state/voiceConfigOptions";
+import { InlineSaveErrorBanner } from "../ui/InlineSaveErrorBanner";
 import { PluginDetailChrome, PluginErrorBanner } from "../ui/PluginDetailChrome";
 import { useRetryRecoveryFocus } from "../ui/useRetryRecoveryFocus";
+import { useVoiceSaveFlow, type VoiceSaveControl } from "../ui/useVoiceSaveFlow";
 import { VoiceModelPacksSection } from "./VoiceModelPacksSection";
 
 export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescriptor | null }) {
@@ -39,7 +40,6 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const storeError = usePluginsStore((state) => state.error);
   const loadOverview = usePluginsStore((state) => state.loadOverview);
   const togglePlugin = usePluginsStore((state) => state.togglePlugin);
-  const saveVoiceConfig = usePluginsStore((state) => state.saveVoiceConfig);
   const loadVoiceStatus = usePluginsStore((state) => state.loadVoiceStatus);
   const liveKeyConfigured = useLiveVoiceCallStore((state) => state.keyConfigured);
   const liveStatusLoaded = useLiveVoiceCallStore((state) => state.liveStatusLoaded);
@@ -56,11 +56,45 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const [retainedFailure, setRetainedFailure] = useState<string | null>(null);
   const [statusRefreshing, setStatusRefreshing] = useState(false);
   const statusSectionRef = useRef<HTMLElement>(null), statusHeadingRef = useRef<HTMLHeadingElement>(null), refreshStatusRef = useRef<HTMLButtonElement>(null);
+  const liveSectionRef = useRef<HTMLElement>(null), liveHeadingRef = useRef<HTMLHeadingElement>(null);
+  const behaviorSectionRef = useRef<HTMLElement>(null), behaviorHeadingRef = useRef<HTMLHeadingElement>(null);
+  const engineSelectRef = useRef<HTMLButtonElement>(null), liveProviderSelectRef = useRef<HTMLButtonElement>(null), routingSelectRef = useRef<HTMLButtonElement>(null);
+  const fastModelInputRef = useRef<HTMLInputElement>(null), saveModelBtnRef = useRef<HTMLButtonElement>(null);
+  const modeSelectRef = useRef<HTMLButtonElement>(null), hotkeyInputRef = useRef<HTMLInputElement>(null), saveHotkeyBtnRef = useRef<HTMLButtonElement>(null);
+  const floatingPillRef = useRef<HTMLButtonElement>(null), ttsRepliesRef = useRef<HTMLButtonElement>(null), activeWindowRef = useRef<HTMLButtonElement>(null);
   const liveFailureRef = useRef<string | null>(null);
   const hotkeyInputId = useId();
   const hotkeyHintId = useId();
   const fastModelInputId = useId();
   const fastModelHintId = useId();
+
+  const controlRefFor = useCallback((control: VoiceSaveControl): RefObject<HTMLElement | null> => {
+    const map: Record<VoiceSaveControl, RefObject<HTMLElement | null>> = {
+      engine: engineSelectRef,
+      live_provider: liveProviderSelectRef,
+      routing_mode: routingSelectRef,
+      fast_model: saveModelBtnRef,
+      mode: modeSelectRef,
+      hotkey: saveHotkeyBtnRef,
+      floating_pill: floatingPillRef,
+      tts_replies: ttsRepliesRef,
+      include_active_window_default: activeWindowRef,
+    };
+    return map[control];
+  }, []);
+
+  const {
+    saveFailure,
+    retryingSave,
+    voiceSavePending,
+    pendingControl,
+    suppressedStoreError,
+    saveStatusNotice,
+    executeVoiceSave,
+    changeRouting,
+    retrySaveFailure,
+    dismissSaveFailure,
+  } = useVoiceSaveFlow({ voice, saving, controlRefFor, refreshLiveStatus, setLiveProvider });
 
   const refreshStatus = useCallback(async () => {
     setRetainedFailure(liveFailureRef.current);
@@ -92,22 +126,23 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
     void refreshLiveStatus(provider);
   }, [overviewLoaded, voice.live_provider, hydrateLiveProvider, refreshLiveStatus]);
 
-  const changeRouting = async (next: VoiceRoutingMode) => {
-    if (next === "chief_chat") requireChiefChat(true);
-    const call = useLiveVoiceCallStore.getState();
-    if (call.active) await call.stopCall();
-    const saved = await saveVoiceConfig({
-      ...voice, routing_mode: next, ...(next === "chief_chat" ? { live_provider: "local_hybrid" as const } : {}),
+  const updateField = (
+    control: VoiceSaveControl,
+    controlLabel: string,
+    targetEl: HTMLElement | null,
+    patch: Partial<VoiceConfig>,
+  ) => {
+    void executeVoiceSave({
+      control,
+      controlLabel,
+      targetEl,
+      buildPayload: (current) => ({ ...current, ...patch }),
     });
-    if (saved?.routing_mode === next) requireChiefChat(next === "chief_chat");
-  };
-
-  const updateField = (patch: Partial<VoiceConfig>) => {
-    void saveVoiceConfig({ ...voice, ...patch });
   };
 
   const handleHotkeySubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving || voiceSavePending || !overviewLoaded) return;
     const trimmed = hotkeyDraft.trim();
     const validationError = validateVoiceHotkey(trimmed);
     if (validationError) {
@@ -115,11 +150,18 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       return;
     }
     setHotkeyError(null);
-    void saveVoiceConfig({ ...voice, hotkey: trimmed });
+    const targetEl = document.activeElement === hotkeyInputRef.current ? hotkeyInputRef.current : saveHotkeyBtnRef.current;
+    void executeVoiceSave({
+      control: "hotkey",
+      controlLabel: "Global shortcut",
+      targetEl,
+      buildPayload: (current) => ({ ...current, hotkey: trimmed }),
+    });
   };
 
   const handleFastModelSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving || voiceSavePending || !overviewLoaded) return;
     const trimmed = fastModelDraft.trim();
     const validationError = validateFastTalkerModel(trimmed);
     if (validationError) {
@@ -127,14 +169,38 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       return;
     }
     setFastModelError(null);
-    const next: VoiceConfig = { ...voice };
-    if (trimmed) {
-      next.fast_talker_model = trimmed;
-    } else {
-      delete next.fast_talker_model;
-    }
-    void saveVoiceConfig(next);
+    const targetEl = document.activeElement === fastModelInputRef.current ? fastModelInputRef.current : saveModelBtnRef.current;
+    void executeVoiceSave({
+      control: "fast_model",
+      controlLabel: "Fast companion model",
+      targetEl,
+      buildPayload: (current) => {
+        const next: VoiceConfig = { ...current };
+        if (trimmed) next.fast_talker_model = trimmed;
+        else delete next.fast_talker_model;
+        return next;
+      },
+    });
   };
+
+  const renderSaveBanner = (
+    control: VoiceSaveControl,
+    targetLabel: string,
+    containerRef: RefObject<HTMLElement | null>,
+    fallbackRef: RefObject<HTMLHeadingElement | null>,
+  ) => (
+    <InlineSaveErrorBanner
+      message={saveFailure?.control === control ? saveFailure.message : null}
+      controlKey={control}
+      targetLabel={targetLabel}
+      retrying={retryingSave && saveFailure?.control === control}
+      containerRef={containerRef}
+      fallbackRef={fallbackRef}
+      recoveryTargetRef={controlRefFor(control)}
+      onRetry={retrySaveFailure}
+      onDismiss={dismissSaveFailure}
+    />
+  );
 
   const statusFailureMessage =
     voiceStatusError?.message ?? (statusRefreshing || !voiceStatus ? retainedFailure : null);
@@ -147,7 +213,12 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
     voice.enabled,
   );
 
-  const controlsDisabled = saving || !overviewLoaded;
+  const notLoaded = !overviewLoaded;
+  const saveBusy = (saving || voiceSavePending) && overviewLoaded;
+  const topStoreError =
+    voiceSavePending || (storeError && storeError === suppressedStoreError)
+      ? null
+      : storeError;
   const activeLiveProvider: LiveTalkerProvider = voice.live_provider ?? "local_hybrid";
   const voiceCopy = osVoiceCopy();
   const liveProviderOptions = buildLiveProviderOptions();
@@ -182,13 +253,15 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       badge="Built-in"
       descriptor={descriptor}
       enabled={voice.enabled}
-      saving={controlsDisabled}
+      saving={notLoaded}
+      toggleAriaDisabled={saveBusy}
       toggleLabel="Enable Streaming Voice"
       onToggle={(next) => {
         void togglePlugin("streaming_voice", next);
       }}
     >
-      <PluginErrorBanner message={storeError?.message} onRetry={() => void loadOverview()} />
+      {saveStatusNotice ? <span className="sr-only" role="status" aria-live="polite">{saveStatusNotice}</span> : null}
+      <PluginErrorBanner message={topStoreError?.message} onRetry={() => void loadOverview()} />
 
       <section ref={statusSectionRef} className="plugins-detail-card" aria-label="Speech engine and readiness">
         <div className="plugins-card-head">
@@ -209,15 +282,19 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           <div className="plugins-field">
             <label htmlFor="voice-engine-select">Speech engine</label>
             <NativeSelect
+              ref={engineSelectRef}
               id="voice-engine-select"
               ariaLabel="Speech engine"
               value={voice.engine}
-              disabled={controlsDisabled}
+              disabled={notLoaded}
+              ariaDisabled={saveBusy}
+              aria-busy={pendingControl === "engine" || undefined}
               options={ENGINE_OPTIONS}
-              onChange={(next) => updateField({ engine: next as VoiceEngineKind })}
+              onChange={(next) => updateField("engine", "Speech engine", engineSelectRef.current, { engine: next as VoiceEngineKind })}
             />
           </div>
         </div>
+        {renderSaveBanner("engine", "Speech engine", statusSectionRef, statusHeadingRef)}
 
         <div className="plugins-kv-grid">
           <div className="plugins-kv-item">
@@ -281,9 +358,9 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       {voice.enabled && !voiceStatusError && supportsVoiceFeature(voiceStatus, "smart_dictation")
         ? <SmartDictationSettings /> : null}
 
-      <section className="plugins-detail-card" aria-label="Full-duplex live voice and voice picker">
+      <section ref={liveSectionRef} className="plugins-detail-card" aria-label="Full-duplex live voice and voice picker">
         <div className="plugins-card-head">
-          <h2>Full-duplex live voice &amp; voice picker</h2>
+          <h2 ref={liveHeadingRef} tabIndex={-1}>Full-duplex live voice &amp; voice picker</h2>
           <StatusPill tone={liveBadge.tone} label={liveBadge.label} />
         </div>
 
@@ -292,21 +369,31 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           <div className="plugins-field">
             <label htmlFor="voice-live-provider-select">Live provider</label>
             <NativeSelect
+              ref={liveProviderSelectRef}
               id="voice-live-provider-select"
               ariaLabel="Live provider"
               value={activeLiveProvider}
-              disabled={controlsDisabled}
+              disabled={notLoaded}
+              ariaDisabled={saveBusy}
+              aria-busy={pendingControl === "live_provider" || undefined}
               options={liveProviderOptions}
               onChange={(next) => {
                 const provider = next as LiveTalkerProvider;
-                setLiveProvider(provider);
-                void saveVoiceConfig({ ...voice, live_provider: provider }).then((saved) => {
-                  if (saved) void refreshLiveStatus(saved.live_provider);
+                void executeVoiceSave({
+                  control: "live_provider",
+                  controlLabel: "Live provider",
+                  buildPayload: (current) => ({ ...current, live_provider: provider }),
+                  targetEl: liveProviderSelectRef.current,
+                  onSuccess: (saved) => {
+                    setLiveProvider(saved.live_provider);
+                    void refreshLiveStatus(saved.live_provider);
+                  },
                 });
               }}
             />
           </div>
         </div>
+        {renderSaveBanner("live_provider", "Live provider", liveSectionRef, liveHeadingRef)}
 
         <div className="voice-provider-status-row">
           <span>{liveProviderDetail}</span>
@@ -320,15 +407,19 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           <div className="plugins-field">
             <label htmlFor="voice-routing-mode-select">Voice routing mode</label>
             <NativeSelect
+              ref={routingSelectRef}
               id="voice-routing-mode-select"
               ariaLabel="Voice routing mode"
               value={voice.routing_mode ?? "fast_companion"}
-              disabled={controlsDisabled}
+              disabled={notLoaded}
+              ariaDisabled={saveBusy}
+              aria-busy={pendingControl === "routing_mode" || undefined}
               options={ROUTING_MODE_OPTIONS}
               onChange={(next) => void changeRouting(next as VoiceRoutingMode)}
             />
           </div>
         </div>
+        {renderSaveBanner("routing_mode", "Voice routing mode", liveSectionRef, liveHeadingRef)}
 
         {voice.routing_mode === "chief_chat" ? (
           <p className="field-hint">Voice Agent uses the model selected in your Chief of Staff chat.</p>
@@ -337,11 +428,14 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           <div className="plugins-field">
             <label htmlFor={fastModelInputId}>Fast companion model</label>
             <input
+              ref={fastModelInputRef}
               id={fastModelInputId}
               className="mono"
               type="text"
               value={fastModelDraft}
-              disabled={controlsDisabled}
+              disabled={notLoaded}
+              readOnly={saveBusy}
+              aria-disabled={saveBusy || undefined}
               aria-describedby={fastModelHintId}
               aria-invalid={fastModelError ? true : undefined}
               placeholder="Auto (fastest connected model)"
@@ -351,7 +445,16 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
               }}
             />
           </div>
-          <Button type="submit" tone="primary" small busy={saving} disabled={!overviewLoaded}>
+          <Button
+            ref={saveModelBtnRef}
+            type="submit"
+            tone="primary"
+            small
+            icon={pendingControl === "fast_model" ? <Loader2 size={16} className="spin" aria-hidden /> : undefined}
+            aria-disabled={saveBusy || undefined}
+            aria-busy={pendingControl === "fast_model" || undefined}
+            disabled={notLoaded}
+          >
             Save model
           </Button>
         </form>
@@ -364,6 +467,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             {fastModelError}
           </p>
         ) : null}
+        {renderSaveBanner("fast_model", "Fast companion model", liveSectionRef, liveHeadingRef)}
 
         </>}
         <VoicePickerContent title="Curated voices" voiceEnabled={voice.enabled} />
@@ -371,30 +475,37 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
 
       <VoiceModelPacksSection />
 
-      <section className="plugins-detail-card" aria-label="Shortcut and behavior">
-        <h2>Shortcut &amp; capture behavior</h2>
+      <section ref={behaviorSectionRef} className="plugins-detail-card" aria-label="Shortcut and behavior">
+        <h2 ref={behaviorHeadingRef} tabIndex={-1}>Shortcut &amp; capture behavior</h2>
         <div className="plugins-form-row">
           <div className="plugins-field">
             <label htmlFor="voice-mode-select">Voice mode</label>
             <NativeSelect
+              ref={modeSelectRef}
               id="voice-mode-select"
               ariaLabel="Voice mode"
               value={voice.mode ?? "dictation"}
-              disabled={controlsDisabled}
+              disabled={notLoaded}
+              ariaDisabled={saveBusy}
+              aria-busy={pendingControl === "mode" || undefined}
               options={MODE_OPTIONS}
-              onChange={(next) => updateField({ mode: next as VoiceInputMode })}
+              onChange={(next) => updateField("mode", "Voice mode", modeSelectRef.current, { mode: next as VoiceInputMode })}
             />
           </div>
         </div>
+        {renderSaveBanner("mode", "Voice mode", behaviorSectionRef, behaviorHeadingRef)}
         <form className="plugins-form-row" onSubmit={handleHotkeySubmit}>
           <div className="plugins-field">
             <label htmlFor={hotkeyInputId}>Global &amp; in-app shortcut</label>
             <input
+              ref={hotkeyInputRef}
               id={hotkeyInputId}
               className="mono"
               type="text"
               value={hotkeyDraft}
-              disabled={controlsDisabled}
+              disabled={notLoaded}
+              readOnly={saveBusy}
+              aria-disabled={saveBusy || undefined}
               aria-describedby={hotkeyHintId}
               aria-invalid={hotkeyError ? true : undefined}
               placeholder={voiceCopy.hotkeyPlaceholder}
@@ -404,7 +515,16 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
               }}
             />
           </div>
-          <Button type="submit" tone="primary" small busy={saving} disabled={!overviewLoaded}>
+          <Button
+            ref={saveHotkeyBtnRef}
+            type="submit"
+            tone="primary"
+            small
+            icon={pendingControl === "hotkey" ? <Loader2 size={16} className="spin" aria-hidden /> : undefined}
+            aria-disabled={saveBusy || undefined}
+            aria-busy={pendingControl === "hotkey" || undefined}
+            disabled={notLoaded}
+          >
             Save shortcut
           </Button>
         </form>
@@ -417,38 +537,48 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             {hotkeyError}
           </p>
         ) : null}
+        {renderSaveBanner("hotkey", "Global shortcut", behaviorSectionRef, behaviorHeadingRef)}
 
         <div className="setting-list">
           <div className="setting-line">
             <ToggleSwitch
+              ref={floatingPillRef}
               className="pg-toggle-row"
               label="Floating Voice Pill"
               description="Show the compact floating voice indicator while dictating."
               checked={voice.floating_pill}
-              disabled={controlsDisabled}
-              onChange={(checked) => updateField({ floating_pill: checked })}
+              disabled={notLoaded}
+              ariaDisabled={saveBusy}
+              onChange={(checked) => updateField("floating_pill", "Floating Voice Pill", floatingPillRef.current, { floating_pill: checked })}
             />
           </div>
+          {renderSaveBanner("floating_pill", "Floating Voice Pill", behaviorSectionRef, behaviorHeadingRef)}
           <div className="setting-line">
             <ToggleSwitch
+              ref={ttsRepliesRef}
               className="pg-toggle-row"
               label="Spoken replies"
               description={spokenHint}
               checked={voice.tts_replies}
-              disabled={controlsDisabled || (!canSpeak && !voice.tts_replies)}
-              onChange={(checked) => updateField({ tts_replies: checked })}
+              disabled={notLoaded || (pendingControl !== "tts_replies" && !canSpeak && !voice.tts_replies)}
+              ariaDisabled={saveBusy}
+              onChange={(checked) => updateField("tts_replies", "Spoken replies", ttsRepliesRef.current, { tts_replies: checked })}
             />
           </div>
+          {renderSaveBanner("tts_replies", "Spoken replies", behaviorSectionRef, behaviorHeadingRef)}
           <div className="setting-line">
             <ToggleSwitch
+              ref={activeWindowRef}
               className="pg-toggle-row"
               label="Include active window by default"
               description={`Attach the frontmost app and window name as context (${voiceCopy.excludedContextNote} are always excluded).`}
               checked={voice.include_active_window_default}
-              disabled={controlsDisabled}
-              onChange={(checked) => updateField({ include_active_window_default: checked })}
+              disabled={notLoaded}
+              ariaDisabled={saveBusy}
+              onChange={(checked) => updateField("include_active_window_default", "Include active window by default", activeWindowRef.current, { include_active_window_default: checked })}
             />
           </div>
+          {renderSaveBanner("include_active_window_default", "Include active window by default", behaviorSectionRef, behaviorHeadingRef)}
         </div>
       </section>
     </PluginDetailChrome>
