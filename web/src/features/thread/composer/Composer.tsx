@@ -130,7 +130,8 @@ export function Composer({
   const history = useMemo(() => promptHistory(log?.items ?? []), [log]);
   const { stopping, stoppedRun, stop } = useStopRun(thread, setError);
   const busy = thread.active_run !== null;
-  const canSteer = engine?.capabilities.steer === true && !attachments.some((file) => file.snapshot);
+  const hasSnapshots = attachments.some((file) => file.snapshot);
+  const canSteer = engine?.capabilities.steer === true && !hasSnapshots;
   const crew = useComposerCrew(thread, side, busy, setError);
   const gate = useEngineGate(thread, engine, setError);
   const outbound = useMemo(() => promptWithChips(draft, chips), [draft, chips]);
@@ -221,7 +222,11 @@ export function Composer({
   // The draft is kept while the Orbyn service does not answer, and sending waits for it.
   const serviceDown = useConnectionKind() !== null;
   const compacting = useCompacting(thread);
-  const ready = outbound !== "" && !sending && !uploading && !transcripts.reading && overBy === 0 && !serviceDown && !compacting && !pasteGuard.hasPending;
+  const approvals = useWorkspace((state) => state.approvals.data);
+  const pendingHere = useMemo(() => (approvals ?? []).filter((a) => a.thread_id === thread.id), [approvals, thread.id]);
+  const hasTypedDraft = draft.trim() !== "";
+  const pendingDraft = { hasTypedDraft, chips, hasSnapshots, hasFiles: attachments.some((f) => !f.snapshot) || uploading, hasTranscripts: transcripts.ids.length > 0 || transcripts.reading, steering: busy && canSteer && defaultSteer && !(thread.engine === "orbyn-harness" && attachments.length > 0) };
+  const ready = outbound !== "" && (pendingHere.length !== 1 || hasTypedDraft) && !sending && !uploading && !transcripts.reading && overBy === 0 && !serviceDown && !compacting && !pasteGuard.hasPending;
   const hostLine = useHostLine(thread.engine, engine?.name ?? thread.engine, engine?.instance_of);
   const harness = useHarnessChatStatus(thread, engine, error);
   const harnessDisabled = harness?.status.disabled === true;
@@ -230,12 +235,6 @@ export function Composer({
   const reloadQueue = queue.reload;
   const runId = thread.active_run?.id ?? null;
   useQueueReload(thread.id, runId, reloadQueue);
-
-  const approvals = useWorkspace((state) => state.approvals.data);
-  const pendingHere = useMemo(
-    () => (approvals ?? []).filter((approval) => approval.thread_id === thread.id),
-    [approvals, thread.id],
-  );
   const goal = useCrewGoalEntry({
     thread, draft, teamReady: crew.teamReady, bots: crew.mentionBots, sending, setSending, beforeSend, onSendFailed, setError,
     waiting: busy || pendingHere.length > 0 || compacting,
@@ -495,7 +494,7 @@ export function Composer({
               snapshotCapturing={snapshot.capturing}
               attachments={attachments}
               overBy={overBy}
-              pendingNotice={pendingDeclineNotice(pendingHere.length, Boolean(engine?.capabilities.decline_feedback))}
+              pendingNotice={pendingDeclineNotice(pendingHere.length, Boolean(engine?.capabilities.decline_feedback), pendingDraft)}
               voiceShelf={
                 <>
                   {speechReview}
@@ -511,7 +510,7 @@ export function Composer({
               onRemoveSnapshotText={removeSnapshotText}
             />
             <span id={thread.lifecycle?.relation === "side_chat" ? "side-composer-help" : "composer-help"} className="sr-only">
-              {composerHelpText(pendingHere.length, Boolean(engine?.capabilities.decline_feedback))}
+              {composerHelpText(pendingHere.length, Boolean(engine?.capabilities.decline_feedback), pendingDraft)}
             </span>
             <ComposerBar
               followUp={pendingHere.length > 1 ? "Review pending requests" : pendingHere.length === 1 ? "Decline and reply" : defaultSteer && canSteer ? "Steer" : "Queue"}

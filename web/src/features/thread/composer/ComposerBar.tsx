@@ -237,7 +237,7 @@ export function ComposerBar({
             ) : null}
             {showVoiceStart ? (
               <ComposerStartVoiceButton threadId={thread.id} disabled={serviceDown} />
-            ) : !busy || draft.trim() || canSend || pasteReviewBlocked ? (
+            ) : !busy || draft.trim() || (followUp === "Decline and reply" && hasPendingAttachments) || canSend || pasteReviewBlocked ? (
               <button
                 type="submit"
                 className={busy ? "send-btn queue-btn" : "send-btn"}
