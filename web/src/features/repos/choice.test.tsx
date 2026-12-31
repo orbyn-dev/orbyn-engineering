@@ -53,11 +53,40 @@ it("draws the chooser with the primary selected, switches on a pick and checks t
   render(<Harness />);
   const chip = await screen.findByRole("button", { name: "Repository: app" });
   await user.click(chip);
-  expect(screen.getByRole("menuitem", { name: "app" }).querySelector('[data-selected-check="true"]')).not.toBeNull();
-  expect(screen.getByRole("menuitem", { name: "planner" }).querySelector('[data-selected-check="true"]')).toBeNull();
-  await user.click(screen.getByRole("menuitem", { name: "planner" }));
-  expect(await screen.findByRole("button", { name: "Repository: planner" })).toBeVisible();
+  const appItem = screen.getByRole("menuitemradio", { name: "app" });
+  const plannerItem = screen.getByRole("menuitemradio", { name: "planner" });
+  expect(appItem).toHaveAttribute("aria-checked", "true");
+  expect(appItem.querySelector('[data-selected-check="true"]')).not.toBeNull();
+  expect(plannerItem).toHaveAttribute("aria-checked", "false");
+  expect(plannerItem.querySelector('[data-selected-check="true"]')).toBeNull();
+  await user.click(plannerItem);
+  const switchedChip = await screen.findByRole("button", { name: "Repository: planner" });
+  expect(switchedChip).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("planner");
+  await user.click(switchedChip);
+  expect(screen.getByRole("menuitemradio", { name: "planner" })).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByRole("menuitemradio", { name: "app" })).toHaveAttribute("aria-checked", "false");
+});
+
+it("exposes Not trusted as an accessible description on untrusted repositories and supports arrow navigation", async () => {
+  const user = userEvent.setup();
+  setReposApi(createReposMock({ threads: { t: [repo("p", "app"), repo("tools", "Tools", { trusted: false })] } }));
+  render(<Harness />);
+  await user.click(await screen.findByRole("button", { name: "Repository: app" }));
+
+  const appItem = screen.getByRole("menuitemradio", { name: "app" });
+  const toolsItem = screen.getByRole("menuitemradio", { name: "Tools" });
+  expect(appItem).toHaveAttribute("aria-checked", "true");
+  expect(appItem).not.toHaveAttribute("aria-describedby");
+  expect(appItem).toHaveAccessibleDescription("");
+  expect(toolsItem).toHaveAttribute("aria-checked", "false");
+  expect(toolsItem).toHaveAccessibleDescription("Not trusted");
+  expect(appItem).toHaveFocus();
+
+  await user.keyboard("{ArrowDown}");
+  expect(toolsItem).toHaveFocus();
+  await user.keyboard("{ArrowUp}");
+  expect(appItem).toHaveFocus();
 });
 
 it("shows nothing of the old thread's repositories while the next thread's read is on its way", async () => {

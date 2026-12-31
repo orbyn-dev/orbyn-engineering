@@ -89,7 +89,7 @@ export function RepoGitMenu({ threadId, repo, onChanged }: { threadId: string; r
   const items: ContextMenuItem[] = [
     { id: "commit", label: "Commit…", disabled: !repo.trusted, onSelect: () => { setText(""); setOpen("commit"); } },
     { id: "push", label: "Push", disabled: !repo.trusted, onSelect: () => { void quick({ kind: "push" }); } },
-    ...(pull ? [{ id: "pull", label: `Pull request #${Number(pull.number)}`, disabled: true, shortcut: STATE_WORDS[pull.state] ?? plain(pull.state), onSelect: () => {} }] : []),
+    ...(pull ? [{ id: "pull", label: `Pull request #${Number(pull.number)}`, disabled: true, description: STATE_WORDS[pull.state] ?? plain(pull.state), onSelect: () => {} }] : []),
     ...(isOpen ? [
       { id: "review", label: "Review…", disabled: !repo.trusted, onSelect: () => setOpen("review") },
       { id: "merge", label: "Merge…", disabled: !repo.trusted, onSelect: () => setOpen("merge") },
