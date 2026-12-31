@@ -1,10 +1,11 @@
 import { Bell, Eye, Info, MapPin, Shield, Sun, Type, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { ApiFailure } from "../../../api/client";
 import { canSendPersonKey } from "../../../api/personKey";
 import { useAsync } from "../../../lib/useAsync";
 import { IconButton } from "../../../ui/controls";
+import { tabKeys } from "../../../ui/tabKeys";
 import { useEscapeClose } from "../../../ui/useEscapeClose";
 import type { Device } from "../contract";
 import { plain } from "../model";
@@ -34,6 +35,8 @@ const TABS: readonly { id: ToolTab; label: string; icon: ReactNode }[] = [
   { id: "permissions", label: "Permissions", icon: <Shield size={14} aria-hidden /> },
   { id: "push", label: "Push", icon: <Bell size={14} aria-hidden /> },
 ];
+
+const TABLIST_STYLE = { display: "flex", alignItems: "center", gap: 2 } as const;
 
 const labelOf = (tab: ToolTab): string => TABS.find((one) => one.id === tab)?.label ?? "Device tools";
 
@@ -175,6 +178,14 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
     return deviceToolsApi().push(device.id, { app, payload });
   }, [device.id]);
 
+  const handleTabListKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    tabKeys(event, (at) => {
+      const next = TABS[at];
+      if (next) setTab(next.id);
+    });
+  };
+
   const panes = state ? (
     tab === "appearance" ? <AppearancePane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
     : tab === "text" ? <TextPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
@@ -186,21 +197,22 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
 
   return (
     <section ref={drawerRef} className={floating ? "dt-drawer dt-drawer-floating" : "dt-drawer"} role="region" aria-label="Device tools">
-      <div className="dt-tabs" role="tablist" aria-label="Device tools tabs">
-        {view === "tools" ? TABS.map((one) => (
+      <div className="dt-tabs">
+        {view === "tools" ? <div role="tablist" aria-label="Device tools tabs" style={TABLIST_STYLE} onKeyDown={handleTabListKeyDown}>{TABS.map((one) => (
           <button
             key={one.id}
             type="button"
             role="tab"
             className="dt-tab"
             aria-selected={tab === one.id}
+            tabIndex={tab === one.id ? 0 : -1}
             aria-label={one.label}
             title={one.label}
             onClick={() => setTab(one.id)}
           >
             {one.icon}
           </button>
-        )) : null}
+        ))}</div> : null}
         <span className="dt-spacer" />
         <b className="dt-name">{view === "platforms" ? "Platforms" : labelOf(tab)}</b>
         {view === "platforms" ? (

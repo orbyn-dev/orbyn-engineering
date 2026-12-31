@@ -23,7 +23,31 @@ use crate::store::crew_maintenance::{
 };
 use crate::util::now;
 
+mod autonomous;
+mod autonomous_helpers;
+#[cfg(test)]
+mod autonomous_pilot_support;
+#[cfg(test)]
+mod autonomous_pilot_tests;
+mod continuous;
+mod executors;
+mod hooks;
+#[cfg(test)]
+mod production_automation_tests;
+#[cfg(test)]
+mod six_workflows_production_e2e_tests;
+#[cfg(test)]
+mod six_workflows_support;
+#[cfg(test)]
+#[path = "tests/six_workflows_target_tests.rs"]
+mod six_workflows_target_tests;
+#[cfg(test)]
+mod six_workflows_tests;
 mod verification;
+mod workflows_bridge;
+
+pub use autonomous::MaintenanceContextOverrides;
+pub use workflows_bridge::is_revision_evidence_current;
 
 #[cfg(test)]
 mod tests;
@@ -82,9 +106,13 @@ impl Core {
     pub fn crew_maintenance_state(&self, project_id: &str) -> Result<CrewMaintenanceState> {
         self.maintenance_access(project_id)?;
         let features = self.store.list_crew_feature_health(project_id)?;
+        let policy = self.store.get_maintenance_policy(project_id)?;
+        let jobs = self.store.list_maintenance_jobs(project_id)?;
         Ok(CrewMaintenanceState {
             project_id: project_id.to_owned(),
             features,
+            policy,
+            jobs,
         })
     }
 
@@ -228,6 +256,7 @@ impl Core {
                 affected.push(updated);
             }
         }
+        self.hook_features_marked_at_risk(project_id, changed_paths, &affected);
         Ok(affected)
     }
 
@@ -262,7 +291,8 @@ impl Core {
         }
 
         let ts = now();
-        self.store
+        let updated = self
+            .store
             .record_crew_feature_revalidation(RevalidateFeatureParams {
                 project_id,
                 feature_id,
@@ -270,7 +300,9 @@ impl Core {
                 passed,
                 evidence_uri: clean_uri.as_deref(),
                 checked_at: &ts,
-            })
+            })?;
+        self.hook_feature_revalidation(project_id, &updated, &rev, passed);
+        Ok(updated)
     }
 
     /// Requests authorization for a bounded repair proposal on an `Invalidated`/`AtRisk` feature.
@@ -404,9 +436,13 @@ impl Core {
         let features = self
             .store
             .set_all_crew_feature_watchers_enabled(project_id, enabled, "person", &ts)?;
+        let policy = self.store.get_maintenance_policy(project_id)?;
+        let jobs = self.store.list_maintenance_jobs(project_id)?;
         Ok(CrewMaintenanceState {
             project_id: project_id.to_owned(),
             features,
+            policy,
+            jobs,
         })
     }
 
@@ -420,7 +456,10 @@ impl Core {
         if affected_files.is_empty() {
             return Ok(Vec::new());
         }
-        self.mark_features_at_risk_for_change(project_id, affected_files, &[], &[])
+        let affected =
+            self.mark_features_at_risk_for_change(project_id, affected_files, &[], &[])?;
+        self.hook_semantic_drift(project_id, affected_files, &affected);
+        Ok(affected)
     }
 
     /// Live design frame-change drift producer: changed orbyn-designs frame ids challenge
@@ -470,6 +509,7 @@ impl Core {
             orbyn_contracts::RoutineTriggerKind::DesignChange,
             &revision,
         )?;
+        self.hook_design_frames(project_id, &changed_frames, &revision);
         Ok(affected)
     }
 
@@ -513,55 +553,48 @@ impl Core {
             orbyn_contracts::RoutineTriggerKind::DependencyUpdate,
             &revision,
         )?;
+        self.hook_dependency_change(project_id, &key, &revision);
         Ok(affected)
     }
 }
 
-/// Stable dedup identity for one design frame at one revision, hashed so every bounded frame
-/// and revision pair stays within the observation's dedup key length.
 fn design_frame_dedup_key(frame: &str, revision: &str) -> String {
     let digest = crate::util::sha256_hex(format!("{frame}\0{revision}").as_bytes());
     format!("design_drift:{}", &digest[..32])
 }
 
-/// Manifest and lockfile paths a dependency update can affect, by tracker ecosystem.
-/// Unknown ecosystems use the common lockfiles so a watched feature bound to one is not missed.
 fn dependency_manifest_paths(ecosystem: Option<&str>) -> Vec<String> {
-    let normalized = ecosystem.map(str::trim).map(str::to_ascii_lowercase);
-    let paths: &[&str] = match normalized.as_deref() {
-        Some("cargo" | "rust") => &["Cargo.toml", "Cargo.lock"],
-        Some("npm" | "node" | "javascript") => &[
-            "package.json",
-            "package-lock.json",
-            "pnpm-lock.yaml",
-            "yarn.lock",
-        ],
+    const ALL: &[&str] = &[
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "pyproject.toml",
+        "requirements.txt",
+        "poetry.lock",
+        "go.mod",
+        "go.sum",
+        "Gemfile",
+        "Gemfile.lock",
+        "composer.json",
+        "composer.lock",
+    ];
+    let norm = ecosystem.map(str::trim).map(str::to_ascii_lowercase);
+    let paths: &[&str] = match norm.as_deref() {
+        Some("cargo" | "rust") => &ALL[..2],
+        Some("npm" | "node" | "javascript") => &ALL[2..6],
         Some("pip" | "pypi" | "python") => &[
             "pyproject.toml",
             "requirements.txt",
             "poetry.lock",
             "uv.lock",
         ],
-        Some("go" | "gomod") => &["go.mod", "go.sum"],
-        Some("bundler" | "rubygems" | "ruby") => &["Gemfile", "Gemfile.lock"],
-        Some("composer") => &["composer.json", "composer.lock"],
-        _ => &[
-            "Cargo.toml",
-            "Cargo.lock",
-            "package.json",
-            "package-lock.json",
-            "pnpm-lock.yaml",
-            "yarn.lock",
-            "pyproject.toml",
-            "requirements.txt",
-            "poetry.lock",
-            "go.mod",
-            "go.sum",
-            "Gemfile",
-            "Gemfile.lock",
-            "composer.json",
-            "composer.lock",
-        ],
+        Some("go" | "gomod") => &ALL[9..11],
+        Some("bundler" | "rubygems" | "ruby") => &ALL[11..13],
+        Some("composer") => &ALL[13..15],
+        _ => ALL,
     };
-    paths.iter().map(|path| (*path).to_owned()).collect()
+    paths.iter().map(|p| (*p).to_owned()).collect()
 }

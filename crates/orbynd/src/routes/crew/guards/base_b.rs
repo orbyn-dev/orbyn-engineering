@@ -150,6 +150,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/futures/rehearsal",
+        "Crew Futures: person key, local only, Preview, run a bounded disposable SQLite future-state rehearsal",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/futures/{experiment}/start",
         "Crew Futures: person key, local only, Preview, start only the matching frozen input",
     ),
@@ -167,6 +172,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/futures/{experiment}",
         "Crew Futures: person key, local only, Preview, delete a stopped experiment belonging to this project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/time-machine/replay",
+        "core crew_time_machine_replay: Preview, person transport, trusted Git project, bounded disposable clone replay with zero source history mutation; local only",
     ),
     (
         "PUT",
@@ -242,6 +252,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
         "core crew_attach_decision_evidence: Preview, person transport, trusted project, revision-bound evidence attachment, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
+        "core crew_decision_intent_debug: Preview, person transport, trusted project, strictly read-only architectural intent investigation with human_amendment_required=true and zero mutation; local only",
     ),
     (
         "DELETE",
@@ -412,6 +427,31 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/maintenance/design-frames",
         "core record_design_frame_change: Preview, person transport, trusted project, bounded secret-screened frame list and revision, marks only matching watched features AtRisk, records per-frame DesignDrift observations and routes DesignChange routines without bypassing approval or quiet hours; local only",
+    ),
+    (
+        "PUT",
+        "/api/crew/projects/{id}/maintenance/policy",
+        "core set_autonomous_maintenance_policy: Preview, person transport, trusted project, validates policy limits before save and cancels active jobs when paused, revoked, or off; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/pause",
+        "core pause_autonomous_maintenance: Preview, person transport, trusted project, emergency pause updates policy hold and cancels active autonomous jobs; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/revoke",
+        "core revoke_autonomous_maintenance: Preview, person transport, trusted project, emergency revocation permanently blocks dispatch and cancels active jobs; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/trigger",
+        "core trigger_autonomous_maintenance: Preview, person transport, trusted project, policy-gated dispatch with deduplication, hold deferral, and repair cap enforcement; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/complexity",
+        "core crew_reality_evaluate_complexity: Preview, person transport, trusted project, read-only complexity evaluation with tri-state verdict and human_adoption_required preserved; local only",
     ),
     (
         "POST",

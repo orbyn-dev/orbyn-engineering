@@ -411,14 +411,9 @@ impl EngineDriver for OrbynHarnessDriver {
         let host: Arc<dyn HostPort> = if !admitted.plan.tools_permitted {
             Arc::new(NoToolsHost)
         } else {
+            let data_dir = super::service_data_dir(&spec);
             match self.store.thread(&spec.thread_id) {
                 Ok(thread) if coding_policy.is_coding_active() => {
-                    let data_dir = spec.confine.as_ref().map(|c| c.data.clone()).or_else(|| {
-                        spec.run_dir
-                            .parent()
-                            .and_then(Path::parent)
-                            .map(Path::to_path_buf)
-                    });
                     let coding_host: Arc<dyn HostPort> = Arc::new(coding::CodingHostPort::new(
                         Arc::clone(&self.store),
                         thread.project_id.clone(),
@@ -459,13 +454,16 @@ impl EngineDriver for OrbynHarnessDriver {
                     );
                     Arc::new(crew::LeadCrewHostPort(coding_host, crew_host))
                 }
-                Ok(thread) => Arc::new(ReadOnlyHostPort::new(
-                    Arc::clone(&self.store),
-                    thread.project_id,
-                    spec.run_id.clone(),
-                    spec.thread_id.clone(),
-                    spec.checkout.clone(),
-                )),
+                Ok(thread) => Arc::new(
+                    ReadOnlyHostPort::new(
+                        Arc::clone(&self.store),
+                        thread.project_id,
+                        spec.run_id.clone(),
+                        spec.thread_id.clone(),
+                        spec.checkout.clone(),
+                    )
+                    .with_data_dir(data_dir),
+                ),
                 Err(_) => Arc::new(NoToolsHost),
             }
         };

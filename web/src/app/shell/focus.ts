@@ -57,6 +57,31 @@ export function useToastClearance(key: string) {
   }, [key]);
 }
 
+function resetDocumentScroll() {
+  const scroller = document.scrollingElement;
+  if (scroller && scroller.scrollTop > 0) scroller.scrollTop = 0;
+  if (document.documentElement.scrollTop > 0) document.documentElement.scrollTop = 0;
+  if (document.body && document.body.scrollTop > 0) document.body.scrollTop = 0;
+  if (window.scrollY > 0) {
+    try {
+      window.scrollTo?.(window.scrollX || 0, 0);
+    } catch {
+      // Ignore environments where window.scrollTo is unimplemented or throws.
+    }
+  }
+}
+
+function revealOutsideViewport(target: HTMLElement) {
+  const rect = target.getBoundingClientRect();
+  const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
+  if (rect.height <= 0 || viewportHeight <= 0) return;
+  if (rect.top < 0) {
+    target.scrollIntoView?.({ block: "start", inline: "nearest" });
+  } else if (rect.bottom > viewportHeight && rect.top > 0) {
+    target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
+}
+
 /** Moves focus into the new screen, so keyboard and screen reader users follow it. */
 export function useRouteFocus(
   routeKey: string,
@@ -163,6 +188,10 @@ export function useRouteFocus(
     const preserveInboxScroll =
       (routeKey === "#/crew/inbox" || routeKey.startsWith("#/crew/inbox?")) &&
       root.hasAttribute("data-inbox-scroll-restored");
-    if (!preserveInboxScroll) root.scrollTop = 0;
+    if (!preserveInboxScroll) {
+      root.scrollTop = 0;
+      resetDocumentScroll();
+      if (target && target !== root) revealOutsideViewport(target);
+    }
   }, [routeKey, routeName, ready, main, coveredKey]);
 }

@@ -575,3 +575,24 @@ it("does not collapse prefix traps, genuine follow-ups, extra free-text after a 
   expect(r5.container.querySelectorAll("fieldset")).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Submit answers" })).toBeDisabled();
 });
+
+it("resets the question file input after an upload refusal so the same file can be retried while preserving typed answers", async () => {
+  const user = userEvent.setup();
+  renderCard();
+  const followup = await screen.findByRole("group", { name: "Choose **follow-up**." });
+  const text = within(followup).getByRole("textbox");
+  await user.type(text, "Keep answer");
+  const picker = screen.getByLabelText("Attach a file to Choose **follow-up**.") as HTMLInputElement;
+  const file = new File(["trace"], "retry.txt", { type: "text/plain" });
+  mock.fail("/api/threads/t/attachments", 1, 413, "file_too_large", "File is too large.");
+  await user.upload(picker, file);
+  expect(await screen.findByText(/Couldn't attach that file/)).toBeVisible();
+  expect(picker.value).toBe("");
+  expect(text).toHaveValue("Keep answer");
+
+  await user.upload(picker, file);
+  expect(await screen.findByText("retry.txt")).toBeVisible();
+  expect(wire().filter((call) => call.path.startsWith("/api/threads/t/attachments"))).toHaveLength(2);
+  expect(picker.value).toBe("");
+  expect(text).toHaveValue("Keep answer");
+});

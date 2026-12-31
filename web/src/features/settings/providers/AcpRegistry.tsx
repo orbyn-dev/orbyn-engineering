@@ -1,5 +1,5 @@
 import { AlertTriangle, CloudOff, Copy, ExternalLink, KeyRound, LogOut, RefreshCw, Search } from "lucide-react";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import {
   acpAgentAuthLogin,
@@ -22,11 +22,9 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 import { Empty, Loading } from "../../../product/ui/states";
 import { NativeButton, StatusPill } from "../../../ui/native";
 import { useEngineUpdates } from "./engineUpdates";
-import { BackBar } from "./ProviderViews";
+import { BackBar, formatRegistryClock, staleRegistryAlert, staleRegistryCaption, useRegistryRetryFocus } from "./ProviderViews";
 import "../engineHost/engineHost.css";
 import "./providersUnified.css";
-
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
 /** How an entry installs, as the row says it: what runs, and when anything is downloaded. */
 const HOW: Record<string, { pill: string; line: string }> = {
@@ -360,35 +358,73 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
   const [text, setText] = useState("");
   const [removing, setRemoving] = useState<AcpRegistryEntry | null>(null);
   const [openAuthId, setOpenAuthId] = useState<string | null>(null);
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [updatingIds, setUpdatingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const updatingRef = useRef(new Set<string>());
   const [updateErrors, setUpdateErrors] = useState<Record<string, string>>({});
   const offline = useConnection((state) => state.offline);
   const engines = useWorkspace((state) => state.engines.data);
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
   const pushToast = useUi((state) => state.pushToast);
   const running = useEngineUpdates((state) => state.running);
-  const [installing, setInstalling] = useState<string | null>(null);
+  const [installingIds, setInstallingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const installingRef = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const staleNoteId = useId();
+  const reloadingRef = useRef(false);
   const loadedAt = useRef<number | null>(null);
   const found = useAsync("acp-registry", async (signal) => {
     const entries = await listRegistry("", signal);
     loadedAt.current = Date.now();
     return entries;
   }, { keep: true });
+  const { reload: reloadFound, refreshing: foundRefreshing } = found;
+  const triggerReload = useCallback(() => {
+    if (reloadingRef.current || foundRefreshing) return;
+    reloadingRef.current = true;
+    void reloadFound().finally(() => { reloadingRef.current = false; });
+  }, [reloadFound, foundRefreshing]);
+  const isRegistryError = !offline && found.status === "error";
+  const hasStaleRegistry = isRegistryError && found.data !== null;
+  const { refreshProps, retryProps } = useRegistryRetryFocus({
+    isError: isRegistryError, busy: found.refreshing, error: found.error, onRetry: triggerReload, onRefresh: triggerReload,
+  });
   const needle = text.trim().toLowerCase();
   const rows = (found.data ?? []).filter((entry) => `${entry.name} ${entry.description}`.toLowerCase().includes(needle));
   const install = async (entry: AcpRegistryEntry) => {
-    setInstalling(entry.id);
+    if (offline || useConnection.getState().offline || installingRef.current.has(entry.id)) return;
+    installingRef.current.add(entry.id);
+    setInstallingIds(new Set(installingRef.current));
     try {
       await addRegistryEntry(entry.id, entry.installable[0]);
       await refreshEngines();
+      if (!mounted.current) return;
       found.reload();
       pushToast(`${entry.name} installed`);
     } catch (failure) {
+      if (!mounted.current) return;
       pushToast(`Couldn't install ${entry.name}. ${toFailure(failure).message}`);
-    } finally { setInstalling(null); }
+    } finally {
+      installingRef.current.delete(entry.id);
+      if (mounted.current) setInstallingIds(new Set(installingRef.current));
+    }
   };
   const update = async (entry: AcpRegistryEntry) => {
-    setUpdatingId(entry.id);
+    if (
+      offline
+      || useConnection.getState().offline
+      || updatingRef.current.has(entry.id)
+      || (entry.engine !== null && entry.engine in useEngineUpdates.getState().running)
+    ) {
+      return;
+    }
+    updatingRef.current.add(entry.id);
+    setUpdatingIds(new Set(updatingRef.current));
     setUpdateErrors((prev) => {
       if (!(entry.id in prev)) return prev;
       const next = { ...prev };
@@ -398,40 +434,65 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
     try {
       await updateRegistryEntry(entry.id);
       await refreshEngines();
+      if (!mounted.current) return;
       found.reload();
       pushToast(`${entry.name} updated`);
     } catch (failure) {
+      if (!mounted.current) return;
       const message = `Couldn't update ${entry.name}. ${toFailure(failure).message}`;
       setUpdateErrors((prev) => ({ ...prev, [entry.id]: message }));
       pushToast(message);
-    } finally { setUpdatingId(null); }
+    } finally {
+      updatingRef.current.delete(entry.id);
+      if (mounted.current) setUpdatingIds(new Set(updatingRef.current));
+    }
   };
+  const removingBusy = removing !== null && (
+    updatingIds.has(removing.id)
+    || installingIds.has(removing.id)
+    || (removing.engine !== null && removing.engine in running)
+  );
   return (
     <>
       <BackBar title="ACP registry" backLabel={backLabel} onBack={onBack}>
-        <NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={found.refreshing && found.status === "ready"} onClick={found.reload}>Refresh</NativeButton>
+        <NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={found.refreshing} {...refreshProps}>Refresh</NativeButton>
       </BackBar>
       <label className="set-find">
         <Search size={13} aria-hidden />
         <input aria-label="Search the registry" placeholder="Search the registry" value={text} onChange={(event) => setText(event.target.value)} />
       </label>
       {offline ? (
-        <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline.{loadedAt.current !== null ? ` Showing the list from ${clock(loadedAt.current)}.` : ""}</p>
+        <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline.{loadedAt.current !== null ? ` Showing the list from ${formatRegistryClock(loadedAt.current)}.` : ""}</p>
       ) : null}
-      {found.status === "loading" ? <Loading label="Loading the registry" rows={4} /> : found.status === "error" && !found.data ? (
-        offline ? null : (
-          <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />Couldn't load the registry. The server answered with an error.
-            <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={found.reload}>Retry</NativeButton></p>
+      {isRegistryError ? (
+        <p className="banner banner-err" role="alert">
+          <AlertTriangle size={14} aria-hidden />
+          {hasStaleRegistry
+            ? staleRegistryAlert("Couldn't refresh the registry.", found.error?.message, loadedAt.current)
+            : "Couldn't load the registry. The server answered with an error."}
+          <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={found.refreshing} {...retryProps}>Retry</NativeButton>
+        </p>
+      ) : null}
+      {found.status === "loading" ? <Loading label="Loading the registry" rows={4} /> : found.status === "error" && found.data === null ? null : rows.length === 0 ? (
+        needle ? (
+          <Empty title={`No agent matches “${text.trim()}”`}>
+            <p>Check the spelling or clear the search.</p>
+            {hasStaleRegistry ? <p className="t3">{staleRegistryCaption(loadedAt.current)}</p> : null}
+          </Empty>
+        ) : (
+          <Empty title="The registry is empty">
+            {hasStaleRegistry ? <p className="t3">{staleRegistryCaption(loadedAt.current, true)}</p> : null}
+          </Empty>
         )
-      ) : rows.length === 0 ? (
-        needle ? <Empty title={`No agent matches “${text.trim()}”`}><p>Check the spelling or clear the search.</p></Empty> : <Empty title="The registry is empty" />
       ) : (
-        <div className="set-tbl eh-table" role="table" aria-label="ACP registry">
+        <>
+          {hasStaleRegistry ? <p id={staleNoteId} className="t3 eh-caption">{staleRegistryCaption(loadedAt.current)}</p> : null}
+          <div className="set-tbl eh-table" role="table" aria-label="ACP registry" aria-describedby={hasStaleRegistry ? staleNoteId : undefined}>
           {rows.map((entry) => {
             const how = HOW[entry.installable[0] ?? ""];
             const version = entry.engine ? engines?.find((engine) => engine.id === entry.engine)?.version : null;
-            const busy = installing === entry.id || (entry.engine !== null && entry.engine in running);
-            const updating = updatingId === entry.id;
+            const busy = installingIds.has(entry.id) || (entry.engine !== null && entry.engine in running);
+            const updating = updatingIds.has(entry.id);
             const canUpdate = entry.engine !== null && hasNewerVersion(version, entry.version);
             const authOpen = entry.engine !== null && openAuthId === entry.id;
             const updateError = updateErrors[entry.id];
@@ -452,7 +513,7 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
                             size="sm"
                             aria-label={`Update ${entry.name}`}
                             busy={updating}
-                            disabled={updating || busy}
+                            disabled={updating || busy || offline}
                             onClick={() => void update(entry)}
                           >
                             {updating ? "Updating…" : "Update"}
@@ -467,10 +528,10 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
                         >
                           {authOpen ? "Hide sign in" : "Sign in"}
                         </NativeButton>
-                        <NativeButton size="sm" variant="ghost" aria-label={`Remove ${entry.name}`} onClick={() => setRemoving(entry)}>Remove…</NativeButton>
+                        <NativeButton size="sm" variant="ghost" aria-label={`Remove ${entry.name}`} disabled={updating || busy} onClick={() => setRemoving(entry)}>Remove…</NativeButton>
                       </>
                     ) : entry.installable.length > 0 ? (
-                      <NativeButton size="sm" aria-label={`Install ${entry.name}`} busy={busy} disabled={busy} onClick={() => void install(entry)}>{busy ? "Installing…" : "Install"}</NativeButton>
+                      <NativeButton size="sm" aria-label={`Install ${entry.name}`} busy={busy} disabled={busy || offline} onClick={() => void install(entry)}>{busy ? "Installing…" : "Install"}</NativeButton>
                     ) : <span className="t3">Can't be installed here</span>}
                     {updateError ? <p className="acp-auth-error eh-row-error" role="alert">{updateError}</p> : null}
                   </span>
@@ -479,14 +540,30 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
               </Fragment>
             );
           })}
-        </div>
+          </div>
+        </>
       )}
       {removing ? (
         <ConfirmDialog title={`Remove ${removing.name}?`} confirmLabel="Remove" tone="danger" onClose={() => setRemoving(null)}
+          confirmDisabled={removingBusy}
           onConfirm={async () => {
+            if (
+              updatingRef.current.has(removing.id)
+              || installingRef.current.has(removing.id)
+              || (removing.engine !== null && removing.engine in useEngineUpdates.getState().running)
+            ) {
+              throw new ApiFailure("engine_busy", `${removing.name} is updating. Wait for it to finish, then remove it.`, 409);
+            }
             try { await removeRegistryEntry(removing.id); } catch (failure) { throw removalFailure(removing.name, failure); }
             if (openAuthId === removing.id) setOpenAuthId(null);
+            setUpdateErrors((prev) => {
+              if (!(removing.id in prev)) return prev;
+              const next = { ...prev };
+              delete next[removing.id];
+              return next;
+            });
             await refreshEngines();
+            if (!mounted.current) return;
             found.reload();
             pushToast(`${removing.name} removed`);
           }}>

@@ -51,6 +51,33 @@ reset. Explicit effort defaults on the incoming selection stay intact.
 A later reset marker retires an in-flight run's context updates in the same
 transaction as its usage write. The request ledger and run totals still update.
 
+Direct Harness connections keep managed API keys in the active service data
+folder at `harness/auth.json`. This versioned file contains plaintext. Programs
+running as the same user and system backups can read it. Core requires an
+owner-only directory and file (0700 and 0600 on Unix, a private Windows ACL),
+serializes updates under a separate lock and replaces the file atomically.
+Only `harness:{profile_id}/API_KEY` uses this store. External references,
+vendor sign-ins, engine credentials and other keychain users stay separate.
+
+Core checks the destination, authentication scheme and saved revision before
+releasing a key. Clients receive status only. `GET /api/harness/profiles`
+returns `local_credential_store: true` even for an empty profile list. This
+identifies the storage method. Each profile reports key availability
+separately. Keep the file out of Orbyn
+exports, sync, diagnostics and agent context. Ordinary saves and reads never
+consult the legacy keychain slot. A local person can enter a new key or
+explicitly import an eligible old key. Import leaves the original in place.
+Removing that copy requires a working local key and a separate request. Both legacy actions use
+`PUT /api/harness/profiles/{id}/secret` with the current `expected_revision`
+and an `action` of `import_legacy` or `remove_legacy`. A normal save sends
+`api_key`. Key replacements and profile edits also send `expected_revision`
+to reject stale changes. Delete and revoke actions pass the revision shown
+at confirmation as the `expected_revision` query parameter. Older clients can
+omit it. Revoking a managed local key advances the revision, so an earlier
+editor cannot silently restore the key. A `local_credential_sync`
+error leaves the prior profile active. A `local_credential_cleanup` error
+means the profile change committed but an old key may remain on disk.
+
 Harness connections store model declarations and preferences under each exact enabled ID.
 On the same route, omitting the map preserves settings and an empty map clears all.
 A nonempty map replaces only named entries. Send an empty entry for one ID
@@ -130,7 +157,8 @@ inherit the parent's admitted effort and limits when restricting their tools.
    without explicit binding; the native login path never shows a credential prompt. Under
    Option B, Orbyn supports two opt-in per-instance auth mechanisms while keeping a strict
    zero-leak invariant — **zero secrets ever appear in responses, logs, traces, frames,
-   SQLite, or plain `settings.json`**:
+   SQLite, or plain `settings.json`**. Direct Harness API keys follow the private
+   `harness/auth.json` rule above. The following rules apply to spawned engine instances.
    - **OS-keychain secret storage** (`orbyn-core` `credentials`): API keys and per-instance
      secret environment variables the person explicitly saves for a provider instance. They
      live in the OS keychain alone, are write-only (never echoed back by any route), and
@@ -2777,6 +2805,38 @@ Moving or deleting a thread clears its setup and closes its old terminals/previe
 
 ## Crew activity records and verification
 
+An unattended Time Machine job may run historical project code only for a trusted
+project with active autonomous or continuous maintenance and exactly one explicit
+Time Machine grant in `allowedTools`. Select `time_machine_node_test` for Node checks
+or `time_machine_cargo_check_and_test` for offline Cargo checks. These profiles run
+the project's tests in a disposable checkout, which is not a sandbox. Generic tool
+permissions do not opt in. A clean Git replay without passing build and test evidence
+is blocked. A Git conflict is a completed incompatibility finding, with no claim that
+the reconstructed tree passed tests.
+
+An explicit job must resolve its own target. A revalidated feature links to a
+Reality run through `reality:<run-id>` in its bound check IDs. An escape alone
+does not establish a Bug Immunity rule or component. A confirmed fix needs
+`<rule-id>:<component-id>` for that evaluation. Missing bindings block the job.
+A change to the voice session source can supply this binding when the current
+commit changed its tracked blob and exactly one proposed or active ownership
+rule validates for that source revision. Only supported, tracked target files
+within policy scope receive provisional checks. Without a rule, the producer
+can propose one only if both the guarded handoff and its stale-driver redial
+regression test appear together in the committed change and both paths are
+allowed. A proposal makes no claim that the new test passed. The hook never
+reverses a rejection or adopts a rule.
+Scheduled revalidation can choose an eligible target when none was requested.
+The worker claims pending work only while its saved policy version, trust,
+quota, quiet hours and remaining budget allow it. Time spent on failed and
+blocked attempts counts toward that budget.
+
+After restart a person can acknowledge an uncertain effect with the job key on
+the resume request, or discard it with the job key on revoke. The policy change,
+audit and selected receipt commit together. Both choices retire the interrupted
+attempt as cancelled. Only acknowledgement confirms its receipt. Neither action
+verifies behavior, replays work or resolves other uncertain receipts.
+
 In the trusted local Activity view, All keeps the run list mounted. Each of the
 five supporting records loads on expansion. Closing a record or changing projects
 cancels its read. The [Activity frame](https://github.com/orbyn-dev/orbyn-designs/blob/05e41efa/artifacts/engineer-designs.html#crew-activity)
@@ -3560,6 +3620,10 @@ then `text_generation_model`, then its small model, then the thread's. A thread 
 chosen title, a delegated thread, and a goal
 command are left alone. A failure keeps the default title, and a rename that lands first
 wins.
+
+## Issue matching
+
+[Issue matching](issues.md#issue-matching) uses the cached list only to select candidates. Each result needs an accessible, identity-checked detail and a fresh source revision check. Local dismissals apply only to distinct issues in the same tracker and scope.
 
 ## Automations
 
@@ -5612,6 +5676,18 @@ assignment, and a failed-verification attempt limit escalates to the person. A r
 in a Ready project automatically selects one repair owner (a Builder writer first) and a different
 independent verifier (a Reviewer first), dispatches the owner through Crew delegation and records
 the task on the assignment; calibration and P6 test-scaffolding findings stay open for a Person.
+For provisional maintenance repairs the writer must run in an isolated Git worktree.
+The verifier must remain an enabled, read-only Reviewer in the project roster at launch.
+Core freezes its clean starting commit before launch and requires a successful task and a
+new clean descendant with a changed tree. The assignment note holds the starting commit,
+then the repair commit when the independent verifier is dispatched. Both tasks must finish
+successfully. A dedicated verifier task requires an explicit pass and a nonempty summary
+bound to the captured commit. This scenario verdict cannot close the separate Team review
+or approve a diff. Both checks must observe that exact commit and tree with the same build stamp
+through a variant-aware runner. Missing or inconsistent proof escalates without a verdict.
+Acquisition, capture and verdict each check the running job and its policy version inside
+the finding transaction. A scheduled check of an active scenario records any finding
+without delegating repair under the check-only grant.
 A queue failure restores the finding to Open, and a failed redispatch after clearing a task link
 escalates with the previous link and a Needs-you row instead of leaving an assigned finding without
 a task. When the owner task settles, the core dispatches the verifier bot;
@@ -5955,9 +6031,10 @@ characters, without words that look like a path, an address (`host:port`), an `@
 value or a 20-character token, and cut at 160 characters. It is not log text.
 It follows the system light or dark appearance; the app's own theme choice lives in the
 product origin and does not reach this page, and Dim is not offered here.
-There are no default core/plugin command permissions. `desktop/src-tauri/src/main.rs` (`tauri::generate_handler!`) registers 64 app-owned commands, split by window capability and runtime origin check:
+There are no default core/plugin command permissions. `desktop/src-tauri/src/main.rs` (`tauri::generate_handler!`) registers 66 app-owned commands, split by window capability and runtime origin check:
 - **Startup loader (3, startup document only):** `restart_core`, `show_core_log`, `quit_core`.
 - **Product UI core (6, bundled product document):** `code_quit_guard`, `crew_presence`, `person_key`, `pick_folder` (the native folder dialog for folder path fields; accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing), `save_run_page` (the system save dialog for a Crew run page: writes the page's text, at most 8 MiB, where the person chose and returns that path or null), and `reveal_saved_run_page` (shows in the file manager only a path `save_run_page` returned, the last 16).
+- **Desktop chat drop** (`take_chat_drop`) — Only the bundled main window can redeem the latest OS file drop once, within 15 seconds. The page supplies a random ID and cannot choose paths. The shell reads regular files (local volumes on macOS and fixed or removable drives on Windows) off the event loop and returns names and base64 data, up to 16 MiB total before encoding. Code keeps its native path handler. Chat uses the existing attachment flow and never sends on drop.
 - **Snap Shot (6, bundled product document):** `snapshot_state`, `snapshot_configure`, `snapshot_capture`, `snapshot_take`, `snapshot_discard`, `snapshot_setup`.
 - **Point and Chat prompt (2)** — Only the bundled main window can show, update, hide or close the prompt through `point_chat_panel`. The temporary `point-chat` window loads the bundled document without service credentials. It can report typed `point_chat_action` events only for its own session. Main owns the selection, validates the destination and submits messages. Closing the prompt requests cancellation in main. Restart destroys the prompt.
 - **Quick launcher and menubar (`#3004`, 6):** `quick_launcher_state`, `quick_launcher_configure`, `quick_launcher_setup`, `quick_launcher_open`, `quick_launcher_hide`, `menubar_action` (`main` holds all 6; `shell-windows.json` grants `quick_launcher_state`, `quick_launcher_open`, `quick_launcher_hide`, and `menubar_action` to the `menubar` and `quick-launcher` windows).
@@ -7212,7 +7289,7 @@ for older shells. Environment (local startup config in `crates/orbynd/src/main.r
 `workspace-write`), `ORBYN_APPROVAL_TIMEOUT_SECS` (default 1800),
 `ORBYN_AGENT_DESKTOP`, `ORBYN_BROWSER`, `ORBYN_BROWSER_HEADLESS`,
 `ORBYN_BROWSER_IN_PROCESS_GPU`, `ORBYN_OFFLINE`
-(skip latest-version lookups), `ORBYN_NO_LOGIN_SHELL` (`1` skips the login-shell `PATH` read), `ORBYN_KNOWN_ENGINE_IDS` (JSON array), `ORBYN_ENGINE_HOST` (path to `orbyn-engine-host`), `ORBYN_ENGINE_HOST_ACP` (`0` or `false` opts out; default on), `ORBYN_ENGINE_HOST_CURSOR` (`1` enables), `ORBYN_ENGINE_HOST_PI` (`1` enables), `ORBYN_CREW_PREVIEW` (`0` or `false` opts out; default on), `ORBYN_CREW_REQUIRED_CHECKS` (JSON array), `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`, `ORBYN_CODE_MODE` (`0` or `false` opts out; default on), `ORBYN_ISSUES` (`0` or `false` opts out; default on), `ORBYN_MULTI_REPO` (`0` or `false` opts out; default on), `ORBYN_KERNEL_READS` (`legacy`/`0`/`false`/`off` or blank keeps every original read; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the Kernel; a comma list selects exact query keys (keywords are recognized only as the whole value; mixing a keyword with keys is refused at startup); case-insensitive keywords; unset keeps the compiled default: both pilot reads), `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` enables ordered turn context; `legacy`/`0`/`false`/`off` keeps legacy context even with a `*` read wildcard; unset follows `ORBYN_KERNEL_READS`), `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` (`legacy`/`0`/`false`/`off`/unset keeps legacy driver/provider paths; `registered`/`1`/`true`/`on`/`*` selects all compiled factories/adapters; a comma list selects exact families), `ORBYN_TELEMETRY_INTERVAL_MS`, `ORBYN_LOG`, and (debug builds only) `ORBYN_ACCOUNT_DEV`, `ORBYN_ENGINE_URL` (requires `--features engine-client`), `ORBYN_DEV_DISABLE_PERSON_KEY`, `ORBYN_DEV_SEED_PROPOSALS`, `ORBYN_DEV_SEED_MERGES`, `ORBYN_AUTO_CLEANUP_CHECK_MS`, `ORBYN_CREW_WATCH_WINDOW_SECS`, and `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`. `orbynd` reads these local startup variables in `crates/orbynd/src/main.rs` and `crates/orbynd/src/config_env.rs`; none is a user setting or reachable from HTTP or a tool.
+(skip latest-version lookups), `ORBYN_NO_LOGIN_SHELL` (`1` skips the login-shell `PATH` read), `ORBYN_KNOWN_ENGINE_IDS` (JSON array), `ORBYN_ENGINE_HOST` (path to `orbyn-engine-host`), `ORBYN_ENGINE_HOST_ACP` (`0` or `false` opts out; default on), `ORBYN_ENGINE_HOST_CURSOR` (`1` enables), `ORBYN_ENGINE_HOST_PI` (`1` enables), `ORBYN_CREW_PREVIEW` (`0` or `false` opts out; default on), `ORBYN_CREW_REQUIRED_CHECKS` (JSON array), `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`, `ORBYN_CODE_MODE` (`0` or `false` opts out; default on), `ORBYN_ISSUES` (`0` or `false` opts out; default on), `ORBYN_ISSUE_MATCHING` (`0` or `false` opts out; default on), `ORBYN_MULTI_REPO` (`0` or `false` opts out; default on), `ORBYN_REPO_COMPATIBILITY` (`0` or `false` opts out; default on; requires `ORBYN_MULTI_REPO`), `ORBYN_KERNEL_READS` (`legacy`/`0`/`false`/`off` or blank keeps every original read; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the Kernel; a comma list selects exact query keys (keywords are recognized only as the whole value; mixing a keyword with keys is refused at startup); case-insensitive keywords; unset keeps the compiled default: both pilot reads), `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` enables ordered turn context; `legacy`/`0`/`false`/`off` keeps legacy context even with a `*` read wildcard; unset follows `ORBYN_KERNEL_READS`), `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` (`legacy`/`0`/`false`/`off`/unset keeps legacy driver/provider paths; `registered`/`1`/`true`/`on`/`*` selects all compiled factories/adapters; a comma list selects exact families), `ORBYN_TELEMETRY_INTERVAL_MS`, `ORBYN_LOG`, and (debug builds only) `ORBYN_ACCOUNT_DEV`, `ORBYN_ENGINE_URL` (requires `--features engine-client`), `ORBYN_DEV_DISABLE_PERSON_KEY`, `ORBYN_DEV_SEED_PROPOSALS`, `ORBYN_DEV_SEED_MERGES`, `ORBYN_AUTO_CLEANUP_CHECK_MS`, `ORBYN_CREW_WATCH_WINDOW_SECS`, and `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`. `orbynd` reads these local startup variables in `crates/orbynd/src/main.rs` and `crates/orbynd/src/config_env.rs`; none is a user setting or reachable from HTTP or a tool.
 
 ## HTTP API
 
@@ -7484,7 +7561,9 @@ every method, path and which routes need a credential.
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
 
-Feature-specific route families (Crew, execution profiles & library, devices, issues, multi-repo, command blocks) are detailed in their own design notes (`docs/crew.md`, [execution-profiles-and-library.md](execution-profiles-and-library.md), [devices.md](devices.md), [issues.md](issues.md), [multi-repo.md](multi-repo.md), [command-blocks.md](command-blocks.md)) and pinned completely in `crates/orbynd/tests/routes.json`.
+Cross-repository compatibility runs recheck pinned revisions and executable metadata at admission and settlement. Lost access cancels active work. Only a running cell can accept a result, and both endpoints must pass to recommend an order. Stateful rollback requires separate evidence. See [multi-repository compatibility](multi-repo.md#cross-repository-compatibility-6090).
+
+Feature-specific route families (Crew, execution profiles & library, devices, issues, multi-repo and cross-repo compatibility, command blocks) are detailed in their own design notes (`docs/crew.md`, [execution-profiles-and-library.md](execution-profiles-and-library.md), [devices.md](devices.md), [issues.md](issues.md), [multi-repo.md](multi-repo.md), [command-blocks.md](command-blocks.md)) and pinned completely in `crates/orbynd/tests/routes.json`.
 
 The diagnostics process routes act only on this service's own tree. `/pause` and `/resume` take
 `{ "started": <u64> }`, the start time the caller saw, and answer `204`; a missing or invalid body

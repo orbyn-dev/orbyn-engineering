@@ -510,7 +510,7 @@ describe("Plugin detail pages", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong.");
     expect(spy).toHaveBeenCalledTimes(2);
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: "Retry speech recognizer" }));
     expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Check failed")).toBeNull());
     expect(screen.queryByRole("alert")).toBeNull();

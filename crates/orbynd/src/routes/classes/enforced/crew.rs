@@ -67,6 +67,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ),
     ("PUT", "/api/crew/projects/{id}/futures"),
     ("POST", "/api/crew/projects/{id}/futures/preview"),
+    ("POST", "/api/crew/projects/{id}/futures/rehearsal"),
     ("POST", "/api/crew/projects/{id}/futures/{experiment}/start"),
     (
         "POST",
@@ -77,6 +78,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/futures/{experiment}/cancel",
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("POST", "/api/crew/projects/{id}/time-machine/replay"),
     ("POST", "/api/crew/projects/{id}/counterexamples/scenarios"),
     ("POST", "/api/crew/projects/{id}/counterexamples/retention"),
     (
@@ -139,6 +141,14 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/rules/{rule_id}/decide",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/evaluate",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",
@@ -147,6 +157,10 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
     ),
     ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
     (
@@ -172,6 +186,10 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ),
     ("POST", "/api/crew/projects/{id}/maintenance/watcher"),
     ("POST", "/api/crew/projects/{id}/maintenance/design-frames"),
+    ("PUT", "/api/crew/projects/{id}/maintenance/policy"),
+    ("POST", "/api/crew/projects/{id}/maintenance/pause"),
+    ("POST", "/api/crew/projects/{id}/maintenance/revoke"),
+    ("POST", "/api/crew/projects/{id}/maintenance/trigger"),
     ("POST", "/api/crew/projects/{id}/continuity/policy"),
     (
         "POST",
@@ -187,6 +205,10 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ),
     ("POST", "/api/crew/projects/{id}/reality"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/bind"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/complexity",
+    ),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/import"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"),
     ("POST", "/api/crew/projects/{id}/workspaces/grants"),

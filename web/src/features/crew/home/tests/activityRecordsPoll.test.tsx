@@ -22,6 +22,25 @@ const thread = (updatedAt: string): Thread => ({
   lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null, position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised" },
 });
 
+const initialInnerHeight = window.innerHeight;
+
+const rectOf = (left: number, top: number, width: number, height: number): DOMRect =>
+  ({ x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON: () => ({}) }) as DOMRect;
+
+async function withViewportZoom(scale: number, innerHeight: number, run: () => Promise<void>) {
+  const prevZoom = document.documentElement.style.getPropertyValue("zoom");
+  const prevHeight = window.innerHeight;
+  document.documentElement.style.setProperty("zoom", String(scale));
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: innerHeight });
+  try {
+    await run();
+  } finally {
+    if (prevZoom) document.documentElement.style.setProperty("zoom", prevZoom);
+    else document.documentElement.style.removeProperty("zoom");
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: prevHeight });
+  }
+}
+
 beforeEach(() => {
   window.location.hash = "#/crew/activity";
   useConnection.setState({ crewPreview: true, remote: false });
@@ -32,6 +51,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.documentElement.style.removeProperty("zoom");
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: initialInnerHeight });
   vi.restoreAllMocks();
 });
 
@@ -141,5 +162,231 @@ describe("Activity records across polling", () => {
     expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
     await waitFor(() => expect(opener()).toHaveFocus());
     expect(body.scrollTop).toBe(90);
+  });
+
+  it("reveals Open feature health detail after returning from Feature health when sibling records expand afterward and push it below the viewport", async () => {
+    const user = userEvent.setup();
+    const mock = installMockFetch();
+    mock.reset("crew");
+    const baseFetch = globalThis.fetch;
+    let holdContinuity = false;
+    let continuitySettled = false;
+    let releaseContinuity!: () => void;
+    const continuityGate = new Promise<void>((resolve) => { releaseContinuity = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      if (holdContinuity && (init?.method ?? "GET") === "GET" && input === "/api/crew/projects/p-app/continuity") {
+        await continuityGate;
+        continuitySettled = true;
+      }
+      return baseFetch(input, init);
+    }));
+
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("aria-label") === "Open feature health detail") {
+        return continuitySettled ? rectOf(236.5, 900.69, 57.5, 30) : rectOf(236.5, 750, 57.5, 30);
+      }
+      return origRect.call(this);
+    });
+
+    await withViewportZoom(1.25, 844, async () => {
+      render(<CrewActivityTab project={project} bgRead={null} />);
+      const opener = () => screen.getByRole("button", { name: "Open feature health detail" });
+      await screen.findByText(/Watcher paused · Evidence preserved/);
+      await user.click(opener());
+      const destination = await screen.findByRole("region", { name: "Feature health record" });
+      await within(destination).findByText("Smoke test passed");
+
+      await user.click(within(destination).getByRole("button", { name: "View bound decision: Smoke test passed" }));
+      const decisionRegion = await screen.findByRole("region", { name: "Bound decision for Smoke test passed" });
+      await user.click(within(decisionRegion).getByRole("button", { name: "Back to Feature health" }));
+      await screen.findByRole("region", { name: "Feature health record" });
+
+      holdContinuity = true;
+      scrollIntoView.mockClear();
+      await user.click(screen.getByRole("button", { name: "Back to Activity" }));
+
+      await waitFor(() => expect(opener()).toHaveFocus());
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      await act(async () => { releaseContinuity(); });
+      expect(await screen.findByText(/Builder paused after a provider disconnect/)).toBeVisible();
+      expect(opener()).toHaveFocus();
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" }));
+    });
+  });
+
+  it("reveals Open feature health detail on container resize clipping its bottom edge, and stops observing on PageDown or wheel", async () => {
+    const user = userEvent.setup();
+    const mock = installMockFetch();
+    mock.reset("crew");
+    const baseFetch = globalThis.fetch;
+    let holdContinuity = false;
+    let releaseContinuity!: () => void;
+    let continuityGate = new Promise<void>((resolve) => { releaseContinuity = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      if (holdContinuity && (init?.method ?? "GET") === "GET" && input === "/api/crew/projects/p-app/continuity") {
+        await continuityGate;
+      }
+      return baseFetch(input, init);
+    }));
+
+    const activeObservers = new Set<ResizeObserverCallback>();
+    class MockResizeObserver {
+      private readonly cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) { this.cb = cb; }
+      observe() { activeObservers.add(this.cb); }
+      unobserve() {}
+      disconnect() { activeObservers.delete(this.cb); }
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+
+    let clippedBottom = false;
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("aria-label") === "Open feature health detail") {
+        return clippedBottom ? rectOf(236.5, 819.91, 57.5, 30) : rectOf(236.5, 750, 57.5, 30);
+      }
+      return origRect.call(this);
+    });
+
+    await withViewportZoom(1.25, 844, async () => {
+      const view = render(<CrewActivityTab project={project} bgRead={null} />);
+      const opener = () => screen.getByRole("button", { name: "Open feature health detail" });
+      await screen.findByText(/Watcher paused · Evidence preserved/);
+      await user.click(opener());
+      await screen.findByRole("region", { name: "Feature health record" });
+
+      holdContinuity = true;
+      scrollIntoView.mockClear();
+      await user.click(screen.getByRole("button", { name: "Back to Activity" }));
+      await waitFor(() => expect(opener()).toHaveFocus());
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      // Sibling continuity is still pending, so observers stay active regardless of test runner latency.
+      clippedBottom = true;
+      await act(async () => {
+        for (const cb of [...activeObservers]) cb([], {} as ResizeObserver);
+      });
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+
+      // Keyboard scroll (PageDown) disarms observers before subsequent layout shifts.
+      scrollIntoView.mockClear();
+      fireEvent.keyDown(window, { key: "PageDown" });
+      expect(activeObservers.size).toBe(0);
+      await act(async () => { releaseContinuity(); });
+      expect(await screen.findByText(/Builder paused after a provider disconnect/)).toBeVisible();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      // Wheel scroll intent also disarms observers.
+      clippedBottom = false;
+      continuityGate = new Promise<void>((resolve) => { releaseContinuity = resolve; });
+      await user.click(opener());
+      await screen.findByRole("region", { name: "Feature health record" });
+      scrollIntoView.mockClear();
+      await user.click(screen.getByRole("button", { name: "Back to Activity" }));
+      await waitFor(() => expect(opener()).toHaveFocus());
+      fireEvent.wheel(window);
+      expect(activeObservers.size).toBe(0);
+      clippedBottom = true;
+      await act(async () => { releaseContinuity(); });
+      expect(await screen.findByText(/Builder paused after a provider disconnect/)).toBeVisible();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      view.unmount();
+    });
+  });
+
+  it("does not scroll again when focus moves away before delayed sibling records finish loading", async () => {
+    const user = userEvent.setup();
+    const mock = installMockFetch();
+    mock.reset("crew");
+    const baseFetch = globalThis.fetch;
+    let holdContinuity = false;
+    let continuitySettled = false;
+    let releaseContinuity!: () => void;
+    const continuityGate = new Promise<void>((resolve) => { releaseContinuity = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      if (holdContinuity && (init?.method ?? "GET") === "GET" && input === "/api/crew/projects/p-app/continuity") {
+        await continuityGate;
+        continuitySettled = true;
+      }
+      return baseFetch(input, init);
+    }));
+
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("aria-label") === "Open feature health detail") {
+        return continuitySettled ? rectOf(236.5, 900.69, 57.5, 30) : rectOf(236.5, 750, 57.5, 30);
+      }
+      return origRect.call(this);
+    });
+
+    await withViewportZoom(1.25, 844, async () => {
+      render(<CrewActivityTab project={project} bgRead={null} />);
+      const opener = () => screen.getByRole("button", { name: "Open feature health detail" });
+      await screen.findByText(/Watcher paused · Evidence preserved/);
+      await user.click(opener());
+      await screen.findByRole("region", { name: "Feature health record" });
+
+      holdContinuity = true;
+      scrollIntoView.mockClear();
+      await user.click(screen.getByRole("button", { name: "Back to Activity" }));
+      await waitFor(() => expect(opener()).toHaveFocus());
+
+      const reviewer = screen.getByRole("button", { name: "Reviewer" });
+      reviewer.focus();
+      expect(reviewer).toHaveFocus();
+
+      await act(async () => { releaseContinuity(); });
+      expect(await screen.findByText(/Builder paused after a provider disconnect/)).toBeVisible();
+      expect(reviewer).toHaveFocus();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+  });
+
+  it("does not jump scroll for sibling returns inside the viewport, and reveals when clipped by a scroll ancestor", async () => {
+    const user = userEvent.setup();
+    const mock = installMockFetch();
+    mock.reset("crew");
+
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    let ancestorBottom = 844;
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("ch-body")) return rectOf(0, 0, 390, ancestorBottom);
+      if (this.getAttribute("aria-label") === "Review while you were away") return rectOf(236.5, 200, 57.5, 30);
+      if (this.getAttribute("aria-label") === "Open compare evidence detail") return rectOf(236.5, 520, 57.5, 30);
+      return origRect.call(this);
+    });
+
+    await withViewportZoom(1.25, 844, async () => {
+      render(<CrewActivityTab project={project} bgRead={null} />);
+      const records = await screen.findByRole("region", { name: "Project records" });
+      await within(records).findByText(/Watcher paused · Evidence preserved/);
+      const body = records.closest(".ch-body") as HTMLElement;
+      body.scrollTop = 120;
+
+      const whileAwayOpener = () => screen.getByRole("button", { name: "Review while you were away" });
+      await user.click(whileAwayOpener());
+      await screen.findByRole("region", { name: "Return briefing record" });
+      scrollIntoView.mockClear();
+      await user.click(screen.getByRole("button", { name: "Back to Activity" }));
+      await waitFor(() => expect(whileAwayOpener()).toHaveFocus());
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(body.scrollTop).toBe(120);
+
+      // Now clip Open compare evidence detail below .ch-body even though it is within window.innerHeight.
+      ancestorBottom = 500;
+      const compareOpener = () => screen.getByRole("button", { name: "Open compare evidence detail" });
+      await user.click(compareOpener());
+      await screen.findByRole("region", { name: "Compare evidence record" });
+      scrollIntoView.mockClear();
+      await user.click(screen.getByRole("button", { name: "Back to Activity" }));
+      await waitFor(() => expect(compareOpener()).toHaveFocus());
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    });
   });
 });

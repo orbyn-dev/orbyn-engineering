@@ -111,6 +111,42 @@
   gap: 6px;
   margin-left: auto;
 }
+.safety-computer-grant-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-dangerBorder);
+  border-radius: var(--radius-md);
+  background: var(--color-dangerSoft);
+  color: var(--color-text);
+  min-width: 0;
+  max-width: 100%;
+}
+.safety-computer-grant-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.safety-computer-grant-error > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.safety-computer-manual-path {
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .set-empty {
   display: flex;
   flex-direction: column;
@@ -214,6 +250,28 @@
 .settings-page .setting-line-control .set-fallback-id input {
   width: 240px;
   max-width: 100%;
+}
+/* Labeled model tuning selectors in Projects and Providers model defaults. */
+.settings-page .setting-line:not(.setting-line-stacked) > .setting-line-control > fieldset.preference-control.model-tuning-controls {
+  align-items: flex-end;
+  gap: 8px 10px;
+  max-width: 100%;
+}
+.model-tuning-field {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.model-tuning-label {
+  max-width: 100%;
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  font-weight: 500;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 .set-facts-head {
   margin-bottom: 4px;

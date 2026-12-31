@@ -197,6 +197,8 @@ mod crew_counterexample_reality;
 mod crew_counterexample_retention;
 #[path = "planning/crew_counterexamples.rs"]
 mod crew_counterexamples;
+#[path = "planning/crew_immunity/mod.rs"]
+mod crew_immunity;
 pub use crew_counterexample_comparisons::{ComparisonRuleWrite, counterexample_comparison_digest};
 pub(crate) use crew_counterexample_reality::validate_import;
 pub use crew_counterexample_reality::{

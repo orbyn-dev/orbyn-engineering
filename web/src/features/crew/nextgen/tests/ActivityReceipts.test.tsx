@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -361,5 +363,87 @@ describe("Feature health bound decision viewer", () => {
     expect(screen.getByRole("heading", { name: "Feature health" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Back to Activity" })).toHaveFocus();
     expect(await screen.findByText("P2 feature")).toBeVisible();
+  });
+
+  it.each(["mixed", "paused", "registration"] as const)(
+    "UX-575: scrolls restored bound-decision button into view with focus-ring clearance and preserves Tab order in %s state",
+    async (variant) => {
+      const user = userEvent.setup();
+      const origScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+      const scrolled: Array<{ target: HTMLElement; arg: unknown }> = [];
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+        configurable: true,
+        writable: true,
+        value(this: HTMLElement, arg?: unknown) {
+          scrolled.push({ target: this, arg });
+        },
+      });
+
+      try {
+        const paused = variant === "paused";
+        mockApi({
+          "GET /api/crew/projects/p1/maintenance": () => ({
+            projectId: "p1",
+            features: [
+              makeFeature("feat-prefs", "Preferences survive restart", ["dec-theme"], { watcherEnabled: !paused, boundCheckIds: ["chk-pref"] }),
+              makeFeature("feat-format", "New format not checked", [], { healthState: "at_risk", watcherEnabled: !paused }),
+              makeFeature("feat-smoke", "Smoke test passed", ["dec-theme"], { healthState: "restored", watcherEnabled: !paused, boundCheckIds: ["chk-smoke"] }),
+            ],
+          }),
+          "GET /api/crew/projects/p1/decisions": () => decisionProject(),
+        });
+
+        render(<RecordDestination projectId="p1" destination="feature-health" onBack={vi.fn()} />);
+        await screen.findByText("Smoke test passed");
+
+        if (variant === "registration") {
+          await user.click(screen.getByText("Register feature"));
+          expect(screen.getByLabelText("Feature key")).toBeVisible();
+        }
+
+        const rows = screen.getAllByRole("listitem");
+        expect(within(rows[1]!).queryByRole("button", { name: /^View bound decision/ })).toBeNull();
+        const smokeViewBtn = within(rows[2]!).getByRole("button", { name: "View bound decision: Smoke test passed" });
+        await user.click(smokeViewBtn);
+
+        const backToFeature = await screen.findByRole("button", { name: "Back to Feature health" });
+        expect(backToFeature).toHaveFocus();
+        expect(await screen.findByText("Theme rule")).toBeVisible();
+
+        scrolled.length = 0;
+        await user.click(backToFeature);
+
+        const restoredRows = screen.getAllByRole("listitem");
+        const restoredBtn = within(restoredRows[2]!).getByRole("button", { name: "View bound decision: Smoke test passed" });
+        expect(restoredBtn).toHaveFocus();
+        expect(scrolled).toContainEqual({ target: restoredBtn, arg: { block: "nearest" } });
+        expect(within(restoredRows[1]!).queryByRole("button", { name: /^View bound decision/ })).toBeNull();
+
+        await user.tab();
+        expect(screen.getByText("Register feature")).toHaveFocus();
+        if (paused) {
+          expect(within(screen.getByRole("status", { name: "Watcher paused" })).getByRole("button", { name: "Resume watcher" })).toBeVisible();
+        }
+        await user.tab({ shift: true });
+        expect(restoredBtn).toHaveFocus();
+        await user.tab({ shift: true });
+        expect(within(restoredRows[2]!).getByRole("button", {
+          name: `${paused ? "Resume watcher" : "Pause watcher"}: Smoke test passed`,
+        })).toHaveFocus();
+      } finally {
+        if (origScrollIntoView) {
+          Object.defineProperty(HTMLElement.prototype, "scrollIntoView", origScrollIntoView);
+        } else {
+          Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+        }
+      }
+    },
+  );
+
+  it("UX-575: defines scroll-margin-block clearance exceeding the 4px focus ring without overriding form inputs", () => {
+    const css = readFileSync(join(import.meta.dirname, "../nextgen.css"), "utf8");
+    expect(css).toMatch(/\.cng-section\s*:where\(button,\s*input,\s*summary,\s*\[tabindex\]\)[\s\S]*?\.cng-records\s*:is\(button,\s*a\)[\s\S]*?\.cng-dest\s*:is\(button,\s*a\)\s*\{[^}]*scroll-margin-block:\s*16px;/);
+    expect(css).toMatch(/\.cng-input,\s*\.cng-textarea\s*\{[^}]*scroll-margin-block:\s*72px;/);
+    expect(css).toMatch(/\.cng-form\s+\.cng-btn\s*\{[^}]*scroll-margin-block:\s*72px;/);
   });
 });

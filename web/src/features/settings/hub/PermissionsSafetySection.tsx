@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Plus, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import type { PermissionMode } from "../../../api/types";
 import { ACCESS } from "../../../product/composer/access";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { LinkButton } from "../../../ui/controls";
 import { NativeButton, StatusPill } from "../../../ui/native";
-import { closeComputerUseGrantCompanion, getComputerUseTccStatus, openComputerUseGrantCompanion, tccStatusError, useComputerControlStore } from "../../computer";
+import { closeComputerUseGrantCompanion, getComputerUseTccStatus, openComputerUseGrantCompanion, tccStatusError, useComputerControlStore, useTccGuideFocus } from "../../computer";
 import { DEFAULT_CHIEF_WAKE_CEILING, effectiveChiefWakeCeiling, useCrewProfiles } from "../../crew";
 import { NETWORK_ERROR, isPermissionsBridgeAvailable, usePluginsStore } from "../../plugins";
 import { MAX_EXCLUDED_APPS, MAX_EXCLUDED_APP_LENGTH } from "../../snapshot";
@@ -34,9 +34,6 @@ export function PermissionsSafetySection() {
   const pendingRemoveFocus = useRef<{ app: string; index: number } | null>(null);
   const wakeInputRef = useRef<HTMLInputElement>(null);
   const pendingCrewRetryFocus = useRef(false);
-  const grantButtonRef = useRef<HTMLButtonElement>(null);
-  const dismissButtonRef = useRef<HTMLButtonElement>(null);
-  const pendingGuideActionRef = useRef<"open" | "dismiss" | null>(null);
   useEffect(() => {
     const pending = pendingRemoveFocus.current;
     if (!pending || excludedApps.includes(pending.app)) return;
@@ -80,7 +77,11 @@ export function PermissionsSafetySection() {
   const accessibilityGranted = tccStatus?.accessibility ?? permissions?.accessibility ?? false;
   const screenRecordingGranted = tccStatus?.screen_recording ?? permissions?.screen_recording ?? false;
   const allGranted = tccStatus?.all_granted ?? (permissions !== null && permissions.accessibility && permissions.screen_recording);
-  const companionOpen = !tccUnsupported && tccStatus?.open === true && !allGranted;
+  const companionOpen = desktopBridge && !tccUnsupported && tccStatus?.open === true && !allGranted;
+  const { grantButtonRef, dismissButtonRef, markOpenPending, markDismissPending, clearPendingAction } = useTccGuideFocus({
+    opening: openingGrant,
+    companionOpen,
+  });
   const statusError = tccStatusError(tccStatus);
   const displayedGrantError = statusError ?? grantError;
   const canRetryPane = desktopBridge && !tccUnsupported && !allGranted && Boolean(tccStatus?.pane_open_error);
@@ -94,7 +95,7 @@ export function PermissionsSafetySection() {
   useEffect(() => { if (allGranted || companionOpen || statusError) setGrantError(null); }, [allGranted, companionOpen, statusError]);
   const handleGrantComputerAccess = async () => {
     const openError = "Couldn’t open the Computer Access guide. Try again or grant Accessibility and Screen Recording in System Settings.";
-    pendingGuideActionRef.current = "open"; clearTccError(); setOpeningGrant(true); setGrantError(null);
+    markOpenPending(); clearTccError(); setOpeningGrant(true); setGrantError(null);
     try {
       const next = await openComputerUseGrantCompanion(permissions?.helper_bundle_path ?? tccStatus?.helper_bundle_path);
       if (!next) { if (!tccStatusError(useComputerControlStore.getState().tccStatus)) setGrantError(openError); return; }
@@ -104,28 +105,13 @@ export function PermissionsSafetySection() {
     } catch { if (!tccStatusError(useComputerControlStore.getState().tccStatus)) setGrantError(openError); } finally { setOpeningGrant(false); }
   };
   const handleDismissGuide = async () => {
-    pendingGuideActionRef.current = "dismiss";
+    markDismissPending();
     try {
       const next = await closeComputerUseGrantCompanion();
-      if (!next || next.open) pendingGuideActionRef.current = null;
+      if (!next || next.open) clearPendingAction();
       if (next) { applyTccStatus(next); void refreshPermissions(); }
-    } catch { pendingGuideActionRef.current = null; }
+    } catch { clearPendingAction(); }
   };
-  useEffect(() => {
-    const action = pendingGuideActionRef.current;
-    if (!action || openingGrant) return;
-    const active = document.activeElement;
-    const dropped = !active || active === document.body || active === document.documentElement || active === grantButtonRef.current || active === dismissButtonRef.current;
-    if (action === "open") {
-      pendingGuideActionRef.current = null;
-      if (!dropped) return;
-      const target = companionOpen ? dismissButtonRef.current : grantButtonRef.current;
-      if (target && !target.disabled) target.focus({ preventScroll: true });
-    } else if (action === "dismiss" && !companionOpen) {
-      pendingGuideActionRef.current = null;
-      if (dropped && grantButtonRef.current && !grantButtonRef.current.disabled) grantButtonRef.current.focus({ preventScroll: true });
-    }
-  }, [openingGrant, companionOpen, allGranted, desktopBridge]);
   const go = (next: Parameters<typeof navigate>[0]) => (e: React.MouseEvent<HTMLAnchorElement>) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(next); } };
   const addProtectedApp = () => {
     const trimmed = newApp.trim();
@@ -160,8 +146,26 @@ export function PermissionsSafetySection() {
         ],
       }]} />
       <SettingGroup title="Computer Use & macOS permissions">
-        <SettingRow settingId="general-accessibility" title="Computer Use" description={showTccStep ? <span className="bots-computer-tcc-steps" data-testid="safety-computer-tcc-steps"><span className="bots-computer-step-dot" data-done={String(accessibilityGranted)} data-active={String(!accessibilityGranted)} aria-hidden="true" /><span className="bots-computer-step-dot" data-done={String(screenRecordingGranted)} data-active={String(accessibilityGranted && !screenRecordingGranted)} aria-hidden="true" /><span>{tccStepLabel}</span></span> : "Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions."} note={showTccStep ? "Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions." : undefined}>
-          <StatusPill tone={computerUse?.enabled ? "done" : "idle"} label={computerUse?.enabled ? `Enabled (${computerUse.mode})` : "Off by default"} />
+        <SettingRow
+          settingId="general-accessibility"
+          title="Computer Use"
+          tag={<StatusPill tone={computerUse?.enabled ? "done" : "idle"} label={computerUse?.enabled ? `Enabled (${computerUse.mode})` : "Off by default"} />}
+          description={showTccStep ? <span className="bots-computer-tcc-steps" data-testid="safety-computer-tcc-steps"><span className="bots-computer-step-dot" data-done={String(accessibilityGranted)} data-active={String(!accessibilityGranted)} aria-hidden="true" /><span className="bots-computer-step-dot" data-done={String(screenRecordingGranted)} data-active={String(accessibilityGranted && !screenRecordingGranted)} aria-hidden="true" /><span>{tccStepLabel}</span></span> : "Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions."}
+          note={showTccStep && !displayedGrantError ? "Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions." : undefined}
+          inlineAlert={displayedGrantError ? (
+            <div className="safety-computer-grant-alert" data-testid="safety-computer-grant-alert">
+              <p className="safety-computer-grant-error" role="alert">
+                <TriangleAlert size={14} aria-hidden />
+                <span>{displayedGrantError}</span>
+              </p>
+              {!tccUnsupported && pluginsError?.code !== NETWORK_ERROR ? (
+                <span className="safety-computer-manual-path" data-testid="safety-computer-manual-path">
+                  Manual path: {manualPath}.
+                </span>
+              ) : null}
+            </div>
+          ) : undefined}
+        >
           {showTccStep ? (
             <>
               <NativeButton ref={grantButtonRef} size="sm" variant="primary" busy={openingGrant} disabled={openingGrant || (companionOpen && !canRetryPane)} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantComputerAccess()}>
@@ -174,7 +178,7 @@ export function PermissionsSafetySection() {
           ) : tccUnsupported ? (
             <StatusPill tone="idle" label="Unsupported on this OS" />
           ) : null}
-          <LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>Configure</LinkButton>
+          <LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>{displayedGrantError ? "Configure Computer Use" : "Configure"}</LinkButton>
         </SettingRow>
         <SettingRow settingId="general-screen-recording" title={settingsLabel("general-screen-recording")} description="Required for Point and Chat, visual observation, and guidance overlays.">
           <StatusPill
@@ -183,12 +187,6 @@ export function PermissionsSafetySection() {
           />
           <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Point and Chat</LinkButton>
         </SettingRow>
-        {displayedGrantError ? (
-          <SettingsBanner tone="err" actions={<LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>Configure Computer Use</LinkButton>}>
-            {displayedGrantError}
-            {!tccUnsupported && pluginsError?.code !== NETWORK_ERROR ? <> <span className="setting-line-desc" data-testid="safety-computer-manual-path">Manual path: {manualPath}.</span></> : null}
-          </SettingsBanner>
-        ) : null}
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
       <SettingGroup ariaLabel="Protected apps blocklist">

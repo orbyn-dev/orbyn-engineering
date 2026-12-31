@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -5,6 +7,7 @@ import * as api from "../../../api/endpoints/harness";
 import { ApiFailure } from "../../../api/client";
 import { applyModelEdits } from "./HarnessModelDetails";
 import { HarnessSetupForm } from "./HarnessSetupForm";
+import { HarnessProfileCard } from "./HarnessProfileCard";
 import { useHarnessDiscovery } from "./useHarnessDiscovery";
 import { HARNESS_PRESETS } from "./harnessPresets";
 
@@ -20,7 +23,7 @@ const result = {
 
 function setup(preset = "ollama") {
   const save = vi.fn(async (_spec: api.UpsertProfileSpec) => {});
-  render(<HarnessSetupForm preset={HARNESS_PRESETS.find((p) => p.id === preset)} existingProfileIds={[]}
+  render(<HarnessSetupForm localStore preset={HARNESS_PRESETS.find((p) => p.id === preset)} existingProfileIds={[]}
     saving={false} offline={false} onSubmit={save} onCancel={vi.fn()} />);
   return { save, user: userEvent.setup() };
 }
@@ -296,14 +299,14 @@ it("disables the custom header remove button when the form is offline", async ()
   const user = userEvent.setup();
   const preset = HARNESS_PRESETS.find((p) => p.id === "ollama");
   const { rerender } = render(
-    <HarnessSetupForm preset={preset} existingProfileIds={[]} saving={false} offline={false} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    <HarnessSetupForm localStore preset={preset} existingProfileIds={[]} saving={false} offline={false} onSubmit={vi.fn()} onCancel={vi.fn()} />,
   );
   await user.click(screen.getByText("Advanced"));
   await user.click(screen.getByRole("button", { name: "Add header" }));
   expect(screen.getByRole("button", { name: "Remove header 1" })).toBeEnabled();
 
   rerender(
-    <HarnessSetupForm preset={preset} existingProfileIds={[]} saving={false} offline={true} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    <HarnessSetupForm localStore preset={preset} existingProfileIds={[]} saving={false} offline={true} onSubmit={vi.fn()} onCancel={vi.fn()} />,
   );
   expect(screen.getByRole("button", { name: "Add header" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Remove header 1" })).toBeDisabled();
@@ -322,9 +325,7 @@ it("labels Set default buttons with the model ID and moves focus to that row's c
   expect(screen.getByRole("button", { name: "Set default model qwen2.5-coder:14b" })).toBeVisible();
 });
 
-it("surfaces distinct keychain_access_denied vs keychain_blocked recovery in Edit DeepSeek without echoing the API key", async () => {
-  const secret = "sk-ds-test-ACL+secret/9876";
-  const deepseekProfile: api.ManagedProviderProfile = {
+const deepseekProfile: api.ManagedProviderProfile = {
     profile_id: "deepseek", name: "DeepSeek", protocol: "open_ai_chat_completions", url_mode: "base_url",
     endpoint_url: "https://api.deepseek.com", normalized_route: "https://api.deepseek.com/chat/completions",
     is_local_loopback: false, explicit_local_trust: false, auth_mode: "bearer_key", credential_ref: null,
@@ -334,10 +335,52 @@ it("surfaces distinct keychain_access_denied vs keychain_blocked recovery in Edi
     verification: "tools_verified", endpoint_capabilities: { streaming: "verified", tools: "verified", model_listing: "verified" },
     tools_permitted: true, revision: 1, probe_generation: "pg-1",
   };
-  const onReplaceSecret = vi.fn<(_profileId: string, _key: string) => Promise<void>>();
+
+it("blocks managed key writes without the storage capability", async () => {
+  const save = vi.fn();
+  const { rerender } = render(<HarnessSetupForm preset={HARNESS_PRESETS.find((p) => p.id === "deepseek")}
+    existingProfileIds={[]} saving={false} offline={false} onSubmit={save} onCancel={vi.fn()} />);
+  expect(screen.getByLabelText("API key")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save provider" })).toBeDisabled();
+  expect(screen.queryByText(/auth.json/)).toBeNull();
+  rerender(<HarnessSetupForm localStore preset={HARNESS_PRESETS.find((p) => p.id === "deepseek")}
+    existingProfileIds={[]} saving={false} offline={false} onSubmit={save} onCancel={vi.fn()} />);
+  await userEvent.type(screen.getByLabelText("API key"), "fixture");
+  await userEvent.click(screen.getByRole("button", { name: "Save provider" }));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ expected_revision: 0 }));
+});
+
+it("only imports a legacy key after confirmation on the original route", async () => {
+  const user = userEvent.setup();
+  const replace = vi.fn().mockRejectedValue(new Error("private detail"));
+  const initial = { ...deepseekProfile, credential_status: "legacy" as const, has_credential: false };
+  render(<HarnessSetupForm localStore initial={initial} existingProfileIds={[]} saving={false} offline={false}
+    onSubmit={vi.fn()} onReplaceSecret={replace} onCancel={vi.fn()} />);
+  const key = screen.getByLabelText("API key");
+  expect(key).toHaveFocus();
+  expect(screen.getByText(/Saved as plain text/)).toBeVisible();
+  const importer = () => screen.queryByRole("button", { name: "Import from Keychain for DeepSeek" });
+  await user.type(key, "test-draft");
+  expect(importer()).toBeNull();
+  await user.clear(key);
+  const endpoint = screen.getByLabelText("Endpoint URL");
+  await user.type(endpoint, "x");
+  expect(importer()).toBeNull();
+  await user.keyboard("{Backspace}");
+  await user.click(importer()!);
+  expect(replace).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Import key" }));
+  expect(replace).toHaveBeenCalledWith("deepseek", { action: "import_legacy", expected_revision: 1 });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t import");
+  expect(document.body.textContent).not.toContain("private detail");
+});
+
+it("surfaces distinct keychain_access_denied vs keychain_blocked recovery in Edit DeepSeek without echoing the API key", async () => {
+  const secret = "sk-ds-test-ACL+secret/9876";
+  const onReplaceSecret = vi.fn<(_profileId: string, _key: api.HarnessSecretUpdate) => Promise<void>>();
   const onSubmit = vi.fn<(_spec: api.UpsertProfileSpec) => Promise<void>>();
   const user = userEvent.setup();
-  render(<HarnessSetupForm initial={deepseekProfile} existingProfileIds={["deepseek"]} saving={false} offline={false} onSubmit={onSubmit} onReplaceSecret={onReplaceSecret} onCancel={vi.fn()} />);
+  render(<HarnessSetupForm localStore initial={deepseekProfile} existingProfileIds={["deepseek"]} saving={false} offline={false} onSubmit={onSubmit} onReplaceSecret={onReplaceSecret} onCancel={vi.fn()} />);
 
   await user.click(screen.getByRole("button", { name: "Replace key" }));
   await user.type(screen.getByLabelText("API key"), secret);
@@ -383,4 +426,116 @@ it("scrubs the typed API key and distinguishes keychain errors on Fetch models",
   await user.click(fetchBtn);
   expect(await screen.findByRole("alert")).toHaveTextContent("Probe failed for [removed]");
   expect(screen.getByRole("alert").textContent).not.toContain(encodeURIComponent(secret));
+});
+
+it.each([
+  ["legacy", "Enter key", null], ["revoked", "Replace key", "Key revoked"], ["revoked", "Replace key", "Key rejected"], ["missing", "Add API key", null],
+  ["unavailable", "Retry", null], ["damaged", "Retry", null], ["binding_mismatch", "Review destination", null],
+] as const)("offers one recovery action for %s without probes", async (status, action, label) => {
+  const retry = vi.fn();
+  const start = vi.fn();
+  const profile: api.ManagedProviderProfile = { ...deepseekProfile, credential_status: status, has_credential: false,
+    credential_revoked: label === "Key revoked", verification: label ? "restricted" : "configured", legacy_key_possible: true };
+  render(<HarnessProfileCard localStore profile={profile} existingProfileIds={[]} isEditing={false} isProbing={false}
+    anyProbing={false} isBusy={false} saving={false} offline={false} onStartEdit={start} onRetry={retry}
+    onCancelEdit={vi.fn()} onSaveEdit={vi.fn()} onReplaceSecret={vi.fn()} onProbe={vi.fn()} onStopProbe={vi.fn()}
+    onInlineRevokeKey={vi.fn()} onRequestDelete={vi.fn()} />);
+  await userEvent.click(screen.getByText("Details"));
+  expect(screen.queryByText(/Test connection|Test text|Test coding tools|Not tested|Remove Keychain copy/)).toBeNull();
+  if (label) expect(screen.getByText(label)).toBeVisible();
+  if (status === "damaged") expect(screen.getByText(/Damaged auth.json/)).toBeVisible();
+  if (status === "unavailable") expect(screen.getByText(/Can’t read auth.json/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: action + " for DeepSeek" }));
+  expect(action === "Retry" ? retry : start).toHaveBeenCalledOnce();
+});
+
+it("requires separate confirmation to remove only a legacy copy", async () => {
+  const update = vi.fn();
+  const profile = { ...deepseekProfile, credential_status: "available" as const, legacy_key_possible: true,
+    credential_ref: "harness:deepseek/API_KEY" };
+  render(<HarnessProfileCard localStore profile={profile} existingProfileIds={[]} isEditing={false} isProbing={false}
+    anyProbing={false} isBusy={false} saving={false} offline={false} onStartEdit={vi.fn()} onRetry={vi.fn()}
+    onCancelEdit={vi.fn()} onSaveEdit={vi.fn()} onReplaceSecret={update} onProbe={vi.fn()} onStopProbe={vi.fn()}
+    onInlineRevokeKey={vi.fn()} onRequestDelete={vi.fn()} />);
+  await userEvent.click(screen.getByText("Details"));
+  await userEvent.click(screen.getByRole("button", { name: "Remove Keychain copy for DeepSeek" }));
+  expect(update).not.toHaveBeenCalled();
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove Keychain copy" }));
+  expect(update).toHaveBeenCalledWith("deepseek", { action: "remove_legacy", expected_revision: 1 });
+});
+
+it("uses container queries, minmax(0, 1fr), and non-breaking choice labels in harnessForm.css", () => {
+  const css = readFileSync(join(import.meta.dirname, "harnessForm.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+  expect(css).toMatch(/\.oh-form\s*\{[^}]*container-type:\s*inline-size;/);
+  expect(css).toMatch(/\.oh-form-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/);
+  expect(css).toMatch(/\.oh-field-label\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*break-word;/);
+  expect(css).toMatch(/\.oh-field-hint\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*break-word;/);
+  expect(css).toMatch(/\.oh-form\s+\.native-select-trigger[\s\S]*?\{[^}]*width:\s*100%;[^}]*min-width:\s*0;/);
+  expect(css).toMatch(/\.oh-headers-head\s*\{[^}]*flex-wrap:\s*wrap;/);
+  expect(css).toMatch(/\.oh-model-choices\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/);
+  expect(css).toMatch(/\.oh-model-choices span\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow-wrap:\s*normal;[^}]*word-break:\s*normal;/);
+  expect(css).not.toMatch(/\.oh-model-choices span\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+
+  expect(css).toMatch(/@container\s*\(max-width:\s*520px\)\s*\{[\s\S]*?\.oh-form-grid,\s*\.oh-header-row\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  expect(css).toMatch(/@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.oh-form-grid,\s*\.oh-header-row\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+});
+
+it("keeps Model details and Advanced fields, hints, and tab order intact across disclosure toggles", async () => {
+  const { user } = setup("deepseek");
+  expect(screen.getByLabelText("Default model ID")).toHaveValue("deepseek-flash");
+  expect(screen.getByLabelText("Additional model ID")).toBeVisible();
+
+  const modelToggle = screen.getByRole("button", { name: "Model details" });
+  const advancedToggle = screen.getByRole("button", { name: "Advanced" });
+  expect(modelToggle).toHaveAttribute("aria-expanded", "false");
+  expect(advancedToggle).toHaveAttribute("aria-expanded", "false");
+
+  await user.click(modelToggle);
+  await user.click(advancedToggle);
+  expect(modelToggle).toHaveAttribute("aria-expanded", "true");
+  expect(advancedToggle).toHaveAttribute("aria-expanded", "true");
+
+  // Toggle closed and reopen to verify controls stay accessible and non-inert.
+  await user.click(modelToggle);
+  await user.click(advancedToggle);
+  expect(modelToggle).toHaveAttribute("aria-expanded", "false");
+  expect(advancedToggle).toHaveAttribute("aria-expanded", "false");
+
+  await user.click(modelToggle);
+  await user.click(advancedToggle);
+  expect(modelToggle).toHaveAttribute("aria-expanded", "true");
+  expect(advancedToggle).toHaveAttribute("aria-expanded", "true");
+
+  const modelToEdit = screen.getByLabelText("Model to edit");
+  const displayName = screen.getByLabelText("Display name");
+  expect(modelToEdit).toHaveTextContent("deepseek-flash");
+
+  const inputGroup = within(screen.getByRole("group", { name: "Input types" }));
+  expect(inputGroup.getByText("Inherited")).toBeVisible();
+  expect(inputGroup.getByRole("checkbox", { name: "Text" })).toBeChecked();
+  expect(inputGroup.getByRole("checkbox", { name: "Image" })).toBeChecked();
+
+  const outputGroup = within(screen.getByRole("group", { name: "Output types" }));
+  expect(outputGroup.getByText("Inherited")).toBeVisible();
+  expect(outputGroup.getByRole("checkbox", { name: "Text" })).toBeChecked();
+
+  modelToEdit.focus();
+  expect(modelToEdit).toHaveFocus();
+  await user.tab();
+  expect(displayName).toHaveFocus();
+
+  const protocol = screen.getByLabelText("Protocol");
+  const urlMode = screen.getByLabelText("URL mode");
+  const auth = screen.getByLabelText("Authentication");
+  const maxCtx = screen.getByLabelText("Max context window (tokens)");
+
+  protocol.focus();
+  expect(protocol).toHaveFocus();
+  await user.tab();
+  expect(urlMode).toHaveFocus();
+  await user.tab();
+  expect(auth).toHaveFocus();
+  await user.tab();
+  expect(maxCtx).toHaveFocus();
 });

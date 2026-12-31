@@ -371,6 +371,8 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_leases",
             "crew_lessons",
             "crew_lessons_forgotten",
+            "crew_maintenance_jobs",
+            "crew_maintenance_policies",
             "crew_manual_checks",
             "crew_merge_queue",
             "crew_merge_work",

@@ -85,4 +85,14 @@ pub static GUARDS: &[(&str, &str, &str)] = &[
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
         "core crew_counterexample_delete_comparison: Preview, person transport, trusted project, removes one settled comparison not bound to Reality and audits it; local only",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/rules/{rule_id}/decide",
+        "core crew_immunity_decide_rule: Preview, person transport, trusted project, enforces person-owned Bug Immunity rule transitions without auto-promoting provisional runs; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/evaluate",
+        "core crew_immunity_evaluate: Preview, person transport, trusted project, runs bounded Bug Immunity evaluation with cancellation and records evidence without auto-promoting provisional runs; local only",
+    ),
 ];

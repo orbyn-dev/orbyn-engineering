@@ -48,6 +48,7 @@ function notifyPluginsUpdated(): void {
 
 export interface PluginsState {
   overview: PluginsOverview | null;
+  overviewStale: boolean;
   voiceConfig: VoiceConfig | null;
   computerConfig: ComputerUseConfig | null;
   grants: AppConsentGrant[];
@@ -146,20 +147,27 @@ function applyScopedUpdate(
   return { overview: { ...state.overview, plugins } };
 }
 
+function initialPluginsState() {
+  return {
+    overview: null as PluginsOverview | null,
+    overviewStale: false,
+    voiceConfig: null as VoiceConfig | null,
+    computerConfig: null as ComputerUseConfig | null,
+    grants: [] as AppConsentGrant[],
+    runningApps: [] as RunningDesktopApp[],
+    history: [] as ComputerHistoryEntry[],
+    voiceStatus: null as VoiceStatus | null,
+    voiceStatusError: null as ApiFailure | null,
+    permissions: null as PermissionsGuideStatus | null,
+    helperRestartError: null as ApiFailure | null,
+    loading: false,
+    savingIds: {} as Record<string, boolean>,
+    error: null as ApiFailure | null,
+  };
+}
+
 export const usePluginsStore = create<PluginsState>((set, get) => ({
-  overview: null,
-  voiceConfig: null,
-  computerConfig: null,
-  grants: [],
-  runningApps: [],
-  history: [],
-  voiceStatus: null,
-  voiceStatusError: null,
-  permissions: null,
-  helperRestartError: null,
-  loading: false,
-  savingIds: {},
-  error: null,
+  ...initialPluginsState(),
 
   loadOverview() {
     if (overviewInflight) return overviewInflight;
@@ -174,21 +182,25 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
           const current = get();
           if (seq !== overviewSeq) {
             if (current.overview !== null) {
-              set({ loading: false });
+              set({ loading: false, overviewStale: false });
               return current.overview;
             }
             const merged = reconcileOverview(fetched, current.voiceConfig, current.computerConfig);
-            set({ overview: merged, voiceConfig: merged.voice, computerConfig: merged.computer_use, loading: false });
+            set({ overview: merged, voiceConfig: merged.voice, computerConfig: merged.computer_use, loading: false, overviewStale: false });
             snapshotPrefSync.onOverviewLoaded(merged);
             return merged;
           }
-          set({ overview: fetched, voiceConfig: fetched.voice, computerConfig: fetched.computer_use, error: null, loading: false });
+          set({ overview: fetched, voiceConfig: fetched.voice, computerConfig: fetched.computer_use, error: null, loading: false, overviewStale: false });
           snapshotPrefSync.onOverviewLoaded(fetched);
           return fetched;
         },
         (failure: unknown) => {
           if (rSeq !== resetSeq) return null;
-          set((state) => ({ error: seq === overviewSeq ? toFailure(failure) : state.error, loading: false }));
+          set((state) => ({
+            error: seq === overviewSeq ? toFailure(failure) : state.error,
+            overviewStale: seq === overviewSeq ? state.overview !== null : state.overviewStale,
+            loading: false,
+          }));
           return null;
         },
       )
@@ -556,21 +568,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     snapshotPrefSync.reset();
     clearPollSubscription();
     resetPermissionsBridge();
-    set({
-      overview: null,
-      voiceConfig: null,
-      computerConfig: null,
-      grants: [],
-      runningApps: [],
-      history: [],
-      voiceStatus: null,
-      voiceStatusError: null,
-      permissions: null,
-      helperRestartError: null,
-      loading: false,
-      savingIds: {},
-      error: null,
-    });
+    set(initialPluginsState());
   },
 }));
 

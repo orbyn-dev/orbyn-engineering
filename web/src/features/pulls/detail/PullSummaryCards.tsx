@@ -13,12 +13,12 @@ import { copyText } from "../../../product/ui/copyText";
 import { Loading } from "../../../product/ui/states";
 import { Button, IconButton, Pill } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { Markdown } from "../../content";
 import { pullsApi, pullsIn } from "../api";
 import { fixCheckInThread } from "./fixCheckThread";
 import { repoPart, usePullRepo } from "./pullRepo";
+import { PeopleMenu } from "./sections/PeopleMenu";
 
 const checkIcon = (check: PullCheck) =>
   check.state === "pass" ? (
@@ -292,20 +292,16 @@ export function People({
   save(add: string[], remove: string[]): Promise<void>;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const editable = allows(useContext(PullHost), title.toLowerCase());
   const candidates = useAsync(`pull-${title}${repoPart(usePullRepo())}:${refreshTopic ?? ""}`, load, { enabled: editable, refreshOn: refreshTopic ? topics(refreshTopic) : undefined });
   const pushToast = useUi((state) => state.pushToast);
+  useEffect(() => {
+    if (!editable) setMenu(null);
+  }, [editable]);
   const change = (add: string[], remove: string[]) => {
     save(add, remove).catch((failure: unknown) => pushToast(`Couldn't change that. ${toFailure(failure).message}`));
   };
-  const items: MenuItem[] = (candidates.data ?? []).map((candidate) => {
-    const on = chosen.includes(candidate.name);
-    return {
-      label: candidate.name,
-      selected: on,
-      onSelect: () => (on ? change([], [candidate.name]) : change([candidate.name], [])),
-    };
-  });
   return (
     <div className="pull-people pull-card">
       <span className="pull-card-title">{title}</span>
@@ -313,15 +309,36 @@ export function People({
         <Pill key={name}>{name}</Pill>
       ))}
       {editable ? <IconButton
+        ref={triggerRef}
         label={`Change ${title.toLowerCase()}`}
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
         onClick={(event) => {
+          if (menu) {
+            setMenu(null);
+            return;
+          }
           const rect = event.currentTarget.getBoundingClientRect();
           setMenu({ x: rect.left, y: rect.bottom + 4 });
         }}
       >
         <Plus size={14} aria-hidden />
       </IconButton> : null}
-      <Presence>{menu ? <Menu x={menu.x} y={menu.y} label={title} items={items} onClose={() => setMenu(null)} /> : null}</Presence>
+      <Presence>
+        {editable && menu ? (
+          <PeopleMenu
+            x={menu.x}
+            y={menu.y}
+            trigger={triggerRef.current}
+            title={title}
+            chosen={chosen}
+            state={candidates}
+            onRetry={() => void candidates.reload()}
+            onToggle={(name, selected) => (selected ? change([], [name]) : change([name], []))}
+            onClose={() => setMenu(null)}
+          />
+        ) : null}
+      </Presence>
     </div>
   );
 }

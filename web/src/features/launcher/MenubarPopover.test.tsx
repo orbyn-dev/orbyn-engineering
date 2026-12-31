@@ -1,7 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
 import type { LimitsOverview } from "../../api/types";
+import { LIMITS_STALE_MS } from "../../lib/limitsStore";
 import { useWorkspace } from "../../product/state/workspace";
 import {
   DEFAULT_QUICK_LAUNCHER_SHORTCUT,
@@ -363,4 +367,233 @@ it("UX-491 & UX-492: preserves Retry focus across failure/recovery and matches 5
   expect(screen.queryByText(/weekly limit/i)).toBeNull();
   expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
   await waitFor(() => expect(screen.getByRole("button", { name: /Open Orbyn/ })).toHaveFocus());
+});
+
+it("UX-491: handles cold-start 503 failure, 30s backoff, and forced Retry recovery through limitsStore", async () => {
+  const user = userEvent.setup();
+  let clock = NOW;
+  vi.spyOn(Date, "now").mockImplementation(() => clock);
+
+  const paidLimits: LimitsOverview = {
+    pooled: [],
+    unavailable: [],
+    engines: [
+      {
+        engine: "codex",
+        checked_at: minsAgo(1),
+        limits: {},
+        plan: "Pro",
+        windows: [{ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: null }],
+      },
+    ],
+  };
+
+  let releaseRetry!: () => void;
+  const limitsSpy = vi
+    .spyOn(api, "limits")
+    .mockRejectedValueOnce(new Error("503 Service Unavailable"))
+    .mockImplementationOnce(
+      () =>
+        new Promise<LimitsOverview>((resolve) => {
+          releaseRetry = () => resolve(paidLimits);
+        }),
+    );
+
+  render(<MenubarPopover platform="macos" shortcutRegistered={true} now={NOW} />);
+
+  const status = await screen.findByRole("status");
+  expect(status).toHaveAttribute("aria-live", "polite");
+  expect(within(status).getByText("Plan usage unavailable")).toBeVisible();
+  expect(limitsSpy).toHaveBeenCalledTimes(1);
+  expect(limitsSpy).toHaveBeenLastCalledWith(false, expect.any(AbortSignal));
+
+  // Automatic focus inside the 30s backoff does not re-request and stays unavailable.
+  clock += 13_000;
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(limitsSpy).toHaveBeenCalledTimes(1);
+  expect(within(screen.getByRole("status")).getByText("Plan usage unavailable")).toBeVisible();
+
+  // Forced Retry bypasses the 30s failure backoff and restores focus on recovery.
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  await user.click(retry);
+  expect(limitsSpy).toHaveBeenCalledTimes(2);
+  expect(limitsSpy).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
+  expect(retry).toHaveFocus();
+  expect(retry).toHaveAttribute("aria-busy", "true");
+  expect(retry).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByText("Checking plan usage…")).toBeVisible();
+
+  releaseRetry();
+  expect(await screen.findByText("Pro · 42% of 5-hour limit")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: /Open Orbyn/ })).toHaveFocus());
+});
+
+it("UX-491: replaces stale Free / local engines with unavailable + Retry when expired refresh fails", async () => {
+  const user = userEvent.setup();
+  let clock = NOW;
+  vi.spyOn(Date, "now").mockImplementation(() => clock);
+
+  const emptyOverview: LimitsOverview = { pooled: [], engines: [], unavailable: [] };
+  const limitsSpy = vi
+    .spyOn(api, "limits")
+    .mockResolvedValueOnce(emptyOverview)
+    .mockRejectedValueOnce(new Error("503 Service Unavailable"))
+    .mockResolvedValueOnce(emptyOverview);
+
+  const view = render(<MenubarPopover platform="macos" shortcutRegistered={true} now={NOW} />);
+  expect(await screen.findByText("Free / local engines")).toBeVisible();
+
+  // Expire the 5-minute cache and fail the automatic refresh.
+  clock += LIMITS_STALE_MS + 60_000;
+  window.dispatchEvent(new Event("focus"));
+  const status = await screen.findByRole("status");
+  expect(within(status).getByText("Plan usage unavailable")).toBeVisible();
+  expect(screen.queryByText("Free / local engines")).toBeNull();
+  expect(limitsSpy).toHaveBeenCalledTimes(2);
+
+  // Focus and remount inside the 30s backoff keep showing unavailable + Retry instead of stale empty.
+  clock += 13_000;
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(limitsSpy).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Free / local engines")).toBeNull();
+
+  view.unmount();
+  render(<MenubarPopover platform="macos" shortcutRegistered={true} now={NOW} />);
+  expect(await screen.findByText("Plan usage unavailable")).toBeVisible();
+  expect(screen.queryByText("Free / local engines")).toBeNull();
+  expect(limitsSpy).toHaveBeenCalledTimes(2);
+
+  // Forced Retry bypasses the 30s backoff and restores focus on recovery.
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  await user.click(retry);
+  expect(limitsSpy).toHaveBeenCalledTimes(3);
+  expect(limitsSpy).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
+  expect(await screen.findByText("Free / local engines")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: /Open Orbyn/ })).toHaveFocus());
+});
+
+it("UX-491: replaces stale paid plan meter with unavailable + Retry when expired refresh fails and recovers on forced Retry", async () => {
+  const user = userEvent.setup();
+  let clock = NOW;
+  vi.spyOn(Date, "now").mockImplementation(() => clock);
+
+  const initialPaid: LimitsOverview = {
+    pooled: [],
+    unavailable: [],
+    engines: [
+      {
+        engine: "codex",
+        checked_at: minsAgo(1),
+        limits: {},
+        plan: "Pro",
+        windows: [{ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: null }],
+      },
+    ],
+  };
+  const recoveredPaid: LimitsOverview = {
+    pooled: [],
+    unavailable: [],
+    engines: [
+      {
+        engine: "codex",
+        checked_at: minsAgo(1),
+        limits: {},
+        plan: "Pro",
+        windows: [{ id: "secondary", label: "Weekly limit", used_percent: 55, window_minutes: 10080, resets_at: null }],
+      },
+    ],
+  };
+
+  let releaseSecondFailure!: () => void;
+  const limitsSpy = vi
+    .spyOn(api, "limits")
+    .mockResolvedValueOnce(initialPaid)
+    .mockRejectedValueOnce(new Error("503 Service Unavailable"))
+    .mockImplementationOnce(
+      () =>
+        new Promise<LimitsOverview>((_resolve, reject) => {
+          releaseSecondFailure = () => reject(new Error("503 Still unavailable"));
+        }),
+    )
+    .mockResolvedValueOnce(recoveredPaid);
+
+  render(<MenubarPopover platform="macos" shortcutRegistered={true} now={NOW} />);
+  expect(await screen.findByText("Pro · 42% of 5-hour limit")).toBeVisible();
+  expect(screen.getByRole("progressbar", { name: "Plan usage" })).toHaveAttribute("aria-valuenow", "42");
+
+  // Expire cache and reject refresh.
+  clock += LIMITS_STALE_MS + 60_000;
+  window.dispatchEvent(new Event("focus"));
+  const status = await screen.findByRole("status");
+  expect(status).toHaveAttribute("aria-live", "polite");
+  expect(within(status).getByText("Plan usage unavailable")).toBeVisible();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByText(/42%/)).toBeNull();
+  expect(limitsSpy).toHaveBeenCalledTimes(2);
+
+  // Automatic focus inside 30s backoff does not re-fetch and keeps warning + Retry.
+  clock += 13_000;
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(limitsSpy).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Plan usage unavailable")).toBeVisible();
+
+  // First forced Retry bypasses backoff and fails again, keeping focus on Retry.
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  await user.click(retry);
+  expect(limitsSpy).toHaveBeenCalledTimes(3);
+  expect(limitsSpy).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
+  expect(retry).toHaveFocus();
+  expect(retry).toHaveAttribute("aria-busy", "true");
+  releaseSecondFailure();
+  await waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+  expect(screen.getByText("Plan usage unavailable")).toBeVisible();
+  expect(retry).toHaveFocus();
+
+  // Second forced Retry succeeds and moves focus to Open Orbyn.
+  await user.click(retry);
+  expect(limitsSpy).toHaveBeenCalledTimes(4);
+  expect(limitsSpy).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
+  expect(await screen.findByText("Pro · 55% of weekly limit")).toBeVisible();
+  expect(screen.getByRole("progressbar", { name: "Plan usage" })).toHaveAttribute("aria-valuenow", "55");
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: /Open Orbyn/ })).toHaveFocus());
+});
+
+it("UX-738: wraps menubar header without shrinking brand and scales popover/window to --ui-scale", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/features/launcher/launcher.css"), "utf8");
+  const rule = (s: string) => css.match(new RegExp(`(?:^|\\n)${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+  expect(rule(".menubar-popover")).toMatch(/width:\s*min\(336px,\s*calc\(100vw \/ var\(--ui-scale, 1\)\)\);[\s\S]*max-width:\s*calc\(100vw \/ var\(--ui-scale, 1\)\);[\s\S]*max-height:\s*calc\(100dvh \/ var\(--ui-scale, 1\)\);/);
+  expect(rule(".menubar-head")).toMatch(/flex-wrap:\s*wrap;[\s\S]*row-gap:\s*4px;[\s\S]*column-gap:\s*8px;/);
+  expect(rule(".menubar-brand")).toMatch(/flex:\s*0 0 auto;[\s\S]*max-width:\s*100%;/);
+  expect(rule(".menubar-head .native-status-pill")).toMatch(/max-width:\s*100%;/);
+  expect(rule(".menubar-scroll")).toMatch(/flex:\s*1;[\s\S]*min-height:\s*0;[\s\S]*overflow-y:\s*auto;/);
+  expect(rule(".launcher-window-menubar")).toMatch(/min-height:\s*0;[\s\S]*height:\s*calc\(100dvh \/ var\(--ui-scale, 1\)\);[\s\S]*max-height:\s*calc\(100dvh \/ var\(--ui-scale, 1\)\);[\s\S]*overflow:\s*hidden;/);
+});
+
+it("UX-738: keeps brand, status summary, and Quit Orbyn reachable across states on macOS and Windows", async () => {
+  const user = userEvent.setup();
+  const high = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`t${i}`, makeThread(`t${i}`, `Chat ${i}`, i < 9 ? "p1" : "p2", minsAgo(i + 1), i < 9 ? "running" : "awaiting_approval")]));
+  const states = [[{}, "Nothing is running"], [{ b1: makeThread("b1", "Busy", "p1", minsAgo(2), "running") }, "1 running"], [high, "9 running · 2 need you"]] as const;
+  for (const [threads, label, platform] of states.flatMap(([t, l]) => (["macos", "windows"] as const).map((p) => [t, l, p] as const))) {
+    useWorkspace.setState({ threads });
+    const onQuit = vi.fn();
+    const { unmount } = render(<MenubarPopover platform={platform} shortcutRegistered={true} usageText="Free / local engines" now={NOW} onQuit={onQuit} />);
+    expect(screen.getByText("Orbyn Engineering")).toBeVisible();
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByRole("button", { name: /Quit Orbyn/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Quit Orbyn/ }));
+    expect(onQuit).toHaveBeenCalledTimes(1);
+    unmount();
+  }
 });

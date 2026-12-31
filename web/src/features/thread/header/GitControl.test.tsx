@@ -212,7 +212,7 @@ it("folds the current branch and updates .git-trigger when switching repositorie
   expect(trigger).toHaveAttribute("aria-description", "Current branch · feat/primary");
 
   await user.click(await screen.findByRole("button", { name: "Repository: app" }));
-  await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "orbyn-planner" }));
 
   await waitFor(() => expect(trigger).toHaveTextContent("feat/planner"));
   expect(trigger).toHaveAccessibleName("Git: feat/planner");

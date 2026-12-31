@@ -6,27 +6,26 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orbyn_contracts::{
-    AgUiEvent, CounterexampleFinding, CounterexampleRun, CounterexampleRunReport,
-    CounterexampleScenario, FindingState, RunStatus, RunnerIdentity, ScenarioRunStart,
-    ScenarioStatus,
+    AutonomousJobStatus, AutonomousWorkflow, Confidence, CounterexampleFixture, CounterexampleRun,
+    CounterexampleRunReport, CounterexampleScenario, FindingState, RunStatus, RunnerIdentity,
+    ScenarioRunStart, ScenarioStatus,
 };
 use orbyn_crew::counterexamples::{
     Budget as EngineBudget, ScenarioSpec as EngineSpec, Schedule, generate_schedules,
 };
-use serde_json::json;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 pub(crate) mod convert;
+mod events;
 mod replay;
 
 pub(super) use convert::{engine_spec, summary_for};
-pub(super) use replay::execute_schedule;
+pub(super) use replay::{RepairBuild, execute_schedule_on_build};
 
 use super::runner::ScenarioRunner;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::source_control::git::{git_hardened_capped, head_commit_blocking};
 use crate::util::{new_id, now};
 
 /// The plan's bounds: at most eight schedules, three fresh repeats and a two-minute replay budget.
@@ -65,68 +64,78 @@ impl Core {
         redacted.chars().take(max).collect()
     }
 
-    pub(crate) async fn scenario_revision(
-        &self,
-        project: &str,
-        thread: Option<&str>,
-    ) -> Result<String> {
-        let Some(root) = self.scenario_checkout_root(project, thread)? else {
-            return Ok("runner".into());
-        };
-        let bytes =
-            git_hardened_capped(&root, &["rev-parse", "--verify", "HEAD^{commit}"], 128).await?;
-        let sha = String::from_utf8_lossy(&bytes).trim().to_owned();
-        if sha.is_empty() {
-            return Err(CoreError::Git(
-                "The checkout has no readable HEAD revision.".into(),
-            ));
-        }
-        Ok(sha)
-    }
-
-    /// The same checkout revision read as [`Self::scenario_revision`], blocking so an answer
-    /// transaction can re-resolve the root and re-read HEAD before it commits. A non-Git project
-    /// keeps the `runner` sentinel; a Git read error fails closed.
-    pub(crate) fn scenario_revision_blocking(
-        &self,
-        project: &str,
-        thread: Option<&str>,
-    ) -> Result<String> {
-        let Some(root) = self.scenario_checkout_root(project, thread)? else {
-            return Ok("runner".into());
-        };
-        head_commit_blocking(&root)
-    }
-
-    /// The checkout root whose revision a run or comparison binds, or `None` for a non-Git
-    /// project. A Git read error fails closed instead of recording a placeholder revision.
-    pub(crate) fn scenario_checkout_root(
-        &self,
-        project: &str,
-        thread: Option<&str>,
-    ) -> Result<Option<std::path::PathBuf>> {
-        let owner = self.store.project(project)?;
-        if !owner.is_git {
-            return Ok(None);
-        }
-        let mut root = std::path::PathBuf::from(&owner.path);
-        if let Some(thread_id) = thread {
-            let thread = self.store.thread(thread_id)?;
-            if let Some(worktree) = thread.worktree {
-                root = std::path::PathBuf::from(worktree.path);
-            }
-        }
-        Ok(Some(root))
-    }
-
-    /// Admits one bounded exploration run for the current scenario version and returns it while
-    /// it is still running. The completion is persisted even if the caller disconnects.
+    /// Admits one bounded exploration run for an `Active` scenario.
     pub async fn crew_counterexample_start(
         self: &Arc<Self>,
         project: &str,
         scenario_id: &str,
         body: ScenarioRunStart,
     ) -> Result<CounterexampleRun> {
+        Ok(self
+            .counterexample_start_inner(project, scenario_id, body, false, None, None)
+            .await?
+            .0)
+    }
+
+    /// Admits one provisional run for a `Draft` scenario under an active autonomous policy.
+    pub async fn crew_counterexample_start_provisional(
+        self: &Arc<Self>,
+        project: &str,
+        scenario_id: &str,
+        body: ScenarioRunStart,
+    ) -> Result<CounterexampleRun> {
+        Ok(self
+            .counterexample_start_provisional_with_job(project, scenario_id, body)
+            .await?
+            .0)
+    }
+
+    pub(crate) async fn counterexample_start_provisional_with_job(
+        self: &Arc<Self>,
+        project: &str,
+        scenario_id: &str,
+        body: ScenarioRunStart,
+    ) -> Result<(CounterexampleRun, String)> {
+        let (run, job_key) = self
+            .counterexample_start_inner(project, scenario_id, body, true, None, None)
+            .await?;
+        Ok((run, job_key.unwrap_or_default()))
+    }
+
+    /// Executes one bounded revalidation inline for the `Continuous` background tick.
+    pub(in crate::crew) async fn counterexample_run_continuous_revalidation(
+        self: &Arc<Self>,
+        project: &str,
+        scenario: &CounterexampleScenario,
+        runner_digest_pin: Option<String>,
+        stop: &tokio_util::sync::CancellationToken,
+    ) -> Result<CounterexampleRun> {
+        let body = ScenarioRunStart {
+            digest: scenario.digest.clone(),
+            thread_id: scenario.source.thread_id.clone(),
+        };
+        Ok(self
+            .counterexample_start_inner(
+                project,
+                &scenario.id,
+                body,
+                false,
+                Some(stop),
+                Some(runner_digest_pin),
+            )
+            .await?
+            .0)
+    }
+
+    async fn counterexample_start_inner(
+        self: &Arc<Self>,
+        project: &str,
+        scenario_id: &str,
+        body: ScenarioRunStart,
+        allow_provisional: bool,
+        await_inline_stop: Option<&tokio_util::sync::CancellationToken>,
+        continuous_pin: Option<Option<String>>,
+    ) -> Result<(CounterexampleRun, Option<String>)> {
         self.counterexample_access(project)?;
         let scenario = self
             .store
@@ -141,11 +150,30 @@ impl Core {
                 "A retired scenario cannot run. Revise it or create another.".into(),
             ));
         }
-        if scenario.status != ScenarioStatus::Active {
+        let (policy_pin, provisional_job_key) = if let Some(pin) = continuous_pin {
+            if scenario.spec.fixture
+                == orbyn_contracts::CounterexampleFixture::ReviewsSwitchIdentityFixture
+            {
+                return Err(CoreError::Invalid(
+                    "The calibration fixture cannot run continuously.".into(),
+                ));
+            }
+            (pin, None)
+        } else if allow_provisional {
+            let norm = super::scenario::normalize_spec(&scenario.spec)?;
+            let digest_ok = scenario.fixture_digest
+                == super::scenario::fixture_digest(norm.fixture)
+                && scenario.digest == super::scenario::scenario_digest(&scenario.title, &norm);
+            let (pin, job_key) =
+                self.validate_provisional_counterexample(project, &scenario, digest_ok)?;
+            (pin, Some(job_key))
+        } else if scenario.status != ScenarioStatus::Active {
             return Err(CoreError::Invalid(
                 "Accept the draft before running it.".into(),
             ));
-        }
+        } else {
+            (None, None)
+        };
         if let Some(thread_id) = &body.thread_id {
             let thread = self.store.thread(thread_id)?;
             if thread.project_id != project {
@@ -185,6 +213,13 @@ impl Core {
                 "No Counterexamples runner is available on this device.".into(),
             ));
         };
+        if let Some(pin) = policy_pin.as_deref()
+            && !pin.eq_ignore_ascii_case(&capabilities.digest)
+        {
+            return Err(CoreError::Invalid(
+                "Counterexamples runner digest does not match autonomous policy.".into(),
+            ));
+        }
         let mut budget = EngineBudget {
             max_schedules: capabilities.max_schedules.clamp(1, MAX_SCHEDULES),
             repeats: REPEATS,
@@ -233,22 +268,52 @@ impl Core {
             self.crew.counterexamples.finish_cancel(&run_id);
             return Err(error);
         }
+        if let Some(key) = provisional_job_key.as_deref() {
+            self.record_provisional_execution_started(project, key, &run.id, &run.revision);
+        }
         let expected = RunnerIdentity {
             name: capabilities.name.clone(),
             version: capabilities.version.clone(),
             digest: capabilities.digest.clone(),
         };
         let admitted = run.clone();
+        if let Some(stop) = await_inline_stop {
+            let fut = self.clone().counterexample_finish(
+                run, scenario, spec, plans, budget, cancel, runner, expected, None, true,
+            );
+            tokio::pin!(fut);
+            tokio::select! {
+                res = &mut fut => res?,
+                () = stop.cancelled() => {
+                    self.crew.counterexamples.cancel(&admitted.id);
+                    fut.await?;
+                }
+            }
+            let settled = self.store.counterexample_run(project, &admitted.id)?;
+            return Ok((settled, provisional_job_key));
+        }
         let core = self.clone();
+        let job_key_clone = provisional_job_key.clone();
         tokio::spawn(async move {
             if let Err(error) = core
-                .counterexample_finish(run, scenario, spec, plans, budget, cancel, runner, expected)
+                .counterexample_finish(
+                    run,
+                    scenario,
+                    spec,
+                    plans,
+                    budget,
+                    cancel,
+                    runner,
+                    expected,
+                    job_key_clone,
+                    false,
+                )
                 .await
             {
                 tracing::warn!(%error, "a Counterexamples run could not finish");
             }
         });
-        Ok(admitted)
+        Ok((admitted, provisional_job_key))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -262,19 +327,57 @@ impl Core {
         cancel: watch::Receiver<bool>,
         runner: Arc<dyn ScenarioRunner>,
         expected: RunnerIdentity,
+        provisional_job_key: Option<String>,
+        scheduled: bool,
     ) -> Result<()> {
-        let deadline = Instant::now() + Duration::from_millis(budget.budget_ms);
+        let started_at = Instant::now();
+        let deadline = started_at + Duration::from_millis(budget.budget_ms);
         let outcome = self
             .counterexample_replay(
                 &scenario, &spec, &plans, &budget, deadline, cancel, runner, &expected,
             )
             .await;
         self.crew.counterexamples.finish_cancel(&run.id);
-        self.counterexample_settle(&run, &scenario, outcome).await
+        let elapsed_secs = started_at
+            .elapsed()
+            .as_secs()
+            .try_into()
+            .unwrap_or(u32::MAX)
+            .max(1);
+        self.counterexample_settle(
+            &run,
+            &scenario,
+            outcome,
+            elapsed_secs,
+            provisional_job_key.as_deref(),
+            scheduled,
+        )
+        .await
     }
 }
 
 impl Core {
+    fn settle_draft_job(
+        &self,
+        run: &CounterexampleRun,
+        scenario: &CounterexampleScenario,
+        job_key: Option<&str>,
+        status: AutonomousJobStatus,
+        elapsed_secs: u32,
+    ) {
+        if scenario.status == ScenarioStatus::Draft && job_key.is_some() {
+            self.record_provisional_execution_spend(
+                &run.project_id,
+                job_key,
+                &run.id,
+                &run.revision,
+                status,
+                elapsed_secs,
+                u32::from(status == AutonomousJobStatus::Completed),
+            );
+        }
+    }
+
     /// Persists the replay outcome only while the run is still running; a cancellation wins.
     /// A scenario change or revoked trust makes the run stale, never a pass or a finding.
     async fn counterexample_settle(
@@ -282,17 +385,16 @@ impl Core {
         run: &CounterexampleRun,
         scenario: &CounterexampleScenario,
         outcome: ReplayOutcome,
+        elapsed_secs: u32,
+        provisional_job_key: Option<&str>,
+        scheduled: bool,
     ) -> Result<()> {
         let finished = now();
         let current = self
             .store
             .counterexample_scenario(&run.project_id, &run.scenario_id, None);
-        let inputs_current = matches!(
-            &current,
-            Ok(current) if current.version == run.scenario_version && current.digest == run.digest
-        );
-        let not_retired =
-            matches!(&current, Ok(current) if current.status != ScenarioStatus::Retired);
+        let inputs_current = matches!(&current, Ok(c) if c.version == run.scenario_version && c.digest == run.digest);
+        let not_retired = matches!(&current, Ok(c) if c.status != ScenarioStatus::Retired);
         let trusted = self.counterexample_access(&run.project_id).is_ok();
         if !inputs_current || !not_retired || !trusted {
             let reason = if !trusted {
@@ -320,25 +422,33 @@ impl Core {
                     .store
                     .counterexample_interrupt_run(&run.project_id, &run.id);
             }
+            self.settle_draft_job(
+                run,
+                scenario,
+                provisional_job_key,
+                AutonomousJobStatus::Blocked,
+                elapsed_secs,
+            );
             return settled.map(|_| ());
         }
-        let projected = if outcome.status == RunStatus::Failed {
-            let mut projected = run.clone();
-            projected.status = outcome.status;
-            projected.report = outcome.report.clone();
-            projected.runner = outcome.runner.clone();
-            projected.error = outcome.error.clone();
-            projected.finished_at = Some(finished.clone());
-            Some(projected)
-        } else {
-            None
-        };
+        let projected = (outcome.status == RunStatus::Failed).then(|| {
+            let mut p = run.clone();
+            p.status = outcome.status;
+            p.report = outcome.report.clone();
+            p.runner = outcome.runner.clone();
+            p.error = outcome.error.clone();
+            p.finished_at = Some(finished.clone());
+            p
+        });
         let finding = projected
             .as_ref()
-            .and_then(|projected| projected.report.as_ref().map(|report| (projected, report)))
-            .and_then(|(projected, report)| super::finding_from_run(scenario, projected, report));
-        let events = finding.as_ref().map(finding_events).unwrap_or_default();
-        let finding_for_tx = finding.as_ref().map(|finding| (finding, events));
+            .and_then(|p| p.report.as_ref().map(|r| (p, r)))
+            .and_then(|(p, r)| super::finding_from_run(scenario, p, r));
+        let events = finding
+            .as_ref()
+            .map(events::finding_events)
+            .unwrap_or_default();
+        let finding_for_tx = finding.as_ref().map(|f| (f, events));
         let settled = self.store.counterexample_settle_run(
             &run.project_id,
             &run.id,
@@ -356,26 +466,80 @@ impl Core {
             },
             finding_for_tx,
         );
-        if let Err(error) = settled {
-            let _ = self
-                .store
-                .counterexample_interrupt_run(&run.project_id, &run.id);
-            return Err(error);
-        }
-        // A newly created finding gets one automatic repair owner and a different independent
-        // verifier. Re-running a scenario version that already has an active finding writes no
-        // new finding, so its attempts and assignment stay untouched.
+        let settled_run = match settled {
+            Ok(row) => row,
+            Err(error) => {
+                let _ = self
+                    .store
+                    .counterexample_interrupt_run(&run.project_id, &run.id);
+                self.settle_draft_job(
+                    run,
+                    scenario,
+                    provisional_job_key,
+                    AutonomousJobStatus::Blocked,
+                    elapsed_secs,
+                );
+                return Err(error);
+            }
+        };
+        let final_status = match settled_run.status {
+            RunStatus::Passed | RunStatus::Failed => AutonomousJobStatus::Completed,
+            RunStatus::Cancelled => AutonomousJobStatus::Cancelled,
+            _ => AutonomousJobStatus::Blocked,
+        };
+        self.settle_draft_job(
+            run,
+            scenario,
+            provisional_job_key,
+            final_status,
+            elapsed_secs,
+        );
         if let Ok(Some(created)) = self
             .store
             .counterexample_finding_for_run(&run.project_id, &run.id)
             && created.state == FindingState::Open
             && created.assignment.is_none()
         {
+            if created.confidence == Confidence::Repeatable
+                && scenario.spec.fixture != CounterexampleFixture::ReviewsSwitchIdentityFixture
+            {
+                self.trigger_autonomous_hook_failsafe(
+                    &run.project_id,
+                    AutonomousWorkflow::TimeMachine,
+                    "reproducible_regression",
+                    Some(&run.revision),
+                    &format!("tm:{}", created.digest),
+                    Some(run.revision.clone()),
+                    "counterexample_settle",
+                );
+            }
+            // Continuous revalidation has an ObserveCheck grant only. Persist its finding,
+            // but never hand an Active scenario to the standalone repair dispatcher.
+            if scheduled {
+                return Ok(());
+            }
             let core = self.clone();
-            let project = created.project_id;
-            let finding_id = created.id;
+            let (project, finding_id) = (created.project_id, created.id);
+            let draft_info = (scenario.status == ScenarioStatus::Draft).then(|| {
+                (
+                    scenario.id.clone(),
+                    scenario.spec.fixture,
+                    run.revision.clone(),
+                    created.digest.clone(),
+                )
+            });
             tokio::spawn(async move {
-                if let Err(error) = core
+                if let Some((sid, fixture, rev, digest)) = draft_info {
+                    core.dispatch_provisional_counterexample_finding(
+                        &project,
+                        &sid,
+                        fixture,
+                        &rev,
+                        &finding_id,
+                        &digest,
+                    )
+                    .await;
+                } else if let Err(error) = core
                     .counterexample_auto_dispatch_finding(&project, &finding_id)
                     .await
                 {
@@ -428,46 +592,4 @@ impl Core {
         };
         Ok(record)
     }
-}
-
-/// The persisted Chief-thread finding event and its plain fallback message. The payload carries
-/// ids and bounded display fields only; the store writes these with the finding in one commit.
-fn finding_events(finding: &CounterexampleFinding) -> Vec<AgUiEvent> {
-    let message_id = format!("crew-counterexample-{}", finding.id);
-    let payload = json!({
-        "findingId": finding.id,
-        "digest": finding.digest,
-        "projectId": finding.project_id,
-        "scenarioId": finding.scenario_id,
-        "scenarioVersion": finding.scenario_version,
-        "runId": finding.run_id,
-        "title": finding.title,
-        "summary": finding.summary,
-        "violation": finding.violation,
-        "confidence": finding.confidence,
-        "earliest": finding.earliest,
-        "reducedSteps": finding.reduced.as_ref().map(|reduced| reduced.steps.len()),
-        "ownerBotId": finding.assignment.as_ref().map(|one| &one.owner_bot_id),
-        "verifierBotId": finding.assignment.as_ref().and_then(|one| one.verifier_bot_id.as_ref()),
-        "messageId": message_id,
-    });
-    let body = format!(
-        "**Counterexample** — {}\n\n{}\n\nOpen the finding card to replay it.",
-        finding.title, finding.summary
-    );
-    vec![
-        AgUiEvent::Custom {
-            name: "crew.counterexample_finding".into(),
-            value: payload,
-        },
-        AgUiEvent::TextMessageStart {
-            message_id: message_id.clone(),
-            role: "assistant".into(),
-        },
-        AgUiEvent::TextMessageContent {
-            message_id: message_id.clone(),
-            delta: body,
-        },
-        AgUiEvent::TextMessageEnd { message_id },
-    ]
 }

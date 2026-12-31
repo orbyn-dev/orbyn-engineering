@@ -10,7 +10,7 @@ use super::support;
 
 /// A variant-aware runner must identify the clean tree it executed and prove it is the frozen
 /// base or candidate revision. A missing, dirty or mismatched tree is inconclusive, never a pass.
-pub(super) fn validate_observed_tree(
+pub(in crate::crew::counterexamples) fn validate_observed_tree(
     variant: &RunnerVariant,
     observed: Option<&RunnerTree>,
 ) -> std::result::Result<RunnerTree, RunnerFailure> {

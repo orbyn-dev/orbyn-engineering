@@ -29,7 +29,7 @@ export function PluginsPage({ plugin }: { plugin?: string }) {
     setRecoveryNotice("");
   }, [plugin]);
 
-  const waitingInitial = !overview && (loading || !error);
+  const waitingInitial = Boolean(plugin) && !overview && (loading || !error);
   const descriptor = plugin ? (overview?.plugins.find((entry) => entry.id === plugin) ?? null) : null;
   const displayName = plugin ? resolvePluginDisplayName(plugin, descriptor) : null;
   const regionLabel = !plugin ? "Plugins" : displayName ? `Plugin: ${displayName}` : waitingInitial ? "Plugin" : "Plugin not found";

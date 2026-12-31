@@ -5,12 +5,20 @@ import { describe, expect, it } from "vitest";
 
 const read = (path: string) => readFileSync(join(process.cwd(), "src", path), "utf8");
 
-describe("Crew mobile chrome and >= 44px touch targets (UX-052)", () => {
-  it("collapses the mobile Crew header to a single row and hides the secondary project chip below 420px", () => {
+describe("Crew mobile chrome, wrapping header, and >= 44px touch targets (UX-052, UX-614, UX-616)", () => {
+  it("wraps the Crew project picker cleanly below heading and Add bot without truncating the title or overlapping floating titlebar controls", () => {
     const crewHome = read("features/crew/home/crewHome.css");
-    expect(crewHome).toMatch(/@media \(max-width: 640px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-header\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*min-height:\s*52px;/s);
+    const projectCrew = read("features/crew/home/styles/projectCrew.css");
     expect(crewHome).toMatch(/@media \(max-width: 640px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-tabs\s*\{\s*display:\s*none;/s);
     expect(crewHome).toMatch(/@media \(max-width: 420px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-project-wrap\s*\{\s*display:\s*none;/s);
+    expect(projectCrew).toMatch(/\.ch-root\.project-crew \.ch-header\s*\{[^}]*flex-wrap:\s*wrap;[^}]*height:\s*auto;/s);
+    expect(projectCrew).toMatch(/\.ch-root\.project-crew \.ch-header-left\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    expect(projectCrew).toMatch(/\.ch-root\.project-crew \.ch-title\s*\{[^}]*flex:\s*0 0 auto;[^}]*white-space:\s*nowrap;/s);
+    expect(projectCrew).toMatch(/@media \(max-width: 640px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-header\s*\{\s*flex-wrap:\s*wrap;\s*height:\s*auto;[^}]*\}[\s\S]*?\.ch-root\.project-crew \.ch-title\s*\{[^}]*overflow:\s*visible;[^}]*text-overflow:\s*clip;/s);
+    expect(projectCrew).toMatch(/@container crew \(max-width:\s*740px\)\s*\{[\s\S]*?\.shell:not\(\[data-ide-integrated="true"\]\):has\(>\s*\.titlebar\[data-nav="hidden"\]\[data-bar="float"\]\)\s+\.ch-root\.project-crew \.ch-header\s*\{[^}]*padding-top:\s*calc\(var\(--titlebar-h\)\s*\+\s*8px\);/s);
+    expect(projectCrew).toMatch(/@container crew \(max-width:\s*560px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-project-wrap\s*\{[^}]*flex:\s*1 0 100%;/s);
+    expect(projectCrew).toMatch(/\.ch-missing-project-picker\s*\{[^}]*display:\s*none;/s);
+    expect(projectCrew).toMatch(/@media \(max-width: 420px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-missing-project-picker\s*\{\s*display:\s*flex;/s);
     expect(crewHome).toMatch(/@media \(max-width: 640px\), \(pointer: coarse\)\s*\{[\s\S]*?\.ch-header-actions \.native-btn[\s\S]*?min-height:\s*var\(--hit\);/s);
   });
 

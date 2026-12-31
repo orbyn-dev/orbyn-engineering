@@ -1,10 +1,15 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { Project } from "../../api/types";
 import type { SkillPackStatus } from "../../generated/SkillPackStatus";
+import { DRAFT_KEY } from "../../product/state/draftStore";
+import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
+import { setViewportWidth } from "../../test-support";
 import { moment, PROPOSED_GROUP_NOTE } from "../crew";
 import { SkillsPage } from "./SkillsPage";
 import { resetSkillsStore } from "./skillsStore";
@@ -319,4 +324,90 @@ it("gives each proposed skill's Review button a distinct accessible name", async
   render(<SkillsPage />);
   expect(await screen.findByRole("button", { name: "Review: redirect-checks" })).toHaveTextContent("Review");
   expect(screen.getByRole("button", { name: "Review: safe-headers" })).toHaveTextContent("Review");
+});
+
+it("keeps personal skill scope, long names, breadcrumb, Back, and Use in a new chat intact on phone and desktop (UX-701)", async () => {
+  const longSkill = "verify-redirect-and-returnto-targets-before-following-links-across-projects";
+  const longProjectName = "very-long-workspace-project-name-for-personal-skill-draft-wrapping-checks";
+  const longProject = {
+    id: "p-long",
+    name: longProjectName,
+    trusted: true,
+    is_git: true,
+    path: "/fixture/long-project",
+  } as Project;
+  const previousDraftProject = useUi.getState().draftProject;
+  const previousDraft = useUi.getState().drafts[DRAFT_KEY] ?? "";
+  useWorkspace.setState({ projects: { data: [longProject], loading: false, error: null } });
+  useUi.setState({ draftProject: longProject.id });
+  useUi.getState().setDraft(DRAFT_KEY, "");
+  answers.proposals = {
+    status: 200,
+    body: {
+      proposals: [
+        proposal({
+          repo: longProject.id,
+          state: "approved",
+          skill: { name: longSkill },
+          rev: 2,
+        }),
+      ],
+    },
+  };
+
+  try {
+    for (const width of [390, 320, 1280] as const) {
+      window.location.hash = `#/skills/${longSkill}`;
+      setViewportWidth(width);
+      const user = userEvent.setup();
+      const view = render(<SkillsPage skill={longSkill} />);
+
+      const subtitle = await screen.findByText("Personal · Added from 3 lessons · All your projects");
+      const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
+      expect(within(nav).getByRole("link", { name: "Skills" })).toHaveAttribute("href", "#/skills");
+      expect(within(nav).getByText(longSkill)).toHaveAttribute("aria-current", "page");
+
+      const header = view.container.querySelector(".skills-heading.skills-heading-detail") as HTMLElement;
+      expect(header).not.toBeNull();
+      const row = header.querySelector(".skills-heading-row") as HTMLElement;
+      expect(row).not.toBeNull();
+      expect(within(row).getByRole("heading", { level: 1, name: longSkill })).toHaveAttribute("data-page-title");
+
+      expect(subtitle.parentElement).toBe(row);
+      expect(subtitle).toHaveClass("skills-subtitle");
+
+      if (width < 600) {
+        const backLink = within(row).getByRole("link", { name: "Back to skills" });
+        expect(backLink).toHaveAttribute("href", "#/skills");
+      } else {
+        expect(within(row).queryByRole("link", { name: "Back to skills" })).toBeNull();
+      }
+
+      const actions = row.querySelector(".skills-actions") as HTMLElement;
+      expect(actions).not.toBeNull();
+      expect(within(actions).getByText(`Draft in ${longProjectName}`)).toBeInTheDocument();
+      const useButton = within(actions).getByRole("button", { name: "Use in a new chat" });
+      expect(useButton).toBeInTheDocument();
+
+      // The subtitle sits before the action container inside the heading row so it wraps before the CTA.
+      expect(Boolean(subtitle.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+      expect(screen.getByText(/Available to all your projects on this device\./)).toBeInTheDocument();
+
+      await user.click(useButton);
+      expect(window.location.hash).toBe(`#/new/${longProject.id}`);
+      expect(useUi.getState().drafts[DRAFT_KEY]).toBe(`$${longSkill} `);
+      useUi.getState().setDraft(DRAFT_KEY, "");
+      view.unmount();
+    }
+
+    const css = readFileSync(join(process.cwd(), "src/features/skills/skills.css"), "utf8");
+    expect(css).toMatch(/\.skills-heading\.skills-heading-detail\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*flex:\s*none;/s);
+    expect(css).toMatch(/\.skills-heading-row\s*\{[^}]*flex-wrap:\s*wrap;[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(css).toMatch(/\.skills-crumbs\s*\{[^}]*flex-wrap:\s*wrap;[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(css).toMatch(/\.skills-subtitle\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+  } finally {
+    setViewportWidth(1200);
+    useUi.setState({ draftProject: previousDraftProject });
+    useUi.getState().setDraft(DRAFT_KEY, previousDraft);
+  }
 });

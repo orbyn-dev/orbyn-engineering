@@ -34,13 +34,36 @@ pub(crate) async fn execute_schedule(
     cancel: watch::Receiver<bool>,
     expected: &RunnerIdentity,
 ) -> std::result::Result<Executed, RunnerFailure> {
+    execute_schedule_on_build(
+        runner, scenario, spec, schedule, timeout_ms, cancel, expected, None,
+    )
+    .await
+}
+
+pub(in crate::crew::counterexamples) struct RepairBuild {
+    pub variant: orbyn_contracts::RunnerVariant,
+    pub tree: String,
+    pub observed: Option<orbyn_contracts::RunnerTree>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::crew::counterexamples) async fn execute_schedule_on_build(
+    runner: &Arc<dyn ScenarioRunner>,
+    scenario: &CounterexampleScenario,
+    spec: &EngineSpec,
+    schedule: &Schedule,
+    timeout_ms: u64,
+    cancel: watch::Receiver<bool>,
+    expected: &RunnerIdentity,
+    build: Option<&mut RepairBuild>,
+) -> std::result::Result<Executed, RunnerFailure> {
     let request = RunnerRequest {
         fixture: scenario.spec.fixture,
         items: scenario.spec.items.clone(),
         rule: scenario.spec.rule,
         schedule: wire_schedule(schedule),
         timeout_ms,
-        variant: None,
+        variant: build.as_ref().map(|b| b.variant.clone()),
     };
     let response = runner
         .run(&request, Duration::from_millis(timeout_ms), cancel)
@@ -61,6 +84,27 @@ pub(crate) async fn execute_schedule(
             reason: "The runner changed during the run.".into(),
             timed_out: false,
         });
+    }
+    if let Some(build) = build {
+        let observed = super::super::comparison::observed::validate_observed_tree(
+            &build.variant,
+            response.observed_tree.as_ref(),
+        )?;
+        if !response.completed
+            || observed.tree != build.tree
+            || build.variant.a.revision.as_deref() != Some(observed.commit.as_str())
+            || build
+                .observed
+                .as_ref()
+                .is_some_and(|previous| previous != &observed)
+        {
+            return Err(RunnerFailure {
+                reason: "The runner did not complete both checks on the same repaired build."
+                    .into(),
+                timed_out: false,
+            });
+        }
+        build.observed = Some(observed);
     }
     // The runner is allowlisted, but its observations still name only scenario items and known
     // phases: a malformed or modified runner cannot persist raw DOM or repository text.

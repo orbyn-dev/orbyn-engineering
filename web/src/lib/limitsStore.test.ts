@@ -4,7 +4,9 @@ import {
   LIMITS_BACKOFF_MS,
   LIMITS_STALE_MS,
   engineLimitsKey,
+  forgetLimits,
   limitsAge,
+  limitsFailedAt,
   limitsRefreshOn,
   limitsStale,
   readLimits,
@@ -99,14 +101,40 @@ describe("limits store", () => {
 
   it("keeps showing the last answer through a failed check, and retries after the backoff", async () => {
     const load = vi.fn().mockResolvedValueOnce({ n: 1 }).mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce({ n: 3 });
+    expect(limitsFailedAt("codex")).toBeNull();
     await readLimits("codex", load);
+    expect(limitsFailedAt("codex")).toBeNull();
     vi.advanceTimersByTime(LIMITS_STALE_MS);
     expect(await readLimits("codex", load)).toEqual({ n: 1 });
+    expect(limitsFailedAt("codex")).toBe(Date.now());
     vi.advanceTimersByTime(10_000);
     expect(await readLimits("codex", load)).toEqual({ n: 1 });
+    expect(limitsFailedAt("codex")).not.toBeNull();
     expect(load).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(LIMITS_BACKOFF_MS);
     expect(await readLimits("codex", load)).toEqual({ n: 3 });
+    expect(limitsFailedAt("codex")).toBeNull();
+  });
+
+  it("exposes failure state after an earlier success and clears it on forced recovery or forget", async () => {
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ n: 1 })
+      .mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValueOnce({ n: 2 });
+    await readLimits("codex", load);
+    vi.advanceTimersByTime(LIMITS_STALE_MS);
+    expect(await readLimits("codex", load)).toEqual({ n: 1 });
+    expect(limitsFailedAt("codex")).toBe(Date.now());
+    expect(await readLimits("codex", load, { force: true })).toEqual({ n: 2 });
+    expect(limitsFailedAt("codex")).toBeNull();
+
+    vi.advanceTimersByTime(LIMITS_STALE_MS);
+    const failAgain = vi.fn().mockRejectedValueOnce(new Error("down"));
+    await readLimits("codex", failAgain);
+    expect(limitsFailedAt("codex")).not.toBeNull();
+    forgetLimits("codex");
+    expect(limitsFailedAt("codex")).toBeNull();
   });
 
   it("lets a manual refresh retry straight after an error", async () => {

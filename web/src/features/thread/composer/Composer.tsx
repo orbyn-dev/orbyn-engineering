@@ -119,7 +119,7 @@ export function Composer({
   const session = keepSession ? JSON.stringify([thread.project_id, thread.id]) : undefined;
   const { attachments, setAttachments, getAttachments, filePicker, uploading, startUpload, upload, cancel } = useAttachments(thread, setError, session);
   const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, field, side);
-  const { transcripts, boxProps, layer } = useComposerDrop(thread, upload, (mentioned) => {
+  const { transcripts, take, boxProps, layer } = useComposerDrop(thread, upload, (mentioned) => {
     setDraft(thread.id, `${draft.trimEnd()}${draft.trim() ? " " : ""}@${mentioned} `);
     field.current?.focus();
   });
@@ -325,8 +325,10 @@ export function Composer({
   const droppedHere = useDraftStore((state) => state.dropped[thread.id]);
   useEffect(() => {
     if (!droppedHere) return;
-    upload(useDraftStore.getState().takeDropped(thread.id));
-  }, [droppedHere, thread.id, upload]);
+    const files = useDraftStore.getState().takeDropped(thread.id);
+    // After this commit: in StrictMode the mount is undone and redone at once, which would abort a transcript read started here.
+    queueMicrotask(() => take(files));
+  }, [droppedHere, thread.id, take]);
 
   const { stashOpen, setStashOpen, stash, dropStash, restoreStash } = useStash({
     thread,
@@ -474,7 +476,7 @@ export function Composer({
           />
           <LiveVoiceCallOverlay threadId={thread.id} projectId={thread.project_id} />
           <LiveVoiceHeader threadId={thread.id} />
-          <div className="composer-box" {...boxProps}>
+          <div className="composer-box" data-chat-drop={side ? undefined : JSON.stringify([thread.id, thread.project_id, crew.mode])} {...boxProps}>
             <SuggestionPopover
               listboxId={suggestions.suggestId}
               trigger={suggestions.trigger}

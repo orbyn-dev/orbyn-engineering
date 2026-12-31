@@ -19,6 +19,18 @@ import {
   type SeverityFilter,
 } from "./SecurityReviewReport";
 import { SecurityReviewStart, type SecurityProjectOption } from "./SecurityReviewStart";
+import {
+  ACCESS_REVOKED_MESSAGE,
+  ACCESS_UNAVAILABLE_MESSAGE,
+  EMPTY_PATHS,
+  errorMessage,
+  formatSummarySha,
+  isAccessLoss,
+  makeIdempotencyKey,
+  normalizeSummaries,
+  reportSummaryFromReport,
+  togglePathSelection,
+} from "./securityReviewHelpers";
 import "./securityReview.css";
 
 export interface SecurityReviewPageProps {
@@ -28,40 +40,6 @@ export interface SecurityReviewPageProps {
 }
 
 type ViewMode = "start" | "report" | "finding";
-
-function makeIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `psr-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiFailure) return error.message;
-  if (error instanceof Error) return error.message;
-  return "Request failed.";
-}
-
-function isAccessLoss(error: unknown): boolean {
-  return error instanceof ApiFailure && (error.status === 401 || error.status === 403);
-}
-
-function normalizeSummaries(raw: unknown): SecurityReviewSummary[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((item): item is SecurityReviewSummary => {
-    if (typeof item !== "object" || item === null) return false;
-    const record = item as Record<string, unknown>;
-    return (
-      typeof record.id === "string" &&
-      typeof record.status === "string" &&
-      typeof record.finding_count === "number"
-    );
-  });
-}
-
-function formatSummarySha(sha: unknown): string {
-  return typeof sha === "string" && sha.length > 0 ? sha.slice(0, 10) : "—";
-}
 
 export function SecurityReviewPage({
   projects: explicitProjects,
@@ -84,10 +62,11 @@ export function SecurityReviewPage({
     () => initialProjectId ?? projects[0]?.id ?? "",
   );
   const [view, setView] = useState<ViewMode>("start");
-  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>(EMPTY_PATHS);
   const [preview, setPreview] = useState<SecurityReviewPreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewSuspended, setPreviewSuspended] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(makeIdempotencyKey);
   const [submitting, setSubmitting] = useState(false);
@@ -105,6 +84,7 @@ export function SecurityReviewPage({
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [routeError, setRouteError] = useState<string | null>(null);
 
+  const listAbortRef = useRef<AbortController | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
   const submitAbortRef = useRef<AbortController | null>(null);
   const reportAbortRef = useRef<AbortController | null>(null);
@@ -127,14 +107,22 @@ export function SecurityReviewPage({
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId],
   );
+  const selectedProjectIdValue = selectedProject?.id ?? null;
+  const selectedProjectTrusted = selectedProject?.trusted ?? false;
 
-  const clearPrivateState = useCallback(() => {
+  const abortPendingRequests = useCallback(() => {
+    listAbortRef.current?.abort();
     previewAbortRef.current?.abort();
     submitAbortRef.current?.abort();
     reportAbortRef.current?.abort();
+  }, []);
+
+  const clearPrivateState = useCallback(() => {
+    abortPendingRequests();
     submitLockRef.current = false;
     setPreview(null);
-    setSelectedPaths([]);
+    setLoadingPreview(false);
+    setSelectedPaths((prev) => (prev.length === 0 ? prev : EMPTY_PATHS));
     setConfirmed(false);
     setIdempotencyKey(makeIdempotencyKey());
     setSubmitting(false);
@@ -148,35 +136,52 @@ export function SecurityReviewPage({
     setDispositionFilter("all");
     setReportError(null);
     setView("start");
-  }, []);
+  }, [abortPendingRequests]);
 
-  // Clear all private state on project switch or when project trust is revoked.
+  const suspendPreviewOnAccessLoss = useCallback(
+    (message = ACCESS_UNAVAILABLE_MESSAGE) => {
+      if (activeReportIdRef.current !== null) navigate({ name: "security-review" });
+      clearPrivateState();
+      setPreviewSuspended(true);
+      setPreviewError(message);
+    },
+    [clearPrivateState],
+  );
+
+  // Abort any outstanding private requests when the page unmounts.
+  useEffect(() => abortPendingRequests, [abortPendingRequests]);
+
+  // Clear all private state on project switch or when project trust changes.
   useEffect(() => {
     clearPrivateState();
+    setPreviewSuspended(false);
     setRouteError(null);
-  }, [selectedProjectId, selectedProject?.trusted, clearPrivateState]);
+  }, [selectedProjectId, selectedProjectTrusted, clearPrivateState]);
 
   // Load report history when a trusted project is selected.
   useEffect(() => {
-    if (!selectedProject || !selectedProject.trusted) return;
+    if (!selectedProjectIdValue || !selectedProjectTrusted) return;
+    listAbortRef.current?.abort();
     const controller = new AbortController();
+    listAbortRef.current = controller;
     securityApi
-      .listReports(selectedProject.id, controller.signal)
+      .listReports(selectedProjectIdValue, controller.signal)
       .then((items) => {
         if (!controller.signal.aborted) setSummaries(normalizeSummaries(items));
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
         if (isAccessLoss(error)) {
-          clearPrivateState();
+          suspendPreviewOnAccessLoss();
         }
       });
     return () => controller.abort();
-  }, [selectedProject, clearPrivateState]);
+  }, [selectedProjectIdValue, selectedProjectTrusted, suspendPreviewOnAccessLoss]);
 
-  // Fetch exact redacted preview whenever project, selected paths, or manual refresh changes.
+  // Fetch exact redacted preview whenever project, selected paths, or manual refresh changes,
+  // unless preview is suspended after access loss until explicit retry or access change.
   useEffect(() => {
-    if (!selectedProject || !selectedProject.trusted) return;
+    if (!selectedProjectIdValue || !selectedProjectTrusted || previewSuspended) return;
     previewAbortRef.current?.abort();
     const controller = new AbortController();
     previewAbortRef.current = controller;
@@ -184,7 +189,7 @@ export function SecurityReviewPage({
     setPreviewError(null);
 
     securityApi
-      .previewScope(selectedProject.id, selectedPaths, controller.signal)
+      .previewScope(selectedProjectIdValue, selectedPaths, controller.signal)
       .then((nextPreview) => {
         if (controller.signal.aborted) return;
         if (!nextPreview || typeof nextPreview !== "object") { setPreview(null); setConfirmed(false); setPreviewError("Could not read security review preview."); return; }
@@ -204,8 +209,7 @@ export function SecurityReviewPage({
       .catch((error) => {
         if (controller.signal.aborted) return;
         if (isAccessLoss(error)) {
-          clearPrivateState();
-          setPreviewError("Access to this project is unavailable.");
+          suspendPreviewOnAccessLoss();
         } else {
           setPreview(null);
           setConfirmed(false);
@@ -217,7 +221,7 @@ export function SecurityReviewPage({
       });
 
     return () => controller.abort();
-  }, [selectedProject, selectedPaths, refreshNonce, clearPrivateState]);
+  }, [selectedProjectIdValue, selectedProjectTrusted, selectedPaths, refreshNonce, previewSuspended, suspendPreviewOnAccessLoss]);
 
   // A deep link names a saved report and optionally one finding of it. The report id is
   // resolved on the selected trusted project first (the common case), then across the
@@ -246,6 +250,7 @@ export function SecurityReviewPage({
           if (controller.signal.aborted) return;
           if (isAccessLoss(error)) {
             clearPrivateState();
+            setPreviewSuspended(true);
             setRouteError(errorMessage(error));
             return;
           }
@@ -312,9 +317,12 @@ export function SecurityReviewPage({
     setConfirmed(false);
     setSubmitError(null);
     setIdempotencyKey(makeIdempotencyKey());
-    setSelectedPaths((prev) =>
-      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path].sort(),
-    );
+    setSelectedPaths((prev) => togglePathSelection(prev, path));
+  }, []);
+
+  const handleRefreshPreview = useCallback(() => {
+    setPreviewSuspended(false);
+    setRefreshNonce((n) => n + 1);
   }, []);
 
   const handleRequestReview = useCallback(async () => {
@@ -351,15 +359,7 @@ export function SecurityReviewPage({
       setView("report");
       navigate({ name: "security-review", reportId: report.id });
       setSummaries((prev) => [
-        {
-          id: report.id,
-          project_id: report.project_id,
-          reviewed_head_sha: report.reviewed_head_sha,
-          status: report.status,
-          created_at: report.created_at,
-          finding_count: Array.isArray(report.findings) ? report.findings.length : 0,
-          stale: report.stale,
-        },
+        reportSummaryFromReport(report),
         ...prev.filter((item) => item.id !== report.id),
       ]);
     } catch (error) {
@@ -368,8 +368,7 @@ export function SecurityReviewPage({
           "Cancellation requested locally. No automatic retry was performed; refresh history to verify whether a report was recorded.",
         );
       } else if (isAccessLoss(error)) {
-        clearPrivateState();
-        setSubmitError("Access to this project was revoked.");
+        suspendPreviewOnAccessLoss(ACCESS_REVOKED_MESSAGE);
       } else {
         setSubmitError(errorMessage(error));
         if (error instanceof ApiFailure && error.status === 409) {
@@ -382,7 +381,7 @@ export function SecurityReviewPage({
       setSubmitting(false);
       setCancelRequested(false);
     }
-  }, [selectedProject, preview, confirmed, submitting, idempotencyKey, clearPrivateState]);
+  }, [selectedProject, preview, confirmed, submitting, idempotencyKey, suspendPreviewOnAccessLoss]);
 
   const handleCancelRequest = useCallback(() => {
     setCancelRequested(true);
@@ -407,13 +406,13 @@ export function SecurityReviewPage({
       } catch (error) {
         if (controller.signal.aborted) return;
         if (isAccessLoss(error)) {
-          clearPrivateState();
+          suspendPreviewOnAccessLoss();
         } else {
           setReportError(errorMessage(error));
         }
       }
     },
-    [selectedProject, clearPrivateState],
+    [selectedProject, suspendPreviewOnAccessLoss],
   );
 
   const handleUpdateDisposition = useCallback(
@@ -438,7 +437,7 @@ export function SecurityReviewPage({
         );
       } catch (error) {
         if (isAccessLoss(error)) {
-          clearPrivateState();
+          suspendPreviewOnAccessLoss();
         } else {
           setReportError(errorMessage(error));
         }
@@ -446,7 +445,7 @@ export function SecurityReviewPage({
         setUpdatingFinding(false);
       }
     },
-    [selectedProject, activeReport, activeFindingId, clearPrivateState],
+    [selectedProject, activeReport, activeFindingId, suspendPreviewOnAccessLoss],
   );
 
   const handleDeleteReport = useCallback(async () => {
@@ -463,14 +462,14 @@ export function SecurityReviewPage({
       navigate({ name: "security-review" });
     } catch (error) {
       if (isAccessLoss(error)) {
-        clearPrivateState();
+        suspendPreviewOnAccessLoss();
       } else {
         setReportError(errorMessage(error));
       }
     } finally {
       setDeleting(false);
     }
-  }, [selectedProject, activeReport, clearPrivateState]);
+  }, [selectedProject, activeReport, suspendPreviewOnAccessLoss]);
 
   const activeFinding = useMemo(
     () => (Array.isArray(activeReport?.findings) ? activeReport.findings : []).find((f) => f.id === activeFindingId) ?? null,
@@ -480,7 +479,7 @@ export function SecurityReviewPage({
     route.name === "security-review" &&
     routeReportId !== undefined &&
     activeReport?.id !== routeReportId &&
-    routeError === null;
+    routeError === null && !previewSuspended;
 
   return (
     <div className="psr-page">
@@ -510,7 +509,7 @@ export function SecurityReviewPage({
               submitError={submitError}
               onSelectProject={setSelectedProjectId}
               onTogglePath={handleTogglePath}
-              onRefreshPreview={() => setRefreshNonce((n) => n + 1)}
+              onRefreshPreview={handleRefreshPreview}
               onConfirmedChange={setConfirmed}
               onRequestReview={handleRequestReview}
               onCancelRequest={handleCancelRequest}

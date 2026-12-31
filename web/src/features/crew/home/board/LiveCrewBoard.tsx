@@ -10,8 +10,9 @@ import { resolveConfiguredBotAvatar, useCrewProfiles } from "../crewProfileStore
 import { goalRows, goalTime } from "../goalRows";
 import {
   projectGoalToBoardColumns, projectWorkerStrip,
-  type BoardColumn, type BoardStage, type BoardTaskCard, type WorkerStripCard,
+  type BoardColumn, type BoardTaskCard, type WorkerStripCard,
 } from "./liveBoardModel";
+import { useNarrowBoardReset } from "./useNarrowBoardReset";
 import { WorkerStrip } from "./WorkerStrip";
 import { useWorkerPreviewBindings } from "./workerPreviewClient";
 import "./liveBoard.css";
@@ -42,6 +43,8 @@ export interface LiveCrewBoardProps {
   defaultLeadOpen?: boolean;
 }
 
+const CARD_INTERACTIVE_SELECTOR = "a, button, input, select, textarea, [role='link'], [role='button'], [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1'])";
+
 function faceStateForCard(card: BoardTaskCard): "working" | "waiting" | "idle" {
   if (card.stale) return "idle";
   if (card.evidenceState === "executing") return "working";
@@ -62,7 +65,8 @@ export function LiveCrewBoard({
 }: LiveCrewBoardProps) {
   const [leadOpen, setLeadOpen] = useState<boolean>(() => initialLeadDrawerOpen(defaultLeadOpen));
   const [pauseMenuOpen, setPauseMenuOpen] = useState(false);
-  const [narrowStageFilter, setNarrowStageFilter] = useState<BoardStage | "all">("all");
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [narrowStageFilter, setNarrowStageFilter] = useNarrowBoardReset(shellRef);
   const [detailSheetOpen, setDetailSheetOpen] = useState(false);
   const [inspectorFocusSeq, setInspectorFocusSeq] = useState(0);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
@@ -213,12 +217,9 @@ export function LiveCrewBoard({
     focusCard(originId);
   }, [activeCard?.stepId, focusCard]);
 
-  const handleCardKeyDown = (
-    event: KeyboardEvent<HTMLElement>,
-    visibleColIndex: number,
-    cardIndex: number,
-    card: BoardTaskCard,
-  ) => {
+  const handleCardKeyDown = (event: KeyboardEvent<HTMLElement>, visibleColIndex: number, cardIndex: number, card: BoardTaskCard) => {
+    const interactive = event.target instanceof Element ? event.target.closest(CARD_INTERACTIVE_SELECTOR) : null;
+    if (interactive && interactive !== event.currentTarget && event.currentTarget.contains(interactive)) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       openInspectorForCard(card);
@@ -315,6 +316,7 @@ export function LiveCrewBoard({
 
   return (
     <div
+      ref={shellRef}
       className="lcb-shell"
       data-live-board="true"
       data-connection-state={stale ? "stale" : "live"}

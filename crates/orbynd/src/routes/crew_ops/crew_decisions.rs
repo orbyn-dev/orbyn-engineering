@@ -20,6 +20,10 @@ pub fn routes() -> Router<AppState> {
             post(attach_evidence),
         )
         .route(
+            "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
+            post(intent_debug),
+        )
+        .route(
             "/api/crew/projects/{id}/decisions/{decision_id}",
             delete(remove),
         )
@@ -58,6 +62,18 @@ async fn attach_evidence(
     ApiJson(input): ApiJson<wire::AttachDecisionEvidenceRequest>,
 ) -> ApiResult<Json<wire::CrewDecision>> {
     Ok(Json(state.core.crew_attach_decision_evidence(
+        &project,
+        &decision_id,
+        input,
+    )?))
+}
+
+async fn intent_debug(
+    State(state): State<AppState>,
+    Path((project, decision_id)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::IntentDebugRequest>,
+) -> ApiResult<Json<wire::IntentDebugReport>> {
+    Ok(Json(state.core.crew_decision_intent_debug(
         &project,
         &decision_id,
         input,

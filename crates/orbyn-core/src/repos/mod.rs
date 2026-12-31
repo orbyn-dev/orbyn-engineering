@@ -1,6 +1,7 @@
 //! Repositories of a project (docs/multi-repo.md): the project's own folder is the first, more are folders
 //! the person adds in place, creates or clones under app data. Trust is per repository.
 
+mod compat;
 mod scan;
 mod scope;
 mod source;
@@ -34,10 +35,11 @@ pub const MAX_PER_THREAD: u32 = 8;
 const MAX_REPOS: usize = 64;
 const CLONE_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// Clones this process is running, so a cancel can stop one.
+/// Clones and compatibility runs this process is running, so a cancel can stop one.
 #[derive(Default)]
 pub(crate) struct RepoDesk {
     clones: Mutex<HashMap<String, CancellationToken>>,
+    compat: compat::CompatDesk,
 }
 
 impl RepoDesk {
@@ -631,10 +633,8 @@ impl Core {
 
     /// A clone that was running when the core stopped is gone.
     pub(crate) fn repos_recover(&self) {
-        if let Err(error) = self
-            .store
-            .repos_fail_clones("Orbyn restarted during the clone.")
-        {
+        let msg = "Orbyn restarted during the clone.";
+        if let Err(error) = self.store.repos_fail_clones(msg) {
             tracing::warn!(%error, "could not mark interrupted clones");
         }
     }

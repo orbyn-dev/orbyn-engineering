@@ -3,8 +3,9 @@ import { loadDevMock } from "../../product/devMocks";
 import { NativeButton, StatusPill } from "../../ui/native";
 import { setDevicesApi } from "./api";
 import type { Device, DevicesApi, PlatformStatus } from "./contract";
+import { DeviceRowContent } from "./DevicesPanel";
 import { DeviceView } from "./DeviceView";
-import { plain, platformLabel, screenshotSrc, stateLabel } from "./model";
+import { screenshotSrc } from "./model";
 import { setDevicesPlannedApi, type DevicePoint, type DevicesPlannedApi } from "./planned";
 import "./devices.css";
 
@@ -105,9 +106,7 @@ function DeviceList({ devices }: { devices: Device[] }) {
       {devices.map((device) => (
         <li key={device.id}>
           <div className="dev-row">
-            <span className="dev-name">{plain(device.name, 60)}</span>
-            <span className="dev-meta">{`${platformLabel(device.platform)} ${plain(device.version, 16)}`.trim()}</span>
-            <span className="dev-state" data-state={device.state}>{stateLabel(device.state)}</span>
+            <DeviceRowContent device={device} showIcon={false} />
           </div>
         </li>
       ))}

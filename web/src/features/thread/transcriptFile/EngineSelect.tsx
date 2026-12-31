@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { EngineStatus } from "../../../api/types";
 import { viewportBounds } from "../../../ui/usePopover";
@@ -22,14 +22,22 @@ export function EngineSelect({
   value,
   defaultEngine,
   note,
+  statusMessage,
+  statusTone,
+  placeholder = "Choose an engine",
   disabled,
+  "aria-describedby": ariaDescribedBy,
   onChange,
 }: {
   engines: readonly EngineStatus[];
   value: string;
   defaultEngine: string | null;
   note: string | null;
+  statusMessage?: string | null;
+  statusTone?: "loading" | "unavailable" | "empty";
+  placeholder?: string;
   disabled: boolean;
+  "aria-describedby"?: string;
   onChange(engine: string): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -39,21 +47,34 @@ export function EngineSelect({
   const menuRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const pendingFocusIndex = useRef<number | null>(null);
+  const baseId = useId();
+  const listboxId = `${baseId}-listbox`;
+  const statusId = `${baseId}-status`;
+  const noteId = `${baseId}-note`;
+  const empty = engines.length === 0;
+  const canOpen = !disabled && !empty;
+  const menuOpen = open && canOpen;
   const chosen = engines.find((engine) => engine.id === value);
-  const chosenLabel = chosen?.name ?? "Choose an engine";
+  const chosenLabel = chosen?.name ?? placeholder;
+  const describedBy =
+    [ariaDescribedBy, statusMessage ? statusId : undefined, note ? noteId : undefined].filter(Boolean).join(" ") || undefined;
 
   useEffect(() => {
-    if (!open) return;
+    if (!canOpen && open) setOpen(false);
+  }, [canOpen, open]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
     const away = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!wrap.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
     document.addEventListener("pointerdown", away, true);
     return () => document.removeEventListener("pointerdown", away, true);
-  }, [open]);
+  }, [menuOpen]);
 
   useLayoutEffect(() => {
-    if (!open) {
+    if (!menuOpen) {
       setPos(null);
       return;
     }
@@ -101,14 +122,14 @@ export function EngineSelect({
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open, engines.length]);
+  }, [menuOpen, engines.length]);
 
   useEffect(() => {
-    if (!open || pendingFocusIndex.current === null) return;
+    if (!menuOpen || pendingFocusIndex.current === null) return;
     const idx = pendingFocusIndex.current;
     pendingFocusIndex.current = null;
     optionRefs.current[idx]?.focus();
-  }, [open]);
+  }, [menuOpen]);
 
   const close = () => {
     setOpen(false);
@@ -122,19 +143,19 @@ export function EngineSelect({
   };
 
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (open && event.key === "Escape") {
+    if (menuOpen && event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       close();
       return;
     }
-    if (open && event.key === "Tab") {
+    if (menuOpen && event.key === "Tab") {
       setOpen(false);
       return;
     }
-    if (disabled || engines.length === 0) return;
+    if (!canOpen) return;
     const selectedIdx = engines.findIndex((engine) => engine.id === value);
-    if (!open) {
+    if (!menuOpen) {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       event.preventDefault();
       pendingFocusIndex.current = selectedIdx >= 0 ? selectedIdx : event.key === "ArrowUp" ? engines.length - 1 : 0;
@@ -152,7 +173,7 @@ export function EngineSelect({
     focusOption(next);
   };
 
-  const portalHost = open ? wrap.current?.closest<HTMLDialogElement>("dialog[open]") ?? document.body : null;
+  const portalHost = menuOpen ? wrap.current?.closest<HTMLDialogElement>("dialog[open]") ?? document.body : null;
 
   return (
     <div className="transcript-engine" onKeyDown={key}>
@@ -166,17 +187,25 @@ export function EngineSelect({
             role="combobox"
             aria-label={`Engine: ${chosenLabel}`}
             aria-haspopup="listbox"
-            aria-expanded={open}
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen && portalHost ? listboxId : undefined}
+            aria-disabled={!disabled && empty ? true : undefined}
+            aria-describedby={describedBy}
+            data-empty={empty ? "true" : undefined}
             disabled={disabled}
-            onClick={() => setOpen((current) => !current)}
+            onClick={() => {
+              if (!canOpen) return;
+              setOpen((current) => !current);
+            }}
           >
             <span>{chosenLabel}</span>
             <ChevronDown size={14} aria-hidden />
           </button>
-          {open && portalHost
+          {menuOpen && portalHost
             ? createPortal(
                 <div
                   ref={menuRef}
+                  id={listboxId}
                   className="transcript-engine-menu"
                   role="listbox"
                   aria-label="Engine"
@@ -210,7 +239,21 @@ export function EngineSelect({
             : null}
         </div>
       </div>
-      {note ? <p className="transcript-engine-note">{note}</p> : null}
+      {statusMessage ? (
+        <p
+          id={statusId}
+          className="transcript-engine-note"
+          data-engine-state={statusTone}
+          role={statusTone === "loading" ? "status" : undefined}
+        >
+          {statusMessage}
+        </p>
+      ) : null}
+      {note ? (
+        <p id={noteId} className="transcript-engine-note">
+          {note}
+        </p>
+      ) : null}
     </div>
   );
 }

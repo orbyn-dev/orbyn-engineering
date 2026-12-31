@@ -1,5 +1,5 @@
 import { CloudOff, RefreshCw, Search } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
@@ -16,7 +16,7 @@ import { InstallProviderButton, MissingProviderRow, ProviderSetupSubline, Regist
 import { hasProviderDetail, SUPPORTED_PROVIDER_FAMILIES } from "./providerDetailFamily";
 import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
-import { BackBar } from "./ProviderViews";
+import { BackBar, staleRegistryAlert, staleRegistryCaption, useRegistryRetryFocus } from "./ProviderViews";
 import { isBuiltinHarness, ORBYN_HARNESS_ENGINE_ID } from "./workspace/providerWorkspaceData";
 
 const EXTRA_LABELS = new Set<VisibleProviderLabel>(["unmanaged", "not_verified", "limited_support"]);
@@ -103,6 +103,9 @@ export function AddProviderView({
   const [installErrors, setInstallErrors] = useState<Record<string, string>>({});
   const [recheckError, setRecheckError] = useState<string | null>(null);
   const [rechecking, setRechecking] = useState(false);
+  const recheckingRef = useRef(false);
+  const registryReloadingRef = useRef(false);
+  const registryStaleId = useId();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -120,7 +123,12 @@ export function AddProviderView({
   const { catalog: fetchedCatalog, reload: reloadCatalog } = useProviderList(enginesData);
   const catalog = catalogOverride !== undefined ? catalogOverride : fetchedCatalog;
 
-  const registry = useAsync("add-provider-registry", (signal) => listRegistry("", signal), { keep: true });
+  const registryLoadedAt = useRef<number | null>(null);
+  const registry = useAsync("add-provider-registry", async (signal) => {
+    const entries = await listRegistry("", signal);
+    registryLoadedAt.current = Date.now();
+    return entries;
+  }, { keep: true });
 
   const needle = query.trim().toLowerCase();
   const matchesNeedle = (text: string) => needle === "" || text.toLowerCase().includes(needle);
@@ -171,7 +179,16 @@ export function AddProviderView({
     matchesNeedle(`${entry.name} ${entry.id} ${entry.description}`),
   );
 
+  const { reload: reloadRegistryAsync, refreshing: registryRefreshing } = registry;
+  const reloadRegistry = useCallback(async () => {
+    if (recheckingRef.current || registryReloadingRef.current || registryRefreshing) return;
+    registryReloadingRef.current = true;
+    try { await reloadRegistryAsync(); } finally { registryReloadingRef.current = false; }
+  }, [reloadRegistryAsync, registryRefreshing]);
+
   const recheck = async () => {
+    if (recheckingRef.current || registryReloadingRef.current || registry.refreshing) return;
+    recheckingRef.current = true;
     setRechecking(true);
     setRecheckError(null);
     try {
@@ -180,16 +197,25 @@ export function AddProviderView({
       if (!mounted.current) return;
       await reloadCatalog();
       if (!mounted.current) return;
-      registry.reload();
+      await registry.reload();
     } catch (failure) {
       if (mounted.current) setRecheckError(toFailure(failure).message);
     } finally {
+      recheckingRef.current = false;
       if (mounted.current) setRechecking(false);
     }
   };
 
+  const isRegistryError = !offline && registry.status === "error";
+  const hasStaleRegistry = isRegistryError && registry.data !== null;
+  const refreshBusy = rechecking || registry.refreshing;
+  const { refreshProps: recheckFocusProps, retryProps: retryFocusProps } = useRegistryRetryFocus({
+    isError: isRegistryError, busy: refreshBusy, error: registry.error,
+    onRetry: () => { void reloadRegistry(); }, onRefresh: () => { void recheck(); },
+  });
+
   const runInstall = async (key: string, action: () => Promise<unknown>) => {
-    if (installingRef.current.size > 0) return;
+    if (offline || installingRef.current.size > 0) return;
     installingRef.current.add(key);
     setInstallingIds(new Set(installingRef.current));
     setInstallErrors((prev) => {
@@ -238,12 +264,7 @@ export function AddProviderView({
   return (
     <>
       <BackBar title="Add provider" onBack={onBack}>
-        <NativeButton
-          size="sm"
-          icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />}
-          busy={rechecking || (registry.refreshing && registry.status === "ready")}
-          onClick={() => void recheck()}
-        >
+        <NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={refreshBusy} {...recheckFocusProps}>
           Recheck
         </NativeButton>
       </BackBar>
@@ -268,12 +289,14 @@ export function AddProviderView({
         <SettingsBanner tone="err">{recheckError}</SettingsBanner>
       ) : null}
 
-      {registry.status === "error" && !registry.data && !offline ? (
+      {isRegistryError ? (
         <SettingsBanner
           tone="err"
-          actions={<NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={registry.reload}>Retry</NativeButton>}
+          actions={<NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={refreshBusy} {...retryFocusProps}>Retry</NativeButton>}
         >
-          Couldn’t load the ACP registry. {registry.error.message}
+          {hasStaleRegistry
+            ? staleRegistryAlert("Couldn’t refresh the ACP registry.", registry.error?.message, registryLoadedAt.current)
+            : `Couldn’t load the ACP registry. ${registry.error?.message ?? ""}`.trim()}
         </SettingsBanner>
       ) : null}
 
@@ -389,7 +412,7 @@ export function AddProviderView({
                           size="sm"
                           variant="ghost"
                           aria-label={`Recheck ${engine.name}`}
-                          busy={rechecking}
+                          busy={refreshBusy}
                           onClick={() => void recheck()}
                         >
                           Recheck
@@ -418,7 +441,7 @@ export function AddProviderView({
                     remote={remote}
                     onInstall={(id) => void installProvider(id)}
                     onRecheck={() => void recheck()}
-                    rechecking={rechecking}
+                    rechecking={refreshBusy}
                   />
                 );
               })}
@@ -459,14 +482,14 @@ export function AddProviderView({
                   remote={remote}
                   onInstall={(id) => void installProvider(id)}
                   onRecheck={() => void recheck()}
-                  rechecking={rechecking}
+                  rechecking={refreshBusy}
                 />
               ))}
             </div>
           ) : null}
 
           {registryEntries.length > 0 ? (
-            <div role="rowgroup" aria-label="ACP registry">
+            <div role="rowgroup" aria-label="ACP registry" aria-describedby={hasStaleRegistry ? registryStaleId : undefined}>
               <div role="row" className="set-grp-row prov-grp-row">
                 <span role="rowheader" className="set-grp">ACP registry</span>
                 {onOpenRegistry ? (
@@ -477,6 +500,11 @@ export function AddProviderView({
                   </span>
                 ) : null}
               </div>
+              {hasStaleRegistry ? (
+                <div role="row" className="set-grp-row">
+                  <span id={registryStaleId} role="cell" className="t3">{staleRegistryCaption(registryLoadedAt.current)}</span>
+                </div>
+              ) : null}
               {registryEntries.map((entry) => {
                 const linked = entry.engine ? enginesData.find((engine) => engine.id === entry.engine) : undefined;
                 const linkedCatalog = linked ? catalogById.get(linked.id) : undefined;

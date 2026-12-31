@@ -129,9 +129,12 @@
 .context .details-panel .drow + .drow {
   border-block-start: 1px solid var(--color-divider);
 }
-.context .details-panel .drow .dv .mono,
-.context .details-panel .drow .dv small:not(.wrap),
 .context .details-panel .drow .dv .row1 > * {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.context .details-panel .drow .dv .mono,
+.context .details-panel .drow .dv small:not(.wrap) {
   white-space: normal;
   overflow-wrap: anywhere;
 }

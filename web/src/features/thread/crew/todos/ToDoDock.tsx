@@ -13,7 +13,7 @@ export interface TodoStep {
 export type TodoState = "completed" | "in_progress" | "pending" | "failed" | "stopped";
 export type TodoPillState = "done" | "ongoing" | "idle" | "failed";
 
-const PILL_STATE: Record<TodoState, { dot: TodoPillState; label: string }> = {
+export const TODO_PILL_STATE: Record<TodoState, { dot: TodoPillState; label: string }> = {
   completed: { dot: "done", label: "Done" },
   in_progress: { dot: "ongoing", label: "Active" },
   pending: { dot: "idle", label: "Pending" },
@@ -178,7 +178,7 @@ export function ToDoDock({
           <>
             <ul id={listId} className="crew-todo-list" aria-label={title + " in source order"}>
               {steps.map((step, index) => {
-                const pill = PILL_STATE[todoStateOf(step)];
+                const pill = TODO_PILL_STATE[todoStateOf(step)];
                 return (
                   <li key={step.id ?? String(index)} className="crew-todo-item" data-status={pill.dot}>
                     <span className="crew-todo-glyph" role="img" aria-label={pill.label}>

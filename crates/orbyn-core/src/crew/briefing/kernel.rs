@@ -6,8 +6,9 @@
 //! returned value comes from the pure replay of the snapshot in [`super::read`].
 
 use orbyn_contracts::{
-    AlwaysOnObservation, CrewDecision, CrewFeatureHealth, CrewReturnBriefing, CrewRoutineChain,
-    CrewRoutineReceipt, CrewWorkerCheckpoint, RoutineReceiptStatus,
+    AlwaysOnObservation, AutonomousMaintenanceJob, CrewDecision, CrewFeatureHealth,
+    CrewReturnBriefing, CrewRoutineChain, CrewRoutineReceipt, CrewWorkerCheckpoint,
+    RoutineReceiptStatus,
 };
 
 use crate::error::{CoreError, Result};
@@ -125,6 +126,12 @@ impl<'a> BriefingReader<'a> {
         self.after_read("dispatched_receipts");
         Ok(receipts)
     }
+
+    fn maintenance_jobs(&self) -> Result<Vec<AutonomousMaintenanceJob>> {
+        let jobs = self.store.list_maintenance_jobs(self.project_id())?;
+        self.after_read("maintenance_jobs");
+        Ok(jobs)
+    }
 }
 
 impl<'a> ScopedReader<'a> for BriefingReader<'a> {
@@ -216,6 +223,10 @@ pub(crate) fn load_snapshot(
         return Err(cancelled());
     }
     let dispatched_receipts = reader.dispatched_receipts()?;
+    if cancel.is_cancelled() {
+        return Err(cancelled());
+    }
+    let maintenance_jobs = reader.maintenance_jobs()?;
     Ok(BriefingSnapshot {
         project_id: reader.project_id().to_owned(),
         decisions,
@@ -225,6 +236,7 @@ pub(crate) fn load_snapshot(
         routines,
         paused_receipts,
         dispatched_receipts,
+        maintenance_jobs,
         generated_at: generated_at.to_owned(),
     })
 }

@@ -28,14 +28,17 @@
   container-type: inline-size;
 }
 .kb-table .set-tr {
-  scroll-margin-block: 88px 56px;
+  scroll-margin-block: 88px var(--kb-toast-clearance, 112px);
 }
 .kb-table .set-tr > * {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .kb-actions button {
-  scroll-margin-block: 88px 56px;
+  scroll-margin-block: 88px var(--kb-toast-clearance, 112px);
+}
+.kb-scroll ~ .set-stored {
+  padding-bottom: 64px;
 }
 /* The key caps and, on a rule the person changed, the quiet Custom chip after them. */
 .kb-shortcut {

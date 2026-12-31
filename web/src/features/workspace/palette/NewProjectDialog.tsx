@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Project } from "../../../api/types";
 import type { ProjectIconOverride } from "../../../generated/ProjectIconOverride";
 import { toFailure } from "../../../lib/useAsync";
@@ -21,6 +21,188 @@ function iconLabel(icon: ProjectIconOverride): string {
   if (icon.kind === "emoji") return icon.emoji;
   if (icon.kind === "monogram") return icon.text;
   return icon.name.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}
+
+function canFocusButton(button: HTMLButtonElement | null): button is HTMLButtonElement {
+  return Boolean(button && button.isConnected && !button.disabled && !button.closest("[inert], [hidden]"));
+}
+
+function isFocusDropped(active: Element | null): boolean {
+  return !active || active === document.body || active === document.documentElement || !active.isConnected;
+}
+
+/**
+ * Moves focus to Done when creation transitions to its post-creation completion or warning state
+ * and the original form actions unmount, surviving Chromium's pre-removal blur while never
+ * stealing focus if the user deliberately moved outside the dialog.
+ */
+function useCompletionFocus(hasCreated: boolean) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const dialogOwnedFocusRef = useRef(false);
+  const blurPendingTargetRef = useRef<Element | null>(null);
+  const blurCheckSeqRef = useRef(0);
+  const windowBlurredRef = useRef(false);
+  const insidePointerActiveRef = useRef(false);
+  const wasCreatedRef = useRef(false);
+
+  const dialog = formRef.current?.closest("dialog") ?? doneRef.current?.closest("dialog") ?? null;
+  const pendingBlurTarget = blurPendingTargetRef.current;
+  if (
+    !wasCreatedRef.current &&
+    pendingBlurTarget &&
+    pendingBlurTarget.isConnected &&
+    !pendingBlurTarget.matches(":disabled") &&
+    !windowBlurredRef.current &&
+    document.activeElement !== pendingBlurTarget &&
+    !(document.activeElement instanceof Node && dialog?.contains(document.activeElement))
+  ) {
+    dialogOwnedFocusRef.current = false;
+    blurPendingTargetRef.current = null;
+  }
+
+  useLayoutEffect(() => {
+    const currentDialog = formRef.current?.closest("dialog") ?? doneRef.current?.closest("dialog") ?? null;
+    const wasCreated = wasCreatedRef.current;
+    wasCreatedRef.current = hasCreated;
+
+    if (hasCreated) {
+      const ownedFocusBeforeTransition = dialogOwnedFocusRef.current;
+      dialogOwnedFocusRef.current = false;
+      blurPendingTargetRef.current = null;
+      blurCheckSeqRef.current += 1;
+      windowBlurredRef.current = false;
+      insidePointerActiveRef.current = false;
+
+      if (!wasCreated) {
+        const active = document.activeElement;
+        const focusDropped = isFocusDropped(active);
+        const activeInDialog = Boolean(active && currentDialog && currentDialog.contains(active));
+        const doneButton = doneRef.current;
+        if (
+          canFocusButton(doneButton) &&
+          active !== doneButton &&
+          ((focusDropped && ownedFocusBeforeTransition) || activeInDialog)
+        ) {
+          doneButton.focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
+
+    if (!currentDialog) return;
+    let disposed = false;
+    windowBlurredRef.current = false;
+    insidePointerActiveRef.current = false;
+    const clearPendingBlur = () => {
+      blurCheckSeqRef.current += 1;
+      blurPendingTargetRef.current = null;
+    };
+    const active = document.activeElement;
+    dialogOwnedFocusRef.current = Boolean(active && currentDialog.contains(active));
+
+    const onWindowBlur = () => {
+      windowBlurredRef.current = true;
+      insidePointerActiveRef.current = false;
+    };
+    const onWindowFocus = () => {
+      windowBlurredRef.current = false;
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      windowBlurredRef.current = false;
+      insidePointerActiveRef.current = false;
+      clearPendingBlur();
+      const target = event.target;
+      dialogOwnedFocusRef.current = target instanceof Node && currentDialog.contains(target);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.isPrimary === false) return;
+      const target = event.target;
+      const inside = target instanceof Node && currentDialog.contains(target);
+      if (inside) {
+        if (target !== currentDialog && (event.pointerType === "touch" || event.button === 0)) {
+          insidePointerActiveRef.current = true;
+          clearPendingBlur();
+          dialogOwnedFocusRef.current = true;
+        }
+        return;
+      }
+      if (event.button !== 0 || event.pointerType === "touch") return;
+      insidePointerActiveRef.current = false;
+      if (document.activeElement instanceof Node && currentDialog.contains(document.activeElement)) return;
+      clearPendingBlur();
+      dialogOwnedFocusRef.current = false;
+    };
+    const clearInsidePointer = () => {
+      insidePointerActiveRef.current = false;
+    };
+    const onBlur = (event: FocusEvent) => {
+      const target = event.target;
+      const next = event.relatedTarget;
+      if (next instanceof Node) {
+        if (currentDialog.contains(next)) return;
+        clearPendingBlur();
+        dialogOwnedFocusRef.current = false;
+        return;
+      }
+      if (insidePointerActiveRef.current || !dialogOwnedFocusRef.current || !(target instanceof Element)) return;
+      if (!target.isConnected || target.matches(":disabled") || windowBlurredRef.current || document.activeElement === target) {
+        return;
+      }
+      // Chromium emits blur on a focused control with relatedTarget=null, isConnected=true,
+      // and activeElement=body right before detaching it during React commitDeletionEffects.
+      // Defer clearing via microtask so unmount-triggered blur preserves ownership for
+      // useLayoutEffect, while a real .blur() on a mounted enabled control clears it.
+      const token = ++blurCheckSeqRef.current;
+      blurPendingTargetRef.current = target;
+      queueMicrotask(() => {
+        if (disposed || blurCheckSeqRef.current !== token) return;
+        if (blurPendingTargetRef.current === target) {
+          blurPendingTargetRef.current = null;
+        }
+        if (
+          target.isConnected &&
+          !target.matches(":disabled") &&
+          !windowBlurredRef.current &&
+          document.activeElement !== target &&
+          !(document.activeElement instanceof Node && currentDialog.contains(document.activeElement))
+        ) {
+          dialogOwnedFocusRef.current = false;
+        }
+      });
+    };
+
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointerup", clearInsidePointer, true);
+    document.addEventListener("pointercancel", clearInsidePointer, true);
+    document.addEventListener("click", clearInsidePointer);
+    currentDialog.addEventListener("blur", onBlur, true);
+    return () => {
+      disposed = true;
+      insidePointerActiveRef.current = false;
+      clearPendingBlur();
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("pointerup", clearInsidePointer, true);
+      document.removeEventListener("pointercancel", clearInsidePointer, true);
+      document.removeEventListener("click", clearInsidePointer);
+      currentDialog.removeEventListener("blur", onBlur, true);
+    };
+  }, [hasCreated]);
+
+  const markButtonActivation = () => {
+    if (hasCreated) return;
+    blurCheckSeqRef.current += 1;
+    blurPendingTargetRef.current = null;
+    dialogOwnedFocusRef.current = true;
+  };
+
+  return { formRef, doneRef, markButtonActivation };
 }
 
 /**
@@ -51,6 +233,7 @@ export function NewProjectDialog({ base, home, onCancel, onAdd, onFinish, onDone
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ project: Project; message: string; alert: boolean } | null>(null);
   const signedIn = useGitHubSignedIn();
+  const { formRef, doneRef, markButtonActivation } = useCompletionFocus(created !== null);
   const mounted = useRef(true);
   const running = useRef(false);
   useEffect(() => {
@@ -138,17 +321,26 @@ export function NewProjectDialog({ base, home, onCancel, onAdd, onFinish, onDone
         busy={busy}
         className="add-project-dialog"
         footer={created !== null ? (
-          <NativeButton variant="primary" data-dialog-focus onClick={done}>Done</NativeButton>
+          <NativeButton ref={doneRef} variant="primary" data-dialog-focus onClick={done}>Done</NativeButton>
         ) : (
           <>
             <NativeButton onClick={onCancel} disabled={busy}>Cancel</NativeButton>
-            <NativeButton variant="primary" busy={busy} disabled={!name.trim()} onClick={() => void create()}>
+            <NativeButton
+              variant="primary"
+              busy={busy}
+              disabled={!name.trim()}
+              onClick={() => {
+                markButtonActivation();
+                void create();
+              }}
+            >
               {publish ? "Create and publish…" : "Create project"}
             </NativeButton>
           </>
         )}
       >
         <form
+          ref={formRef}
           className="add-project-form"
           onSubmit={(event) => {
             event.preventDefault();

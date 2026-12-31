@@ -14,6 +14,7 @@ import { FindBar } from "./FindBar";
 import { commitItems, turnItems } from "./pickers";
 import { plain, RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
 import { findHits, SemDiffModeToggle, SemDiffView, shownLimit, type DiffViewMode } from "../../../product/diff";
+import { viewportBounds } from "../../../ui/usePopover";
 import { FILE_CAP, JjChange, linesOf, pickerWidth, Placeholders, TEST_FILE } from "./sections/DiffHelpers";
 import { useDiffData } from "./sections/useDiffData";
 import { useDiffBookmark } from "./sections/useDiffBookmark";
@@ -102,7 +103,12 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
 
   const placePicker = (kind: "turn" | "commit") => {
     const head = root.current?.querySelector(".ch2")?.getBoundingClientRect();
-    if (head) setPickerAt({ x: Math.max(8, head.right - pickerWidth(kind) - 8), y: head.bottom + 4 });
+    if (!head) return;
+    const { scale } = viewportBounds();
+    setPickerAt({
+      x: Math.max(8 * scale, head.right - (pickerWidth(kind) + 8) * scale),
+      y: head.bottom + 4 * scale,
+    });
   };
   const openPicker = () => {
     if (source === "turn" || source === "commit") placePicker(source);

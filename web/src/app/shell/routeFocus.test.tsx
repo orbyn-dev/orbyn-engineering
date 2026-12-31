@@ -5,13 +5,42 @@
  * drive the hook's own ordering with real DOM focus, because that ordering is the behavior.
  */
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { useRouteFocus } from "./focus";
 
 const added: HTMLElement[] = [];
+const restorers: Array<() => void> = [];
 afterEach(() => {
+  for (const restore of restorers.splice(0).reverse()) restore();
   for (const element of added.splice(0)) element.remove();
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
+  vi.restoreAllMocks();
 });
+
+function stubWindowProp<K extends keyof Window>(key: K, value: Window[K]) {
+  const previous = Object.getOwnPropertyDescriptor(window, key);
+  Object.defineProperty(window, key, { configurable: true, writable: true, value });
+  restorers.push(() => {
+    if (previous) Object.defineProperty(window, key, previous);
+    else delete (window as unknown as Record<string, unknown>)[key as string];
+  });
+}
+
+function rect(partial: Partial<DOMRect>): DOMRect {
+  return {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    toJSON: () => ({}),
+    ...partial,
+  };
+}
 
 /** The routed screen's page, whose title takes the focus when the screen is ready. */
 function screen(title: string): HTMLElement {
@@ -352,4 +381,213 @@ it("the first screen still takes the focus when nothing had it", () => {
   );
   view.rerender({ key: "#/new", name: "new", ready: true, covered: "#/new" });
   expect(document.activeElement).toBe(main);
+});
+
+it("resets main and document scroll on forward route and tab navigation while focusing the heading", () => {
+  const main = screen("Report");
+  const ref = { current: main };
+  const view = renderHook(
+    (props: { key: string; name: string; ready: boolean; covered: string }) =>
+      useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+    { initialProps: { key: "#/crew/report", name: "crew", ready: true, covered: "#/crew/report" } },
+  );
+
+  const scrollToSpy = vi.fn((_x?: number | ScrollToOptions, _y?: number) => {});
+  stubWindowProp("scrollTo", scrollToSpy);
+  stubWindowProp("scrollY", 187);
+  main.scrollTop = 140;
+  document.documentElement.scrollTop = 187;
+  document.body.scrollTop = 24;
+
+  view.rerender({ key: "#/crew/escapes", name: "crew", ready: true, covered: "#/crew/escapes" });
+
+  expect(document.activeElement).toBe(main.querySelector("[data-page-title]"));
+  expect(main.scrollTop).toBe(0);
+  expect(document.documentElement.scrollTop).toBe(0);
+  expect(document.body.scrollTop).toBe(0);
+  if (document.scrollingElement) expect(document.scrollingElement.scrollTop).toBe(0);
+  expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+});
+
+it("resets document scrollTop even when window.scrollTo throws", () => {
+  const main = screen("Escapes");
+  const ref = { current: main };
+  const view = renderHook(
+    (props: { key: string; name: string; ready: boolean; covered: string }) =>
+      useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+    { initialProps: { key: "#/crew/escapes", name: "crew", ready: true, covered: "#/crew/escapes" } },
+  );
+
+  const throwingScrollTo = vi.fn((_x?: number | ScrollToOptions, _y?: number) => {
+    throw new Error("Not implemented: window.scrollTo");
+  });
+  stubWindowProp("scrollTo", throwingScrollTo);
+  stubWindowProp("scrollY", 211);
+  main.scrollTop = 96;
+  document.documentElement.scrollTop = 211;
+
+  expect(() => {
+    view.rerender({ key: "#/crew/possible", name: "crew", ready: true, covered: "#/crew/possible" });
+  }).not.toThrow();
+  expect(throwingScrollTo).toHaveBeenCalledWith(0, 0);
+  expect(main.scrollTop).toBe(0);
+  expect(document.documentElement.scrollTop).toBe(0);
+});
+
+it("skips window.scrollTo when window.scrollY is 0 and preserves window.scrollX when scrollY is positive", () => {
+  const main = screen("Report");
+  const ref = { current: main };
+  const view = renderHook(
+    (props: { key: string; name: string; ready: boolean; covered: string }) =>
+      useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+    { initialProps: { key: "#/crew/report", name: "crew", ready: true, covered: "#/crew/report" } },
+  );
+
+  const scrollToSpy = vi.fn((_x?: number | ScrollToOptions, _y?: number) => {});
+  stubWindowProp("scrollTo", scrollToSpy);
+  document.documentElement.scrollTop = 187;
+
+  view.rerender({ key: "#/crew/escapes", name: "crew", ready: true, covered: "#/crew/escapes" });
+  expect(document.documentElement.scrollTop).toBe(0);
+  expect(scrollToSpy).not.toHaveBeenCalled();
+
+  stubWindowProp("scrollY", 187);
+  stubWindowProp("scrollX", 24);
+  view.rerender({ key: "#/crew/possible", name: "crew", ready: true, covered: "#/crew/possible" });
+  expect(scrollToSpy).toHaveBeenCalledWith(24, 0);
+});
+
+it("reveals the focused heading when it remains above or below the viewport after scroll reset", () => {
+  const main = screen("Possible");
+  const heading = main.querySelector<HTMLElement>("[data-page-title]")!;
+  const ref = { current: main };
+  const view = renderHook(
+    (props: { key: string; name: string; ready: boolean; covered: string }) =>
+      useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+    { initialProps: { key: "#/crew/escapes", name: "crew", ready: true, covered: "#/crew/escapes" } },
+  );
+
+  stubWindowProp("innerHeight", 640);
+  const scrollIntoView = vi.fn();
+  heading.scrollIntoView = scrollIntoView;
+
+  // Above viewport -> aligns to start so the heading is not clipped at the top.
+  heading.getBoundingClientRect = vi.fn(() => rect({ top: -42, bottom: -10, height: 32, width: 280 }));
+  view.rerender({ key: "#/crew/possible", name: "crew", ready: true, covered: "#/crew/possible" });
+  expect(document.activeElement).toBe(heading);
+  expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "start", inline: "nearest" });
+
+  // Below viewport -> reveals with nearest alignment.
+  heading.getBoundingClientRect = vi.fn(() => rect({ top: 620, bottom: 660, height: 40, width: 280 }));
+  view.rerender({ key: "#/crew/report", name: "crew", ready: true, covered: "#/crew/report" });
+  expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
+
+  // Inside viewport -> no extra scroll.
+  heading.getBoundingClientRect = vi.fn(() => rect({ top: 48, bottom: 80, height: 32, width: 280 }));
+  view.rerender({ key: "#/crew/escapes", name: "crew", ready: true, covered: "#/crew/escapes" });
+  expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+  // Zero-height rect (jsdom default) -> no scrollIntoView call.
+  heading.getBoundingClientRect = vi.fn(() => rect({ top: 0, bottom: 0, height: 0, width: 0 }));
+  view.rerender({ key: "#/crew/possible", name: "crew", ready: true, covered: "#/crew/possible" });
+  expect(scrollIntoView).toHaveBeenCalledTimes(2);
+});
+
+it("preserves both main and document scroll when returning to #/crew/inbox with restored scroll", () => {
+  const main = screen("Inbox");
+  const heading = main.querySelector<HTMLElement>("[data-page-title]")!;
+  const ref = { current: main };
+  const view = renderHook(
+    (props: { key: string; name: string; ready: boolean; covered: string }) =>
+      useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+    { initialProps: { key: "#/crew/report", name: "crew", ready: true, covered: "#/crew/report" } },
+  );
+
+  const scrollToSpy = vi.fn((_x?: number | ScrollToOptions, _y?: number) => {});
+  stubWindowProp("scrollTo", scrollToSpy);
+  stubWindowProp("scrollY", 187);
+  stubWindowProp("innerHeight", 640);
+  const scrollIntoView = vi.fn();
+  heading.scrollIntoView = scrollIntoView;
+  heading.getBoundingClientRect = vi.fn(() => rect({ top: -42, bottom: -10, height: 32, width: 280 }));
+
+  main.scrollTop = 220;
+  document.documentElement.scrollTop = 187;
+  main.setAttribute("data-inbox-scroll-restored", "true");
+
+  view.rerender({ key: "#/crew/inbox", name: "crew", ready: true, covered: "#/crew/inbox" });
+  expect(main.scrollTop).toBe(220);
+  expect(document.documentElement.scrollTop).toBe(187);
+  expect(scrollToSpy).not.toHaveBeenCalled();
+  expect(scrollIntoView).not.toHaveBeenCalled();
+
+  view.rerender({ key: "#/crew/inbox?scope=all", name: "crew", ready: true, covered: "#/crew/inbox?scope=all" });
+  expect(main.scrollTop).toBe(220);
+  expect(document.documentElement.scrollTop).toBe(187);
+  expect(scrollToSpy).not.toHaveBeenCalled();
+  expect(scrollIntoView).not.toHaveBeenCalled();
+});
+
+it("does not reset main or document scroll when closing Settings to its opener", () => {
+  const main = screen("Report");
+  const ref = { current: main };
+  const view = renderHook(
+    (props: { key: string; name: string; ready: boolean; covered: string }) =>
+      useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+    { initialProps: { key: "#/crew/report", name: "crew", ready: true, covered: "#/crew/report" } },
+  );
+
+  const opener = control("Open settings");
+  const openerScrollIntoView = vi.fn();
+  opener.scrollIntoView = openerScrollIntoView;
+  act(() => opener.focus());
+
+  view.rerender({ key: "#/settings", name: "settings", ready: true, covered: "#/crew/report" });
+
+  const scrollToSpy = vi.fn((_x?: number | ScrollToOptions, _y?: number) => {});
+  stubWindowProp("scrollTo", scrollToSpy);
+  stubWindowProp("scrollY", 187);
+  main.scrollTop = 160;
+  document.documentElement.scrollTop = 187;
+
+  view.rerender({ key: "#/crew/report", name: "crew", ready: true, covered: "#/crew/report" });
+
+  expect(document.activeElement).toBe(opener);
+  expect(main.scrollTop).toBe(160);
+  expect(document.documentElement.scrollTop).toBe(187);
+  expect(scrollToSpy).not.toHaveBeenCalled();
+  expect(openerScrollIntoView).not.toHaveBeenCalled();
+});
+
+it("does not reset main or document scroll when a revealed row keeps focus (data-focus-kept)", () => {
+  const main = screen("Settings");
+  const row = document.createElement("div");
+  row.tabIndex = -1;
+  row.setAttribute("data-focus-kept", "true");
+  const rowScrollIntoView = vi.fn();
+  row.scrollIntoView = rowScrollIntoView;
+  main.append(row);
+  const ref = { current: main };
+  const view = renderHook(
+    (props: { key: string; name: string; ready: boolean; covered: string }) =>
+      useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+    { initialProps: { key: "#/settings/appearance", name: "settings", ready: false, covered: "#/threads/t-1" } },
+  );
+
+  const scrollToSpy = vi.fn((_x?: number | ScrollToOptions, _y?: number) => {});
+  stubWindowProp("scrollTo", scrollToSpy);
+  stubWindowProp("scrollY", 187);
+  main.scrollTop = 160;
+  document.documentElement.scrollTop = 187;
+  act(() => row.focus());
+
+  view.rerender({ key: "#/settings/appearance", name: "settings", ready: true, covered: "#/threads/t-1" });
+
+  expect(document.activeElement).toBe(row);
+  expect(main.scrollTop).toBe(160);
+  expect(document.documentElement.scrollTop).toBe(187);
+  expect(scrollToSpy).not.toHaveBeenCalled();
+  expect(rowScrollIntoView).not.toHaveBeenCalled();
 });

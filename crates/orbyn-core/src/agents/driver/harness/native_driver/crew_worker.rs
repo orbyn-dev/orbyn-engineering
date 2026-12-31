@@ -30,6 +30,7 @@ use crate::agents::driver::harness::verify_cmd::ApprovedVerificationProfile;
 use crate::agents::driver::{EngineEvent, ItemRecord};
 use crate::store::Store;
 use crate::util::new_id;
+use crate::util::primitives::run_types::{is_protected, is_protected_resolved, resolve_existing};
 
 #[derive(Clone)]
 pub(crate) struct NativeWorkerEnv {
@@ -76,7 +77,13 @@ fn clean_seg(s: &str) -> String {
 }
 
 impl TempCheckoutGuard {
-    fn prepare(run_dir: &Path, run_id: &str, task_id: &str, src: &Path) -> Result<Self, String> {
+    fn prepare(
+        run_dir: &Path,
+        run_id: &str,
+        task_id: &str,
+        src: &Path,
+        data_dir: Option<&Path>,
+    ) -> Result<Self, String> {
         #[cfg(test)]
         {
             LAST_CHECKOUT_THREADS
@@ -94,7 +101,14 @@ impl TempCheckoutGuard {
         let path = base.join(format!("{}-{}", clean_seg(task_id), new_id()));
         std::fs::create_dir_all(&path).map_err(|e| format!("create checkout: {e}"))?;
         let guard = Self(Some(path.clone()));
-        copy_checkout(src, &path).map_err(|e| format!("populate checkout: {e}"))?;
+        let src = crate::util::canonicalize(src).map_err(|e| format!("resolve checkout: {e}"))?;
+        let data = data_dir
+            .map(|dir| resolve_existing(dir).ok_or("resolve service directory"))
+            .transpose()?;
+        let workers = crate::util::canonicalize(&base)
+            .map_err(|e| format!("resolve worker directory: {e}"))?;
+        copy_checkout(&src, &path, data.as_deref(), &workers)
+            .map_err(|e| format!("populate checkout: {e}"))?;
         Ok(guard)
     }
 
@@ -103,10 +117,13 @@ impl TempCheckoutGuard {
         run_id: String,
         task_id: String,
         src: PathBuf,
+        data_dir: Option<PathBuf>,
     ) -> Result<Self, String> {
-        tokio::task::spawn_blocking(move || Self::prepare(&run_dir, &run_id, &task_id, &src))
-            .await
-            .map_err(|e| format!("prepare checkout task: {e}"))?
+        tokio::task::spawn_blocking(move || {
+            Self::prepare(&run_dir, &run_id, &task_id, &src, data_dir.as_deref())
+        })
+        .await
+        .map_err(|e| format!("prepare checkout task: {e}"))?
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -144,12 +161,23 @@ impl Drop for TempCheckoutGuard {
     }
 }
 
-fn copy_checkout(src: &Path, dst: &Path) -> std::io::Result<()> {
+fn copy_checkout(
+    src: &Path,
+    dst: &Path,
+    data: Option<&Path>,
+    workers: &Path,
+) -> std::io::Result<()> {
+    // A checkout can encompass the service profile and the worker copy itself.
+    if src == workers || data.is_some_and(|dir| is_protected_resolved(dir, src)) {
+        return Ok(());
+    }
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let name = entry.file_name();
         let ft = entry.file_type()?;
         if ft.is_symlink()
+            || entry.path() == workers
+            || data.is_some_and(|dir| is_protected_resolved(dir, &entry.path()))
             || matches!(
                 name.to_string_lossy().as_ref(),
                 ".git" | "target" | ".orbyn-crew-tmp"
@@ -160,7 +188,7 @@ fn copy_checkout(src: &Path, dst: &Path) -> std::io::Result<()> {
         let target = dst.join(&name);
         if ft.is_dir() {
             std::fs::create_dir_all(&target)?;
-            copy_checkout(&entry.path(), &target)?;
+            copy_checkout(&entry.path(), &target, data, workers)?;
         } else if ft.is_file() {
             std::fs::copy(entry.path(), &target)?;
         }
@@ -275,6 +303,7 @@ impl CrewWorkerExecutor for NativeCrewWorkerExecutor {
                     ctx.run_id.clone(),
                     task_id.clone(),
                     self.env.parent_checkout.clone(),
+                    self.env.data_dir.clone(),
                 )
                 .await;
                 match r {
@@ -371,10 +400,11 @@ impl CrewWorkerExecutor for NativeCrewWorkerExecutor {
         let rev_mat = if matches!(spec.kind, DelegatedTaskKind::Edit) && !modified.is_empty() {
             let isolated = worker_checkout.clone();
             let parent = self.env.parent_checkout.clone();
+            let data = self.env.data_dir.clone();
             let rels = modified.clone();
             let moved_guard = temp_guard.take();
             let joined = tokio::task::spawn_blocking(move || {
-                let res = sync_modified(&isolated, &parent, &rels, &bases);
+                let res = sync_modified(&isolated, &parent, &rels, &bases, data.as_deref());
                 (moved_guard, res)
             })
             .await;
@@ -438,6 +468,7 @@ fn sync_modified(
     parent: &Path,
     rels: &[String],
     bases: &BTreeMap<String, Option<String>>,
+    data: Option<&Path>,
 ) -> Result<String, String> {
     let parent_canon =
         crate::util::canonicalize(parent).map_err(|e| format!("canonicalize parent: {e}"))?;
@@ -461,6 +492,9 @@ fn sync_modified(
             return Err(format!("refused sync '{norm}' outside parent checkout"));
         }
         let dst = parent.join(&norm);
+        if data.is_some_and(|dir| is_protected(dir, &dst)) {
+            return Err(format!("refused sync '{norm}' into protected files"));
+        }
         let actual_base = match std::fs::read(&dst) {
             Ok(b) => Some(sha256_hex(&b)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,

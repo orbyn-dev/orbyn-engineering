@@ -138,3 +138,51 @@ export function parseInitialModeFromHash(hash: string): LivePillMode | null {
 export function isLivePillRoute(hash: string): boolean {
   return hash === "#/live-pill" || hash.startsWith("#/live-pill?") || hash.startsWith("#/live-pill/");
 }
+
+/** Builds the initial floating pill snapshot from the optional hash mode hint and test overrides. */
+export function buildInitialLivePillSnapshot(
+  override?: Partial<LivePillSnapshot>,
+): LivePillSnapshot {
+  const hashMode =
+    typeof window !== "undefined" ? parseInitialModeFromHash(window.location.hash) : null;
+  return {
+    ...INITIAL_LIVE_PILL_SNAPSHOT,
+    ...(hashMode ? { mode: hashMode } : {}),
+    ...(hashMode === "voice"
+      ? {
+          voicePhase: "listening",
+          voiceCaption: "Listening. Ask anything.",
+        }
+      : {}),
+    ...(hashMode === "approval"
+      ? {
+          computerActive: true,
+          computerAppName: "Terminal",
+          pendingApproval: {
+            id: "preview-approval",
+            appName: "Terminal",
+            actionSummary: "Run pytest tests/unit",
+          },
+        }
+      : {}),
+    ...override,
+  };
+}
+
+/**
+ * Returns true only when an incoming sync patch resolves, errors, or replaces the busy approval ID.
+ * Routine same-ID snapshots (e.g. pause or caption updates) keep the pending request locked.
+ */
+export function shouldClearBusyApprovalOnSync(
+  currentBusyApprovalId: string | null,
+  patch: Partial<LivePillSnapshot>,
+): boolean {
+  if (currentBusyApprovalId === null) return false;
+  if (typeof patch.decisionError === "string" && patch.decisionError.length > 0) {
+    return true;
+  }
+  if ("pendingApproval" in patch) {
+    return (patch.pendingApproval?.id ?? null) !== currentBusyApprovalId;
+  }
+  return false;
+}

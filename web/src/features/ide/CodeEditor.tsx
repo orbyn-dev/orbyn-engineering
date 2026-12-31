@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { basicSetup } from "codemirror";
 import { Annotation, Compartment, EditorState, Transaction, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -78,6 +86,7 @@ export function CodeEditor({
   focusRequest,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const contentDomRef = useRef<HTMLElement | null>(null);
   const editor = useRef<EditorView | null>(null);
   const eolState = useRef<LineEndingState | null>(null);
   const imeActive = useRef(false);
@@ -132,6 +141,7 @@ export function CodeEditor({
   }
 
   useLayoutEffect(() => {
+    setMenu(null);
     const mount = host.current;
     const current = session.find(path);
     if (!mount || !current) return;
@@ -173,6 +183,7 @@ export function CodeEditor({
     const view = new EditorView({ parent: mount, state });
     let destroyed = false;
     editor.current = view;
+    contentDomRef.current = view.contentDOM;
     eolState.current = initialEol;
     imeActive.current = false;
     pendingExternalText.current = null;
@@ -324,6 +335,7 @@ export function CodeEditor({
       contentDom.removeEventListener("keyup", onImeKeyUp);
       contentDom.removeEventListener("blur", onImeBlur);
       themeObserver?.disconnect();
+      contentDomRef.current = null;
       editor.current = null;
       unmount.current?.(target, path);
       view.dispatch({ effects: listener.reconfigure([]) });
@@ -440,10 +452,57 @@ export function CodeEditor({
     return () => { disposed = true; };
   }, [doc.jump, path, session]);
 
+  const menuCoordsFromCaretOrHost = (): ContextMenuPosition => {
+    const view = editor.current;
+    const hostRect = host.current?.getBoundingClientRect();
+    const caret = view?.coordsAtPos(view.state.selection.main.head);
+    if (caret) {
+      if (hostRect && hostRect.width > 0 && hostRect.height > 0) {
+        const minX = hostRect.left + 8;
+        const maxX = Math.max(minX, hostRect.right - 8);
+        const minY = hostRect.top + 8;
+        const maxY = Math.max(minY, hostRect.bottom - 8);
+        return {
+          x: Math.min(Math.max(minX, caret.left), maxX),
+          y: Math.min(Math.max(minY, caret.bottom), maxY),
+        };
+      }
+      return { x: caret.left, y: caret.bottom };
+    }
+    const rect = hostRect ?? contentDomRef.current?.getBoundingClientRect();
+    return rect ? { x: rect.left + 8, y: rect.top + 8 } : { x: 8, y: 8 };
+  };
+
   const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target instanceof Element && event.target.closest(".cm-panels")) return;
     event.preventDefault();
-    setMenu({ x: event.clientX, y: event.clientY });
+    if (event.clientX || event.clientY) {
+      setMenu({ x: event.clientX, y: event.clientY });
+    } else {
+      setMenu(menuCoordsFromCaretOrHost());
+    }
+  };
+
+  const handleHostKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.repeat ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      editor.current?.composing ||
+      imeActive.current
+    ) {
+      return;
+    }
+    if (event.target instanceof Element && event.target.closest(".cm-panels")) return;
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      event.stopPropagation();
+      setMenu(menuCoordsFromCaretOrHost());
+    }
   };
 
   const menuSections = menu && editor.current
@@ -471,11 +530,11 @@ export function CodeEditor({
           </Button>
         </div>
       )}
-      <div className="code-editor" ref={host} onContextMenu={handleContextMenu} />
+      <div className="code-editor" ref={host} onContextMenu={handleContextMenu} onKeyDown={handleHostKeyDown} />
       {menu && menuSections.length > 0 && (
         <ContextMenu
           open
-          anchorRef={host}
+          anchorRef={contentDomRef.current ? contentDomRef : host}
           position={menu}
           ariaLabel="Editor"
           onClose={() => setMenu(null)}

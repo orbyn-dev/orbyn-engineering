@@ -12,32 +12,43 @@
 /* Toolbar: pills left, search and the three selectors right. */
 .pulls-tb {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   padding: 4px 28px 10px;
 }
 .pulls-tbp {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 6px;
 }
 .pulls-tbr {
   display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
 }
 .pulls-searchrow {
   display: flex;
   align-items: center;
+  flex: 1 0 210px;
   gap: 6px;
-  min-width: 0;
+  min-width: min(210px, 100%);
+  max-width: 100%;
 }
 .pulls-sels {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   gap: 6px;
 }
 
@@ -69,6 +80,7 @@
   align-items: center;
   gap: 6px;
   height: 28px;
+  max-width: 100%;
   padding: 0 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
@@ -78,6 +90,15 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+}
+.pulls-sel > svg,
+.pulls-dots {
+  flex: none;
+}
+.pulls-sel-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pulls-sel:hover {
   background: var(--color-rowHover);
@@ -111,17 +132,23 @@
 /* One field with one border: the .inp box. The input inside it draws none. */
 .pulls-fld {
   display: flex;
-  flex: none;
+  flex: 1 1 auto;
   flex-direction: column;
   width: 210px;
   min-width: 0;
+  max-width: 100%;
 }
+.pulls-fld:has(.pulls-tok) { width: auto; min-width: min(210px, 100%); }
+.pulls-fld:has(.pulls-tok) .pulls-inp input { min-width: min(72px, 100%); }
 .pulls-inp {
   display: flex;
   align-items: center;
   gap: 6px;
   height: 28px;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   padding: 0 8px 0 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
@@ -620,17 +647,11 @@
   margin-top: 6px;
 }
 
-/* Narrow: the search takes a row of its own, full width and the height of a form field. */
-@media (max-width: 900px) {
-  .pulls-tb {
-    flex-wrap: wrap;
-  }
-  .pulls-tbr {
-    display: contents;
-  }
+/* Narrow: wrap based on available content width before Search collides with selectors, keeping visual order == keyboard order. */
+@container pulls-page (max-width: 920px) {
+  .pulls-tbr { display: contents; }
   .pulls-searchrow {
     flex: 1 0 100%;
-    order: 3;
   }
   .pulls-searchrow .pulls-fld {
     flex: 1;
@@ -638,27 +659,10 @@
   }
   .pulls-searchrow .pulls-inp {
     height: 36px;
-    padding: 0 12px;
-    gap: 8px;
-    border-radius: var(--radius-10);
-    font-size: var(--text-body);
+    padding: 0 12px; gap: 8px;
+    border-radius: var(--radius-10); font-size: var(--text-body);
   }
-  .pulls-sels {
-    margin-left: auto;
-  }
-}
-
-/* Below 769 px, selectors can wrap onto their own row under the pills; left-align them instead of floating right. */
-@media (max-width: 768px) {
-  .pulls-tbp {
-    flex-wrap: wrap;
-    max-width: 100%;
-  }
-  .pulls-sels {
-    flex-wrap: wrap;
-    max-width: 100%;
-    margin-left: 0;
-  }
+  .pulls-sels { margin-left: 0; }
 }
 
 /* Phone: search first, then the pills in one scrolling row, then the three selectors. */
@@ -669,20 +673,16 @@
     gap: 8px;
     padding-inline: 16px;
   }
-  .pulls-searchrow {
-    flex: none;
-    order: -1;
-    max-width: 100%;
-  }
-  .pulls-searchrow .pulls-inp {
-    height: 36px;
-  }
+  .pulls-tbr { display: contents; }
+  .pulls-searchrow { flex: none; order: -1; max-width: 100%; }
+  .pulls-searchrow .pulls-fld { flex: 1; width: auto; }
+  .pulls-searchrow .pulls-inp { height: 36px; }
   /* Rows never wrap: they scroll sideways, the bar hidden, with a 32px fade at the trailing end. */
   .pulls-tbp,
   .pulls-sels {
     flex-wrap: nowrap;
     min-width: 0;
-    padding: 0 16px 8px;
+    padding: 0 36px 8px 16px; scroll-padding-inline: 16px 36px;
     overflow-x: auto;
     scrollbar-width: none;
     mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);

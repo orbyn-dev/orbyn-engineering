@@ -91,10 +91,11 @@ interface FieldProps {
   label: string;
   hint?: ReactNode;
   error?: string | null;
+  reserveError?: boolean;
   children: (props: { id: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) => ReactNode;
 }
 
-export function Field({ label, hint, error, children }: FieldProps) {
+export function Field({ label, hint, error, reserveError, children }: FieldProps) {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
@@ -110,8 +111,12 @@ export function Field({ label, hint, error, children }: FieldProps) {
         </p>
       ) : null}
       {error ? (
-        <p id={errorId} className="field-error" role="alert">
+        <p key="error" id={errorId} className="field-error" role="alert">
           {error}
+        </p>
+      ) : reserveError ? (
+        <p key="placeholder" className="field-error field-error-placeholder" aria-hidden="true">
+          {"\u00a0"}
         </p>
       ) : null}
     </div>

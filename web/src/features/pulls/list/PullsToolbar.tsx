@@ -1,11 +1,10 @@
 import { Check, ChevronDown, Pause, Search, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Segmented } from "../../../ui/Segmented";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ToolbarPopover } from "./ToolbarPopover";
 import "../pullsToolbar.css";
 import { activeChips, clearedFilters, pullData, takeLabels, sortName, type PullSort } from "../model/pullModel";
 import type { ToolbarProps } from "./toolbarTypes";
-import { Matched, SearchBox, toggle, type Kind } from "./toolbarParts";
+import { Matched, SearchBox, revealToolbarTrigger, toggle, type Kind } from "./toolbarParts";
 import { FilterFields } from "./FilterFields";
 
 export function PullsToolbar(props: ToolbarProps) {
@@ -14,6 +13,8 @@ export function PullsToolbar(props: ToolbarProps) {
   const [menu, setMenu] = useState<{ kind: Kind; anchor: HTMLElement; sheet: boolean } | null>(null);
   const [repoFind, setRepoFind] = useState("");
   const field = useRef<HTMLInputElement>(null);
+  const pillsRef = useRef<HTMLDivElement>(null);
+  const selsRef = useRef<HTMLDivElement>(null);
   const filtersTriggerRef = useRef<HTMLButtonElement>(null);
   const pendingClearFocus = useRef<{ origin: Element | null } | null>(null);
   const chips = useMemo(() => activeChips(filters), [filters]);
@@ -26,13 +27,26 @@ export function PullsToolbar(props: ToolbarProps) {
     if (!focusLost && active !== pending.origin) return;
     filtersTriggerRef.current?.focus({ preventScroll: true });
   }, [chips.length]);
+  const sortMenuId = useId();
+  const sortByHeadingId = `${sortMenuId}-sort-by`;
+  const sortDirHeadingId = `${sortMenuId}-sort-dir`;
+  const sortLabel = `Sort: ${sortName(sort)}`;
   const count = chips.length;
   const filtersLabel = count > 0 ? `Filters · ${count}` : "Filters";
   const project = props.projects.find((entry) => entry.id === filters.project);
+  const projectLabel = project ? project.name : "All projects";
   const repos = props.repositories ?? [];
   const showRepoControl = project !== undefined && repos.length > 1;
   const selectedRepo = props.selectedRepo ?? null;
   const activeRepo = selectedRepo ? repos.find((entry) => entry.id === selectedRepo) : undefined;
+  const repoLabel = activeRepo ? activeRepo.name : "All repositories";
+
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    if (selsRef.current?.contains(active)) revealToolbarTrigger(active, selsRef.current);
+    else if (pillsRef.current?.contains(active)) revealToolbarTrigger(active, pillsRef.current);
+  }, [sortLabel, filtersLabel, projectLabel, repoLabel, showRepoControl, props.loading, props.openCount, props.draftCount, menu]);
   const repoNeedle = repoFind.trim().toLowerCase();
   const visibleRepos = repoNeedle ? repos.filter((entry) => entry.name.toLowerCase().includes(repoNeedle)) : repos;
 
@@ -65,6 +79,7 @@ export function PullsToolbar(props: ToolbarProps) {
   };
   const open = (kind: Kind) => (event: React.MouseEvent<HTMLElement>) => {
     const anchor = event.currentTarget;
+    revealToolbarTrigger(anchor, selsRef.current);
     if (menu?.kind !== kind && kind === "repository") setRepoFind("");
     setMenu(menu?.kind === kind ? null : { kind, anchor, sheet: props.phone && kind === "filters" });
   };
@@ -114,7 +129,15 @@ export function PullsToolbar(props: ToolbarProps) {
   return (
     <>
       <div className="pulls-tb">
-        <div className="pulls-tbp" role="group" aria-label="Quick filters">
+        <div
+          ref={pillsRef}
+          className="pulls-tbp"
+          role="group"
+          aria-label="Quick filters"
+          onFocus={(event) => {
+            if (event.target instanceof HTMLElement) revealToolbarTrigger(event.target, event.currentTarget);
+          }}
+        >
           <button
             type="button"
             className="pulls-pill"
@@ -148,14 +171,20 @@ export function PullsToolbar(props: ToolbarProps) {
             {searchField}
             {props.phoneRefresh}
           </div>
-          <div className="pulls-sels">
-            <button type="button" className="pulls-sel" aria-haspopup="menu" aria-expanded={menu?.kind === "project"} data-on={menu?.kind === "project" || undefined} onClick={open("project")}>
+          <div
+            ref={selsRef}
+            className="pulls-sels"
+            onFocus={(event) => {
+              if (event.target instanceof HTMLElement) revealToolbarTrigger(event.target, event.currentTarget);
+            }}
+          >
+            <button type="button" className="pulls-sel" aria-haspopup="menu" aria-expanded={menu?.kind === "project"} data-on={menu?.kind === "project" || undefined} title={project?.name} onClick={open("project")}>
               <span className="pulls-dots" aria-hidden>
                 {dots.map((entry) => (
                   <i key={entry.id} className={`project-color-${entry.color}`} />
                 ))}
               </span>
-              {project ? project.name : "All projects"}
+              <span className="pulls-sel-label">{projectLabel}</span>
               <ChevronDown size={14} aria-hidden />
             </button>
             {showRepoControl ? (
@@ -165,9 +194,10 @@ export function PullsToolbar(props: ToolbarProps) {
                 aria-haspopup="menu"
                 aria-expanded={menu?.kind === "repository"}
                 data-on={menu?.kind === "repository" || undefined}
+                title={activeRepo?.name}
                 onClick={open("repository")}
               >
-                {activeRepo ? activeRepo.name : "All repositories"}
+                <span className="pulls-sel-label">{repoLabel}</span>
                 <ChevronDown size={14} aria-hidden />
               </button>
             ) : null}
@@ -176,7 +206,7 @@ export function PullsToolbar(props: ToolbarProps) {
               {filtersLabel}
             </button>
             <button type="button" className="pulls-sel" aria-haspopup="menu" aria-expanded={menu?.kind === "sort"} data-on={menu?.kind === "sort" || undefined} onClick={open("sort")}>
-              Sort: {sortName(sort)}
+              {sortLabel}
               <ChevronDown size={14} aria-hidden />
             </button>
           </div>
@@ -240,7 +270,7 @@ export function PullsToolbar(props: ToolbarProps) {
         </div>
       ) : null}
       {menu?.kind === "project" ? (
-        <ToolbarPopover anchor={menu.anchor} label="Project" role="menu" width={240} onClose={() => setMenu(null)}>
+        <ToolbarPopover anchor={menu.anchor} triggerLabel={projectLabel} label="Project" role="menu" width={240} onClose={() => setMenu(null)}>
           {(dismiss) => (
             <>
               <div className="pulls-mh">Project</div>
@@ -285,6 +315,7 @@ export function PullsToolbar(props: ToolbarProps) {
       {menu?.kind === "repository" && showRepoControl ? (
         <ToolbarPopover
           anchor={menu.anchor}
+          triggerLabel={repoLabel}
           label="Repository"
           role="menu"
           width={250}
@@ -348,47 +379,75 @@ export function PullsToolbar(props: ToolbarProps) {
         </ToolbarPopover>
       ) : null}
       {menu?.kind === "sort" ? (
-        <ToolbarPopover anchor={menu.anchor} label="Sort" role="menu" width={200} onClose={() => setMenu(null)}>
+        <ToolbarPopover anchor={menu.anchor} triggerLabel={sortLabel} label="Sort" role="menu" width={200} onClose={() => setMenu(null)}>
           {(dismiss) => (
             <>
-              <div className="pulls-mh">Sort by</div>
-              {(
-                [
-                  { label: "Updated", on: sort.by === "updated", to: { by: "updated", dir: sort.dir }, shown: true },
-                  { label: "Created", on: sort.by === "created" && sort.dir === "newest", to: { by: "created", dir: "newest" }, shown: props.oneRepo },
-                  { label: "Most comments", on: sort.by === "comments", to: { by: "comments", dir: "newest" }, shown: has.commentCount },
-                  { label: "Oldest", on: sort.by === "created" && sort.dir === "oldest", to: { by: "created", dir: "oldest" }, shown: props.oneRepo },
-                ] as { label: string; on: boolean; to: PullSort; shown: boolean }[]
-              )
-                .filter((entry) => entry.shown)
-                .map((entry) => (
-                  <button
-                    key={entry.label}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={entry.on}
-                    className="pulls-mi"
-                    onClick={() => {
-                      onSort(entry.to);
-                      dismiss();
+              <div className="pulls-mc" role="group" aria-labelledby={sortByHeadingId}>
+                <div id={sortByHeadingId} className="pulls-mh">Sort by</div>
+                {(
+                  [
+                    { label: "Updated", on: sort.by === "updated", to: { by: "updated", dir: sort.dir }, shown: true },
+                    { label: "Created", on: sort.by === "created" && sort.dir === "newest", to: { by: "created", dir: "newest" }, shown: props.oneRepo },
+                    { label: "Most comments", on: sort.by === "comments", to: { by: "comments", dir: "newest" }, shown: has.commentCount },
+                    { label: "Oldest", on: sort.by === "created" && sort.dir === "oldest", to: { by: "created", dir: "oldest" }, shown: props.oneRepo },
+                  ] as { label: string; on: boolean; to: PullSort; shown: boolean }[]
+                )
+                  .filter((entry) => entry.shown)
+                  .map((entry) => (
+                    <button
+                      key={entry.label}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={entry.on}
+                      className="pulls-mi"
+                      onClick={() => {
+                        onSort(entry.to);
+                        dismiss();
+                      }}
+                    >
+                      <span className="pulls-lead">{entry.on ? <Check size={14} aria-hidden /> : null}</span>
+                      {entry.label}
+                    </button>
+                  ))}
+              </div>
+              <hr className="pulls-msep" />
+              <div className="pulls-mc" role="group" aria-labelledby={sortDirHeadingId}>
+                <div id={sortDirHeadingId} className="pulls-mh">Direction</div>
+                <div className="pulls-msub">
+                  <div
+                    className="segmented"
+                    onKeyDown={(event) => {
+                      if (event.altKey || event.ctrlKey || event.metaKey) return;
+                      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                      const buttons = [
+                        ...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)'),
+                      ];
+                      const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+                      if (at < 0 || buttons.length === 0) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const step = event.key === "ArrowRight" ? 1 : -1;
+                      buttons[(at + step + buttons.length) % buttons.length]?.focus();
                     }}
                   >
-                    <span className="pulls-lead">{entry.on ? <Check size={14} aria-hidden /> : null}</span>
-                    {entry.label}
-                  </button>
-                ))}
-              <hr className="pulls-msep" />
-              <div className="pulls-mh">Direction</div>
-              <div className="pulls-msub">
-                <Segmented
-                  label="Direction"
-                  value={sort.dir}
-                  options={[
-                    { value: "newest", label: "Newest first" },
-                    { value: "oldest", label: "Oldest first" },
-                  ]}
-                  onChange={(dir) => onSort({ ...sort, dir })}
-                />
+                    {(
+                      [
+                        { dir: "newest", label: "Newest first" },
+                        { dir: "oldest", label: "Oldest first" },
+                      ] as const
+                    ).map((entry) => (
+                      <button
+                        key={entry.dir}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={sort.dir === entry.dir}
+                        onClick={() => onSort({ ...sort, dir: entry.dir })}
+                      >
+                        {entry.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             </>
           )}

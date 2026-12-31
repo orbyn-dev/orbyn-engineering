@@ -1,7 +1,8 @@
-import { Fragment, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { ApiFailure } from "../../../api/client";
 import { NETWORK_ERROR } from "../../../api/client";
 import { routeHref } from "../../../product/state/route";
+import { viewportBounds } from "../../../ui/usePopover";
 import { Ic } from "../shared/parts";
 import { MAX_TEXT, PERMISSIONS_NOTE, SECRET_REFUSED, evidenceWord, leftOutWords } from "./model";
 import type { LessonEvidence } from "./types";
@@ -318,8 +319,240 @@ export function EvidenceIds({ evidence }: { evidence: readonly LessonEvidence[] 
   );
 }
 
+const RETRY_SCROLL_CLEARANCE = 12;
+
+function parsePositivePx(value: string): number {
+  if (!value) return 0;
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function targetScrollClearance(target: HTMLElement): { start: number; end: number } {
+  const style = getComputedStyle(target);
+  const outlineWidth = style.outlineStyle === "none" ? 0 : parsePositivePx(style.outlineWidth);
+  const outlineOffset = outlineWidth > 0 ? parsePositivePx(style.outlineOffset) : 0;
+  const outlinePad = outlineWidth + outlineOffset;
+  const marginStart = parsePositivePx(style.scrollMarginBlockStart || style.scrollMarginTop);
+  const marginEnd = parsePositivePx(style.scrollMarginBlockEnd || style.scrollMarginBottom);
+  return {
+    start: Math.max(RETRY_SCROLL_CLEARANCE, marginStart, outlinePad),
+    end: Math.max(RETRY_SCROLL_CLEARANCE, marginEnd, outlinePad),
+  };
+}
+
+function isVerticalScroller(el: HTMLElement): boolean {
+  if (el === document.scrollingElement || el === document.documentElement) return false;
+  if (el.scrollHeight <= el.clientHeight) return false;
+  if (el.classList.contains("settings-scroll")) return true;
+  const overflowY = getComputedStyle(el).overflowY;
+  return overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay";
+}
+
+function computeRevealDelta(
+  topLocal: number,
+  bottomLocal: number,
+  visibleTopLocal: number,
+  visibleBottomLocal: number,
+  clearance: { start: number; end: number },
+): number {
+  const needTop = topLocal - clearance.start;
+  const needBottom = bottomLocal + clearance.end;
+  if (needTop < visibleTopLocal) return needTop - visibleTopLocal;
+  if (needBottom > visibleBottomLocal) {
+    return Math.min(needBottom - visibleBottomLocal, Math.max(0, needTop - visibleTopLocal));
+  }
+  return 0;
+}
+
+/**
+ * Reveals a restored focus target and its focus outline inside both scrollable ancestors (such as
+ * `.settings-scroll`) and the zoomed viewport without scrolling when already fully visible.
+ */
+function revealFocusTarget(target: Element | null) {
+  if (!(target instanceof HTMLElement) || target === document.body || target === document.documentElement || !target.isConnected) {
+    return;
+  }
+  const initialRect = target.getBoundingClientRect();
+  if (initialRect.width === 0 && initialRect.height === 0) return;
+
+  const { scale, height: viewportHeight } = viewportBounds();
+  if (viewportHeight <= 0) return;
+  const clearance = targetScrollClearance(target);
+  let virtualShiftLocal = 0;
+
+  for (let node = target.parentElement; node; node = node.parentElement) {
+    if (!isVerticalScroller(node)) continue;
+    const rectBefore = target.getBoundingClientRect();
+    const scrollerRect = node.getBoundingClientRect();
+    const hasScrollerBox = scrollerRect.width > 0 || scrollerRect.height > 0;
+    const visibleTop = hasScrollerBox ? Math.max(scrollerRect.top / scale, 0) : 0;
+    const visibleBottom = hasScrollerBox ? Math.min(scrollerRect.bottom / scale, viewportHeight) : viewportHeight;
+    if (visibleBottom <= visibleTop) continue;
+
+    const delta = computeRevealDelta(
+      rectBefore.top / scale - virtualShiftLocal,
+      rectBefore.bottom / scale - virtualShiftLocal,
+      visibleTop,
+      visibleBottom,
+      clearance,
+    );
+    if (delta === 0) continue;
+
+    const beforeScrollTop = node.scrollTop;
+    const maxScrollTop = Math.max(0, node.scrollHeight - node.clientHeight);
+    const nextScrollTop = Math.min(maxScrollTop, Math.max(0, beforeScrollTop + delta));
+    if (nextScrollTop === beforeScrollTop) continue;
+    node.scrollTop = nextScrollTop;
+    const actualApplied = node.scrollTop - beforeScrollTop;
+    if (actualApplied !== 0) {
+      const rectAfter = target.getBoundingClientRect();
+      if (rectAfter.top === rectBefore.top && rectAfter.bottom === rectBefore.bottom) {
+        virtualShiftLocal += actualApplied;
+      }
+    }
+  }
+
+  const finalRect = target.getBoundingClientRect();
+  const remainingDelta = computeRevealDelta(
+    finalRect.top / scale - virtualShiftLocal,
+    finalRect.bottom / scale - virtualShiftLocal,
+    0,
+    viewportHeight,
+    clearance,
+  );
+  if (remainingDelta === 0) return;
+
+  const rootScroller = document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null;
+  if (rootScroller && rootScroller.scrollHeight > rootScroller.clientHeight) {
+    const beforeRootTop = rootScroller.scrollTop;
+    const maxRootTop = Math.max(0, rootScroller.scrollHeight - rootScroller.clientHeight);
+    const nextRootTop = Math.min(maxRootTop, Math.max(0, beforeRootTop + remainingDelta));
+    if (nextRootTop !== beforeRootTop) {
+      rootScroller.scrollTop = nextRootTop;
+      const actualRootApplied = rootScroller.scrollTop - beforeRootTop;
+      if (actualRootApplied !== 0) {
+        const afterRootRect = target.getBoundingClientRect();
+        if (afterRootRect.top === finalRect.top && afterRootRect.bottom === finalRect.bottom) {
+          virtualShiftLocal += actualRootApplied;
+        }
+      }
+    }
+  }
+
+  const postRect = target.getBoundingClientRect();
+  const stillClipped = computeRevealDelta(
+    postRect.top / scale - virtualShiftLocal,
+    postRect.bottom / scale - virtualShiftLocal,
+    0,
+    viewportHeight,
+    clearance,
+  );
+  if (Math.abs(stillClipped) > 0.5) {
+    target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
+}
+
+/**
+ * Preserves keyboard focus across a ReadError retry: keeps focus on "Try again" across repeated failures,
+ * restores focus synchronously in useLayoutEffect when "Try again" unmounts on recovery, and never steals
+ * focus if the user deliberately moved elsewhere during a delayed load.
+ */
+export function useReadRetryFocus({
+  isError,
+  refreshing,
+  error,
+  onRetry,
+  onRecover,
+}: {
+  isError: boolean;
+  refreshing: boolean;
+  error?: unknown;
+  onRetry: () => void;
+  onRecover: () => void;
+}) {
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef(false);
+  const movedAwayRef = useRef(false);
+  const wasErrorRef = useRef(isError);
+  const wasRefreshingRef = useRef(refreshing);
+  const prevErrorRef = useRef(error);
+  const onRecoverRef = useRef(onRecover);
+  useLayoutEffect(() => {
+    onRecoverRef.current = onRecover;
+  });
+
+  useEffect(() => {
+    if (!isError) return;
+    const onFocusIn = (event: FocusEvent) => {
+      if (!pendingRef.current) return;
+      const target = event.target as Node | null;
+      if (target) movedAwayRef.current = !bannerRef.current?.contains(target);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!pendingRef.current) return;
+      const target = event.target as Node | null;
+      if (!target || !bannerRef.current?.contains(target)) movedAwayRef.current = true;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [isError]);
+
+  useLayoutEffect(() => {
+    const wasError = wasErrorRef.current;
+    const wasRefreshing = wasRefreshingRef.current;
+    const prevError = prevErrorRef.current;
+    wasErrorRef.current = isError;
+    wasRefreshingRef.current = refreshing;
+    prevErrorRef.current = error;
+    if (!pendingRef.current || (isError && refreshing)) return;
+
+    const active = document.activeElement;
+    const lost = !active || active === document.body || active === document.documentElement || !active.isConnected;
+    if (wasError && !isError) {
+      pendingRef.current = false;
+      const moved = movedAwayRef.current;
+      movedAwayRef.current = false;
+      if (!moved && lost) {
+        onRecoverRef.current();
+        revealFocusTarget(document.activeElement);
+      }
+    } else if (isError && ((wasRefreshing && !refreshing) || (error !== undefined && error !== prevError))) {
+      pendingRef.current = false;
+      const moved = movedAwayRef.current;
+      movedAwayRef.current = false;
+      const retry = retryRef.current;
+      if (!moved && retry && !retry.disabled && !retry.closest("[hidden], [inert]") && (lost || active === retry)) {
+        if (lost) retry.focus({ preventScroll: true });
+        revealFocusTarget(document.activeElement);
+      }
+    }
+  }, [isError, refreshing, error]);
+
+  const handleRetry = () => {
+    pendingRef.current = retryRef.current !== null && document.activeElement === retryRef.current;
+    movedAwayRef.current = false;
+    onRetry();
+  };
+
+  return { bannerRef, retryRef, handleRetry };
+}
+
+export interface ReadErrorProps {
+  failure: ApiFailure;
+  onRetry: () => void;
+  title?: string;
+  bannerRef?: RefObject<HTMLDivElement | null>;
+  retryRef?: RefObject<HTMLButtonElement | null>;
+  retrying?: boolean;
+}
+
 /** The one red banner of an unreadable list: nothing was changed here, and the person may try again or copy the error. */
-export function ReadError({ failure, onRetry, title = "Can’t read the lessons" }: { failure: ApiFailure; onRetry: () => void; title?: string }) {
+export function ReadError({ failure, onRetry, title = "Can’t read the lessons", bannerRef, retryRef, retrying = false }: ReadErrorProps) {
   const detail = failure.code === NETWORK_ERROR ? failure.message : `${failure.code}: ${failure.message}`;
   const copy = () => {
     try {
@@ -329,7 +562,7 @@ export function ReadError({ failure, onRetry, title = "Can’t read the lessons"
     }
   };
   return (
-    <div className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
+    <div ref={bannerRef} className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
       <Ic n="alert" sm />
       <span>
         <b>{title}</b>
@@ -339,7 +572,7 @@ export function ReadError({ failure, onRetry, title = "Can’t read the lessons"
         <button type="button" className="cx-ghost" onClick={copy}>
           Copy the error
         </button>
-        <button type="button" className="cx-btn" onClick={onRetry}>
+        <button ref={retryRef} type="button" className="cx-btn" aria-busy={retrying || undefined} onClick={onRetry}>
           Try again
         </button>
       </span>

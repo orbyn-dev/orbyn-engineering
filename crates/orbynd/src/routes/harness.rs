@@ -1,4 +1,4 @@
-//! Direct harness provider profile CRUD, write-only OS keychain secret binding,
+//! Direct harness provider profile CRUD, write-only local secret binding,
 //! free pre-save model discovery, explicit connection probes, credential
 //! revocation, and effective inherited model resolution.
 
@@ -40,9 +40,50 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route_layer(from_fn_with_state(state, redact_errors))
 }
 
+#[derive(Deserialize)]
+struct UpsertRequest {
+    #[serde(default, deserialize_with = "revision")]
+    expected_revision: Option<u64>,
+    #[serde(flatten)]
+    spec: UpsertProfileSpec,
+}
+
+// Older clients omit this field. An explicit null must not bypass the check.
+fn revision<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Deserialize)]
-struct SaveSecretRequest {
-    api_key: RedactedSecret,
+#[serde(untagged, deny_unknown_fields)]
+enum SaveSecretRequest {
+    Save {
+        api_key: RedactedSecret,
+        #[serde(default, deserialize_with = "revision")]
+        expected_revision: Option<u64>,
+    },
+    Legacy {
+        action: LegacyAction,
+        expected_revision: u64,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "String")]
+enum LegacyAction {
+    Import,
+    Remove,
+}
+
+impl TryFrom<String> for LegacyAction {
+    type Error = &'static str;
+
+    fn try_from(action: String) -> Result<Self, Self::Error> {
+        match action.as_str() {
+            "import_legacy" => Ok(Self::Import),
+            "remove_legacy" => Ok(Self::Remove),
+            _ => Err("unknown legacy credential action"),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -95,27 +136,49 @@ async fn invalidate_harness_state(state: &AppState) {
 }
 
 async fn run_blocking<T: Send + 'static>(
+    write: Option<&AppState>,
     work: impl FnOnce() -> Result<T, HarnessConnectionError> + Send + 'static,
 ) -> ApiResult<T> {
-    match tokio::task::spawn_blocking(work).await {
-        Ok(res) => res.map_err(map_error),
-        Err(_) => Err(map_error(HarnessConnectionError::CredentialStoreFailed)),
+    let result = tokio::task::spawn_blocking(work).await;
+    // A cleanup error follows a committed write. A task failure can also
+    // leave the final outcome unknown, so discard both caches in either case.
+    if let Some(state) = write
+        && matches!(
+            &result,
+            Ok(Ok(_) | Err(HarnessConnectionError::LocalCredentialCleanup)) | Err(_)
+        )
+    {
+        invalidate_harness_state(state).await;
     }
+    result
+        .map_err(|_| {
+            ApiFailure::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "profile_unavailable",
+                "Refresh the provider list to check its current state.",
+            )
+        })?
+        .map_err(map_error)
 }
 
 async fn list_profiles(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
-    let profiles = run_blocking(move || core.harness_connections.list_profiles()).await?;
-    Ok(Json(json!({ "profiles": profiles })))
+    let profiles = run_blocking(None, move || core.harness_connections.list_profiles()).await?;
+    Ok(Json(
+        json!({ "profiles": profiles, "local_credential_store": true }),
+    ))
 }
 
 async fn upsert_profile(
     State(state): State<AppState>,
-    ApiJson(spec): ApiJson<UpsertProfileSpec>,
+    ApiJson(body): ApiJson<UpsertRequest>,
 ) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
-    let profile = run_blocking(move || core.harness_connections.upsert_profile(spec)).await?;
-    invalidate_harness_state(&state).await;
+    let profile = run_blocking(Some(&state), move || {
+        core.harness_connections
+            .upsert_profile_if_revision(body.spec, body.expected_revision)
+    })
+    .await?;
     Ok(Json(profile))
 }
 
@@ -125,33 +188,62 @@ async fn save_profile_secret(
     ApiJson(body): ApiJson<SaveSecretRequest>,
 ) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
-    let profile = run_blocking(move || {
-        core.harness_connections
-            .save_profile_secret(&id, body.api_key)
+    let profile = run_blocking(Some(&state), move || match body {
+        SaveSecretRequest::Save {
+            api_key,
+            expected_revision,
+        } => core.harness_connections.save_profile_secret_if_revision(
+            &id,
+            api_key,
+            expected_revision,
+        ),
+        SaveSecretRequest::Legacy {
+            action,
+            expected_revision,
+        } => match action {
+            LegacyAction::Import => core
+                .harness_connections
+                .import_legacy_secret(&id, expected_revision),
+            LegacyAction::Remove => core
+                .harness_connections
+                .remove_legacy_secret(&id, expected_revision),
+        },
     })
     .await?;
-    invalidate_harness_state(&state).await;
     Ok(Json(profile))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Confirmation {
+    expected_revision: Option<u64>,
 }
 
 async fn delete_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(confirmation): Query<Confirmation>,
 ) -> ApiResult<StatusCode> {
     let core = state.core.clone();
-    run_blocking(move || core.harness_connections.delete_profile(&id)).await?;
-    invalidate_harness_state(&state).await;
+    run_blocking(Some(&state), move || {
+        core.harness_connections
+            .delete_profile_if_revision(&id, confirmation.expected_revision)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn revoke_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(confirmation): Query<Confirmation>,
 ) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
-    let profile =
-        run_blocking(move || core.harness_connections.revoke_profile_credential(&id)).await?;
-    invalidate_harness_state(&state).await;
+    let profile = run_blocking(Some(&state), move || {
+        core.harness_connections
+            .revoke_profile_credential_if_revision(&id, confirmation.expected_revision)
+    })
+    .await?;
     Ok(Json(profile))
 }
 
@@ -281,6 +373,15 @@ fn map_error(error: HarnessConnectionError) -> ApiFailure {
         | HarnessConnectionError::InvalidScope(_)
         | HarnessConnectionError::InvalidCredential(_) => {
             (StatusCode::BAD_REQUEST, "invalid_input")
+        }
+        HarnessConnectionError::LocalCredentialCleanup => {
+            (StatusCode::SERVICE_UNAVAILABLE, "local_credential_cleanup")
+        }
+        HarnessConnectionError::LocalCredentialSync => {
+            (StatusCode::SERVICE_UNAVAILABLE, "local_credential_sync")
+        }
+        HarnessConnectionError::LocalCredentialStore => {
+            (StatusCode::SERVICE_UNAVAILABLE, "local_credential_store")
         }
         HarnessConnectionError::CredentialUnavailable => {
             (StatusCode::SERVICE_UNAVAILABLE, "keychain_unavailable")

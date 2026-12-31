@@ -18,6 +18,7 @@ import { useConnectionKind } from "../../../product/state/connection";
 import { navigate, redirect, useRoute } from "../../../product/state/route";
 import { TaskSelectField, TaskTargetFields, TaskView } from "./TaskView";
 import { TaskCheckoutField } from "./TaskCheckoutField";
+import { useDeferredPointerBlur } from "./useDeferredPointerBlur";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Field, IconButton } from "../../../ui/controls";
@@ -172,6 +173,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   const installedEngines = useMemo(() => (engineList ?? []).filter((entry) => entry.installed), [engineList]);
   const [name, setName] = useState(task?.name ?? "");
   const [touched, setTouched] = useState(false);
+  const nameBlur = useDeferredPointerBlur(() => setTouched(true));
   const [prompt, setPrompt] = useState(task?.prompt ?? "");
   const [minutes, setMinutes] = useState(String(task?.schedule.every_minutes ?? 60));
   const lastValidMinutes = useRef(intervalMinutes(String(task?.schedule.every_minutes ?? 60), 60));
@@ -292,6 +294,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     <Dialog
       title={task ? "Edit scheduled task" : "New scheduled task"}
       className="task-dialog"
+      {...nameBlur.dialogProps}
       onClose={() => onClose()}
       footer={
         <>
@@ -305,9 +308,9 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
         </>
       }
     >
-      <Field label="Name" error={touched && !name.trim() ? "Give the task a name." : undefined}>
+      <Field label="Name" reserveError error={touched && !name.trim() ? "Give the task a name." : undefined}>
         {(props) => <input {...props} required placeholder="Name this task" value={name}
-          onChange={(event) => { setTouched(true); setName(event.target.value); }} onBlur={() => setTouched(true)} />}
+          onChange={(event) => { setTouched(true); setName(event.target.value); }} onBlur={nameBlur.onBlur} />}
       </Field>
       <Field label="What should the agent do?">
         {(props) => <textarea {...props} rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} />}
@@ -422,16 +425,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       ) : null}
       {projectChosen && <ScheduleScope threadId={threadId || null} projectId={project} />}
       {offline && <p role="status">Reconnect to save changes. Your edits are still here.</p>}
-      {saveReason ? (
-        <p id={saveReasonId} className="field-hint">
-          {saveReason}
-        </p>
-      ) : null}
-      {error ? (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {saveReason ? <p id={saveReasonId} className="field-hint">{saveReason}</p> : null}
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       {deleting && !offline && task ? (
         <ConfirmDialog title={`Delete ${task.name}?`} confirmLabel="Delete task" tone="danger" onClose={() => setDeleting(false)}
           onConfirm={async () => { await deleteScheduledTask(task.id); onSaved(); onClose(true); }}>
@@ -543,10 +538,10 @@ export function ScheduledTasksPage() {
                     <button type="button" className="set-link" aria-label={`Open ${task.name}`} onClick={() => select(task.id)}><b>{task.name}</b></button>
                     <TaskRowScope task={task} project={project} />
                   </span>
-                  <span role="cell" className="task-when">
+                  <span role="cell" className="task-when" data-label="When">
                     {cadence(task.schedule)}
                   </span>
-                  <span role="cell">
+                  <span role="cell" data-label="Last run">
                     <LastRun task={task} />
                   </span>
                   <span role="cell">

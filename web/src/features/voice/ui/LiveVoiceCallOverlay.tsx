@@ -59,6 +59,22 @@ function isEditable(target: EventTarget | null): boolean {
   return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable;
 }
 
+const OPEN_POPUP_SELECTOR =
+  "dialog[open], [aria-modal='true'], [data-menu-root], [data-popover-root], [role='dialog']:not(.sidebar-drawer)";
+
+function isLiveOverlayElement(element: Element): boolean {
+  return element.closest("[data-closing], [inert], [hidden], [aria-hidden='true']") === null;
+}
+
+function hasOpenPopupOrDialog(target: EventTarget | null): boolean {
+  for (const element of document.querySelectorAll(OPEN_POPUP_SELECTOR)) {
+    if (isLiveOverlayElement(element)) return true;
+  }
+  if (!(target instanceof Element)) return false;
+  const popup = target.closest("[role='menu'], [role='listbox']");
+  return popup !== null && isLiveOverlayElement(popup);
+}
+
 /** Sleek docked Live Voice Call overlay rendered above the composer during an active full-duplex session. */
 export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverlayProps = {}): JSX.Element | null {
   const active = useLiveVoiceCallStore((s) => s.active);
@@ -196,7 +212,7 @@ function LiveVoiceCallOverlayBody({
       if (event.defaultPrevented || event.isComposing) return;
       if (event.key === "Escape") {
         const state = useLiveVoiceCallStore.getState();
-        if (state.pickerOpen) return;
+        if (state.pickerOpen || hasOpenPopupOrDialog(event.target)) return;
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();

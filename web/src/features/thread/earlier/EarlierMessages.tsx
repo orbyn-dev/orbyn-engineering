@@ -1,6 +1,7 @@
 import { MessageSquare, Wrench } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
+import { pluralWord } from "../../../lib/format";
 import { Button } from "../../../ui/controls";
 import { earlierApi, type EarlierMessage, type EarlierPage } from "./earlierContract";
 
@@ -15,6 +16,8 @@ const importedOn = (iso: string) => {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 };
+
+const earlierMessageCount = (count: number) => `${count.toLocaleString()} earlier ${pluralWord(count, "message")}`;
 
 /**
  * What an imported thread said before it was imported, above a line saying where it came from. Read only: no buttons on the
@@ -81,8 +84,8 @@ export function EarlierMessages({ threadId, imported }: { threadId: string; impo
           if (action) {
             setAnnouncement(
               more
-                ? `Loaded ${page.messages.length} earlier ${page.messages.length === 1 ? "message" : "messages"}.`
-                : `Loaded all ${page.total.toLocaleString()} earlier messages.`,
+                ? `Loaded ${earlierMessageCount(page.messages.length)}.`
+                : `Loaded all ${earlierMessageCount(page.total)}.`,
             );
           }
           setRead((now) => {
@@ -163,7 +166,7 @@ export function EarlierMessages({ threadId, imported }: { threadId: string; impo
       </span>
       <div className="earlier-line" role="separator">
         <span>
-          {page.source} · {page.total.toLocaleString()} earlier messages
+          {page.source} · {earlierMessageCount(page.total)}
         </span>
         {more ? (
           <Button ref={showEarlierRef} small onClick={() => load(page.next_before ?? undefined, "show-earlier")}>

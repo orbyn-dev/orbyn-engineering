@@ -27,6 +27,24 @@ type View = "devices" | "setup" | "versions";
 
 const floatPlace = { x: 24, y: 80, width: 360 };
 
+/** Shared device list row body for the Devices panel list and the live preview list. */
+export function DeviceRowContent({ device, showIcon = true }: { device: Device; showIcon?: boolean }) {
+  const meta = `${platformLabel(device.platform)} ${plain(device.version, 16)}`.trim();
+  return (
+    <>
+      {showIcon ? <Smartphone size={14} strokeWidth={1.5} className="dev-row-icon" aria-hidden /> : null}
+      <span className="dev-row-main">
+        <span className="dev-name">{plain(device.name, 60)}</span>
+        <span className="dev-row-meta">
+          <span className="dev-meta">{meta}</span>
+          {device.foldable ? <StatusPill tone="idle" label="Foldable" /> : null}
+          <span className="dev-state" data-state={device.state}>{stateLabel(device.state)}</span>
+        </span>
+      </span>
+    </>
+  );
+}
+
 /**
  * The Devices tab (docs/devices.md, Beta, hidden until the service answers). It holds the list the service gave,
  * the setup hub when no platform is available, per-device tabs (the person's labels live in the UI preferences),
@@ -75,7 +93,8 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
     }
     setView("devices");
   };
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLButtonElement } | null>(null);
+  const suppressMenuClickRef = useRef(false);
   const setupSupported = usePlannedSupport();
   const [showList, setShowList] = useState(false);
 
@@ -203,18 +222,31 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
           <IconButton
             ref={menuButtonRef}
             label="Devices menu"
-            pressed={menu !== null}
             aria-haspopup="menu"
+            aria-expanded={menu !== null}
+            onPointerDown={(event) => {
+              if (event.button === 0) suppressMenuClickRef.current = menu !== null;
+            }}
+            onKeyDown={() => {
+              suppressMenuClickRef.current = false;
+            }}
+            onBlur={() => {
+              suppressMenuClickRef.current = false;
+            }}
             onClick={(event) => {
+              if (suppressMenuClickRef.current) {
+                suppressMenuClickRef.current = false;
+                return;
+              }
               const rect = event.currentTarget.getBoundingClientRect();
-              setMenu(menu ? null : { x: rect.right - 200, y: rect.bottom + 4 });
+              setMenu(menu ? null : { x: rect.right - 200, y: rect.bottom + 4, trigger: event.currentTarget });
             }}
           >
             <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden />
           </IconButton>
         </div>
       </div>
-      {menu ? <Presence><Menu x={menu.x} y={menu.y} label="Devices menu" items={menuItems} onClose={() => setMenu(null)} /></Presence> : null}
+      {menu ? <Presence><Menu x={menu.x} y={menu.y} trigger={menu.trigger} label="Devices menu" items={menuItems} onClose={() => setMenu(null)} /></Presence> : null}
       <DevicesAgentRequest deviceName={(id) => devices.find((one) => one.id === id)?.name ?? id} />
 
       {view === "setup" ? (
@@ -282,11 +314,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
                 {devices.map((one) => (
                   <li key={one.id}>
                     <button type="button" className="dev-row" disabled={busy} onClick={() => openDevice(one.id)}>
-                      <Smartphone size={14} strokeWidth={1.5} aria-hidden />
-                      <span className="dev-name">{plain(one.name, 60)}</span>
-                      <span className="dev-meta">{`${platformLabel(one.platform)} ${plain(one.version, 16)}`.trim()}</span>
-                      {one.foldable ? <StatusPill tone="idle" label="Foldable" /> : null}
-                      <span className="dev-state" data-state={one.state}>{stateLabel(one.state)}</span>
+                      <DeviceRowContent device={one} />
                     </button>
                   </li>
                 ))}

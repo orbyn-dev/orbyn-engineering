@@ -2,13 +2,13 @@ import { readChatHint } from "../../api/endpoints/chatHints";
 import { useWorkspace } from "../../product/state/workspace";
 import { useCallback, useEffect, useState } from "react";
 import { checkRepositoryAccess } from "../../api/forgeAccess";
-import { useAsync } from "../../lib/useAsync";
+import { isAbortError, toFailure, useAsync } from "../../lib/useAsync";
 import { loadDevMock } from "../../product/devMocks";
 import { ApiFailure, request } from "../../api/client";
 import type { ForgeStatus, Thread } from "../../api/types";
 import type { GitAction } from "../../generated/GitAction";
 import type { GitActionResult } from "../../generated/GitActionResult";
-import type { AddThreadRepo, HostedPublish, PublishInput, RepoScan, ReposApi, ReposView, RepoRow, StartThreadInput, TaskFolder, ThreadRepo } from "./contract";
+import type { AddThreadRepo, CompatMatrix, CreateCompatMatrix, HostedPublish, PublishInput, RepoScan, ReposApi, ReposView, RepoRow, StartThreadInput, TaskFolder, ThreadRepo, UpdateCompatMatrix } from "./contract";
 import { cleanScan, cleanTaskFolder } from "./scanModel";
 
 const q = encodeURIComponent;
@@ -121,6 +121,26 @@ const http: ReposApi = {
           : { push: true, pull_request: { title: action.title, body: "" }, ...repo };
     check(await request<GitActionResult>("POST", `/api/threads/${q(threadId)}/git/action`, body));
   },
+  async listCompat(projectId, signal) {
+    try {
+      const list = await request<CompatMatrix[]>("GET", `/api/projects/${q(projectId)}/compat`, undefined, signal);
+      return Array.isArray(list) ? list : null;
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
+  },
+  createCompat: (projectId, input: CreateCompatMatrix) =>
+    request<CompatMatrix>("POST", `/api/projects/${q(projectId)}/compat`, input),
+  runCompat: (projectId, matrixId) =>
+    request<CompatMatrix>("POST", `/api/projects/${q(projectId)}/compat/${q(matrixId)}/run`),
+  updateCompat: (projectId, matrixId, input: UpdateCompatMatrix) =>
+    request<CompatMatrix>("POST", `/api/projects/${q(projectId)}/compat/${q(matrixId)}/update`, input),
+  cancelCompat: (projectId, matrixId) =>
+    request<CompatMatrix>("POST", `/api/projects/${q(projectId)}/compat/${q(matrixId)}/cancel`),
+  async deleteCompat(projectId, matrixId) {
+    await request<void>("DELETE", `/api/projects/${q(projectId)}/compat/${q(matrixId)}`);
+  },
 };
 
 let current: ReposApi = http;
@@ -157,19 +177,29 @@ export function useApiVersion(): number {
   return seen;
 }
 
-/** The project's repositories; `view` is `null` while loading and when the service reports none at all. */
-export function useRepos(projectId: string): { view: ReposView | null; settled: boolean; reload(): void; scopeKey: string } {
+/** The project's repositories; `view` is `null` while loading, on error, and when the service reports none at all. */
+export function useRepos(projectId: string): {
+  view: ReposView | null;
+  settled: boolean;
+  loading: boolean;
+  error: ApiFailure | null;
+  reload(): void;
+  scopeKey: string;
+} {
   const seen = useApiVersion();
   const scopeKey = `repos:${projectId}:${seen}`;
   const read = useAsync(scopeKey, async (signal) => {
     try {
-      return { scopeKey, view: await reposApi().list(projectId, signal) };
-    } catch {
-      return { scopeKey, view: null };
+      return { scopeKey, view: await reposApi().list(projectId, signal), error: null as ApiFailure | null };
+    } catch (failure) {
+      if (isAbortError(failure)) throw failure;
+      return { scopeKey, view: null, error: toFailure(failure) };
     }
   });
   const mine = read.status === "ready" && read.data.scopeKey === scopeKey;
-  return { view: mine ? read.data.view : null, settled: mine, reload: read.reload, scopeKey };
+  const loading = !mine || read.refreshing;
+  const error = mine && !read.refreshing ? read.data.error : null;
+  return { view: mine ? read.data.view : null, settled: mine && !read.refreshing, loading, error, reload: read.reload, scopeKey };
 }
 
 /**

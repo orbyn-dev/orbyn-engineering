@@ -69,6 +69,7 @@ import { useCommand } from "../../product/shell/shortcuts";
 import { useRouteFocus, useToastClearance } from "./focus";
 import { RouteView, ScreenPainted, type PageRoute } from "./routes";
 import { ScreenBoundary } from "./ScreenBoundary";
+import { FileDrop } from "./fileDrop/FileDrop";
 import { useCloseOnEscape, useDrawerFocusTrap } from "./closeOnEscape";
 import { useScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 
@@ -429,6 +430,10 @@ export function Shell() {
         ) : (
           <Sidebar route={underneath} inert={docked && !showNav} />
         )
+      ) : null}
+      {/* Code owns its own workspace and dock targets. */}
+      {!integratedIde && (!isDesktopTauri || ["thread", "new", "home"].includes(route.name)) ? (
+        <FileDrop key={isDesktopTauri ? routeKey : "browser"} desktop={isDesktopTauri} route={route} draftShown={route.name === "new" || (route.name === "home" && !phone)} />
       ) : null}
       <BackgroundAnnouncer />
       {crewPreview && crewNotifications ? (

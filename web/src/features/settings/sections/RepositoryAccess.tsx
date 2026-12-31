@@ -299,7 +299,7 @@ function AccessCheck({ projectId, folders, forgejoOff, forgeAccounts, rulesVersi
               onChange={pick}
             />
           </label>}
-        <NativeButton size="sm" ref={check} disabled={!!blocked} aria-disabled={!!busy} onClick={() => void run()}>Check access</NativeButton>
+        <NativeButton size="sm" ref={check} disabled={!!blocked} aria-disabled={busy ? true : undefined} onClick={() => void run()}>Check access</NativeButton>
       </div>
       {blocked || error ? <div role={error ? "alert" : "status"}>{blocked ?? error}</div> : null}
       {busy || result ? <div role="status">
@@ -313,7 +313,7 @@ function AccessCheck({ projectId, folders, forgejoOff, forgeAccounts, rulesVersi
       </div> : null}
       {result?.can_map ? <div>
         <div>Host for this origin<span>{result.mapping === "forgejo" ? "Forgejo" : "Automatic"} · This machine only</span></div>
-        <NativeButton size="sm" disabled={forgejoOff && result.mapping === "auto"} aria-disabled={!!busy} onClick={() => void run(result)}>
+        <NativeButton size="sm" disabled={forgejoOff && result.mapping === "auto"} aria-disabled={busy ? true : undefined} onClick={() => void run(result)}>
           {result.mapping === "forgejo" ? "Use automatic detection" : "Use Forgejo"}
         </NativeButton>
       </div> : null}

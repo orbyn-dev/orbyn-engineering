@@ -3,9 +3,9 @@
 .menubar-popover {
   display: flex;
   flex-direction: column;
-  width: 336px;
-  max-width: 100vw;
-  max-height: 100dvh;
+  width: min(336px, calc(100vw / var(--ui-scale, 1)));
+  max-width: calc(100vw / var(--ui-scale, 1));
+  max-height: calc(100dvh / var(--ui-scale, 1));
   overflow: hidden;
   padding: 0;
   border-radius: var(--radius-14);
@@ -33,9 +33,11 @@
 
 .menubar-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  row-gap: 4px;
+  column-gap: 8px;
   flex: none;
   padding: 6px 12px;
   border-bottom: 1px solid var(--color-border);
@@ -45,11 +47,16 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 100%;
   white-space: nowrap;
   font-size: var(--text-small);
   font-weight: 600;
   color: var(--color-text);
+}
+
+.menubar-head .native-status-pill {
+  max-width: 100%;
 }
 
 .menubar-group-label {
@@ -293,9 +300,9 @@
 .ql-dialog {
   display: flex;
   flex-direction: column;
-  width: min(560px, calc(100vw - 32px));
-  max-width: 100vw;
-  max-height: min(460px, calc(100dvh - 32px));
+  width: min(560px, calc(100vw / var(--ui-scale, 1)));
+  max-width: calc(100vw / var(--ui-scale, 1));
+  max-height: min(460px, calc(100dvh / var(--ui-scale, 1)));
   overflow-x: hidden;
   overflow-y: hidden;
   border-radius: var(--radius-xl);
@@ -345,7 +352,7 @@
 }
 
 .ql-list {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -432,14 +439,17 @@
 
 .ql-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 6px 16px;
   flex: none;
-  height: 34px;
-  padding: 0 16px;
+  min-height: 34px;
+  height: auto;
+  padding: 6px 16px;
   border-top: 1px solid var(--color-divider);
   font-size: var(--text-caption);
   color: var(--color-muted);
+  box-sizing: border-box;
 }
 
 /* Window host wrappers for dedicated desktop shell windows */
@@ -448,12 +458,22 @@
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  min-height: 100dvh;
+  min-height: calc(100dvh / var(--ui-scale, 1));
   background: transparent;
+}
+
+.launcher-window:has(> .ql-dialog) {
+  height: calc(100dvh / var(--ui-scale, 1));
+  max-height: calc(100dvh / var(--ui-scale, 1));
+  overflow: hidden;
 }
 
 .launcher-window-menubar {
   justify-content: flex-start;
+  min-height: 0;
+  height: calc(100dvh / var(--ui-scale, 1));
+  max-height: calc(100dvh / var(--ui-scale, 1));
+  overflow: hidden;
 }
 
 /* Settings › General › Quick launcher */

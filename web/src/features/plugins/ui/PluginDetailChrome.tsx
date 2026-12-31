@@ -18,6 +18,7 @@ export interface PluginDetailChromeProps {
   descriptor?: PluginDescriptor | null;
   enabled?: boolean;
   saving?: boolean;
+  toggleAriaDisabled?: boolean;
   onToggle?: (enabled: boolean) => void;
   toggleLabel?: string;
   headerExtra?: ReactNode;
@@ -44,6 +45,7 @@ export function PluginDetailChrome({
   descriptor,
   enabled,
   saving = false,
+  toggleAriaDisabled = false,
   onToggle,
   toggleLabel,
   headerExtra,
@@ -103,7 +105,8 @@ export function PluginDetailChrome({
                 <ToggleSwitch
                   label={toggleLabel ?? `Enable ${title}`}
                   checked={enabled}
-                  disabled={saving}
+                  disabled={saving && !toggleAriaDisabled}
+                  ariaDisabled={toggleAriaDisabled}
                   onChange={onToggle}
                 />
               ) : null}

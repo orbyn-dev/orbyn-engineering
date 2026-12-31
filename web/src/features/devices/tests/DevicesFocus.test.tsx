@@ -1,12 +1,15 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { useState } from "react";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDeviceToolsApiMock, createDevicesMock, deviceFixtures } from "../../../../mock/devices";
 import { useUi } from "../../../product/state/ui";
 import { DevicesPanel } from "../DevicesPanel";
 import { DeviceTabs } from "../DeviceTabs";
 import { setDevicesApi } from "../api";
+import type { Device } from "../contract";
 import { setDeviceToolsApi } from "../toolsApi";
 
 afterEach(() => {
@@ -126,4 +129,145 @@ it("moves focus into the device list when closing the last open tab in DevicesPa
   await user.click(await screen.findByRole("button", { name: "Close Pixel Fold tab" }));
   const list = await screen.findByRole("list", { name: "Devices" });
   expect(within(list).getAllByRole("button")[0]).toHaveFocus();
+});
+
+function cssRuleBody(css: string, selector: string): string {
+  return [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, group = ""]) => group.split(",").some((part) => part.replace(/\s+/g, " ").trim() === selector))
+    .map(([, , body = ""]) => body)
+    .join(";");
+}
+
+describe("DeviceTabs inline rename strip sizing and keyboard flows", () => {
+  it("constrains the inline rename input and tab slot to the strip container and overrides generic input rules", () => {
+    const devicesCss = readFileSync(join(process.cwd(), "src/features/devices/devices.css"), "utf8");
+    const baseCss = readFileSync(join(process.cwd(), "src/styles/base.css"), "utf8");
+
+    expect(baseCss).toMatch(/input:not\(\[type="checkbox"\],\s*\[type="radio"\]\)/);
+
+    const barRule = cssRuleBody(devicesCss, ".dev-tab-bar");
+    expect(barRule).toMatch(/\bwidth:\s*100%/);
+    expect(barRule).toMatch(/\bmin-width:\s*0\b/);
+    expect(barRule).toMatch(/\bcontainer-type:\s*inline-size\b/);
+
+    const slotRule = cssRuleBody(devicesCss, ".dev-tab-slot");
+    expect(slotRule).toMatch(/\bmin-width:\s*0\b/);
+    expect(slotRule).toMatch(/\bmax-width:\s*calc\(100cqi\s*-\s*24px\)/);
+
+    const editRule = cssRuleBody(devicesCss, ".dev-tab-slot input.dev-tab-edit");
+    expect(editRule).toMatch(/\bbox-sizing:\s*border-box\b/);
+    expect(editRule).toMatch(/\bmin-width:\s*0\b/);
+    expect(editRule).toMatch(/\bwidth:\s*min\(130px,\s*calc\(100cqi\s*-\s*60px\)\)/);
+    expect(editRule).toMatch(/\bmax-width:\s*calc\(100cqi\s*-\s*60px\)/);
+    expect(editRule).toMatch(/\bmin-height:\s*0\b/);
+    expect(editRule).toMatch(/\bpadding:\s*3px 5px\b/);
+    expect(editRule).toMatch(/\bfont-size:\s*var\(--text-meta\)/);
+    expect(cssRuleBody(devicesCss, ".dev-tab-slot input.dev-tab-edit:focus-visible")).toMatch(/\boutline-offset:\s*-2px\b/);
+    expect(cssRuleBody(devicesCss, ".dev-tab-more")).toMatch(/\bflex:\s*none\b/);
+    expect(cssRuleBody(devicesCss, ".dev-tab-close")).toMatch(/\bflex:\s*none\b/);
+  });
+
+  it("supports double-click rename across first, middle, and last tabs with short/long labels, key navigation, Escape, unchanged Enter, and visible picker", async () => {
+    const user = userEvent.setup();
+    const base = deviceFixtures();
+    const devices: Device[] = [
+      { ...base[0]!, name: "Example 0" },
+      { ...base[1]!, name: "Example 1" },
+      { ...base[2]!, name: "Example 2" },
+      { ...base[3]!, name: "Example 3" },
+    ];
+    const onRename = vi.fn();
+    function Harness() {
+      const [openIds, setOpenIds] = useState(devices.map((d) => d.id));
+      const [activeId, setActiveId] = useState<string | null>(devices[0]!.id);
+      const [names, setNames] = useState<Record<string, string>>({});
+      return (
+        <DeviceTabs
+          devices={devices}
+          open={openIds}
+          active={activeId}
+          names={names}
+          busy={false}
+          onSelect={setActiveId}
+          onClose={(id) => setOpenIds((list) => list.filter((x) => x !== id))}
+          onRename={(id, value) => {
+            onRename(id, value);
+            setNames((prev) => ({ ...prev, [id]: value }));
+          }}
+          onFloat={() => {}}
+          onSetup={() => {}}
+          onAgentAccess={() => {}}
+          onShutdown={() => {}}
+        />
+      );
+    }
+
+    render(<Harness />);
+    const picker = screen.getByRole("button", { name: "Open another device" });
+    expect(picker).toBeVisible();
+
+    for (const [index, label] of [
+      [0, "Example 0"],
+      [1, "Example 1"],
+      [3, "Example 3"],
+    ] as const) {
+      const tab = within(screen.getByRole("tablist", { name: "Device tabs" })).getAllByRole("tab")[index]!;
+      await user.dblClick(tab);
+      const input = screen.getByRole("textbox", { name: `Rename ${label}` });
+      expect(input).toHaveAttribute("type", "text");
+      expect(input).toHaveAttribute("size", "1");
+      expect(input).toHaveFocus();
+      expect(picker).toBeVisible();
+
+      // Home, End, and horizontal arrows stay inside the rename field without losing focus.
+      await user.keyboard("{Home}{ArrowRight}{End}{ArrowLeft}");
+      expect(input).toHaveFocus();
+
+      // Unchanged Enter exits editing and restores tab focus without triggering onRename.
+      await user.keyboard("{Enter}");
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(onRename).not.toHaveBeenCalled();
+      expect(within(screen.getByRole("tablist", { name: "Device tabs" })).getAllByRole("tab")[index]).toHaveFocus();
+
+      // Editing then reverting to the original label (even with surrounding whitespace) also skips onRename on Enter.
+      await user.dblClick(within(screen.getByRole("tablist", { name: "Device tabs" })).getAllByRole("tab")[index]!);
+      const revertedInput = screen.getByRole("textbox", { name: `Rename ${label}` });
+      await user.clear(revertedInput);
+      await user.type(revertedInput, `  ${label}  {Enter}`);
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(onRename).not.toHaveBeenCalled();
+      expect(within(screen.getByRole("tablist", { name: "Device tabs" })).getAllByRole("tab")[index]).toHaveFocus();
+
+      // Typing a draft then pressing Escape discards changes and restores focus to the tab.
+      await user.dblClick(within(screen.getByRole("tablist", { name: "Device tabs" })).getAllByRole("tab")[index]!);
+      const draftInput = screen.getByRole("textbox", { name: `Rename ${label}` });
+      await user.clear(draftInput);
+      await user.type(draftInput, "Temporary draft{Escape}");
+      expect(onRename).not.toHaveBeenCalled();
+      expect(within(screen.getByRole("tablist", { name: "Device tabs" })).getAllByRole("tab")[index]).toHaveFocus();
+    }
+
+    // Saving a short label on the first tab and a 60-character label on the last tab persists and restores focus.
+    await user.dblClick(screen.getByRole("tab", { name: "Example 0" }));
+    const shortInput = screen.getByRole("textbox", { name: "Rename Example 0" });
+    await user.clear(shortInput);
+    await user.type(shortInput, "Ex{Enter}");
+    expect(onRename).toHaveBeenCalledWith(devices[0]!.id, "Ex");
+    expect(screen.getByRole("tab", { name: "Ex" })).toHaveFocus();
+
+    const longName = "VeryLongDeviceLabel0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ78901";
+    await user.dblClick(screen.getByRole("tab", { name: "Example 3" }));
+    const longInput = screen.getByRole("textbox", { name: "Rename Example 3" });
+    await user.clear(longInput);
+    await user.type(longInput, `${longName}{Enter}`);
+    expect(onRename).toHaveBeenCalledWith(devices[3]!.id, longName);
+    expect(screen.getByRole("tab", { name: longName })).toHaveFocus();
+
+    // Picker button remains visible and interactive after inline edits.
+    await user.click(picker);
+    const menu = await screen.findByRole("menu", { name: "Open another device" });
+    expect(within(menu).getByRole("menuitem", { name: "Every listed device is open" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(picker).toHaveFocus();
+  });
 });

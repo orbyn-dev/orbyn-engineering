@@ -138,12 +138,12 @@
   opacity: 0.6;
 }
 .crew-seg button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
-.crew-chip:focus-visible,
-.crew-link:focus-visible,
-.crew-risk:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 1px;
-}
+.crew-ph h2[tabindex="-1"],
+.crew-apq .crew-link,
+.crew-apq button,
+.crew-apq[tabindex="-1"] { scroll-margin-block: 12px; scroll-margin-inline: 8px; }
+.crew-chip:focus-visible, .crew-link:focus-visible,
+.crew-risk:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .crew-ovf {
   display: inline-flex;
   align-items: center;

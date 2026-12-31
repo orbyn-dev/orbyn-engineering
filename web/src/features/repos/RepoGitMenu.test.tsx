@@ -133,13 +133,19 @@ it("shows the repository's open pull request and offers review and merge instead
   const { user } = draw(withPull());
   const menu = await openMenu(user);
   expect(itemNames(menu)).toEqual(["Commit…", "Push", "Pull request #7Open", "Review…", "Merge…"]);
-  expect(within(menu).getByRole("menuitem", { name: /Pull request #7/ })).toBeDisabled();
+  const pullItem = within(menu).getByRole("menuitem", { name: "Pull request #7" });
+  expect(pullItem).toBeDisabled();
+  expect(pullItem).toHaveAccessibleDescription("Open");
+  expect(within(menu).getByRole("menuitem", { name: "Commit…" })).toHaveAccessibleDescription("");
 });
 
 it.each([["merged", "Merged"], ["closed", "Closed"]])("offers a new pull request again once the repository's last one is %s, and says its state", async (state, word) => {
-  const { user } = draw(withPull(state, 3));
+  const { user } = draw(withPull(state, 143));
   const menu = await openMenu(user);
-  expect(itemNames(menu)).toEqual(["Commit…", "Push", `Pull request #3${word}`, "Create pull request…"]);
+  expect(itemNames(menu)).toEqual(["Commit…", "Push", `Pull request #143${word}`, "Create pull request…"]);
+  const pullItem = within(menu).getByRole("menuitem", { name: "Pull request #143" });
+  expect(pullItem).toBeDisabled();
+  expect(pullItem).toHaveAccessibleDescription(word);
 });
 
 it("reviews with this repository's repo_id, once, and needs a note for requested changes", async () => {

@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { useId, useState, type JSX, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from "react";
 
 export interface DisclosureRowProps {
   title: ReactNode;
@@ -30,6 +30,17 @@ export function DisclosureRow({
 
   const triggerId = useId();
   const panelId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const panelEl = panelRef.current;
+    if (!panelEl) return;
+    if (!isOpen && panelEl.contains(document.activeElement)) {
+      triggerRef.current?.focus();
+    }
+    panelEl.toggleAttribute("inert", !isOpen);
+  }, [isOpen]);
 
   const toggle = () => {
     const next = !isOpen;
@@ -44,6 +55,7 @@ export function DisclosureRow({
     >
       <div className="native-disclosure-head">
         <button
+          ref={triggerRef}
           id={triggerId}
           type="button"
           className="native-disclosure-trigger"
@@ -71,11 +83,11 @@ export function DisclosureRow({
         )}
       </div>
       <div
+        ref={panelRef}
         id={panelId}
         role="region"
         aria-labelledby={triggerId}
         aria-hidden={!isOpen}
-        inert={!isOpen}
         data-open={isOpen ? "true" : "false"}
         className="native-disclosure-panel"
       >

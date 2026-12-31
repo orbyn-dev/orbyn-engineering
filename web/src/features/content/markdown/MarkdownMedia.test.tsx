@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -441,5 +443,92 @@ describe("the expanded view", () => {
     await user.click(screen.getByLabelText("Zoom out"));
     await user.click(screen.getByLabelText("Zoom out"));
     expect(screen.getByText("75%")).toBeInTheDocument();
+  });
+
+  it("UX-697: wraps gallery navigation via arrow keys and keyboard-activates zoom and Close with focus return", async () => {
+    const user = userEvent.setup();
+    atThread();
+    render(<Markdown text={"![one](docs/one.png)\n\n![two](docs/two.png)\n\n![three](docs/three.png)"} />);
+    const opener = screen.getByRole("button", { name: "Expand one" });
+    await user.click(opener);
+    expect(screen.getByText("1 of 3")).toBeInTheDocument();
+
+    // ArrowLeft wraps backward from first to last, ArrowRight wraps forward from last to first.
+    screen.getByRole("button", { name: "Previous" }).focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByText("3 of 3")).toBeInTheDocument();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByText("1 of 3")).toBeInTheDocument();
+
+    // Keyboard activation of toolbar zoom controls and Close button restores opener focus.
+    const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+    zoomIn.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("125%")).toBeInTheDocument();
+
+    const zoomOut = screen.getByRole("button", { name: "Zoom out" });
+    zoomOut.focus();
+    await user.keyboard(" ");
+    expect(screen.getByText("100%")).toBeInTheDocument();
+
+    const close = screen.getByRole("button", { name: "Close" });
+    close.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opener).toHaveFocus();
+  });
+
+  it("UX-697: constrains .lightbox and wraps .lightbox-bar against --ui-scale and syncs --ui-scale from root zoom", async () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../../../styles/rich-content.css"), "utf8");
+    const lightboxRule = /\.lightbox\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(lightboxRule).toContain("box-sizing: border-box;");
+    expect(lightboxRule).toContain("position: fixed;");
+    expect(lightboxRule).toContain("inset: 0;");
+    expect(lightboxRule).toContain("margin: 0;");
+    expect(lightboxRule).toContain("width: calc(100vw / var(--ui-scale, 1));");
+    expect(lightboxRule).toContain("max-width: calc(100vw / var(--ui-scale, 1));");
+    expect(lightboxRule).toContain("height: calc(100dvh / var(--ui-scale, 1));");
+    expect(lightboxRule).toContain("max-height: calc(100dvh / var(--ui-scale, 1));");
+    expect(lightboxRule).toContain("overflow: hidden;");
+
+    const barRule = /\.lightbox-bar\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(barRule).toContain("box-sizing: border-box;");
+    expect(barRule).toContain("flex-wrap: wrap;");
+    expect(barRule).toContain("max-width: calc(100% - 24px);");
+    expect(barRule).not.toContain("100vw");
+
+    const root = document.documentElement;
+    const prevZoom = root.style.getPropertyValue("zoom");
+    const prevScale = root.style.getPropertyValue("--ui-scale");
+    const user = userEvent.setup();
+    atThread();
+    try {
+      root.style.setProperty("zoom", "1.25");
+      root.style.removeProperty("--ui-scale");
+      render(<Markdown text={"![shot](docs/shot.png)"} />);
+      await user.click(screen.getByRole("button", { name: "Expand shot" }));
+      expect(screen.getByRole("dialog")).toHaveClass("lightbox");
+      expect(root.style.getPropertyValue("--ui-scale")).toBe("1.25");
+
+      root.style.setProperty("zoom", "1.125");
+      fireEvent(window, new Event("resize"));
+      expect(root.style.getPropertyValue("--ui-scale")).toBe("1.125");
+
+      root.style.setProperty("zoom", "0.875");
+      fireEvent(window, new Event("resize"));
+      expect(root.style.getPropertyValue("--ui-scale")).toBe("0.875");
+
+      root.style.removeProperty("zoom");
+      fireEvent(window, new Event("resize"));
+      expect(root.style.getPropertyValue("--ui-scale")).toBe("1");
+
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      if (prevZoom) root.style.setProperty("zoom", prevZoom);
+      else root.style.removeProperty("zoom");
+      if (prevScale) root.style.setProperty("--ui-scale", prevScale);
+      else root.style.removeProperty("--ui-scale");
+    }
   });
 });

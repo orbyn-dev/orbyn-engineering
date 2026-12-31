@@ -5,6 +5,7 @@
 
 mod comparison;
 mod finding;
+mod immunity;
 mod retention;
 mod run;
 mod runner;
@@ -12,6 +13,7 @@ mod scenario;
 
 pub use comparison::*;
 pub use finding::*;
+pub use immunity::*;
 pub use retention::*;
 pub use run::*;
 pub use runner::*;

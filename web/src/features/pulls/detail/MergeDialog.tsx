@@ -118,7 +118,7 @@ export function MergeDialog({
       >
         <div className="pulls-banner merge-stale" role="alert">
           <TriangleAlert size={14} aria-hidden />
-          <span>
+          <span className="pulls-banner-body">
             <b>This pull request changed</b>
             <br />
             <span className="merge-stale-line">A new commit was added after you opened this page. Review it again before merging.</span>

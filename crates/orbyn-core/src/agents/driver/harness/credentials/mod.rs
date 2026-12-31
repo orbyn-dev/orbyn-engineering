@@ -8,6 +8,8 @@
 //!   profile_revision)` matches and the credential is not revoked.
 
 mod dispatch;
+mod file;
+mod local;
 mod memory;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +17,7 @@ use std::fmt;
 use std::sync::RwLock;
 
 pub use dispatch::resolve_for_dispatch;
+pub use local::{CredentialStatus, LocalHarnessCredentialResolver};
 pub use memory::MemoryHarnessCredentialResolver;
 
 use orbyn_harness::{AdmittedProviderPlan, AuthMode, is_loopback_route};
@@ -39,7 +42,7 @@ pub fn canonical_harness_credential_ref(profile_id: &str) -> Option<String> {
 }
 
 /// Returns the owning `profile_id` when `credential_ref` names a canonical
-/// harness-managed keychain slot (`harness:{profile_id}/API_KEY`).
+/// harness-managed slot (`harness:{profile_id}/API_KEY`).
 pub fn harness_profile_id_from_credential_ref(credential_ref: &str) -> Option<&str> {
     let (instance_id, key) = parse_credential_ref(credential_ref.trim())?;
     if key != HARNESS_SECRET_KEY {
@@ -50,7 +53,7 @@ pub fn harness_profile_id_from_credential_ref(credential_ref: &str) -> Option<&s
         .filter(|id| valid_harness_profile_id(id))
 }
 
-/// Returns `true` when `credential_ref` names a harness-managed keychain slot
+/// Returns `true` when `credential_ref` names a harness-managed slot
 /// (`harness:{profile_id}/API_KEY`).
 pub fn is_harness_managed_credential_ref(credential_ref: &str) -> bool {
     harness_profile_id_from_credential_ref(credential_ref).is_some()
@@ -124,6 +127,10 @@ pub enum CredentialError {
     Blocked(String),
     #[error("credential store access denied: {0}")]
     AccessDenied(String),
+    #[error("the local Harness credential file is damaged or unsupported")]
+    Damaged,
+    #[error("the local Harness credential file was replaced but could not be synced")]
+    PublicationUncertain,
     #[error("credential store unavailable: {0}")]
     StoreUnavailable(String),
 }
@@ -141,6 +148,68 @@ pub trait HarnessCredentialResolver: Send + Sync {
         plan: &AdmittedProviderPlan,
     ) -> Result<Option<RedactedSecret>, CredentialError>;
 
+    /// Local keys use a separate file and need a unique staged revision.
+    fn uses_local_store(&self) -> bool {
+        false
+    }
+
+    /// Stage an unused revision while the previous profile is still committed.
+    fn stage_secret(
+        &self,
+        credential_ref: &str,
+        route: &str,
+        revision: u64,
+        _auth: AuthMode,
+        secret: &RedactedSecret,
+    ) -> Result<(), CredentialError> {
+        self.save_bound_secret(credential_ref, route, revision, secret)
+    }
+
+    /// Publish or discard a staged key after persisting the profile.
+    fn finish_secret(
+        &self,
+        credential_ref: &str,
+        _revision: u64,
+        committed: bool,
+    ) -> Result<(), CredentialError> {
+        if !committed {
+            self.invalidate_credential_binding(credential_ref);
+        }
+        Ok(())
+    }
+
+    fn credential_status(
+        &self,
+        credential_ref: &str,
+        route: &str,
+        revision: u64,
+        _auth: AuthMode,
+    ) -> CredentialStatus {
+        if self.has_bound_credential(credential_ref, route, revision) {
+            CredentialStatus::Available
+        } else {
+            CredentialStatus::Missing
+        }
+    }
+
+    /// Explicit import only. Never use a legacy key as a fallback.
+    fn legacy_secret(
+        &self,
+        _credential_ref: &str,
+        _route: &str,
+    ) -> Result<RedactedSecret, CredentialError> {
+        Err(CredentialError::Missing)
+    }
+
+    fn remove_legacy(&self, _credential_ref: &str) -> Result<(), CredentialError> {
+        Err(CredentialError::Missing)
+    }
+
+    fn delete_checked(&self, credential_ref: &str) -> Result<(), CredentialError> {
+        self.delete_credential(credential_ref);
+        Ok(())
+    }
+
     /// Atomically persists `secret` under `credential_ref`, binds it to
     /// `normalized_route` and `profile_revision`, and clears any prior revocation.
     fn save_bound_secret(
@@ -155,8 +224,8 @@ pub trait HarnessCredentialResolver: Send + Sync {
         ))
     }
 
-    /// Binds `profile_revision` when a persisted keychain secret AND matching
-    /// `connection_binding` for `normalized_route` already exist (used on startup
+    /// Binds `profile_revision` when a persisted secret and matching
+    /// binding for `normalized_route` already exist (used on startup
     /// hydration and non-route edits). Returns `Ok(true)` if bound.
     fn bind_revision_if_route_matches(
         &self,
@@ -168,8 +237,8 @@ pub trait HarnessCredentialResolver: Send + Sync {
     }
 
     /// Safe metadata check: returns `true` only when a non-revoked credential is
-    /// stored and bound to `(normalized_route, profile_revision)`. Never reads
-    /// or returns secret bytes.
+    /// stored and bound to `(normalized_route, profile_revision)`. Never returns
+    /// secret bytes.
     fn has_bound_credential(
         &self,
         _credential_ref: &str,

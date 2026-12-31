@@ -1,8 +1,9 @@
-import { useEffect, useRef, type FormEvent, type JSX } from "react";
+import { useEffect, useRef, useState, type FormEvent, type JSX } from "react";
 import type { CrewFeatureHealth } from "../../../generated/CrewFeatureHealth";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { FeatureHealthState } from "../../../generated/FeatureHealthState";
 import type { RegisterFeatureHealthRequest } from "../../../generated/RegisterFeatureHealthRequest";
+import { AutonomousMaintenancePanel } from "./futures";
 import "./nextgen.css";
 
 export interface FeatureHealthCardProps {
@@ -14,6 +15,7 @@ export interface FeatureHealthCardProps {
   onViewDecision?: (feature: CrewFeatureHealth) => void;
   onDecisionButtonReady?: (featureId: string, button: HTMLButtonElement) => void;
   onRegisterFeature?: (input: RegisterFeatureHealthRequest) => unknown | Promise<unknown>;
+  onMaintenanceChanged?: () => void;
   disabled?: boolean;
 }
 
@@ -41,8 +43,12 @@ export function FeatureHealthCard({
   onViewDecision,
   onDecisionButtonReady,
   onRegisterFeature,
+  onMaintenanceChanged,
   disabled = false,
 }: FeatureHealthCardProps): JSX.Element {
+  const hasAutonomousData = Boolean(state.policy || (state.jobs && state.jobs.length > 0));
+  const [policyExpanded, setPolicyExpanded] = useState<boolean | null>(null);
+  const showMaintenance = policyExpanded ?? hasAutonomousData;
   const pausedFeatures = state.features.filter((feature) => !feature.watcherEnabled);
   const allPaused = state.features.length > 0 && pausedFeatures.length === state.features.length;
   const pauseAllRef = useRef<HTMLInputElement>(null);
@@ -54,6 +60,7 @@ export function FeatureHealthCard({
 
   useEffect(() => {
     pendingPauseAllFocus.current = false;
+    setPolicyExpanded(null);
   }, [state.projectId]);
 
   useEffect(() => {
@@ -109,21 +116,31 @@ export function FeatureHealthCard({
       <div className="cng-card cng-card-surface">
         <div className="cng-line">
           <h3 className="cng-title">Continuous Feature Maintenance</h3>
-          {state.features.length > 0 ? (
-            <label className="cng-toggle-row">
-              <input
-                ref={pauseAllRef}
-                type="checkbox"
-                checked={allPaused}
-                disabled={pauseAllDisabled}
-                onChange={(event) => {
-                  pendingPauseAllFocus.current = document.activeElement === event.currentTarget;
-                  toggleAll(event.target.checked);
-                }}
-              />
-              Pause watcher
-            </label>
-          ) : null}
+          <div className="cng-row">
+            <button
+              type="button"
+              className="cng-btn"
+              aria-expanded={showMaintenance}
+              onClick={() => setPolicyExpanded((value) => !(value ?? hasAutonomousData))}
+            >
+              Autonomous maintenance
+            </button>
+            {state.features.length > 0 ? (
+              <label className="cng-toggle-row">
+                <input
+                  ref={pauseAllRef}
+                  type="checkbox"
+                  checked={allPaused}
+                  disabled={pauseAllDisabled}
+                  onChange={(event) => {
+                    pendingPauseAllFocus.current = document.activeElement === event.currentTarget;
+                    toggleAll(event.target.checked);
+                  }}
+                />
+                Pause watcher
+              </label>
+            ) : null}
+          </div>
         </div>
         <p className="cng-muted">
           Reversible pause stops scheduled checks while preserving all bound decisions and recorded evidence.
@@ -254,6 +271,17 @@ export function FeatureHealthCard({
             {totalChecks === 1 ? "record" : "records"} remain intact on this device while paused.
           </p>
         </div>
+      ) : null}
+
+      {showMaintenance ? (
+        <AutonomousMaintenancePanel
+          key={state.projectId}
+          projectId={state.projectId}
+          initialPolicy={state.policy}
+          initialJobs={state.jobs}
+          disabled={disabled}
+          onPolicyUpdated={() => onMaintenanceChanged?.()}
+        />
       ) : null}
     </section>
   );

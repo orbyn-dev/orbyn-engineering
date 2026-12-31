@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -335,5 +337,260 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     await user.click(screen.getByRole("button", { name: "Retry System Settings" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Couldn’t open the Computer Access guide/i));
     expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+
+  it("UX-576: restores focus synchronously to Retry when second-step or first-step failure closes guide while Dismiss guide held focus, supports repeated keyboard Retry, and preserves deliberate focus moves", async () => {
+    let attempt = 0;
+    const tccOpen = (ax: boolean) => ({
+      supported: true, open: true, accessibility: ax, screen_recording: false, all_granted: false,
+      step: ax ? "screen_recording" : "accessibility", step_index: ax ? 2 : 1, total_steps: 2,
+    });
+    const tccErr = (ax: boolean, msg: string) => ({
+      supported: true, open: false, accessibility: ax, screen_recording: false, all_granted: false,
+      step: ax ? "screen_recording" : "accessibility", step_index: ax ? 2 : 1, total_steps: 2, pane_open_error: msg,
+    });
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd !== "open_computer_use_grant_companion") return null;
+      attempt += 1;
+      if (attempt === 1) return tccOpen(false);
+      if (attempt === 2) {
+        useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings."));
+        throw new Error("Could not open Screen Recording in System Settings.");
+      }
+      return tccOpen(true);
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    render(<><button type="button">External action</button><BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} /></>);
+
+    const grantBtn = screen.getByRole("button", { name: "Grant Computer Access" });
+    grantBtn.focus();
+    await user.keyboard("{Enter}");
+    const dismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+    expect(document.activeElement).toBe(dismissBtn);
+
+    // Second-step Screen Recording failure closes guide while Dismiss guide owns focus.
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
+    expect(screen.queryByRole("button", { name: "Dismiss guide" })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open Screen Recording in System Settings.");
+    expect(screen.getByTestId("bots-computer-manual-path")).toHaveTextContent("System Settings → Privacy & Security → Screen & System Audio Recording");
+    expect(useComputerControlStore.getState().config.mode).toBe("off");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
+
+    // Keyboard Enter activates Retry; repeated failure keeps focus on Retry System Settings.
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open Screen Recording in System Settings.");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
+
+    // Second keyboard Retry reopens guide; step-1 Accessibility failure also returns focus to Retry.
+    await user.keyboard("{Enter}");
+    const reopenedDismiss = await screen.findByRole("button", { name: "Dismiss guide" });
+    expect(document.activeElement).toBe(reopenedDismiss);
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(false, "Could not open Accessibility in System Settings.")));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open Accessibility in System Settings.");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
+
+    // Reopen and verify OS window blur (activeElement stays on Dismiss guide) preserves step-2 Retry focus.
+    await user.keyboard("{Enter}");
+    const windowBlurDismiss = await screen.findByRole("button", { name: "Dismiss guide" });
+    act(() => { windowBlurDismiss.dispatchEvent(new FocusEvent("blur")); });
+    expect(document.activeElement).toBe(windowBlurDismiss);
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
+
+    // Deliberate focus move to an external control is never stolen when the guide closes on error.
+    await user.keyboard("{Enter}");
+    await screen.findByRole("button", { name: "Dismiss guide" });
+    const external = screen.getByRole("button", { name: "External action" });
+    external.focus();
+    expect(document.activeElement).toBe(external);
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
+    expect(document.activeElement).toBe(external);
+
+    // If the user blurred Dismiss guide to body before closure, focus stays on body.
+    await user.click(screen.getByRole("button", { name: "Retry System Settings" }));
+    const dismissBeforeBlur = await screen.findByRole("button", { name: "Dismiss guide" });
+    dismissBeforeBlur.blur();
+    expect(document.activeElement).toBe(document.body);
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(false, "Could not open Accessibility in System Settings.")));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("UX-576: does not move focus into a hidden or inert host container when guide closes on error", async () => {
+    const invoke = vi.fn(async (cmd: string) => cmd === "open_computer_use_grant_companion"
+      ? { supported: true, open: true, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 } : null);
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <>
+        <button type="button">Overlay action</button>
+        <div data-testid="card-host">
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>
+      </>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    const dismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+    expect(document.activeElement).toBe(dismissBtn);
+
+    // Host becomes inert behind an overlay; closing the guide on error must not focus inside inert.
+    rerender(
+      <>
+        <button type="button">Overlay action</button>
+        <div data-testid="card-host" inert>
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>
+      </>,
+    );
+    act(() => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: false, accessibility: true, screen_recording: false, all_granted: false,
+      step: "screen_recording", step_index: 2, total_steps: 2,
+      pane_open_error: "Could not open Screen Recording in System Settings.",
+    }));
+    const inertRetry = screen.getByRole("button", { name: "Retry System Settings" });
+    expect(document.activeElement).not.toBe(inertRetry);
+
+    // Host is hidden (e.g. Shell keeps ComputerUsePage mounted while Settings is active); must not focus inside hidden.
+    act(() => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: true, accessibility: false, screen_recording: false, all_granted: false,
+      step: "accessibility", step_index: 1, total_steps: 2,
+    }));
+    rerender(
+      <>
+        <button type="button">Overlay action</button>
+        <div data-testid="card-host">
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>
+      </>,
+    );
+    screen.getByRole("button", { name: "Dismiss guide" }).focus();
+    rerender(
+      <>
+        <button type="button">Overlay action</button>
+        <div data-testid="card-host" hidden>
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>
+      </>,
+    );
+    act(() => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: false, accessibility: true, screen_recording: false, all_granted: false,
+      step: "screen_recording", step_index: 2, total_steps: 2,
+      pane_open_error: "Could not open Screen Recording in System Settings.",
+    }));
+    const hiddenRetry = screen.getByRole("button", { name: "Retry System Settings", hidden: true });
+    expect(document.activeElement).not.toBe(hiddenRetry);
+  });
+
+  it("UX-623: keeps Plugins card scroll untouched when Dismiss guide fits and reveals clipped guide button under zoom", async () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    const origZoom = document.documentElement.style.getPropertyValue("zoom");
+    const setViewport = (width: number, height: number, zoom: string) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+      document.documentElement.style.setProperty("zoom", zoom);
+    };
+
+    const tcc = (open: boolean) => ({
+      supported: true, open, accessibility: false, screen_recording: false, all_granted: false,
+      step: "accessibility", step_index: 1, total_steps: 2,
+    });
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === "open_computer_use_grant_companion") return tcc(true);
+      if (cmd === "close_computer_use_grant_companion") return tcc(false);
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+
+    try {
+      setViewport(1400, 760, "");
+      const user = userEvent.setup();
+      const { container } = render(
+        <div className="main" style={{ overflowY: "auto" }}>
+          <BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />
+        </div>,
+      );
+      const scroller = container.querySelector<HTMLElement>(".main")!;
+      let scrollTop = 50;
+      Object.defineProperty(scroller, "clientHeight", {
+        configurable: true,
+        get: () => (document.documentElement.style.getPropertyValue("zoom") === "1.25" ? 788 / 1.25 : 704),
+      });
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 1200 });
+      Object.defineProperty(scroller, "scrollTop", {
+        configurable: true,
+        get: () => scrollTop,
+        set: (v: number) => { scrollTop = Math.max(0, v); },
+      });
+
+      const grantContentTop = 584.84 + 50;
+      const dismissContentTop = 636.84 + 50;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const scale = document.documentElement.style.getPropertyValue("zoom") === "1.25" ? 1.25 : 1;
+        if (this === scroller) {
+          return new DOMRect(0, 56, window.innerWidth, scale === 1.25 ? 788 : 704);
+        }
+        const label = this.textContent?.trim();
+        if (this.tagName === "BUTTON" && (label === "Grant Computer Access" || label === "Companion open")) {
+          return new DOMRect(16 * scale, (grantContentTop - scrollTop) * scale, 180 * scale, 44 * scale);
+        }
+        if (this.tagName === "BUTTON" && label === "Dismiss guide") {
+          return new DOMRect(16 * scale, (dismissContentTop - scrollTop) * scale, 140 * scale, 44 * scale);
+        }
+        return new DOMRect(0, 0, 0, 0);
+      });
+
+      // Control: at zoom 1.0 (584.84..628.84 and 636.84..680.84 inside 56..760), opening and dismissing do not scroll.
+      screen.getByRole("button", { name: "Grant Computer Access" }).focus();
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(await screen.findByRole("button", { name: "Dismiss guide" }));
+      expect(scrollTop).toBe(50);
+
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(await screen.findByRole("button", { name: "Grant Computer Access" }));
+      expect(scrollTop).toBe(50);
+
+      // Zoom 1.25 at 390x844: Dismiss guide clips past bottom (796.05..851.05) -> scrolls in local CSS px to reveal outline.
+      setViewport(390, 844, "1.25");
+      screen.getByRole("button", { name: "Grant Computer Access" }).focus();
+      await user.keyboard("{Enter}");
+      const dismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+      expect(document.activeElement).toBe(dismissBtn);
+      expect(scrollTop).toBeGreaterThan(50);
+      expect(dismissBtn.getBoundingClientRect().bottom + 4 * 1.25).toBeLessThanOrEqual(844);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: origWidth });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: origHeight });
+      if (origZoom) document.documentElement.style.setProperty("zoom", origZoom);
+      else document.documentElement.style.removeProperty("zoom");
+    }
+  });
+
+  it("UX-626: groups concise error and wrapping manual path together before Open System Settings across retries", async () => {
+    const tccErr = (ax: boolean, msg: string) => ({
+      supported: true, open: false, accessibility: ax, screen_recording: false, all_granted: false,
+      step: ax ? "screen_recording" : "accessibility", step_index: ax ? 2 : 1, total_steps: 2, pane_open_error: msg,
+    });
+    const invoke = vi.fn(async (cmd: string) => (cmd === "open_computer_use_grant_companion" ? tccErr(true, "Could not open Screen Recording in System Settings.") : null));
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    render(<BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} onOpenManualSettings={vi.fn()} />);
+
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(false, "Could not open Accessibility in System Settings.")));
+    const errorEl = screen.getByTestId("bots-computer-grant-error");
+    const manualEl = screen.getByTestId("bots-computer-manual-path");
+    const openBtn = screen.getByRole("button", { name: "Open System Settings" });
+    expect(errorEl.parentElement).toBe(manualEl.parentElement);
+    expect(manualEl.compareDocumentPosition(openBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Retry System Settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open Screen Recording in System Settings.");
+    expect(screen.getByTestId("bots-computer-manual-path")).toHaveTextContent("System Settings → Privacy & Security → Screen & System Audio Recording");
+    const css = readFileSync(join(process.cwd(), "src/features/computer/control/botsComputerCard.css"), "utf8");
+    expect(css).toMatch(/\.bots-computer-error\s*\{[^}]*overflow-wrap:\s*anywhere;\s*white-space:\s*normal;/);
+    expect(css).toMatch(/\.bots-computer-manual-path\s*\{[^}]*overflow-wrap:\s*anywhere;\s*white-space:\s*normal;/);
+    expect(css).toMatch(/@media \(max-width:\s*640px\)\s*\{[\s\S]*\.bots-computer-card:not\(\[data-computer-state="awake"\]\) \.bots-computer-stage/);
   });
 });

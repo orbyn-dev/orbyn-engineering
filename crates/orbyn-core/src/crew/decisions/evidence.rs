@@ -34,6 +34,12 @@ impl Core {
                 orbyn_contracts::RoutineTriggerKind::DecisionChallenged,
                 &req.tested_revision,
             )?;
+            self.hook_decision_evidence(
+                project_id,
+                decision_id,
+                &req.check_id,
+                &req.tested_revision,
+            );
         }
         Ok(decision)
     }

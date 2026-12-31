@@ -7,7 +7,7 @@ export function PullsBanner({ icon, children, actions, tone, live }: { icon: Rea
   return (
     <div className="pulls-banner" data-tone={tone} role={live ? "status" : undefined}>
       {icon}
-      <span>{children}</span>
+      <span className="pulls-banner-body">{children}</span>
       <span className="pulls-banner-end">{actions}</span>
     </div>
   );

@@ -61,3 +61,39 @@ it("SessionPickTable always applies .pick-title and adds .pick-bold only when bo
   expect(boldCell).toHaveClass("pick-title");
   expect(boldCell).toHaveClass("pick-bold");
 });
+
+it("groups value and trailing action inside .dtail on non-clickable rows while keeping button.dmain separate when clickable", () => {
+  const view = render(
+    <DRow
+      icon={<svg data-testid="row-icon" />}
+      label="Pull requests"
+      value={<span>The host didn’t answer</span>}
+      extra={<button type="button">Try again</button>}
+    />,
+  );
+  const drow = view.container.querySelector(".drow")!;
+  const main = drow.querySelector(".dmain")!;
+  expect(main.tagName).toBe("DIV");
+  expect(main).toHaveClass("dmain-wrap");
+  const head = main.querySelector(".dhead")!;
+  const tail = main.querySelector(".dtail")!;
+  expect(head.querySelector("[data-testid='row-icon']")).not.toBeNull();
+  expect(head.querySelector(".dl")).toHaveTextContent("Pull requests");
+  expect(tail.querySelector(".dv")).toHaveTextContent("The host didn’t answer");
+  const retry = screen.getByRole("button", { name: "Try again" });
+  expect(tail.contains(retry)).toBe(true);
+  expect(tail.querySelector(".dv")!.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  view.rerender(
+    <DRow
+      icon={<svg data-testid="row-icon" />}
+      label="Open in an outside editor"
+      value="Ctrl+O"
+      onClick={() => undefined}
+      extra={<button type="button">Choose editor</button>}
+    />,
+  );
+  const buttonMain = view.container.querySelector("button.dmain")!;
+  expect(buttonMain).not.toHaveClass("dmain-wrap");
+  expect(buttonMain.contains(screen.getByRole("button", { name: "Choose editor" }))).toBe(false);
+});

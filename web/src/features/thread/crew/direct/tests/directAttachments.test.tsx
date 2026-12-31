@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../../../../api/types";
@@ -144,7 +144,7 @@ function setup(props: Partial<DirectComposerProps> = {}) {
 const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
   describe("direct attachments", () => {
     const attachmentKey = directAttachmentKey({ projectId: "p1", parentThreadId: "lead", recipient: "direct", botId: "U2" });
-    const attachmentInput = () => screen.getByLabelText("Attach files", { selector: "input" });
+    const attachmentInput = () => screen.getByLabelText("Attach files", { selector: "input" }) as HTMLInputElement;
     const sized = (name: string, type: string, size: number) => {
       const file = new File(["x"], name, { type });
       Object.defineProperty(file, "size", { value: size });
@@ -371,5 +371,148 @@ const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
       await waitFor(() => expect(posts).toHaveLength(1));
       expect(posts[0]!.body).toMatchObject({ action: "queue", text: "Queue this with the image.", attachment_ids: ["att-1"] });
       await waitFor(() => expect(screen.queryByText("keyboard-focus.png")).toBeNull());
+    });
+
+    it("resets the picker after a count refusal so the exact same refused file uploads after freeing a slot and retains the draft", async () => {
+      const user = userEvent.setup();
+      const caps = { supported: true, kinds: ["file", "image"] as ("file" | "image")[], max_count: 2, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 83_886_080 };
+      setup({ attachmentCapability: caps });
+      const picker = attachmentInput();
+      const refused = sized("third.log", "text/plain", 1024);
+      await user.type(textbox(), "Keep this draft text");
+      await user.upload(picker, sized("first.log", "text/plain", 1024));
+      expect(await screen.findByText("first.log")).toBeInTheDocument();
+      await user.upload(picker, sized("second.log", "text/plain", 1024));
+      expect(await screen.findByText("second.log")).toBeInTheDocument();
+      await user.upload(picker, refused);
+      expect(await screen.findByRole("alert")).toHaveTextContent("A direct message can carry up to 2 attachments.");
+      expect(uploads).toEqual(["first.log", "second.log"]);
+      expect(picker.value).toBe("");
+      expect(picker.files?.length ?? 0).toBe(0);
+      expect(textbox().value).toBe("Keep this draft text");
+
+      await user.click(screen.getByRole("button", { name: "Remove first.log" }));
+      await waitFor(() => expect(screen.queryByText("first.log")).toBeNull());
+      expect(attachmentInput()).toBe(picker);
+      await user.upload(picker, refused);
+      expect(await screen.findByText("third.log")).toBeInTheDocument();
+      expect(uploads).toEqual(["first.log", "second.log", "third.log"]);
+      await waitFor(() => expect(getDirectAttachments(attachmentKey).map((item) => item.name)).toEqual(["second.log", "third.log"]));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(picker.value).toBe("");
+      expect(textbox().value).toBe("Keep this draft text");
+      expect(posts).toHaveLength(0);
+    });
+
+    it("resets the picker after aggregate and individual size refusals so re-selecting the same file works once space or capability permits", async () => {
+      const user = userEvent.setup();
+      const totalCaps = { supported: true, kinds: ["file", "image"] as ("file" | "image")[], max_count: 3, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 6 };
+      const view = setup({ attachmentCapability: totalCaps });
+      const picker = attachmentInput();
+      const second = sized("second.log", "text/plain", 4);
+      await user.type(textbox(), "Size recovery draft");
+      await user.upload(picker, sized("first.log", "text/plain", 4));
+      expect(await screen.findByText("first.log")).toBeInTheDocument();
+      await user.upload(picker, second);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Attachments in one direct message can total up to 1 MiB.");
+      expect(uploads).toEqual(["first.log"]);
+      expect(picker.value).toBe("");
+      await user.click(screen.getByRole("button", { name: "Remove first.log" }));
+      await waitFor(() => expect(screen.queryByText("first.log")).toBeNull());
+      await user.upload(picker, second);
+      expect(await screen.findByText("second.log")).toBeInTheDocument();
+      expect(uploads).toEqual(["first.log", "second.log"]);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(textbox().value).toBe("Size recovery draft");
+
+      const largePhoto = sized("large.png", "image/png", 11 * 1024 * 1024);
+      await user.upload(picker, largePhoto);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Images can be up to 10 MiB.");
+      expect(uploads).toEqual(["first.log", "second.log"]);
+      expect(picker.value).toBe("");
+
+      // Repeating the oversized file while the cap stays 10 MiB still fires change and refuses cleanly.
+      await user.upload(picker, largePhoto);
+      expect(screen.getByRole("alert")).toHaveTextContent("Images can be up to 10 MiB.");
+      expect(uploads).toEqual(["first.log", "second.log"]);
+      expect(picker.value).toBe("");
+
+      view.rerender(
+        <DirectComposer
+          threadId="lead"
+          projectId="p1"
+          botId="U2"
+          botName="U2"
+          botState="dormant"
+          hasSession={false}
+          workerThreadId={null}
+          attemptId={null}
+          attachmentCapability={{ ...totalCaps, max_image_bytes: 20 * 1024 * 1024, max_total_bytes: 83_886_080 }}
+        />,
+      );
+      expect(attachmentInput()).toBe(picker);
+      await user.upload(picker, largePhoto);
+      expect(await screen.findByText("large.png")).toBeInTheDocument();
+      expect(uploads).toEqual(["first.log", "second.log", "large.png"]);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(textbox().value).toBe("Size recovery draft");
+    });
+
+    it("keeps existing attachments, alerts and draft intact on empty or cancelled picker selections", async () => {
+      const user = userEvent.setup();
+      const caps = { supported: true, kinds: ["file", "image"] as ("file" | "image")[], max_count: 1, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 83_886_080 };
+      setup({ attachmentCapability: caps });
+      const picker = attachmentInput();
+      const refused = sized("second.log", "text/plain", 1024);
+      await user.type(textbox(), "Draft survives cancel");
+      await user.upload(picker, sized("first.log", "text/plain", 1024));
+      expect(await screen.findByText("first.log")).toBeInTheDocument();
+      await user.upload(picker, refused);
+      expect(await screen.findByRole("alert")).toHaveTextContent("A direct message can carry up to 1 attachments.");
+
+      fireEvent.change(picker, { target: { files: [] } });
+      fireEvent(picker, new Event("cancel"));
+      expect(uploads).toEqual(["first.log"]);
+      expect(screen.getByText("first.log")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("A direct message can carry up to 1 attachments.");
+      expect(picker.value).toBe("");
+      expect(textbox().value).toBe("Draft survives cancel");
+      expect(posts).toHaveLength(0);
+
+      await user.click(screen.getByRole("button", { name: "Remove first.log" }));
+      await waitFor(() => expect(screen.queryByText("first.log")).toBeNull());
+      await user.upload(picker, refused);
+      expect(await screen.findByText("second.log")).toBeInTheDocument();
+      expect(uploads).toEqual(["first.log", "second.log"]);
+    });
+
+    it("handles partial acceptance in a batch, resets the picker and retries the refused subset without duplicating accepted uploads", async () => {
+      const user = userEvent.setup();
+      const caps = { supported: true, kinds: ["file", "image"] as ("file" | "image")[], max_count: 2, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 83_886_080 };
+      setup({ attachmentCapability: caps });
+      const picker = attachmentInput();
+      const second = sized("second.log", "text/plain", 1024);
+      const third = sized("third.log", "text/plain", 1024);
+      await user.type(textbox(), "Batch draft stays");
+      await user.upload(picker, sized("first.log", "text/plain", 1024));
+      expect(await screen.findByText("first.log")).toBeInTheDocument();
+
+      await user.upload(picker, [second, third]);
+      expect(await screen.findByText("second.log")).toBeInTheDocument();
+      expect(screen.queryByText("third.log")).toBeNull();
+      expect(screen.getByRole("alert")).toHaveTextContent("A direct message can carry up to 2 attachments.");
+      expect(uploads).toEqual(["first.log", "second.log"]);
+      expect(picker.value).toBe("");
+      expect(textbox().value).toBe("Batch draft stays");
+
+      await user.click(screen.getByRole("button", { name: "Remove first.log" }));
+      await waitFor(() => expect(screen.queryByText("first.log")).toBeNull());
+      await user.upload(picker, third);
+      expect(await screen.findByText("third.log")).toBeInTheDocument();
+      expect(uploads).toEqual(["first.log", "second.log", "third.log"]);
+      await waitFor(() => expect(getDirectAttachments(attachmentKey).map((item) => item.name)).toEqual(["second.log", "third.log"]));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(textbox().value).toBe("Batch draft stays");
+      expect(posts).toHaveLength(0);
     });
   });

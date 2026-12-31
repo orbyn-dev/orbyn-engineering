@@ -3,6 +3,36 @@
 .project-crew { container: crew / inline-size; }
 .project-crew .ch-header { padding: 8px 32px; }
 .project-crew .ch-title { font-size: var(--text-body); letter-spacing: 0; }
+.ch-root.project-crew .ch-header {
+  align-items: center;
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--topbar-h);
+}
+.ch-root.project-crew .ch-header-left {
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 8px 12px;
+}
+.ch-root.project-crew .ch-title {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.ch-root.project-crew .ch-project-wrap {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.ch-root.project-crew .cr-project-select {
+  min-width: min(148px, 100%);
+  max-width: min(240px, 100%);
+}
+.ch-root.project-crew .ch-header-actions {
+  flex: none;
+  margin-left: auto;
+}
 .project-crew .ch-body-flush > .ch-body,
 .project-crew .ch-body,
 .project-crew .ny-root {
@@ -49,7 +79,23 @@
 .project-crew .ny-note { padding-inline: 0; }
 .project-crew .ch-pv-row:focus-within, .project-crew .ny-item:focus-within { background: var(--color-rowHover); }
 @media (max-width: 640px) {
-  .project-crew .ch-header { padding: 8px 16px; }
+  .project-crew .ch-header,
+  .ch-root.project-crew .ch-header { flex-wrap: wrap; height: auto; padding: 6px 16px; min-height: 52px; gap: 8px; }
+  .ch-root.project-crew .ch-header-left { flex: 1 1 0; flex-wrap: wrap; min-width: 0; gap: 8px; }
+  .ch-root.project-crew .ch-title {
+    flex: 0 0 auto;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--hit);
+  }
+  .ch-root.project-crew .cr-project-select {
+    min-width: min(148px, 100%);
+    max-width: min(240px, 100%);
+  }
+  .ch-root.project-crew .ch-header-actions { align-self: flex-start; }
   .project-crew .ch-body-flush > .ch-body,
   .project-crew .ch-body,
   .project-crew .ny-root { padding: 16px; }
@@ -61,14 +107,92 @@
     gap: 8px 12px;
   }
 }
+@container crew (max-width: 740px) {
+  .shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) .ch-root.project-crew .ch-header {
+    padding-top: calc(var(--titlebar-h) + 8px);
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+@container crew (max-width: 560px) {
+  .ch-root.project-crew .ch-header-actions { align-self: flex-start; }
+  .ch-root.project-crew .ch-project-wrap {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  .ch-root.project-crew .cr-project-select {
+    width: auto;
+    min-width: min(148px, 100%);
+    max-width: min(320px, 100%);
+  }
+}
 @container crew (max-width: 500px) {
   .project-crew .ch-bot-card.cr-bot-card {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "identity" "task" "engine" "actions";
   }
-  .project-crew .ch-header { padding: 8px 12px; }
+  .project-crew .ch-header,
+  .ch-root.project-crew .ch-header { padding: 6px 12px; }
+  .shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) .ch-root.project-crew .ch-header {
+    padding-top: calc(var(--titlebar-h) + 8px);
+    padding-left: 12px;
+    padding-right: 12px;
+  }
   .project-crew .ch-body-flush > .ch-body,
   .project-crew .ch-body,
   .project-crew .ny-root { padding: 16px 12px 32px; }
   .project-crew .ch-tabs { max-width: 100%; overflow-x: auto; }
+}
+@container crew (max-width: 360px) {
+  .project-crew .ch-header,
+  .ch-root.project-crew .ch-header-left { gap: 6px; }
+}
+
+.ch-missing-project {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ch-missing-project-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.ch-missing-project-title {
+  font-size: var(--text-lead);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.ch-missing-project-message {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.5;
+  color: var(--color-textSoft);
+}
+
+.ch-missing-project-picker {
+  display: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  max-width: 320px;
+}
+
+.ch-missing-project-label {
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.ch-missing-project-select {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 420px) {
+  .ch-root.project-crew .ch-missing-project-picker { display: flex; }
 }

@@ -1,7 +1,9 @@
+import { useState, type FocusEvent, type KeyboardEvent } from "react";
 import type { Project } from "../../../../api/types";
 import type { EscapeLog } from "../../../../generated/EscapeLog";
 import type { AsyncState } from "../../../../lib/useAsync";
 import { useRoute } from "../../../../product/state/route";
+import { tabKeys } from "../../../../ui/tabKeys";
 import { CoverageLink } from "../../capacity/live/CoverageLink";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
@@ -60,16 +62,42 @@ function PossibleCount({ read }: { read: Read }) {
   return <b style={mark}>{count(read.data.possible)}</b>;
 }
 
+const LOG_TAB_ORDER: readonly LogTab[] = ["all", "possible", "report"];
+
 /** The three views under the header of the escape pages: every escape, the possible ones waiting for a decision, and the report. Each opens its page for the project shown. */
 export function LogTabs({ project, tab, read }: { project: string; tab: LogTab; read?: Read }) {
   const href = useCrewHref();
+  const [focusState, setFocusState] = useState<{ forTab: LogTab; focused: LogTab } | null>(null);
+  const focused = focusState && focusState.forTab === tab ? focusState.focused : tab;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    tabKeys(event, (index) => {
+      const next = LOG_TAB_ORDER[index];
+      if (next) setFocusState({ forTab: tab, focused: next });
+    });
+  };
+
+  const handleFocus = (event: FocusEvent<HTMLSpanElement>) => {
+    const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
+    const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="tab"]') : null;
+    const next = target ? LOG_TAB_ORDER[tabs.indexOf(target)] : undefined;
+    if (next) setFocusState({ forTab: tab, focused: next });
+  };
+
+  const handleBlur = (event: FocusEvent<HTMLSpanElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setFocusState(null);
+    }
+  };
+
   return (
     <div style={{ display: "flex" }}>
-      <span className="cx-cwseg" role="tablist" aria-label="Escape log views">
-        <a role="tab" aria-selected={tab === "all"} className={tab === "all" ? "cx-on" : ""} href={href({ page: "escapes", project })}>
+      <span className="cx-cwseg" role="tablist" aria-label="Escape log views" onKeyDown={handleKeyDown} onFocus={handleFocus} onBlur={handleBlur}>
+        <a role="tab" aria-selected={tab === "all"} tabIndex={focused === "all" ? 0 : -1} className={tab === "all" ? "cx-on" : ""} href={href({ page: "escapes", project })}>
           All escapes
         </a>
-        <a role="tab" aria-selected={tab === "possible"} className={tab === "possible" ? "cx-on" : ""} href={href({ page: "possible", project })}>
+        <a role="tab" aria-selected={tab === "possible"} tabIndex={focused === "possible" ? 0 : -1} className={tab === "possible" ? "cx-on" : ""} href={href({ page: "possible", project })}>
           Possible
           {read ? (
             <>
@@ -78,7 +106,7 @@ export function LogTabs({ project, tab, read }: { project: string; tab: LogTab; 
             </>
           ) : null}
         </a>
-        <a role="tab" aria-selected={tab === "report"} className={tab === "report" ? "cx-on" : ""} href={href({ page: "escape-dashboard", project })}>
+        <a role="tab" aria-selected={tab === "report"} tabIndex={focused === "report" ? 0 : -1} className={tab === "report" ? "cx-on" : ""} href={href({ page: "escape-dashboard", project })}>
           Report
         </a>
       </span>
@@ -135,7 +163,7 @@ export function LogHead({
     <>
       {variant === "full" || route.name === "settings" ? null : <BackToReview />}
       <div className="cx-t10hd">
-        <b style={variant === "panel" ? { fontSize: "13px" } : undefined}>Escape log</b>
+        <b data-escape-heading="head" tabIndex={-1} style={variant === "panel" ? { fontSize: "13px" } : undefined}>Escape log</b>
         <span className="cx-rtag cx-lo">This device only</span>
         {variant === "full" ? (
           <span className="cx-t10sp">

@@ -86,7 +86,7 @@
   background: var(--color-hover);
 }
 .sidebar-nav {
-  max-height: 39dvh;
+  max-height: calc(39dvh / var(--ui-scale, 1));
   overflow-y: auto;
   overscroll-behavior: contain;
 }

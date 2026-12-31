@@ -5,14 +5,71 @@
 .trk-chip { display: inline-flex; align-items: center; }
 .trk-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .trk-acts:empty { display: none; }
-.dialog.trk-dialog-address { width: min(480px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
+.dialog.trk-dialog-address {
+  box-sizing: border-box;
+  width: min(480px, calc((100vw - 32px) / var(--ui-scale, 1)));
+  max-width: calc((100vw - 32px) / var(--ui-scale, 1));
+}
+.dialog.trk-dialog-address .dialog-body,
+.dialog.trk-dialog-address .dialog-foot {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.dialog.trk-dialog-address .dialog-foot {
+  flex-wrap: wrap;
+}
 /* A narrow table stacks the actions under the name, so the chip keeps its width and nothing scrolls sideways. */
 @container (max-width: 560px) {
   .trk-table .trk-row { grid-template-columns: 28px minmax(0, 1fr) auto; row-gap: 8px; padding: 8px 4px; }
   .trk-table .trk-row .trk-acts { grid-column: 2 / -1; justify-self: start; flex-wrap: wrap; }
 }
-.trk-field { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-size: var(--text-label); color: var(--color-textSoft); }
-.trk-field input { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--color-divider); border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-body); }
+.trk-token-form {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.trk-token-form > p,
+.trk-token-form .setting-line-desc,
+.trk-token-form .field-error {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.trk-field {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 12px;
+  font-size: var(--text-label);
+  color: var(--color-textSoft);
+}
+.trk-field > span {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.trk-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--color-divider);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-body);
+}
 .trk-field input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .trk-welcome { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .trk-welcome > li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--color-divider); }

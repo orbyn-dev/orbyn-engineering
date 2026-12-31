@@ -14,7 +14,7 @@ import type { Thread } from "../src/api/types.ts";
 import type { IssueActivity } from "../src/generated/IssueActivity.ts";
 import {
   TRACKER_KINDS, TRACKER_NAMES,
-  type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueList, type IssueListFailure, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssueWatch, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
+  type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueList, type IssueListFailure, type IssueMatchResult, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssueWatch, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
 } from "../src/features/issues/contract.ts";
 import { applyQuery } from "../src/features/issues/model.ts";
 import { commentProblem, createProblem, updateProblem } from "../src/features/issues/model/edit.ts";
@@ -471,6 +471,36 @@ export function createIssuesMock(init: {
       const id = `thread-${writes.length + 100}`;
       links = { ...links, [id]: [refOf(one)] };
       return { id, project_id: input.project_id, title: one.title, engine: "claude", model: null, cwd: "/", worktree: null, skill_profile: null, active_run: null, last_run_state: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() } as Thread;
+    },
+    matches: async (ref) => {
+      await wait();
+      const one = find(ref);
+      if (!one) throw new ApiFailure("not_found", "issue not found", 404);
+      const others = issues.filter((cand) => !(cand.tracker === ref.tracker && cand.scope === ref.scope && cand.key === ref.key));
+      return {
+        source: { tracker: one.tracker, scope: one.scope, key: one.key },
+        source_updated_at: one.updated_at,
+        checked_at: new Date().toISOString(),
+        candidates: others.slice(0, 1).map((cand) => ({
+          issue: cand,
+          confidence: "medium",
+          score: 42,
+          reasons: [{ kind: "component", label: "Shared file or component", evidence: "issues" }],
+          conflicts: [],
+          linked_threads: Object.entries(links).filter(([, list]) => list.some((item) => same(item, cand))).map(([id]) => id),
+        })),
+        dismissed_count: 0,
+        missing_details: [],
+        coverage: { status: "complete", candidates_examined: others.length, failed: [], note: null },
+      } satisfies IssueMatchResult;
+    },
+    dismissMatch: async (source, candidate) => {
+      writes.push(`dismiss-match:${source.key}:${candidate.key}`);
+      await wait();
+    },
+    undismissMatch: async (source, candidate) => {
+      writes.push(`undismiss-match:${source.key}:${candidate.key}`);
+      await wait();
     },
   };
 }

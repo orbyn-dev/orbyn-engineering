@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../../product/state/ui";
 import { setViewportWidth } from "../../../../test-support";
 import { forgetSkillAdded, markSkillAdded, takeSkillAdded } from "./marks";
@@ -372,5 +372,30 @@ describe("the Skill proposals section of the Lessons page", () => {
     await user.click(within(box).getByRole("button", { name: "Add to skills-local" }));
     expect(await screen.findByText("Added to skills-local.")).toBeInTheDocument();
     expect(writes(calls, "POST").map(({ init }) => bodyOf(init).rev)).toEqual([1, 2]);
+  });
+
+  it("UX-573: restores focus to Skill proposals heading or empty fallback after keyboard Try again", async () => {
+    answers.proposals = { status: 500, body: { code: "unreadable", message: "The proposals can’t be read." } };
+    const user = userEvent.setup();
+    const onEmptyRecovery = vi.fn();
+    const first = render(<ProposalsSection project="p-app" name="orbyn-engineering" lessons={[]} onEmptyRecovery={onEmptyRecovery} />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    retry.focus();
+    answers.proposals = { status: 200, body: { proposals: [proposal()] } };
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { name: /Skill proposals/ })).toHaveFocus();
+    expect(onEmptyRecovery).not.toHaveBeenCalled();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Review redirect-checks" })).toHaveFocus();
+    first.unmount();
+
+    answers.proposals = { status: 500, body: { code: "unreadable", message: "The proposals can’t be read." } };
+    render(<ProposalsSection project="p-app" name="orbyn-engineering" lessons={[]} onEmptyRecovery={onEmptyRecovery} />);
+    const retryEmpty = await screen.findByRole("button", { name: "Try again" });
+    retryEmpty.focus();
+    answers.proposals = { status: 200, body: { proposals: [] } };
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+    expect(onEmptyRecovery).toHaveBeenCalledTimes(1);
   });
 });

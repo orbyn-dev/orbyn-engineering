@@ -191,3 +191,137 @@ pub struct TaskFolder {
     pub max_per_thread: u32,
 }
 }
+
+wire_enum! {
+/// Which service × client revision combination a verification cell tested.
+pub enum CompatPairKind {
+    CurrentCurrent,
+    CurrentCandidate,
+    CandidateCurrent,
+    CandidateCandidate,
+}
+}
+
+wire_enum! {
+/// Outcome of running the authorized compatibility check for one revision pair.
+pub enum CompatPairOutcome {
+    Pending,
+    Running,
+    Pass,
+    ContractFail,
+    Timeout,
+    MissingTool,
+    Cancelled,
+    Error,
+    Unknown,
+}
+}
+
+wire_enum! {
+/// Recommended deployment or rollback order derived from the 4-cell compatibility matrix.
+pub enum CompatOrder {
+    ClientFirst,
+    ServiceFirst,
+    EitherOrder,
+    Blocked,
+    Unknown,
+}
+}
+
+wire! {
+/// Explicitly authorized compatibility check command and limits; never derived from untrusted input.
+pub struct CompatCheckSpec {
+    pub name: String,
+    pub command: Vec<String>,
+    pub timeout_secs: u32,
+    pub stateful_changes: bool,
+}
+}
+
+wire! {
+/// Result for one cell of the 2x2 service × client compatibility matrix.
+pub struct CompatPairResult {
+    pub pair: CompatPairKind,
+    pub service_sha: String,
+    pub client_sha: String,
+    pub check_fingerprint: String,
+    pub environment_fingerprint: String,
+    pub outcome: CompatPairOutcome,
+    pub exit_code: Option<i32>,
+    #[ts(type = "number | null")]
+    pub duration_ms: Option<u64>,
+    pub evidence: Option<String>,
+    pub stale: bool,
+    pub stale_reason: Option<String>,
+    pub finished_at: Option<String>,
+}
+}
+
+wire! {
+/// Rollout and rollback guidance computed from verified, non-stale pair outcomes.
+pub struct CompatRecommendation {
+    pub rollout_order: CompatOrder,
+    pub rollout_reason: String,
+    pub rollback_order: CompatOrder,
+    pub rollback_reason: String,
+    pub stateful_caveat: String,
+}
+}
+
+wire! {
+/// A persisted cross-repository compatibility matrix over two trusted Git repositories.
+pub struct CompatMatrix {
+    pub id: String,
+    pub project_id: String,
+    pub service_repo_id: String,
+    pub service_repo_name: String,
+    pub client_repo_id: String,
+    pub client_repo_name: String,
+    pub service_current_ref: String,
+    pub service_current_sha: String,
+    pub service_candidate_ref: String,
+    pub service_candidate_sha: String,
+    pub client_current_ref: String,
+    pub client_current_sha: String,
+    pub client_candidate_ref: String,
+    pub client_candidate_sha: String,
+    pub check: CompatCheckSpec,
+    pub check_fingerprint: String,
+    pub environment_fingerprint: String,
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub pairs: Vec<CompatPairResult>,
+    pub recommendation: CompatRecommendation,
+    pub created_at: String,
+    pub updated_at: String,
+}
+}
+
+wire! {
+/// Input to create a new cross-repository compatibility matrix.
+pub struct CreateCompatMatrix {
+    pub service_repo_id: String,
+    pub client_repo_id: String,
+    pub service_current_ref: String,
+    pub service_candidate_ref: String,
+    pub client_current_ref: String,
+    pub client_candidate_ref: String,
+    pub check: CompatCheckSpec,
+}
+}
+
+wire! {
+/// Input to update refs and/or the authorized check on an existing compatibility matrix.
+pub struct UpdateCompatMatrix {
+    #[serde(default)]
+    pub service_current_ref: Option<String>,
+    #[serde(default)]
+    pub service_candidate_ref: Option<String>,
+    #[serde(default)]
+    pub client_current_ref: Option<String>,
+    #[serde(default)]
+    pub client_candidate_ref: Option<String>,
+    #[serde(default)]
+    pub check: Option<CompatCheckSpec>,
+}
+}

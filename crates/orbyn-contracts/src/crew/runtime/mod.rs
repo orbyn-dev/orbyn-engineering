@@ -14,6 +14,7 @@ mod crew_tiers;
 mod crew_timeline;
 mod crew_workspaces;
 mod ops;
+mod simulation;
 
 pub use crew_always_on::*;
 pub use crew_cancel::*;
@@ -29,3 +30,4 @@ pub use crew_tiers::*;
 pub use crew_timeline::*;
 pub use crew_workspaces::*;
 pub use ops::*;
+pub use simulation::*;

@@ -10,6 +10,9 @@ use super::{AuditRecord, Store, insert_audit};
 use crate::crew_always_on::check_trusted_conn;
 use crate::error::{CoreError, Result};
 
+mod autonomous;
+#[cfg(test)]
+mod autonomous_tests;
 mod batch;
 
 const MAX_FEATURES_PER_PROJECT: usize = 500;
