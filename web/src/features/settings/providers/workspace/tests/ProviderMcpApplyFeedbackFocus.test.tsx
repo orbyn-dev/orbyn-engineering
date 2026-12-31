@@ -14,54 +14,65 @@ afterEach(() => { vi.unstubAllGlobals(); useConnection.setState({ offline: false
 
 const puts = () => wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/engines/codex/config");
 
-async function openCodexEdit(scenario: string) {
+async function openCodexPreview(scenario: string, mode: "mcp" | "model") {
   mock.reset(scenario as never);
   await useWorkspace.getState().refreshEngines();
   const user = userEvent.setup();
   render(<ProvidersSection />);
-  const table = await screen.findByRole("table", { name: "Providers" });
-  await user.click(within(table).getByRole("button", { name: "Open Codex" }));
+  await user.click(within(await screen.findByRole("table", { name: "Providers" })).getByRole("button", { name: "Open Codex" }));
   await screen.findByRole("heading", { level: 2, name: "Codex" });
   await user.click(await screen.findByRole("tab", { name: "Advanced" }));
   await screen.findByRole("tabpanel");
   await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
+  if (mode === "mcp") {
+    await user.click(await screen.findByRole("button", { name: "Remove linear" }));
+  } else {
+    const model = await screen.findByRole("textbox", { name: "Model value" });
+    await user.clear(model);
+    await user.type(model, "gpt-6-max");
+  }
+  await user.click(screen.getByRole("button", { name: "Preview changes" }));
+  await screen.findByRole("table", { name: mode === "mcp" ? "MCP server changes" : "Preview changes" });
   return user;
 }
 
+function deferred<T>() { let resolve!: (v: T) => void; return { promise: new Promise<T>((r) => { resolve = r; }), resolve }; }
+
 function interceptPuts() {
-  let resolveFirst!: (response: Response) => void;
-  const firstGate = new Promise<Response>((res) => { resolveFirst = res; });
-  let releaseSecond!: () => void;
-  const secondGate = new Promise<void>((res) => { releaseSecond = res; });
+  const first = deferred<Response>();
+  const second = deferred<void>();
+  const reload = deferred<void>();
   let holdSecond = false;
+  let holdReload = false;
   let count = 0;
   const prevFetch = globalThis.fetch;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (String(url) === "/api/engines/codex/config" && (init?.method ?? "GET") === "PUT") {
+    const method = init?.method ?? "GET";
+    if (String(url) === "/api/engines/codex/config" && method === "PUT") {
       count += 1;
-      if (count === 1) return firstGate;
-      if (count === 2 && holdSecond) {
-        const reply = await prevFetch(url, init);
-        await secondGate;
-        return reply;
-      }
+      if (count === 1) return first.promise;
+      if (count === 2 && holdSecond) { const reply = await prevFetch(url, init); await second.promise; return reply; }
+    }
+    if (holdReload && String(url) === "/api/engines/codex/config" && method === "GET") {
+      holdReload = false;
+      const reply = await prevFetch(url, init);
+      await reload.promise;
+      return reply;
     }
     return prevFetch(url, init);
   }));
   return {
-    resolveFirst: (status: number, body: unknown) => resolveFirst(new Response(JSON.stringify(body), { status })),
-    holdSecond: () => { holdSecond = true; return releaseSecond; },
+    resolveFirst: (status: number, body: unknown) => first.resolve(new Response(JSON.stringify(body), { status })),
+    holdSecond: () => { holdSecond = true; return second.resolve; },
+    holdNextReload: () => { holdReload = true; return reload.resolve; },
   };
 }
 
 describe("MCP and Config Apply inline feedback and keyboard focus (UX-727, UX-730)", () => {
   it("shows inline failure beside Apply changes, blocks duplicate in-flight requests, keeps focus for immediate Enter retry, and focuses inline status on success", async () => {
-    const user = await openCodexEdit("providers-codex-mcp");
-    await user.click(await screen.findByRole("button", { name: "Remove linear" }));
-    await user.click(screen.getByRole("button", { name: "Preview changes" }));
-    await screen.findByRole("table", { name: "MCP server changes" });
+    const user = await openCodexPreview("providers-codex-mcp", "mcp");
 
-    const { resolveFirst } = interceptPuts();
+    const { resolveFirst, holdNextReload } = interceptPuts();
     const applyBtn = screen.getByRole("button", { name: "Apply changes" });
     applyBtn.focus();
     await user.keyboard("{Enter}");
@@ -79,8 +90,10 @@ describe("MCP and Config Apply inline feedback and keyboard focus (UX-727, UX-73
     fireEvent.click(applyBtn);
     expect(puts()).toHaveLength(1);
 
+    const releaseReload = holdNextReload();
     resolveFirst(500, { code: "internal_error", message: "Temporary write failure" });
     const errorRegion = (await screen.findByText("Couldn't write the profile")).closest("[data-config-error]") as HTMLElement;
+    expect(screen.queryByText("Reading configuration…")).toBeNull();
     expect(errorRegion).toBeVisible();
     expect(errorRegion).toHaveAttribute("role", "alert");
     expect(errorRegion).toHaveAttribute("data-config-notice-placement", "inline");
@@ -89,12 +102,13 @@ describe("MCP and Config Apply inline feedback and keyboard focus (UX-727, UX-73
     expect(document.querySelectorAll('[data-config-error="alert"]')).toHaveLength(1);
     expect(applyBtn.compareDocumentPosition(errorRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Queued edits and preview stay intact, and focus remains on Apply changes for immediate retry.
+    // Queued edits and preview stay intact, and focus remains on Apply changes while reload settles.
     expect(document.querySelector("[data-mcp-pending]")).toHaveTextContent("Remove linear");
     expect(screen.getByRole("table", { name: "MCP server changes" })).toBeVisible();
     expect(applyBtn).toBeEnabled();
     expect(applyBtn).not.toHaveAttribute("aria-disabled");
     expect(applyBtn).toHaveFocus();
+    releaseReload();
 
     // Immediate Enter retries and moves focus to the inline status right below the MCP section.
     await user.keyboard("{Enter}");
@@ -111,10 +125,7 @@ describe("MCP and Config Apply inline feedback and keyboard focus (UX-727, UX-73
   });
 
   it("never steals focus if the user intentionally moved focus elsewhere while Apply failed or succeeded", async () => {
-    const user = await openCodexEdit("providers-codex-mcp");
-    await user.click(await screen.findByRole("button", { name: "Remove linear" }));
-    await user.click(screen.getByRole("button", { name: "Preview changes" }));
-    await screen.findByRole("table", { name: "MCP server changes" });
+    const user = await openCodexPreview("providers-codex-mcp", "mcp");
 
     const { resolveFirst, holdSecond } = interceptPuts();
     const applyBtn = screen.getByRole("button", { name: "Apply changes" });
@@ -142,12 +153,7 @@ describe("MCP and Config Apply inline feedback and keyboard focus (UX-727, UX-73
   });
 
   it("places managed-key apply errors and success inline and preserves keyboard retry focus", async () => {
-    const user = await openCodexEdit("providers");
-    const model = await screen.findByRole("textbox", { name: "Model value" });
-    await user.clear(model);
-    await user.type(model, "gpt-6-max");
-    await user.click(screen.getByRole("button", { name: "Preview changes" }));
-    await screen.findByRole("table", { name: "Preview changes" });
+    const user = await openCodexPreview("providers", "model");
 
     const { resolveFirst } = interceptPuts();
     const applyBtn = screen.getByRole("button", { name: "Apply changes" });
@@ -166,12 +172,8 @@ describe("MCP and Config Apply inline feedback and keyboard focus (UX-727, UX-73
   });
 
   it("renders inline preview errors even while a 409 conflict panel is open", async () => {
-    const user = await openCodexEdit("providers-config-conflict");
-    const model = await screen.findByRole("textbox", { name: "Model value" });
-    await user.clear(model);
-    await user.type(model, "gpt-6-max");
-    await user.click(screen.getByRole("button", { name: "Preview changes" }));
-    await user.click(await screen.findByRole("button", { name: "Apply changes" }));
+    const user = await openCodexPreview("providers-config-conflict", "model");
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
     await screen.findByText("Conflict: model differs");
     mock.fail("/api/engines/codex/config/preview", 1, 400, "invalid_input", "Preview rejected during conflict", "POST");
     await user.click(screen.getByRole("button", { name: "Preview changes" }));

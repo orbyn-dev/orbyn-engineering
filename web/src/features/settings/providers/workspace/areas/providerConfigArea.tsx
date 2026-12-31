@@ -37,7 +37,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
   const [storedTarget, setTarget] = useDraftValue<string>(`config-target:${engine.id}`, engine.id);
   const target = targets.some((entry) => entry.id === storedTarget) ? storedTarget : engine.id;
   useEffect(() => { if (storedTarget !== target) setTarget(target); }, [storedTarget, target, setTarget]);
-  const config = useAsync<ProviderConfigView>(`provider-config:${target}`, (signal) => api.providerConfig(target, signal), { enabled: !isAntigravity, fresh: true });
+  const config = useAsync<ProviderConfigView>(`provider-config:${target}`, (signal) => api.providerConfig(target, signal), { enabled: !isAntigravity, fresh: true, keepOnManual: true });
   const view = isAntigravity ? ANTIGRAVITY_CONFIG : config.data;
   const slot = `config:${engine.id}:${target}`;
   const [ownership, setOwnership] = useDraftValue<"orbyn" | "edit">(`${slot}:ownership`, "orbyn");
@@ -130,17 +130,17 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
     // Surface the service's reason, re-read so the editor becomes read-only, and keep the failed action unpinned.
     if (apiFailure.code === "config_read_only" || apiFailure.code === "config_locks_unknown") {
       setConfigNotice({ tone: "alert", title: "Read-only · nothing was written", text: apiFailure.message, placement });
-      void config.reload();
+      void config.reloadNow();
       return apiFailure;
     }
     if (apiFailure.code === "config_locked") {
       setConfigNotice({ tone: "alert", title: "Locked key · nothing was written", text: apiFailure.message, placement });
-      void config.reload();
+      void config.reloadNow();
       return apiFailure;
     }
     if (apiFailure.code === "config_structured_value") {
       setConfigNotice({ tone: "alert", title: "Structured value · nothing was written", text: apiFailure.message, placement });
-      void config.reload();
+      void config.reloadNow();
       return apiFailure;
     }
     setConfigNotice({ tone: "alert", title: fallbackTitle, text: apiFailure.message, placement });
@@ -180,7 +180,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
           requestFocus((apiFailure.code === "config_read_only" || apiFailure.code === "config_locks_unknown") ? "readonly" : "retry");
         }
         reportFailure(apiFailure, "Couldn't write the profile", "inline");
-        void config.reload();
+        void config.reloadNow();
       }
     } finally {
       setBusy(null);
