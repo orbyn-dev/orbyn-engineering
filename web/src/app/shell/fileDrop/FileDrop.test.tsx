@@ -253,3 +253,73 @@ it.each(["leave", "escape", "silence"])("clears the frame on %s", async (reason)
   if (reason === "escape") fireEvent.keyDown(document.body, { key: "Escape" });
   await gone();
 });
+
+describe("native chat drops", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const sendDrop = () => fireEvent(window, new CustomEvent("orbyn:native-file-drop", {
+    detail: { paths: ["/private/ignored"], dropId: "issued" },
+  }));
+  const drag = (count: number) => fireEvent(window, new CustomEvent("orbyn:chat-drag", { detail: { count } }));
+  const image = [{ name: "sample.PNG", data: "eA==" }];
+  const desktop = (invoke: ReturnType<typeof vi.fn>) => {
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    act(() => useUi.setState((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })));
+  };
+
+  it("uses the native grant once and sends only the decoded file to the current composer", async () => {
+    const upload = mockUpload();
+    await openThread();
+    const invoke = vi.fn(async (name: string) => name === "take_chat_drop" ? image : null);
+    desktop(invoke);
+    drag(1);
+    expect(layer()).toHaveTextContent("1 file");
+    drag(0);
+    await gone();
+    sendDrop();
+    await expectFiles("sample.PNG");
+    expect(invoke.mock.calls.filter(([name]) => name === "take_chat_drop")).toEqual([["take_chat_drop", { dropId: "issued" }]]);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0]?.[1]).toMatchObject({ type: "image/png", size: 1 });
+  });
+
+  it.each([["folder", "Folders can’t be attached."], ["too_large", "Drop up to 16 MB of files at a time."]])(
+    "keeps the draft unchanged for %s", async (reason, message) => {
+      const push = vi.spyOn(useUi.getState(), "pushToast");
+      vi.stubGlobal("__TAURI_INTERNALS__", { invoke: vi.fn().mockRejectedValue(reason) });
+      render(<><div data-chat-drop="solo" /><FileDrop route={{ name: "home" }} draftShown desktop /></>);
+      sendDrop();
+      await waitFor(() => expect(push).toHaveBeenCalledWith(message, "failed"));
+      expect(useDraftStore.getState().files).toEqual([]);
+    },
+  );
+
+  it("ignores path-only events, dialogs and side chats, and rechecks the destination after reading", async () => {
+    let finish!: (value: typeof image) => void;
+    const invoke = vi.fn(() => new Promise<typeof image>((resolve) => { finish = resolve; }));
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    const view = (mode: string, modal = false, side = false) => <>
+      <div data-chat-drop={mode} />
+      {modal && <dialog open />}
+      {side && <div data-side-chat />}
+      <FileDrop route={{ name: "new", projectId: null }} draftShown desktop />
+    </>;
+    const { rerender } = render(view("solo", true));
+    sendDrop();
+    rerender(view("solo", false, true));
+    sendDrop();
+    rerender(view("solo"));
+    fireEvent(window, new CustomEvent("orbyn:native-file-drop", { detail: { paths: ["/private/ignored"] } }));
+    expect(invoke).not.toHaveBeenCalled();
+    for (const changed of [view("team"), view("solo", false, true)]) {
+      rerender(view("solo"));
+      sendDrop();
+      rerender(changed);
+      await act(async () => finish(image));
+      expect(useDraftStore.getState().files).toEqual([]);
+    }
+    rerender(view("team"));
+    invoke.mockResolvedValueOnce(image);
+    sendDrop();
+    await waitFor(() => expect(useDraftStore.getState().files[0]?.name).toBe("sample.PNG"));
+  });
+});

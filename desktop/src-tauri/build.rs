@@ -20,6 +20,7 @@ fn main() {
         "person_key",
         "pick_folder",
         "pick_local_file",
+        "take_chat_drop",
         "save_run_page",
         "reveal_saved_run_page",
         "snapshot_state",

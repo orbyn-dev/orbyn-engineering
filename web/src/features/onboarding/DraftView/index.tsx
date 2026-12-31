@@ -424,7 +424,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                 {pasteGuard.hasPending ? <PasteKeyReview guard={pasteGuard} /> : null}
                 <LiveVoiceCallOverlay projectId={project?.id} />
                 <LiveVoiceHeader />
-                <div className="composer-box">
+                <div className="composer-box" data-chat-drop={JSON.stringify([DRAFT_KEY, target, draftCrew.mode])}>
                   {snapshot.capturing ? <SnapshotCapturingChip onCancel={snapshot.cancel} /> : null}
                   {snapShots.map((shot, index) => (
                     <SnapshotDraftChip

@@ -476,7 +476,7 @@ export function Composer({
           />
           <LiveVoiceCallOverlay threadId={thread.id} projectId={thread.project_id} />
           <LiveVoiceHeader threadId={thread.id} />
-          <div className="composer-box" {...boxProps}>
+          <div className="composer-box" data-chat-drop={side ? undefined : JSON.stringify([thread.id, thread.project_id, crew.mode])} {...boxProps}>
             <SuggestionPopover
               listboxId={suggestions.suggestId}
               trigger={suggestions.trigger}
