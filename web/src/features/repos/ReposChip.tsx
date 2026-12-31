@@ -1,5 +1,5 @@
 import { Check, Copy, FolderGit2, Plus, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -49,18 +49,69 @@ function TaskFolderLine({ root, branch, count, max }: { root: string; branch: st
 
 function List({ thread, repos, reload }: { thread: Thread; repos: ThreadRepo[]; reload(): void }) {
   const pushToast = useUi((state) => state.pushToast);
-  const { view } = useRepos(thread.project_id);
+  const { view, settled, loading, error, reload: reloadRepos } = useRepos(thread.project_id);
   // The folder is read again after an add: its repository count is the service's.
   const [added, setAdded] = useState(0);
   const task = useTaskFolder(thread.id, added);
   const [menuOpen, setMenuOpen] = useState(false);
+  const popRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const retryFocusRef = useRef(false);
+  const addStatusId = useId();
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState<ThreadRepo | null>(null);
   // The project's own repository is the primary; when the list does not hold it, the first is.
   const primaryId = (repos.find((entry) => entry.repo_id === thread.project_id) ?? repos[0])?.repo_id;
   const limit = view?.max_per_thread ?? 8;
-  const candidates = (view?.repositories ?? []).filter((row) => canJoinThread(row) && !repos.some((entry) => entry.repo_id === row.id));
+  const isLoading = loading || !settled;
+  const atLimit = !isLoading && error === null && repos.length >= limit;
+  const candidates = !isLoading && error === null && view !== null
+    ? view.repositories.filter((row) => canJoinThread(row) && !repos.some((entry) => entry.repo_id === row.id))
+    : [];
+  const completedEmpty = !isLoading && error === null && view !== null && !atLimit && candidates.length === 0;
+  const ineligibleRemaining = completedEmpty
+    && view.repositories.some((row) => !repos.some((entry) => entry.repo_id === row.id) && !canJoinThread(row));
+  const limitMessage = limit === 1
+    ? "This thread is already at the limit of 1 repository."
+    : `This thread is already at the limit of ${limit} repositories.`;
+  const emptyMessage = ineligibleRemaining
+    ? "No other trusted, ready Git repositories are available to add."
+    : "Every trusted repository of the project is already in this thread.";
+  const addTitle = isLoading
+    ? "Loading project repositories…"
+    : error !== null
+      ? "Couldn't load project repositories."
+      : atLimit
+        ? limitMessage
+        : completedEmpty
+          ? emptyMessage
+          : undefined;
+  const hasStatus = isLoading || error !== null || atLimit || completedEmpty;
+  const failureDetail = error ? plain(error.message) : "";
+
+  useLayoutEffect(() => {
+    if (!retryFocusRef.current) return;
+    const active = document.activeElement;
+    if (isLoading) {
+      if (!active || active === document.body) {
+        popRef.current?.focus();
+      }
+      return;
+    }
+    retryFocusRef.current = false;
+    if (active && active !== document.body && active !== popRef.current) {
+      return;
+    }
+    if (error !== null) {
+      retryButtonRef.current?.focus();
+    } else if (addButtonRef.current && !addButtonRef.current.disabled) {
+      addButtonRef.current.focus();
+    } else {
+      popRef.current?.focus();
+    }
+  }, [isLoading, error, atLimit, candidates.length]);
+
   const add = async (repoId: string) => {
     if (busy) return;
     setBusy(true);
@@ -75,7 +126,7 @@ function List({ thread, repos, reload }: { thread: Thread; repos: ThreadRepo[]; 
     }
   };
   return (
-    <div className="repos-pop">
+    <div ref={popRef} className="repos-pop" tabIndex={-1}>
       <div className="repos-pop-head">{repos.length === 1 ? "Working in 1 repository" : `Working in ${repos.length} repositories`}</div>
       {task ? <TaskFolderLine root={task.root} branch={task.branch} count={task.repos.length} max={task.max_per_thread} /> : null}
       <ul>
@@ -104,15 +155,52 @@ function List({ thread, repos, reload }: { thread: Thread; repos: ThreadRepo[]; 
         variant="ghost"
         size="sm"
         className="repos-pop-add"
-        disabled={busy || candidates.length === 0 || repos.length >= limit}
+        busy={busy || isLoading}
+        disabled={busy || isLoading || error !== null || atLimit || candidates.length === 0}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
-        title={candidates.length === 0 ? "Every trusted repository of the project is already in this thread." : undefined}
+        aria-describedby={hasStatus ? addStatusId : undefined}
+        title={addTitle}
         icon={<Plus size={14} aria-hidden />}
         onClick={() => setMenuOpen(true)}
       >
         Add a repository to this thread…
       </NativeButton>
+      {isLoading ? (
+        <p id={addStatusId} className="field-hint repos-pop-status" role="status">
+          Loading repositories…
+        </p>
+      ) : null}
+      {!isLoading && error !== null ? (
+        <div id={addStatusId} className="repos-pop-error" role="alert">
+          <span className="field-error">
+            Couldn't load project repositories.{failureDetail ? ` ${failureDetail}` : ""}
+          </span>
+          <NativeButton
+            ref={retryButtonRef}
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              if (document.activeElement === retryButtonRef.current) {
+                retryFocusRef.current = true;
+              }
+              reloadRepos();
+            }}
+          >
+            Retry
+          </NativeButton>
+        </div>
+      ) : null}
+      {atLimit ? (
+        <p id={addStatusId} className="field-hint repos-pop-status">
+          {limitMessage}
+        </p>
+      ) : null}
+      {completedEmpty ? (
+        <p id={addStatusId} className="field-hint repos-pop-status">
+          {emptyMessage}
+        </p>
+      ) : null}
       <p className="field-hint">Each repository has its own branch for this thread</p>
       {leaving ? (
         <ActionDialog title={`Remove ${plain(leaving.name)} from this thread?`} confirmLabel="Remove" tone="danger" cancelFocus onClose={() => setLeaving(null)}
