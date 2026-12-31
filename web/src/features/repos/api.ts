@@ -2,7 +2,7 @@ import { readChatHint } from "../../api/endpoints/chatHints";
 import { useWorkspace } from "../../product/state/workspace";
 import { useCallback, useEffect, useState } from "react";
 import { checkRepositoryAccess } from "../../api/forgeAccess";
-import { useAsync } from "../../lib/useAsync";
+import { isAbortError, toFailure, useAsync } from "../../lib/useAsync";
 import { loadDevMock } from "../../product/devMocks";
 import { ApiFailure, request } from "../../api/client";
 import type { ForgeStatus, Thread } from "../../api/types";
@@ -177,19 +177,29 @@ export function useApiVersion(): number {
   return seen;
 }
 
-/** The project's repositories; `view` is `null` while loading and when the service reports none at all. */
-export function useRepos(projectId: string): { view: ReposView | null; settled: boolean; reload(): void; scopeKey: string } {
+/** The project's repositories; `view` is `null` while loading, on error, and when the service reports none at all. */
+export function useRepos(projectId: string): {
+  view: ReposView | null;
+  settled: boolean;
+  loading: boolean;
+  error: ApiFailure | null;
+  reload(): void;
+  scopeKey: string;
+} {
   const seen = useApiVersion();
   const scopeKey = `repos:${projectId}:${seen}`;
   const read = useAsync(scopeKey, async (signal) => {
     try {
-      return { scopeKey, view: await reposApi().list(projectId, signal) };
-    } catch {
-      return { scopeKey, view: null };
+      return { scopeKey, view: await reposApi().list(projectId, signal), error: null as ApiFailure | null };
+    } catch (failure) {
+      if (isAbortError(failure)) throw failure;
+      return { scopeKey, view: null, error: toFailure(failure) };
     }
   });
   const mine = read.status === "ready" && read.data.scopeKey === scopeKey;
-  return { view: mine ? read.data.view : null, settled: mine, reload: read.reload, scopeKey };
+  const loading = !mine || read.refreshing;
+  const error = mine && !read.refreshing ? read.data.error : null;
+  return { view: mine ? read.data.view : null, settled: mine && !read.refreshing, loading, error, reload: read.reload, scopeKey };
 }
 
 /**
