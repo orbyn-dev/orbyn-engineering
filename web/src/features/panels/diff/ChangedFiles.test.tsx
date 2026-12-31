@@ -125,3 +125,80 @@ it("SA-PAN-14: focuses the first newly revealed row on Show more without stealin
     outside.remove();
   }
 });
+
+it("UX-735: keeps ArrowDown, ArrowUp, Home, End, and Escape inside an open RepoGitMenu instead of focusing file rows", async () => {
+  const user = userEvent.setup();
+  const files = [{ ...file("README.md"), repo_id: "Client" }, { ...file("README.md"), repo_id: "Service" }];
+  render(<ChangedFiles files={files} more={0} selected={null} filter="" onFilter={() => {}} onPick={() => {}} onMore={() => {}} repos={[repo("Client"), repo("Service")]} threadId="t1" />);
+
+  const clientTrigger = screen.getByRole("button", { name: "Git actions for Client" });
+  const fileRows = screen.getAllByRole("button", { name: /README\.md/ });
+
+  await user.click(clientTrigger);
+  const menu = await screen.findByRole("menu", { name: "Git menu for Client" });
+  const commit = within(menu).getByRole("menuitem", { name: "Commit…" });
+  const push = within(menu).getByRole("menuitem", { name: "Push" });
+  const createPr = within(menu).getByRole("menuitem", { name: "Create pull request…" });
+  expect(commit).toHaveFocus();
+
+  await user.keyboard("{ArrowDown}");
+  expect(push).toHaveFocus();
+  for (const row of fileRows) expect(row).not.toHaveFocus();
+
+  await user.keyboard("{End}");
+  expect(createPr).toHaveFocus();
+  for (const row of fileRows) expect(row).not.toHaveFocus();
+
+  await user.keyboard("{ArrowUp}");
+  expect(push).toHaveFocus();
+  for (const row of fileRows) expect(row).not.toHaveFocus();
+
+  await user.keyboard("{Home}");
+  expect(commit).toHaveFocus();
+  for (const row of fileRows) expect(row).not.toHaveFocus();
+
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("menu", { name: "Git menu for Client" })).toBeNull();
+  expect(clientTrigger).toHaveFocus();
+  for (const row of fileRows) expect(row).not.toHaveFocus();
+});
+
+it("UX-735: never moves focus to file rows when an untrusted RepoGitMenu has all items disabled", async () => {
+  const user = userEvent.setup();
+  const files = [{ ...file("README.md"), repo_id: "Client" }, { ...file("README.md"), repo_id: "Service" }];
+  render(<ChangedFiles files={files} more={0} selected={null} filter="" onFilter={() => {}} onPick={() => {}} onMore={() => {}} repos={[{ ...repo("Client"), trusted: false }, repo("Service")]} threadId="t1" />);
+
+  const clientTrigger = screen.getByRole("button", { name: "Git actions for Client" });
+  const fileRows = screen.getAllByRole("button", { name: /README\.md/ });
+
+  await user.click(clientTrigger);
+  const menu = await screen.findByRole("menu", { name: "Git menu for Client" });
+  for (const item of within(menu).getAllByRole("menuitem")) expect(item).toBeDisabled();
+
+  for (const key of ["{ArrowDown}", "{ArrowUp}", "{Home}", "{End}"]) {
+    await user.keyboard(key);
+    expect(menu).toBeVisible();
+    for (const row of fileRows) expect(row).not.toHaveFocus();
+  }
+
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("menu", { name: "Git menu for Client" })).toBeNull();
+  expect(clientTrigger).toHaveFocus();
+  for (const row of fileRows) expect(row).not.toHaveFocus();
+});
+
+it("UX-735: preserves ArrowDown and ArrowUp navigation across file rows in different repositories", async () => {
+  const user = userEvent.setup();
+  const files = [{ ...file("README.md"), repo_id: "Client" }, { ...file("README.md"), repo_id: "Service" }];
+  render(<ChangedFiles files={files} more={0} selected={null} filter="" onFilter={() => {}} onPick={() => {}} onMore={() => {}} repos={[repo("Client"), repo("Service")]} threadId="t1" />);
+
+  const [clientReadme, serviceReadme] = screen.getAllByRole("button", { name: /README\.md/ });
+  clientReadme!.focus();
+  expect(clientReadme).toHaveFocus();
+
+  await user.keyboard("{ArrowDown}");
+  expect(serviceReadme).toHaveFocus();
+
+  await user.keyboard("{ArrowUp}");
+  expect(clientReadme).toHaveFocus();
+});

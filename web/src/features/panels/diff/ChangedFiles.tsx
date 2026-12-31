@@ -94,11 +94,18 @@ export function ChangedFiles({ files, more, selected, filter, onFilter, onPick, 
     onMore();
   };
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented) return;
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (!step) return;
-    const rows = [...(list.current?.querySelectorAll<HTMLElement>("button.fli") ?? [])];
-    const at = rows.indexOf(document.activeElement as HTMLElement);
-    const next = rows[at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.min(Math.max(at + step, 0), rows.length - 1)];
+    const container = list.current;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (!container || !target || !container.contains(target) || target.closest('[role="menu"]')) return;
+    const rowEl = target.closest<HTMLElement>("button.fli");
+    if (!rowEl) return;
+    const rows = [...container.querySelectorAll<HTMLElement>("button.fli")];
+    const at = rows.indexOf(rowEl);
+    if (at < 0) return;
+    const next = rows[Math.min(Math.max(at + step, 0), rows.length - 1)];
     if (!next) return;
     event.preventDefault();
     next.focus();
