@@ -398,7 +398,8 @@
 }
 .native-toggle-track[data-checked="true"] { background: var(--color-accent, var(--color-blueSolid)); }
 .native-toggle-track:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.native-toggle-track:disabled { cursor: not-allowed; }
+.native-toggle-track:disabled,
+.native-toggle-track[aria-disabled="true"] { cursor: not-allowed; }
 .native-toggle-thumb {
   width: 16px; height: 16px; border-radius: var(--radius-pill); background: rgb(255 255 255);
   box-shadow: 0 1px 2px rgb(0 0 0 / 22%); transform: translateX(0);
@@ -414,9 +415,10 @@
   background: var(--color-surface); color: var(--color-text);
   font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer; user-select: none;
 }
-.native-select-trigger:hover:not(:disabled) { background: var(--color-hover); }
+.native-select-trigger:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--color-hover); }
 .native-select-trigger:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.native-select-trigger:disabled { opacity: 0.48; cursor: not-allowed; }
+.native-select-trigger:disabled,
+.native-select-trigger[aria-disabled="true"] { opacity: 0.48; cursor: not-allowed; }
 .native-select-value { flex: 1 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .native-select-suffix { flex: 0 0 auto; white-space: nowrap; }
 .native-select-placeholder { color: var(--color-muted); font-weight: 400; }
