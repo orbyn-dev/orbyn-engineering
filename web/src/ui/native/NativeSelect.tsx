@@ -13,6 +13,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { usePopover, viewportBounds } from "../usePopover";
+import { readAssociatedLabelText } from "./select/accessibleName";
 
 export interface NativeSelectOption {
   value: string;
@@ -24,17 +25,20 @@ export interface NativeSelectOption {
 }
 
 export interface NativeSelectProps {
+  ref?: Ref<HTMLButtonElement>;
   options: readonly NativeSelectOption[];
   value: string;
   onChange(value: string): void;
   placeholder?: string;
   ariaLabel?: string;
   "aria-label"?: string;
+  "aria-busy"?: boolean;
   "aria-describedby"?: string;
   "aria-invalid"?: boolean;
   "aria-labelledby"?: string;
   "data-dialog-focus"?: boolean;
   disabled?: boolean;
+  ariaDisabled?: boolean;
   title?: string;
   className?: string;
   id?: string;
@@ -209,46 +213,21 @@ function findNextEnabled(
   return -1;
 }
 
-function readLabelTextWithoutTrigger(node: Node, trigger: HTMLElement): string {
-  if (node === trigger) return "";
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
-  if (node.nodeType !== Node.ELEMENT_NODE) return "";
-  const el = node as Element;
-  if (el.getAttribute("aria-hidden") === "true" || el.hasAttribute("hidden")) return "";
-  if (el.tagName === "STYLE" || el.tagName === "SCRIPT") return "";
-  const ariaLabel = el.getAttribute("aria-label")?.trim();
-  if (ariaLabel) return ariaLabel;
-  if (el.tagName === "IMG") return el.getAttribute("alt") ?? "";
-  let text = "";
-  for (const child of el.childNodes) {
-    text += readLabelTextWithoutTrigger(child, trigger);
-  }
-  return text;
-}
-
-function readAssociatedLabelText(trigger: HTMLButtonElement | null): string | undefined {
-  if (!trigger?.labels || trigger.labels.length === 0) return undefined;
-  const parts: string[] = [];
-  for (const label of trigger.labels) {
-    const text = readLabelTextWithoutTrigger(label, trigger).replace(/\s+/g, " ").trim();
-    if (text) parts.push(text);
-  }
-  const combined = parts.join(" ").trim();
-  return combined.length > 0 ? combined : undefined;
-}
-
 export function NativeSelect({
+  ref,
   options,
   value,
   onChange,
   placeholder = "Select…",
   ariaLabel,
   "aria-label": ariaLabelProp,
+  "aria-busy": ariaBusy,
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
   "aria-labelledby": ariaLabelledBy,
   "data-dialog-focus": dataDialogFocus,
   disabled = false,
+  ariaDisabled = false,
   title,
   className,
   id,
@@ -268,16 +247,19 @@ export function NativeSelect({
   const setTriggerRef = useCallback(
     (node: HTMLButtonElement | null) => {
       triggerRef.current = node;
-      if (typeof externalTriggerRef === "function") externalTriggerRef(node);
-      else if (externalTriggerRef) externalTriggerRef.current = node;
+      for (const forwarded of [ref, externalTriggerRef]) {
+        if (typeof forwarded === "function") forwarded(node);
+        else if (forwarded) forwarded.current = node;
+      }
     },
-    [externalTriggerRef],
+    [ref, externalTriggerRef],
   );
   const popoverRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const pointerGuardRef = useRef<PointerGuardState>({ guarded: false, origin: null });
   const generatedId = useId();
   const listboxId = `${id ?? generatedId}-listbox`;
+  const interactionDisabled = disabled || ariaDisabled;
 
   useEffect(() => retainPointerTracking(), []);
 
@@ -297,7 +279,7 @@ export function NativeSelect({
   });
 
   const openMenu = (preferredIndex?: number) => {
-    if (disabled) return;
+    if (interactionDisabled) return;
     const selectedIdx = options.findIndex((opt) => opt.value === value && !opt.disabled);
     const startIdx =
       preferredIndex !== undefined
@@ -364,13 +346,17 @@ export function NativeSelect({
   }, [open, activeIndex]);
 
   const handleSelect = (option: NativeSelectOption) => {
-    if (option.disabled) return;
+    if (option.disabled || interactionDisabled) return;
     onChange(option.value);
     dismiss("select");
   };
 
+  useLayoutEffect(() => {
+    if (open && interactionDisabled) dismiss("escape");
+  }, [open, interactionDisabled, dismiss]);
+
   const handleTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (disabled) return;
+    if (interactionDisabled) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!open) {
@@ -464,6 +450,8 @@ export function NativeSelect({
         type="button"
         className={triggerClasses}
         disabled={disabled}
+        aria-disabled={ariaDisabled || undefined}
+        aria-busy={ariaBusy || undefined}
         title={title}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -480,6 +468,7 @@ export function NativeSelect({
           }
         }}
         onClick={(event) => {
+          if (interactionDisabled) return;
           if (event.detail > 0 && !shouldIgnorePointerEvent(event)) {
             lastKnownPointer = { x: event.clientX, y: event.clientY };
           }

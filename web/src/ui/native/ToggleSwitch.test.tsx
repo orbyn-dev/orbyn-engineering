@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ToggleSwitch } from "./ToggleSwitch";
 
@@ -34,5 +36,38 @@ describe("ToggleSwitch", () => {
     const sw = screen.getByRole("switch", { name: "Enable Point and Chat" });
     expect(sw).toHaveAttribute("aria-describedby", "reason-id");
     expect(sw).toHaveAccessibleDescription("Desktop app required");
+  });
+
+  it("keeps the switch focusable while blocking pointer, label, and keyboard toggles until ariaDisabled clears", async () => {
+    const user = userEvent.setup();
+    const switchRef = createRef<HTMLButtonElement>();
+    const onChange = vi.fn();
+    const { container, rerender } = render(
+      <ToggleSwitch ref={switchRef} checked={false} ariaDisabled onChange={onChange} label="Streaming voice" />,
+    );
+    const sw = screen.getByRole("switch", { name: "Streaming voice" });
+    expect(switchRef.current).toBe(sw);
+    expect(sw).not.toBeDisabled();
+    expect(sw).toHaveAttribute("aria-disabled", "true");
+    expect(container.querySelector(".native-toggle-row")).toHaveAttribute("data-disabled", "true");
+
+    sw.focus();
+    expect(document.activeElement).toBe(sw);
+
+    await user.click(sw);
+    await user.click(screen.getByText("Streaming voice"));
+    sw.focus();
+    await user.keyboard(" ");
+    await user.keyboard("{Enter}");
+    expect(onChange).not.toHaveBeenCalled();
+
+    rerender(<ToggleSwitch ref={switchRef} checked={false} ariaDisabled={false} onChange={onChange} label="Streaming voice" />);
+    expect(sw).not.toHaveAttribute("aria-disabled");
+    await user.click(sw);
+    sw.focus();
+    await user.keyboard(" ");
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenNthCalledWith(1, true);
+    expect(onChange).toHaveBeenNthCalledWith(2, true);
   });
 });
