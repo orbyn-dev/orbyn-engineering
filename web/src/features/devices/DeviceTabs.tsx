@@ -6,7 +6,7 @@ import { tabKeys } from "../../ui/tabKeys";
 import type { Device } from "./contract";
 import { plain, stateLabel, tabName } from "./model";
 
-interface Editing { id: string; value: string }
+interface Editing { id: string; value: string; initial: string }
 
 /**
  * The per-device tabs inside the Devices tab. A tab shows the person's label (the device name until renamed), closes
@@ -89,7 +89,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
     const right = left + target.offsetWidth;
     if (left < list.scrollLeft) list.scrollLeft = left;
     else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
-  }, [active, openKey]);
+  }, [active, openKey, editingId]);
   useEffect(() => {
     if (!initialMenu || menuOpened.current || !active) return;
     menuOpened.current = true;
@@ -102,7 +102,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
 
   const save = () => {
     if (!editing) return;
-    onRename(editing.id, editing.value);
+    if (editing.value.trim() !== editing.initial.trim()) onRename(editing.id, editing.value);
     setEditing(null);
   };
   const pickerItems: MenuItem[] = pickable.length === 0
@@ -114,7 +114,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
       }));
   const menuItems: MenuItem[] = chosen ? [
     { label: "Float over chat", onSelect: () => onFloat(chosen.id) },
-    { label: "Rename", onSelect: () => { cancelled.current = false; setEditing({ id: chosen.id, value: labelOf(chosen) }); } },
+    { label: "Rename", onSelect: () => { cancelled.current = false; const current = labelOf(chosen); setEditing({ id: chosen.id, value: current, initial: current }); } },
     { label: "Setup and tools…", separatorBefore: true, onSelect: onSetup },
     { label: "Agent access…", onSelect: onAgentAccess },
     ...(chosen.state === "booted" ? [{ label: "Shut down", destructive: true, onSelect: () => onShutdown(chosen) }] : []),
@@ -147,12 +147,14 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
                 {editing?.id === device.id ? (
                   <input
                     ref={input}
+                    type="text"
+                    size={1}
                     className="dev-tab-edit"
                     aria-label={`Rename ${name}`}
                     value={editing.value}
                     maxLength={60}
                     disabled={busy}
-                    onChange={(event) => setEditing({ id: device.id, value: event.target.value })}
+                    onChange={(event) => setEditing((prev) => (prev ? { ...prev, value: event.target.value } : null))}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
                         event.preventDefault();
@@ -181,7 +183,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
                     tabIndex={device.id === tabStopId ? 0 : -1}
                     title={name}
                     onClick={() => onSelect(device.id)}
-                    onDoubleClick={() => { cancelled.current = false; setEditing({ id: device.id, value: name }); }}
+                    onDoubleClick={() => { cancelled.current = false; setEditing({ id: device.id, value: name, initial: name }); }}
                   >
                     {name}
                   </button>
