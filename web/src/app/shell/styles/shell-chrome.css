@@ -297,7 +297,7 @@
 @media (max-width: 599px) {
   .sidebar { border-right: 0; height: 100%; min-height: 0; }
   .titlebar-end { position: static; margin-left: auto; min-width: 0; overflow: hidden; }
-  .titlebar .titlebar-end :is(button, a, [tabindex]):focus-visible { outline-offset: -2px; }
+  .titlebar .titlebar-end :is(button, a, [tabindex]):focus-visible { outline-offset: -3px; }
   .page { padding: 8px 16px 32px; }
 }
 .hero-picker {
