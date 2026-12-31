@@ -29,6 +29,7 @@ import { attachBarDrag } from "./barDrag";
 import { WindowControls } from "./WindowControls";
 import { WindowMenu } from "./WindowMenu";
 import { setCodeMenuState } from "./windowControlsApi";
+import { viewportBounds } from "../ui/usePopover";
 
 const INTERACTIVE =
   "a,button,input,select,textarea,summary,label,.window-controls,[role=button],[role=tab],[role=menuitem],[contenteditable=true],[tabindex]:not([tabindex='-1'])";
@@ -93,15 +94,30 @@ function useBarEndWidth(node: React.RefObject<HTMLSpanElement | null>) {
     const element = node.current;
     if (!element) return;
     const root = document.documentElement;
-    const publish = () => root.style.setProperty("--bar-end-w", `${element.children.length > 0 ? Math.ceil(element.getBoundingClientRect().width) : 0}px`);
+    const publish = () => {
+      const { scale } = viewportBounds();
+      const width = element.children.length > 0 ? Math.ceil(element.getBoundingClientRect().width / scale) : 0;
+      const next = `${width}px`;
+      if (root.style.getPropertyValue("--bar-end-w") === next) return;
+      root.style.setProperty("--bar-end-w", next);
+    };
     publish();
     const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publish);
     watch?.observe(element);
     const mutations = new MutationObserver(publish);
     mutations.observe(element, { childList: true, subtree: true });
+    let lastZoom = root.style.getPropertyValue("zoom");
+    const rootMutations = new MutationObserver(() => {
+      const zoom = root.style.getPropertyValue("zoom");
+      if (zoom === lastZoom) return;
+      lastZoom = zoom;
+      publish();
+    });
+    rootMutations.observe(root, { attributes: true, attributeFilter: ["style"] });
     return () => {
       watch?.disconnect();
       mutations.disconnect();
+      rootMutations.disconnect();
       root.style.removeProperty("--bar-end-w");
     };
   }, [node]);
@@ -343,7 +359,7 @@ export function TitleBar({ layout, navShown, drawerNav, drawerOpen = false, code
           </span>
         ) : null}
         {showModeSwitch ? <IdeModeSwitch /> : null}
-        {controls ? <WindowMenu code={code} /> : null}
+        {controls ? <WindowMenu code={code} settings={settings} /> : null}
         {controls ? <WindowControls /> : null}
       </span>
     </header>

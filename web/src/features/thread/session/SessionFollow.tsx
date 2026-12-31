@@ -1,5 +1,5 @@
 import { ready } from "../../../lib/sessionPlanSteps";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../../generated/SessionPlan";
@@ -74,21 +74,24 @@ function useFollow(threadId: string, projectId: string | null): { summary: strin
 
 /** The plan's progress as one small button; it opens the next step in full, and Session from there. */
 function ProgressPill({ progress, summary, onOpenSession }: { progress: SessionProgress; summary: string; onOpenSession(): void }) {
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { done, total, next } = progress;
   const steps = `${done} of ${total} steps done`;
   return <>
-    <button ref={button} className="session-progress" type="button" aria-haspopup="dialog" aria-expanded={open}
-      title={summary} aria-label={`Plan progress, ${steps}`} onClick={() => setOpen(true)}>
+    <button className="session-progress" type="button" aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
+      title={summary} aria-label={`Plan progress, ${steps}`}
+      onClick={(event) => {
+        const target = event.currentTarget;
+        setAnchor((was) => (was ? null : target));
+      }}>
       <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
         <circle cx={6} cy={6} r={5} opacity={0.3} />
         {done > 0 ? <circle cx={6} cy={6} r={5} pathLength={total} strokeDasharray={`${done} ${total}`} transform="rotate(-90 6 6)" /> : null}
       </svg>
       {done}/{total}
     </button>
-    {open && button.current ? (
-      <ToolbarPopover anchor={button.current} label="Plan progress" align="start" width={300} onClose={() => setOpen(false)}>
+    {anchor ? (
+      <ToolbarPopover anchor={anchor} label="Plan progress" align="start" width={300} onClose={() => setAnchor(null)}>
         {(dismiss) => (
           <div className="session-progress-detail">
             <strong>{steps}</strong>

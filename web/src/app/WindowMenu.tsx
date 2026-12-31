@@ -298,10 +298,10 @@ const menuItems = (code: boolean, target: EditTarget | null): MenuItem[] => grou
  * A paste can still be refused by the web view, which has no document-level paste permission.
  * A chat's own menu holds the same items (`useAppMenu`), and the button steps aside for it.
  */
-export function WindowMenu({ code = false }: { code?: boolean }) {
+export function WindowMenu({ code = false, settings = false }: { code?: boolean; settings?: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const capture = useFocusCapture(editTarget);
-  const hosted = useAppMenu((state) => state.holders > 0) && !code;
+  const hosted = useAppMenu((state) => state.holders > 0) && !code && !settings;
   const [at, setAt] = useState<{ x: number; y: number; target: EditTarget | null } | null>(null);
 
   useEffect(() => {

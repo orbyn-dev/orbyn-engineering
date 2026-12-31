@@ -447,6 +447,19 @@ it("steps aside while a page's own menu holds the items, and comes back when tha
   expect(useAppMenu.getState()).toEqual({ host: null, holders: 0 });
 });
 
+it("stays un-hosted and visible while Settings is open over a mounted page holding the app menu", () => {
+  const view = render(<><WindowMenu /><PageMenu /></>);
+  expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("data-hosted");
+  view.rerender(<><WindowMenu settings /><PageMenu /></>);
+  const trigger = screen.getByRole("button", { name: "Menu" });
+  expect(trigger).not.toHaveAttribute("data-hosted");
+  expect(trigger).toBeVisible();
+  view.rerender(<><WindowMenu /><PageMenu /></>);
+  expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("data-hosted");
+  view.unmount();
+  expect(useAppMenu.getState()).toEqual({ host: null, holders: 0 });
+});
+
 it("runs Edit items from a page's menu on the field and selection that had focus", async () => {
   const user = userEvent.setup();
   render(<><textarea defaultValue="a draft" /><WindowMenu /><PageMenu /></>);
