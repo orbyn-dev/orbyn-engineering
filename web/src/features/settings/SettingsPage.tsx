@@ -9,7 +9,7 @@ import { useAsync } from "../../lib/useAsync";
 import { LEGACY_SETTINGS_HASH_RE, canonicalSettingsSection, navigate, redirect, routeHref, useRoute, type AnySettingsSection, type SettingsSection } from "../../product/state/route";
 import { isMacClient } from "../../lib/platform";
 import { ArrowLeft, ChevronRight, Search, X } from "lucide-react";
-import { Component, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { useSettingsRowReveal, type RevealTarget } from "./nav/useSettingsRowReveal";
 import { SettingsPanelList } from "./nav/SettingsPanelList";
@@ -115,6 +115,8 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   const focusSearch = useRef(false);
   const searchFocused = useRef(false);
   const restoreSearchFocus = useRef(false);
+  const focusedNavTab = useRef<SettingsSection | null>(null);
+  const prevNarrow = useRef(narrow);
   const navId = useId();
   const narrowSearchId = useId();
   const searchMenuId = useId();
@@ -146,6 +148,18 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   useLayoutEffect(() => {
     if (searchFocused.current) searchInput.current?.focus();
   }, [narrow, narrowSearchOpen]);
+  useLayoutEffect(() => {
+    const wasNarrow = prevNarrow.current;
+    prevNarrow.current = narrow;
+    if (wasNarrow === narrow || searchFocused.current || !focusedNavTab.current) return;
+    const active = document.activeElement;
+    const outsideNav = active && active !== document.body && active !== document.documentElement && active.isConnected && !active.closest(".settings-nav, .settings-nav-strip");
+    if (outsideNav || (!narrow && collapsed)) { focusedNavTab.current = null; return; }
+    const selector = `${narrow ? ".settings-nav-strip" : ".settings-nav"} a[data-settings-tab="${focusedNavTab.current}"]`;
+    const targetEl = ref.current?.querySelector<HTMLElement>(selector);
+    targetEl?.focus();
+    if (!targetEl || document.activeElement !== targetEl) focusedNavTab.current = null;
+  }, [narrow, collapsed]);
   useEffect(() => {
     setNarrowSearchOpen(false);
   }, [current]);
@@ -371,10 +385,26 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     </div>
   );
 
+  const navFocusHandlers = (scroll: ScrollIntoViewOptions) => ({
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      if (!(event.target instanceof HTMLElement)) return;
+      const tab = event.target.dataset.settingsTab as SettingsSection | undefined;
+      if (tab) focusedNavTab.current = tab;
+      event.target.scrollIntoView?.(scroll);
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      const related = event.relatedTarget as Node | null;
+      if ((related && !event.currentTarget.contains(related)) || (!related && event.currentTarget.getClientRects().length)) {
+        focusedNavTab.current = null;
+      }
+    },
+  });
+
   return (
     <section
       ref={setRef}
       className="settings-page"
+      data-narrow={narrow ? "true" : undefined}
       data-sidebar-collapsed={collapsed ? "true" : undefined}
       role="region"
       aria-label="Settings"
@@ -389,9 +419,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
             id={navId}
             className="settings-nav"
             aria-label="Settings sections"
-            onFocus={(event) => {
-              if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest" });
-            }}
+            {...navFocusHandlers({ block: "nearest" })}
           >
             <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
               hrefOf={(entry) => routeHref(sectionRoute(entry))}
@@ -424,11 +452,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
                 data-scroll-left={stripCanScrollLeft ? "true" : undefined}
                 data-scroll-right={stripCanScrollRight ? "true" : undefined}
                 onScroll={updateStripScroll}
-                onFocus={(event) => {
-                  if (event.target instanceof HTMLElement) {
-                    event.target.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-                  }
-                }}
+                {...navFocusHandlers({ inline: "nearest", block: "nearest" })}
               >
                 <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
                   hrefOf={(entry) => routeHref(sectionRoute(entry))}

@@ -75,8 +75,7 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   });
 
   it("fits the 2 px inset ring and transient halo inside the narrow 375 px gutter without clipping", () => {
-    const phone = media(pages, 767);
-    const body = rule(phone, ".settings-body");
+    const body = rule(pages, '.settings-page[data-narrow="true"] .settings-body');
     const bodyPadX = horizontalPadding(body);
     const anchored = rule(settings, '.settings-page [data-anchored="true"]');
     const marginInline = px(anchored, "margin-inline");
@@ -133,15 +132,18 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   });
 });
 
-describe("the narrow settings horizontal category strip (UX-060)", () => {
-  it("hides the sidebar inside the 767px breakpoint and keeps strip targets >= 44px with inset focus rings", () => {
-    const narrow = media(pages, 767);
-    expect(rule(narrow, ".settings-page > .settings-side")).toMatch(/display:\s*none/);
-    expect(rule(narrow, ".settings-page > .sidebar-rail-wrap")).toMatch(/display:\s*none/);
+describe("the narrow settings horizontal category strip (UX-060, UX-680, UX-695)", () => {
+  it("drives the single-column grid and sidebar hiding from [data-narrow=\"true\"] without viewport @media split-brain", () => {
+    const extras = read("features/settings/styles/settings-extras.css");
+    expect(pages).not.toMatch(/@media\s*\(max-width:\s*767px\)/);
+    expect(pages).not.toMatch(/@media\s*\(min-width:\s*768px\)\s*\{/);
+    expect(rule(pages, '.settings-page[data-narrow="true"]')).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+    expect(rule(pages, '.settings-page[data-narrow="true"] > .settings-side')).toMatch(/display:\s*none/);
+    expect(rule(pages, '.settings-page[data-narrow="true"] > .sidebar-rail-wrap')).toMatch(/display:\s*none/);
     expect(rule(pages, ".settings-nav-strip")).toMatch(/overflow-x:\s*auto/);
     expect(rule(pages, ".settings-nav-strip")).toMatch(/scrollbar-width:\s*none/);
     expect(rule(pages, ".settings-nav-strip a")).toMatch(/min-height:\s*44px/);
     expect(rule(pages, ".settings-nav-strip a:focus-visible")).toMatch(/outline-offset:\s*-2px/);
-    expect(narrow).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(extras).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 });

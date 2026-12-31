@@ -9,7 +9,7 @@ import { copyReference, pinThreads, settleThreads, unpinThreads, unsettleThreads
 // eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
 import { excludeNestedSubagents } from "../../features/workspace/sidebar/threadBots";
 import { toFailure } from "../../lib/useAsync";
-import { layoutForWidth } from "../../lib/useLayout";
+import { isSettingsWide, layoutForWidth } from "../../lib/useLayout";
 import { navigate, type Route } from "../../product/state/route";
 // eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling the full ide barrel into initial boot
 import { useIdeMode } from "../../features/ide/ideModeStore";
@@ -77,7 +77,7 @@ export function runShellCommand(command: string, route: Route): boolean {
   switch (command) {
     case "sidebar.toggle": {
       if (route.name === "settings") {
-        if (window.innerWidth <= 767) return false;
+        if (!isSettingsWide()) return false;
         ui.toggleSidebar();
         return true;
       }

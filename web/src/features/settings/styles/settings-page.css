@@ -480,48 +480,46 @@ p.settings-scope {
   background: var(--color-rowHover);
   color: var(--color-text);
 }
-/* The wide side panel: grouped list of the 8 top-level Settings sections. At 767px and below the horizontal
-   category strip in settings-extras.css takes its place. */
-@media (min-width: 768px) {
-  /* When navigation is hidden, drop Settings below the floating title bar so the title and body stay flush-left together. */
-  .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .settings-main {
-    padding-top: var(--titlebar-h);
-  }
-  .settings-page[data-sidebar-collapsed="true"] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .settings-page[data-sidebar-collapsed="true"] > .settings-side {
-    display: none;
-  }
-  .settings-page .settings-side .preferences-back {
-    width: 100%;
-    height: 32px;
-    margin: 0;
-    justify-content: flex-start;
-    gap: 6px;
-    padding: 0 6px;
-    border: 0;
-    border-radius: var(--radius-7);
-    font-size: var(--text-meta);
-    font-weight: 400;
-  }
-  .settings-page .settings-side .preferences-back .native-btn-label {
-    flex: 1 1 auto;
-    text-align: left;
-  }
-  .settings-page .settings-search {
-    gap: 10px;
-  }
-  .settings-group {
-    padding: 12px 10px 4px;
-    font-size: var(--text-meta);
-    font-weight: 500;
-    line-height: 17px;
-  }
-  .settings-group-list:first-child > .settings-group { padding-top: 4px; }
-  /* The list clips what it scrolls, so the focus ring is drawn inside the row. */
-  .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+/* The wide side panel: grouped list of the 8 top-level Settings sections. When `[data-narrow="true"]` (< 768 local CSS px),
+   the horizontal category strip in settings-extras.css takes its place. */
+/* When navigation is hidden, drop Settings below the floating title bar so the title and body stay flush-left together. */
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .settings-main {
+  padding-top: var(--titlebar-h);
 }
+.settings-page[data-sidebar-collapsed="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-page[data-sidebar-collapsed="true"] > .settings-side {
+  display: none;
+}
+.settings-page .settings-side .preferences-back {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-7);
+  font-size: var(--text-meta);
+  font-weight: 400;
+}
+.settings-page .settings-side .preferences-back .native-btn-label {
+  flex: 1 1 auto;
+  text-align: left;
+}
+.settings-page:not([data-narrow="true"]) .settings-search {
+  gap: 10px;
+}
+.settings-group {
+  padding: 12px 10px 4px;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 17px;
+}
+.settings-group-list:first-child > .settings-group { padding-top: 4px; }
+/* The list clips what it scrolls, so the focus ring is drawn inside the row. */
+.settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 
 /* Shortcuts to groups on longer pages. */
 .settings-jumps {

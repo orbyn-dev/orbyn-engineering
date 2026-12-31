@@ -157,9 +157,11 @@ describe("Settings sidebar styles", () => {
     expect(pages).toMatch(/\.settings-nav::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/);
   });
 
-  it("replaces the <= 767 px drawer with a horizontal category strip and hides the sidebar", () => {
-    expect(extras).toMatch(/@media \(max-width: 767px\)\s*\{/);
-    expect(extras).toMatch(/\.settings-page > \.settings-side,\s*\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
+  it("replaces the narrow layout with a horizontal category strip and hides the sidebar via [data-narrow=\"true\"]", () => {
+    expect(extras).not.toMatch(/@media\s*\(max-width:\s*767px\)/);
+    expect(pages).not.toMatch(/@media\s*\(min-width:\s*768px\)\s*\{/);
+    expect(extras).toMatch(/\.settings-page\[data-narrow="true"\]\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+    expect(extras).toMatch(/\.settings-page\[data-narrow="true"\] > \.settings-side,\s*\.settings-page\[data-narrow="true"\] > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
     expect(rule(extras, ".settings-nav-strip")).toMatch(/overflow-x:\s*auto;/);
     expect(rule(extras, ".settings-nav-strip")).toMatch(/scrollbar-width:\s*none;/);
     expect(rule(extras, ".settings-nav-strip .settings-group-list")).toMatch(/flex-direction:\s*row;/);
@@ -170,9 +172,9 @@ describe("Settings sidebar styles", () => {
 
   it("reserves toast clearance, lifts toasts with --toast-lift, and hides the narrow rail", () => {
     expect(rule(pages, ".settings-body")).toMatch(/padding:\s*6px 32px 76px;/);
-    expect(extras).toMatch(/\.settings-body\s*\{\s*padding:\s*6px 16px 76px;/);
+    expect(extras).toMatch(/\.settings-page\[data-narrow="true"\] \.settings-body\s*\{\s*padding:\s*6px 16px 76px;/);
     expect(rule(toasts, ".toasts")).toContain("var(--toast-lift, 0px)");
-    expect(extras).toMatch(/\.settings-page > \.settings-side,\s*\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
+    expect(extras).toMatch(/\.settings-page\[data-narrow="true"\] > \.settings-side,\s*\.settings-page\[data-narrow="true"\] > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
   });
 
   it("keeps the Settings sidebar clear of the Windows bar and scales the Settings sidebar rows like Chat", () => {

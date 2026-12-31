@@ -129,24 +129,26 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
 
   it("uses the narrow strip at <= 767px and restores the desktop sidebar from 768px", async () => {
     const pages = readCss("features/settings/styles/settings-extras.css");
-    expect(pages).toContain("@media (max-width: 767px)");
-    expect(pages).not.toMatch(/@media\s*\(max-width:\s*599px\)/);
+    expect(pages).toContain('.settings-page[data-narrow="true"]');
+    expect(pages).not.toMatch(/@media\s*\(max-width:\s*(?:599|767)px\)/);
 
     for (const width of [768, 1024]) {
       setViewportWidth(width);
       observeWidth(width);
-      const { unmount } = render(<SettingsPage section="general" onClose={() => undefined} />);
+      const { container, unmount } = render(<SettingsPage section="general" onClose={() => undefined} />);
       const nav = await screen.findByRole("navigation", { name: "Settings sections" });
       expect(nav).toHaveClass("settings-nav");
+      expect(container.querySelector(".settings-page")).not.toHaveAttribute("data-narrow");
       unmount();
     }
 
     for (const width of [600, 767]) {
       setViewportWidth(width);
       observeWidth(width);
-      const { unmount } = render(<SettingsPage section="general" onClose={() => undefined} />);
+      const { container, unmount } = render(<SettingsPage section="general" onClose={() => undefined} />);
       const nav = await screen.findByRole("navigation", { name: "Settings sections" });
       expect(nav).toHaveClass("settings-nav-strip");
+      expect(container.querySelector(".settings-page")).toHaveAttribute("data-narrow", "true");
       unmount();
     }
   });
