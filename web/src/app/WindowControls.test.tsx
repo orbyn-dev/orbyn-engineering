@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -260,4 +262,43 @@ it("hides Chat | Code mode switcher when 0 projects exist and shows it once a pr
   });
   view.rerender(<TitleBar layout="wide" navShown />);
   expect(screen.getByRole("group", { name: "Workspace mode" })).toBeVisible();
+});
+
+it("draws titlebar toggle focus rings inside 44px touch targets without shrinking the 44px titlebar row (UX-728)", () => {
+  const view = render(<TitleBar layout="phone" navShown={false} />);
+  const toggle = screen.getByRole("button", { name: "Show sidebar" });
+  expect(toggle).toHaveClass("tbi");
+  expect(view.container.querySelector(".titlebar")).toHaveAttribute("data-nav", "hidden");
+  view.unmount();
+
+  const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const chromeCss = readFileSync(join(process.cwd(), "src/app/shell/styles/shell-chrome.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const ruleBody = (css: string, selector: RegExp) =>
+    new RegExp(`(?:^|[;\\n}])\\s*${selector.source}\\s*\\{([^}]*)\\}`, "s").exec(css)?.[1] ?? "";
+
+  const rowBar = ruleBody(shellCss, /\.titlebar\[data-nav="hidden"\],\s*\.shell\[data-layout="phone"\]\s*>\s*\.titlebar/);
+  expect(rowBar).toMatch(/border-bottom:\s*0;/);
+  expect(rowBar).toMatch(/box-shadow:\s*inset 0 -1px 0 var\(--color-border\);/);
+
+  const floatBar = ruleBody(shellCss, /\.titlebar\[data-nav="hidden"\]\[data-bar="float"\]/);
+  expect(floatBar).toMatch(/border-bottom:\s*0;/);
+  expect(floatBar).toMatch(/box-shadow:\s*none;/);
+
+  const codeBar = ruleBody(shellCss, /\.titlebar\[data-code="true"\]/);
+  expect(codeBar).toMatch(/border-bottom:\s*0;/);
+  expect(codeBar).toMatch(/box-shadow:\s*inset 0 -1px 0 var\(--color-border\);/);
+
+  const coarseMedia = [...shellCss.matchAll(/@media \(max-width:\s*640px\),\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/g)]
+    .map((m) => m[1] ?? "")
+    .join("\n");
+  const coarseTbi = ruleBody(coarseMedia, /\.tbi/);
+  expect(coarseTbi).toMatch(/width:\s*44px;/);
+  expect(coarseTbi).toMatch(/height:\s*44px;/);
+
+  const focusRule = ruleBody(shellCss, /\.tbi:focus-visible,\s*\.focus-exit:focus-visible/);
+  expect(focusRule).toMatch(/outline:\s*2px solid var\(--color-focus\);/);
+  expect(focusRule).toMatch(/outline-offset:\s*-3px;/);
+
+  const endFocusRule = ruleBody(chromeCss, /\.titlebar \.titlebar-end :is\(button, a, \[tabindex\]\):focus-visible/);
+  expect(endFocusRule).toMatch(/outline-offset:\s*-3px;/);
 });
