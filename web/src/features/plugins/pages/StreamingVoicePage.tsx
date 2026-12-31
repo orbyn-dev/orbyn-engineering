@@ -10,126 +10,25 @@ import type {
   VoiceInputMode,
   VoiceRoutingMode,
 } from "../../../api/types";
-import { clientPlatform, isMacPlatform } from "../../../lib/platform";
 import { requireChiefChat, VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
 import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { usePluginsStore } from "../state/pluginsStore";
+import {
+  buildLiveProviderOptions,
+  DEFAULT_VOICE,
+  deriveLiveVoiceStatus,
+  deriveReadinessStatus,
+  ENGINE_OPTIONS,
+  MODE_OPTIONS,
+  osVoiceCopy,
+  ROUTING_MODE_OPTIONS,
+  validateFastTalkerModel,
+} from "../state/voiceConfigOptions";
 import { PluginDetailChrome, PluginErrorBanner } from "../ui/PluginDetailChrome";
 import { useRetryRecoveryFocus } from "../ui/useRetryRecoveryFocus";
 import { VoiceModelPacksSection } from "./VoiceModelPacksSection";
-
-const DEFAULT_VOICE: VoiceConfig = {
-  enabled: false,
-  engine: "builtin_sherpa",
-  hotkey: "Option+Shift+Space",
-  floating_pill: true,
-  tts_replies: false,
-  include_active_window_default: false,
-  mode: "dictation",
-  live_provider: "local_hybrid",
-};
-
-const MODE_OPTIONS: readonly { value: VoiceInputMode; label: string; description: string }[] = [
-  {
-    value: "dictation",
-    label: "Dictation",
-    description: "Press shortcut to start and automatically send when you pause.",
-  },
-  {
-    value: "push_to_talk",
-    label: "Push to talk",
-    description: "Hold the global shortcut to speak and release to send.",
-  },
-  {
-    value: "continuous",
-    label: "Continuous hands-free",
-    description: "Keep listening across utterances until you pause or stop.",
-  },
-];
-
-const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; description: string }[] = [
-  {
-    value: "builtin_sherpa",
-    label: "Built-in Sherpa Zipformer int8",
-    description: "Offline streaming speech recognition bundled with Orbyn.",
-  },
-  {
-    value: "os_native",
-    label: "OS-native speech recognition",
-    description: "Uses the operating system speech recognizer when available.",
-  },
-];
-
-const ROUTING_MODE_OPTIONS: readonly { value: VoiceRoutingMode; label: string; description: string }[] = [
-  {
-    value: "chief_chat",
-    label: "Voice Agent",
-    description: "Use the model selected in your Chief of Staff chat with Local Hybrid audio.",
-  },
-  {
-    value: "fast_companion",
-    label: "Fast Voice Companion (Recommended)",
-    description: "Quick spoken replies under 1.5s; delegates coding and repo tasks to Chief of Staff in the background.",
-  },
-  {
-    value: "direct_thread",
-    label: "Direct to Thread",
-    description: "Route every spoken utterance straight to the active Chief of Staff thread.",
-  },
-];
-
-function validateFastTalkerModel(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.length > 128 || trimmed.includes("..")) {
-    return "Model ID must be 1–128 safe ASCII characters without '..'.";
-  }
-  const token = trimmed.startsWith("models/") ? trimmed.slice("models/".length) : trimmed;
-  if (!token || !/^[A-Za-z0-9._:-]+$/.test(token)) {
-    return "Model ID may only use letters, digits, '.', '_', '-', ':', and an optional 'models/' prefix.";
-  }
-  return null;
-}
-
-function osVoiceCopy(platform = clientPlatform()): {
-  hotkeyPlaceholder: string;
-  hotkeyExamples: string;
-  keychainLabel: string;
-  excludedContextNote: string;
-} {
-  if (isMacPlatform(platform) || /\bdarwin\b/i.test(platform)) {
-    return {
-      hotkeyPlaceholder: "Option+Shift+Space",
-      hotkeyExamples: "Option+Shift+Space or Command+Shift+V",
-      keychainLabel: "your macOS Keychain",
-      excludedContextNote: "password managers, Keychain, Passwords, and auth dialogs",
-    };
-  }
-  if (/\bwin(?:32|64|dows|ce|nt)?\b/i.test(platform)) {
-    return {
-      hotkeyPlaceholder: "Alt+Shift+Space",
-      hotkeyExamples: "Alt+Shift+Space or Ctrl+Shift+V",
-      keychainLabel: "Windows Credential Manager",
-      excludedContextNote: "password managers, Credential Manager, and auth dialogs",
-    };
-  }
-  return {
-    hotkeyPlaceholder: "Alt+Shift+Space",
-    hotkeyExamples: "Alt+Shift+Space or Ctrl+Shift+V",
-    keychainLabel: "your system keyring",
-    excludedContextNote: "password managers, system keyrings, and auth dialogs",
-  };
-}
-
-function buildLiveProviderOptions() {
-  return [
-    { value: "openai_realtime" as const, label: "OpenAI Realtime", description: "Low-latency full-duplex speech-to-speech via OpenAI Realtime API." },
-    { value: "gemini_live" as const, label: "Gemini Live", description: "Streaming bidirectional voice session via Gemini Live." },
-    { value: "local_hybrid" as const, label: "Local Speech", description: "On-device recognition with local playback when available." },
-  ];
-}
 
 export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescriptor | null }) {
   const voice = usePluginsStore((state) => state.overview?.voice ?? DEFAULT_VOICE);
@@ -242,30 +141,11 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   useLayoutEffect(() => { liveFailureRef.current = statusFailureMessage; }, [statusFailureMessage]);
   const statusRetry = useRetryRecoveryFocus({ isError: Boolean(statusFailureMessage), refreshing: statusRefreshing, containerRef: statusSectionRef, fallbackRef: statusHeadingRef, recoveryTargetRef: refreshStatusRef });
 
-  const readinessTone = statusFailureMessage
-    ? "failed"
-    : !voiceStatus
-      ? "idle"
-      : voiceStatus.ready
-        ? "done"
-        : voiceStatus.error
-          ? "failed"
-          : voice.enabled
-            ? voiceStatus.model_installed
-              ? "waiting"
-              : "failed"
-            : "idle";
-  const readinessLabel = statusFailureMessage
-    ? "Check failed"
-    : !voiceStatus
-      ? "Checking…"
-      : voiceStatus.ready
-        ? "Ready"
-        : voiceStatus.error
-          ? "Unavailable"
-          : voice.enabled
-            ? "Model unavailable"
-            : "Paused";
+  const { tone: readinessTone, label: readinessLabel } = deriveReadinessStatus(
+    statusFailureMessage,
+    voiceStatus,
+    voice.enabled,
+  );
 
   const controlsDisabled = saving || !overviewLoaded;
   const activeLiveProvider: LiveTalkerProvider = voice.live_provider ?? "local_hybrid";
@@ -279,39 +159,17 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         : "Unavailable. This service does not report a local speech synthesizer.";
   const effectiveLiveError = liveCallError ?? liveStatusError;
 
-  const localRecognizerUnavailable = Boolean(voiceStatus && !voiceStatus.ready && voiceStatus.error);
-  const localModelMissing = Boolean(voiceStatus && !voiceStatus.ready && !voiceStatus.error && !voiceStatus.model_installed);
-
-  const liveBadge: { tone: "done" | "waiting" | "failed" | "idle"; label: string } =
-    activeLiveProvider === "local_hybrid"
-      ? statusFailureMessage ? { tone: "failed", label: "Local · Check failed" }
-        : !voiceStatus ? { tone: "idle", label: "Local · Checking…" }
-          : effectiveLiveError || localRecognizerUnavailable ? { tone: "failed", label: "Local · Unavailable" }
-            : localModelMissing ? { tone: "failed", label: "Local · Setup needed" }
-              : !voice.enabled ? { tone: "idle", label: "Local · Disabled" }
-                : voiceStatus.ready ? { tone: "done", label: "Local · Ready" }
-                  : { tone: "failed", label: "Local · Setup needed" }
-      : liveStatusError && !liveStatusLoaded ? { tone: "failed", label: "Check failed" }
-        : !liveKeyConfigured ? { tone: "waiting", label: "API key needed" }
-          : effectiveLiveError ? { tone: "failed", label: "Unavailable" }
-            : !voice.enabled ? { tone: "idle", label: "Key configured · Disabled" }
-              : { tone: "done", label: "Key configured" };
-
-  const liveProviderDetail =
-    activeLiveProvider === "local_hybrid"
-      ? statusFailureMessage ??
-        (!voiceStatus ? "Checking local speech engine readiness…"
-          : effectiveLiveError ??
-            (localRecognizerUnavailable ? voiceStatus.error!
-              : localModelMissing ? "Local speech model is missing — install or configure a speech engine above."
-                : !voice.enabled ? "Enable Streaming Voice above to use local full-duplex voice (no cloud API key required)."
-                  : !voiceStatus.ready ? "Local speech recognition is not ready yet — configure a speech engine above."
-                    : "Runs locally with no cloud API key required."))
-      : liveStatusError && !liveStatusLoaded ? liveStatusError
-        : !liveKeyConfigured ? "Add a provider API key in Settings to use cloud full-duplex voice."
-          : effectiveLiveError ??
-            (!voice.enabled ? "Enable Streaming Voice above to use cloud full-duplex voice."
-              : `Provider API key is stored securely in ${voiceCopy.keychainLabel}.`);
+  const { badge: liveBadge, detail: liveProviderDetail } = deriveLiveVoiceStatus({
+    activeLiveProvider,
+    statusFailureMessage,
+    voiceStatus,
+    voiceEnabled: voice.enabled,
+    effectiveLiveError,
+    liveStatusError,
+    liveStatusLoaded,
+    liveKeyConfigured,
+    keychainLabel: voiceCopy.keychainLabel,
+  });
 
   return (
     <PluginDetailChrome
