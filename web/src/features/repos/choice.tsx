@@ -98,13 +98,17 @@ export function RepoChooser({ choice }: { choice: RepoChoice }) {
         sections={[{
           id: "repos",
           label: "Act on repository",
-          items: choice.repos.map((repo) => ({
-            id: repo.repo_id,
-            label: repoLabel(repo.name),
-            icon: repo.repo_id === choice.selected?.repo_id ? <Check size={14} data-selected-check="true" aria-hidden /> : undefined,
-            ...(repo.trusted ? {} : { shortcut: "Not trusted" }),
-            onSelect: () => choice.choose(repo.repo_id),
-          })),
+          items: choice.repos.map((repo) => {
+            const selected = repo.repo_id === choice.selected?.repo_id;
+            return {
+              id: repo.repo_id,
+              label: repoLabel(repo.name),
+              checked: selected,
+              icon: selected ? <Check size={14} data-selected-check="true" aria-hidden /> : undefined,
+              ...(repo.trusted ? {} : { description: "Not trusted" }),
+              onSelect: () => choice.choose(repo.repo_id),
+            };
+          }),
         }]}
         onClose={() => setMenuOpen(false)}
       />

@@ -35,7 +35,7 @@ function spies() {
 const chooser = (name: string) => screen.findByRole("button", { name: `Repository: ${name}` });
 const pickRepo = async (user: ReturnType<typeof userEvent.setup>, from: string, to: string) => {
   await user.click(await chooser(from));
-  await user.click(await screen.findByRole("menuitem", { name: to }));
+  await user.click(await screen.findByRole("menuitemradio", { name: to }));
 };
 
 it("an ordinary thread (404 on the repositories) has no chooser and sends no repo_id", async () => {
@@ -163,7 +163,7 @@ it("the branch picker reads, switches and creates in the chosen repository, and 
   await user.click(await screen.findByRole("button", { name: "Branch fix/login" }));
   const dialog = within(screen.getByRole("dialog"));
   await user.click(await dialog.findByRole("button", { name: "Repository: app" }));
-  await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "orbyn-planner" }));
   await waitFor(() => expect(branches.mock.calls.some((call) => call[2] === "planner")).toBe(true));
   await user.click(await dialog.findByRole("button", { name: /^main/ }));
   expect(swap).toHaveBeenCalledExactlyOnceWith("t", "main", "planner");

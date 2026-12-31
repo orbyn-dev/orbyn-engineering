@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -16,6 +17,8 @@ export interface ContextMenuItem {
   label: string;
   icon?: ReactNode;
   shortcut?: string;
+  description?: string;
+  checked?: boolean;
   destructive?: boolean;
   disabled?: boolean;
   onSelect(): void;
@@ -44,14 +47,16 @@ export interface ContextMenuProps {
 
 const EDGE_MARGIN = 8;
 const ANCHOR_GAP = 6;
+const ENABLED_MENU_ITEM_SELECTOR =
+  '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
 
-/** Arrow/Home/End focus navigation across enabled `[role="menuitem"]` buttons inside a menu container. */
+/** Arrow/Home/End focus navigation across enabled menu item buttons inside a menu container. */
 export function handleMenuItemKeyDown(
   event: KeyboardEvent<HTMLElement>,
   container: HTMLElement | null,
 ): void {
   const items = [
-    ...(container?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []),
+    ...(container?.querySelectorAll<HTMLButtonElement>(ENABLED_MENU_ITEM_SELECTOR) ?? []),
   ];
   if (items.length === 0) return;
   const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -80,6 +85,7 @@ export function ContextMenu({
   ariaLabel,
   className,
 }: ContextMenuProps): JSX.Element | null {
+  const idPrefix = useId();
   const menuRef = useRef<HTMLDivElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
@@ -134,7 +140,7 @@ export function ContextMenu({
       top: Math.min(Math.max(EDGE_MARGIN, rawTop), maxTop),
     });
 
-    menu.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    menu.querySelector<HTMLButtonElement>(ENABLED_MENU_ITEM_SELECTOR)?.focus();
   }, [open, posX, posY, anchorRef, host]);
 
   if (!open || !host) return null;
@@ -161,33 +167,41 @@ export function ContextMenu({
         <Fragment key={section.id ?? section.label ?? sectionIndex}>
           {sectionIndex > 0 ? <div role="separator" className="native-context-divider" /> : null}
           {section.label ? <div className="native-context-heading">{section.label}</div> : null}
-          {section.items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="menuitem"
-              disabled={item.disabled}
-              className="native-context-item"
-              data-destructive={item.destructive ? "true" : undefined}
-              onClick={() => {
-                if (item.disabled) return;
-                dismiss("select");
-                item.onSelect();
-              }}
-            >
-              {item.icon !== undefined && item.icon !== null ? (
-                <span className="native-context-icon" aria-hidden="true">
-                  {item.icon}
-                </span>
-              ) : null}
-              <span className="native-context-label">{item.label}</span>
-              {item.shortcut ? (
-                <kbd className="native-context-shortcut" aria-hidden="true">
-                  {item.shortcut}
-                </kbd>
-              ) : null}
-            </button>
-          ))}
+          {section.items.map((raw, itemIndex) => {
+            const description = raw.description?.trim() || undefined;
+            const item = description ? { ...raw, shortcut: description } : raw;
+            const isRadio = item.checked !== undefined;
+            const descId = description ? `${idPrefix}-desc-${sectionIndex}-${itemIndex}` : undefined;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role={isRadio ? "menuitemradio" : "menuitem"}
+                aria-checked={isRadio ? item.checked : undefined}
+                aria-describedby={descId}
+                disabled={item.disabled}
+                className="native-context-item"
+                data-destructive={item.destructive ? "true" : undefined}
+                onClick={() => {
+                  if (item.disabled) return;
+                  dismiss("select");
+                  item.onSelect();
+                }}
+              >
+                {item.icon !== undefined && item.icon !== null ? (
+                  <span className="native-context-icon" aria-hidden="true">
+                    {item.icon}
+                  </span>
+                ) : null}
+                <span className="native-context-label">{item.label}</span>
+                {item.shortcut ? (
+                  <kbd id={descId} className="native-context-shortcut" aria-hidden="true">
+                    {item.shortcut}
+                  </kbd>
+                ) : null}
+              </button>
+            );
+          })}
         </Fragment>
       ))}
     </div>,

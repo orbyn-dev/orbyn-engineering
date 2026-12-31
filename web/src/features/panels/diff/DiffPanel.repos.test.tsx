@@ -76,7 +76,7 @@ it("the commit picker of a multi-repository thread lists the primary's commits f
   await waitFor(() => expect(diff.mock.calls.some((call) => call[2] === "commit&sha=aaa1111")).toBe(true));
 
   await user.click(screen.getByRole("button", { name: "Repository: app" }));
-  await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "orbyn-planner" }));
   await waitFor(() => expect(commits.mock.calls.some((call) => call[2] === "planner")).toBe(true));
   // A commit is one repository's: its diff is read in that repository only, with that repository's repo_id.
   await waitFor(() => expect(diff.mock.calls.some((call) => call[2] === "commit&sha=bbb2222" && call[3] === "planner")).toBe(true));
@@ -113,7 +113,7 @@ it("the base picker of the branch comparison offers the chosen repository's bran
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   await user.click(await screen.findByRole("menuitem", { name: "Branch" }));
   await user.click(await screen.findByRole("button", { name: "Repository: app" }));
-  await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "orbyn-planner" }));
   await waitFor(() => expect(branches.mock.calls.some((call) => call[2] === "planner")).toBe(true));
 });
 
