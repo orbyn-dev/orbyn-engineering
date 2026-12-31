@@ -209,6 +209,34 @@ function findNextEnabled(
   return -1;
 }
 
+function readLabelTextWithoutTrigger(node: Node, trigger: HTMLElement): string {
+  if (node === trigger) return "";
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  const el = node as Element;
+  if (el.getAttribute("aria-hidden") === "true" || el.hasAttribute("hidden")) return "";
+  if (el.tagName === "STYLE" || el.tagName === "SCRIPT") return "";
+  const ariaLabel = el.getAttribute("aria-label")?.trim();
+  if (ariaLabel) return ariaLabel;
+  if (el.tagName === "IMG") return el.getAttribute("alt") ?? "";
+  let text = "";
+  for (const child of el.childNodes) {
+    text += readLabelTextWithoutTrigger(child, trigger);
+  }
+  return text;
+}
+
+function readAssociatedLabelText(trigger: HTMLButtonElement | null): string | undefined {
+  if (!trigger?.labels || trigger.labels.length === 0) return undefined;
+  const parts: string[] = [];
+  for (const label of trigger.labels) {
+    const text = readLabelTextWithoutTrigger(label, trigger).replace(/\s+/g, " ").trim();
+    if (text) parts.push(text);
+  }
+  const combined = parts.join(" ").trim();
+  return combined.length > 0 ? combined : undefined;
+}
+
 export function NativeSelect({
   options,
   value,
@@ -230,6 +258,11 @@ export function NativeSelect({
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
+  const [associatedLabel, setAssociatedLabel] = useState<string | undefined>(undefined);
+
+  const explicitLabelledBy = ariaLabelledBy?.trim() ? ariaLabelledBy : undefined;
+  const rawAriaLabel = ariaLabel ?? ariaLabelProp;
+  const explicitAriaLabel = rawAriaLabel?.trim() ? rawAriaLabel : undefined;
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const setTriggerRef = useCallback(
@@ -259,6 +292,7 @@ export function NativeSelect({
       resetGuard(pointerGuardRef.current);
       setOpen(false);
       setPortalHost(null);
+      setAssociatedLabel(undefined);
     },
   });
 
@@ -279,11 +313,24 @@ export function NativeSelect({
         motion.finish();
       }
     }
+    setAssociatedLabel(
+      explicitLabelledBy || explicitAriaLabel
+        ? undefined
+        : readAssociatedLabelText(triggerRef.current),
+    );
     armGuard(pointerGuardRef.current);
     setPortalHost(dialog ?? document.body);
     setActiveIndex(startIdx);
     setOpen(true);
   };
+
+  useLayoutEffect(() => {
+    if (!open || explicitLabelledBy || explicitAriaLabel) {
+      setAssociatedLabel(undefined);
+      return;
+    }
+    setAssociatedLabel(readAssociatedLabelText(triggerRef.current));
+  }, [open, id, explicitLabelledBy, explicitAriaLabel]);
 
   const optionsKey = options
     .map((opt) => `${opt.value}\0${opt.label}\0${opt.suffix ?? ""}\0${opt.description ?? ""}\0${opt.disabled ? "1" : "0"}`)
@@ -404,6 +451,10 @@ export function NativeSelect({
   };
 
   const triggerClasses = className ? `native-select-trigger ${className}` : "native-select-trigger";
+  const listboxLabelledBy = explicitLabelledBy;
+  const listboxAriaLabel = listboxLabelledBy
+    ? undefined
+    : explicitAriaLabel ?? associatedLabel ?? placeholder;
 
   return (
     <>
@@ -417,7 +468,7 @@ export function NativeSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
-        aria-label={ariaLabel ?? ariaLabelProp}
+        aria-label={rawAriaLabel}
         aria-describedby={ariaDescribedBy}
         aria-invalid={ariaInvalid}
         aria-labelledby={ariaLabelledBy}
@@ -466,7 +517,8 @@ export function NativeSelect({
               ref={popoverRef}
               id={listboxId}
               role="listbox"
-              aria-label={ariaLabel ?? ariaLabelProp ?? placeholder}
+              aria-label={listboxAriaLabel}
+              aria-labelledby={listboxLabelledBy}
               className="native-popover-surface native-select-popover"
               style={
                 coords
