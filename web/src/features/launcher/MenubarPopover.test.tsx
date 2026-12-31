@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -566,4 +568,32 @@ it("UX-491: replaces stale paid plan meter with unavailable + Retry when expired
   expect(screen.getByRole("progressbar", { name: "Plan usage" })).toHaveAttribute("aria-valuenow", "55");
   expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
   await waitFor(() => expect(screen.getByRole("button", { name: /Open Orbyn/ })).toHaveFocus());
+});
+
+it("UX-738: wraps menubar header without shrinking brand and scales popover/window to --ui-scale", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/features/launcher/launcher.css"), "utf8");
+  const rule = (s: string) => css.match(new RegExp(`(?:^|\\n)${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+  expect(rule(".menubar-popover")).toMatch(/width:\s*min\(336px,\s*calc\(100vw \/ var\(--ui-scale, 1\)\)\);[\s\S]*max-width:\s*calc\(100vw \/ var\(--ui-scale, 1\)\);[\s\S]*max-height:\s*calc\(100dvh \/ var\(--ui-scale, 1\)\);/);
+  expect(rule(".menubar-head")).toMatch(/flex-wrap:\s*wrap;[\s\S]*row-gap:\s*4px;[\s\S]*column-gap:\s*8px;/);
+  expect(rule(".menubar-brand")).toMatch(/flex:\s*0 0 auto;[\s\S]*max-width:\s*100%;/);
+  expect(rule(".menubar-head .native-status-pill")).toMatch(/max-width:\s*100%;/);
+  expect(rule(".menubar-scroll")).toMatch(/flex:\s*1;[\s\S]*min-height:\s*0;[\s\S]*overflow-y:\s*auto;/);
+  expect(rule(".launcher-window-menubar")).toMatch(/min-height:\s*0;[\s\S]*height:\s*calc\(100dvh \/ var\(--ui-scale, 1\)\);[\s\S]*max-height:\s*calc\(100dvh \/ var\(--ui-scale, 1\)\);[\s\S]*overflow:\s*hidden;/);
+});
+
+it("UX-738: keeps brand, status summary, and Quit Orbyn reachable across states on macOS and Windows", async () => {
+  const user = userEvent.setup();
+  const high = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`t${i}`, makeThread(`t${i}`, `Chat ${i}`, i < 9 ? "p1" : "p2", minsAgo(i + 1), i < 9 ? "running" : "awaiting_approval")]));
+  const states = [[{}, "Nothing is running"], [{ b1: makeThread("b1", "Busy", "p1", minsAgo(2), "running") }, "1 running"], [high, "9 running · 2 need you"]] as const;
+  for (const [threads, label, platform] of states.flatMap(([t, l]) => (["macos", "windows"] as const).map((p) => [t, l, p] as const))) {
+    useWorkspace.setState({ threads });
+    const onQuit = vi.fn();
+    const { unmount } = render(<MenubarPopover platform={platform} shortcutRegistered={true} usageText="Free / local engines" now={NOW} onQuit={onQuit} />);
+    expect(screen.getByText("Orbyn Engineering")).toBeVisible();
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByRole("button", { name: /Quit Orbyn/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Quit Orbyn/ }));
+    expect(onQuit).toHaveBeenCalledTimes(1);
+    unmount();
+  }
 });
