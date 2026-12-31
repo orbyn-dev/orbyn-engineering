@@ -297,7 +297,8 @@ describe("IDE-P08 narrow 390px 4-tab layout, Windows breakpoints, vibrancy token
     expect(shellCss).toContain('html.window-translucent[data-platform="windows"] body');
     expect(shellCss).toContain('html.window-translucent[data-platform="windows"] .shell');
     expect(windowFrameCss).toMatch(/\[data-ide-integrated="true"\]:not\(\[data-settings="true"\]\)\s*\{\s*--titlebar-h:\s*44px;/);
-    expect(windowFrameCss).toMatch(/\[data-ide-integrated="true"\]:not\(\[data-settings="true"\]\):is\(\[data-layout="wide"\],\s*\[data-layout="xwide"\]\)\s*\{\s*padding-top:\s*0;/);
+    // The bar never has a row of its own above the page, so Code has no padding to undo.
+    expect(windowFrameCss).not.toMatch(/\.shell[^{]*\{[^}]*padding-top:\s*var\(--titlebar-h\)/);
     expect(windowFrameCss).toMatch(/\.titlebar\[data-code="true"\]\[data-frame="windows"\]\s*\.window-controls\s*\{\s*position:\s*static;/);
     expect(windowFrameCss).toMatch(/@media \(max-width: 599px\)\s*\{[\s\S]*\.titlebar\[data-code="true"\]\[data-frame="windows"\]\s*>\s*\.titlebar-end\s*\{[\s\S]*padding-right:\s*0;[\s\S]*overflow:\s*visible;/);
 

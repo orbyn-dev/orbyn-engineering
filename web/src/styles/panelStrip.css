@@ -414,7 +414,7 @@
   background: var(--color-rowActive);
 }
 .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip,
-:root:not([data-window-frame="windows"], [data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"]:not([data-maximized], :has(> .drawer-head)) > .ctx-strip {
+:root:not([data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"]:not([data-maximized], :has(> .drawer-head)) > .ctx-strip {
   padding-right: max(6px, calc(var(--bar-end-w, 0px) + 14px + 6px));
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {

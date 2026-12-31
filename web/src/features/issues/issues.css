@@ -384,6 +384,8 @@
 }
 /* The same query, pagination controls and live rows stay mounted across selections. */
 .iss-rail { overflow-y: auto; background: transparent; }
+/* With the sidebar away the bar's buttons sit over the rail, so its search starts below them. */
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .iss-rail { padding-top: var(--titlebar-h); }
 .iss-rail .iss-head, .iss-rail .iss-labels, .iss-rail .iss-people { display: none; }
 .iss-rail .iss-toolbar { gap: 6px; padding: 10px 12px 8px; border-bottom: 1px solid var(--color-divider); }
 .iss-rail .iss-search { order: -1; flex: 1 1 100%; border-radius: var(--radius-pill); }

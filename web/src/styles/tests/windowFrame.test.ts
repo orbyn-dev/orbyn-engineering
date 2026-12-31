@@ -10,19 +10,20 @@ const rules = walk(join(process.cwd(), "src"))
   .flatMap((file) => [...stripped(readFileSync(file, "utf8")).matchAll(/([^{}]+)\{([^}]*)\}/g)].map((match) => ({ file, selector: (match[1] ?? "").trim().replace(/\s+/g, " "), body: match[2] ?? "" })));
 const WINDOWS = ':root[data-window-frame="windows"]';
 
-describe("the thread header on the Windows frame (issue 3263)", () => {
-  it("is 56 px tall on Windows and 44 px everywhere else", () => {
+describe("the one-row Windows frame", () => {
+  it("is 36 px tall on Windows, 44 px for touch, and 44 px everywhere else", () => {
     const heights = rules.filter(({ body }) => /--topbar-h:\s*\d+px/.test(body));
-    expect(heights.find(({ selector }) => selector === WINDOWS)?.body).toMatch(/--topbar-h:\s*56px/);
+    expect(heights.find(({ selector }) => selector === WINDOWS)?.body).toMatch(/--topbar-h:\s*36px/);
+    const touch = heights.find(({ selector, body }) => selector.startsWith("@media") && body.includes(WINDOWS));
+    expect(touch?.selector).toContain("(pointer: coarse)");
+    expect(touch?.body).toMatch(/--topbar-h:\s*44px/);
     for (const rule of heights.filter(({ selector }) => !selector.includes("data-window-frame"))) {
       expect(rule.body, `${rule.file}: ${rule.selector}`).toMatch(/--topbar-h:\s*44px/);
     }
   });
 
-  it("gives the bar its own row only on wide windows, and omits the decorative titlebar brand", () => {
-    const ownRow = rules.filter(({ selector, body }) => selector.startsWith(WINDOWS) && /padding-top:\s*var\(--titlebar-h\)/.test(body));
-    expect(ownRow.length).toBeGreaterThan(0);
-    for (const rule of ownRow) expect(rule.selector).toContain(':is([data-layout="wide"], [data-layout="xwide"])');
+  it("never gives the bar a row of its own above the page, and omits the decorative titlebar brand", () => {
+    expect(rules.filter(({ selector, body }) => selector.startsWith(WINDOWS) && /padding-top:\s*var\(--titlebar-h\)/.test(body))).toEqual([]);
     expect(rules.some(({ selector }) => selector.includes(".titlebar-brand"))).toBe(false);
   });
 
@@ -31,13 +32,6 @@ describe("the thread header on the Windows frame (issue 3263)", () => {
     expect(sized(".empty-project h1")).toMatch(/font-size:\s*22px/);
     expect(sized(".empty-project p")).toMatch(/font-size:\s*15px/);
     expect(sized(".empty-project-mark svg")).toMatch(/width:\s*56px/);
-  });
-
-  it("colors the wide bar like what is under it: the sidebar's over the sidebar, the page's over the page", () => {
-    const bar = (nav: string) => rules.find(({ selector }) => selector === `${WINDOWS} .shell${nav}:is([data-layout="wide"], [data-layout="xwide"]) > .titlebar`)?.body ?? "";
-    expect(bar("[data-nav]")).toMatch(/background:\s*var\(--color-background\)/);
-    expect(bar('[data-nav="shown"]')).toMatch(/var\(--color-sidebar\) 0 var\(--sidebar-w\)/);
-    expect(bar('[data-nav="shown"]')).toMatch(/var\(--color-background\) calc\(var\(--sidebar-w\) \+ 1px\)/);
   });
 
   it("keeps narrow <=599px Windows titlebar and boot-titlebar controls right-aligned", () => {

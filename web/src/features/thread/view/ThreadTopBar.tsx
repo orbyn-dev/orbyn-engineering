@@ -58,7 +58,7 @@ export function TopBar({
   const isDockedIde = Boolean(dockedHeader?.active);
   const dockedNarrow = Boolean(dockedHeader?.narrow);
   const { enabled: privacyMode } = useScreenSharePrivacy();
-  const { connection, follow } = useSessionHeader(thread, project);
+  const { connection, follow, progress } = useSessionHeader(thread, project);
   const chip = useThreadChip(thread);
 
   return (
@@ -74,7 +74,7 @@ export function TopBar({
             <span className="crumb-slash" aria-hidden>/</span>
           </>
         ) : null}
-        <SessionFollowTitle thread={thread} bots={bots} summary={follow} narrow={narrow || isDockedIde} />
+        <SessionFollowTitle thread={thread} bots={bots} summary={follow} progress={progress} narrow={narrow || isDockedIde} />
         <span className="page-sub">
           {!focused && !isDockedIde ? <RedactionOffChip projectId={thread.project_id} /> : null}
           {!focused && !isDockedIde ? <ThreadEngineMarks thread={thread} /> : null}

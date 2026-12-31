@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, CloudUpload, Copy, Download, Ellipsis, EyeOff, FileText, GitBranch, GitCommitHorizontal, GitPullRequest, Info, ListChecks, MessageSquareOff, Network, Pencil, Shield, SquareTerminal, Trash2, X } from "lucide-react";
+import { AppWindow, Archive, ArchiveRestore, Brain, CircleCheck, Clock, CloudUpload, Copy, Download, Ellipsis, EyeOff, FileText, GitBranch, GitCommitHorizontal, GitPullRequest, Info, ListChecks, MessageSquareOff, Network, Pencil, Shield, SquareTerminal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { setThreadChiefCommsMode, useCrewFlag, useCrewProfiles } from "../../crew";
 import { FamilyPanel } from "../../family";
@@ -11,6 +11,7 @@ import { SCREEN_SHARE_PRIVACY_SHORTCUT, useScreenSharePrivacy } from "../../../l
 import { useAsync } from "../../../lib/useAsync";
 import { PLANS, type Plan } from "../../../product/git/plans";
 import { chipLabel } from "../../../product/pulls/labels";
+import { useAppMenu, useFocusCapture, useHoldAppMenu } from "../../../product/shell/appMenu";
 import { formatShortcut, runHandlers } from "../../../product/shell/shortcuts";
 import type { ChiefCommsDowngradeReason } from "../../../generated/ChiefCommsDowngradeReason";
 import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
@@ -57,7 +58,7 @@ export interface ThreadPhoneMenuActions {
   onOpenBranch?: () => void;
 }
 
-/** The thread's own menu at the right of its header: Session, Details, Terminal, Memory (when provided), phone Branch/Git/Pull requests (when provided), then Settle and Snooze, Rename, Copy folder path, Export transcript, Archive (or Unarchive) and Delete thread. */
+/** The thread's own menu at the right of its header: Session, Details, Terminal, Memory (when provided), phone Branch/Git/Pull requests (when provided), then Settle and Snooze, Rename, Copy folder path, Export transcript, Archive (or Unarchive), the App menu on Windows, and Delete thread. */
 export function ThreadHeaderMenu({
   thread,
   bots,
@@ -77,7 +78,10 @@ export function ThreadHeaderMenu({
   onToggleTerminal?(): void;
   onOpenMemory?(): void;
 }) {
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; appItems: MenuItem[] | null } | null>(null);
+  const appMenu = useAppMenu((state) => state.host);
+  const appCapture = useFocusCapture((from) => appMenu?.capture(from) ?? null);
+  useHoldAppMenu();
   const [session, setSession] = useState(false);
   const [linkedOpen, setLinkedOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -367,6 +371,8 @@ export function ThreadHeaderMenu({
             onSelect: () => void unarchiveThread(thread),
           }
         : { label: "Archive", icon: icon(Archive), disabled: thread.active_run !== null, onSelect: () => void archiveThreads([thread]) },
+      // On Windows the window's File, Edit, View and Window commands live here instead of in the bar.
+      ...(menu?.appItems ? [{ label: "App menu", icon: icon(AppWindow), separatorBefore: true, children: menu.appItems }] : []),
       {
         label: "Delete thread",
         icon: icon(Trash2),
@@ -387,16 +393,18 @@ export function ThreadHeaderMenu({
         aria-haspopup="menu"
         aria-expanded={menu !== null}
         pressed={menu !== null}
+        {...appCapture.handlers(menu !== null)}
         onClick={(event) => {
+          const appItems = (appCapture.take(event.currentTarget) ?? appMenu?.capture(null))?.() ?? null;
           const rect = event.currentTarget.getBoundingClientRect();
           // Kept inside the window, whatever the layout puts the button beside.
           const x = Math.min(Math.max(rect.right - MENU_WIDTH, 8), window.innerWidth - MENU_WIDTH - 8);
-          setMenu(menu ? null : { x, y: rect.bottom + 4 });
+          setMenu(menu ? null : { x, y: rect.bottom + 4, appItems });
         }}
       >
         <Ellipsis size={16} aria-hidden />
       </IconButton>
-      <Presence>{menu ? <Menu {...menu} label="Thread menu" items={buildItems()} onClose={() => setMenu(null)} /> : null}</Presence>
+      <Presence>{menu ? <Menu x={menu.x} y={menu.y} label="Thread menu" items={buildItems()} onClose={() => setMenu(null)} /> : null}</Presence>
       {session ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setSession(false)} /> : null}
       {linkedOpen ? (
         <Dialog title="Linked threads" onClose={() => setLinkedOpen(false)}>

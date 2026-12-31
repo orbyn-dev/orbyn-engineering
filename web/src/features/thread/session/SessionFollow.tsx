@@ -6,15 +6,30 @@ import type { SessionPlan } from "../../../generated/SessionPlan";
 import { eligiblePlanThread, usePlanStepTarget } from "../../../product/state/planStep";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
+import { ToolbarPopover } from "../../pulls";
 import { useSharedSessionPlan } from "../session-plan/threadSessionStore";
 import { SessionPlanDialog } from "../session-plan/SessionPlanDialog";
 import "./sessionFollow.css";
 
+export interface SessionProgress {
+  done: number;
+  total: number;
+  /** The next step that can start; null when none can. */
+  next: string | null;
+}
+
+function progressOf(plan: SessionPlan): SessionProgress | null {
+  if (!plan.steps.length) return null;
+  return {
+    done: plan.steps.filter((step) => step.completed).length,
+    total: plan.steps.length,
+    next: plan.steps.find((step) => ready(plan.steps, step))?.title ?? null,
+  };
+}
+
 function describe(plan: SessionPlan): string {
-  if (!plan.steps.length) return plan.title;
-  const completed = plan.steps.filter((step) => step.completed).length;
-  const next = plan.steps.find((step) => ready(plan.steps, step));
-  return `${plan.title} · ${completed}/${plan.steps.length} · ${next ? next.title : "All steps checked"}`;
+  const progress = progressOf(plan);
+  return progress ? `${plan.title} · ${progress.done}/${progress.total} · ${progress.next ?? "All steps checked"}` : plan.title;
 }
 
 function followSubtitle(summary: string | null, threadTitle: string | null | undefined): string | null {
@@ -39,21 +54,60 @@ export function useSessionHeader(thread: Thread, project: Project | null) {
   const connection = useConnectionKind();
   const projectsFailed = useWorkspace((store) => !!store.projects.error);
   const available = !connection && !projectsFailed && !thread.project_removed && project?.id === thread.project_id;
-  const follow = useSessionFollow(thread.id, available ? project.id : null);
-  return { connection, follow };
+  const { summary: follow, progress } = useFollow(thread.id, available ? project.id : null);
+  return { connection, follow, progress };
 }
 
 /** Keep only a mounted title's summary. Never carry a previous project's checklist through a move. */
 export function useSessionFollow(threadId: string, projectId: string | null) {
-  const read = useSharedSessionPlan(threadId, { enabled: !!projectId, scopeKey: projectId });
-  if (!projectId) return null;
-  if (read.status === "error") return [401, 403, 404, 405].includes(read.error?.status ?? 0) ? null : "Plan unavailable";
-  return read.status === "ready" && read.data?.plan ? describe(read.data.plan) : null;
+  return useFollow(threadId, projectId).summary;
 }
 
-export function SessionFollowTitle({ thread, summary, narrow, bots }: {
+function useFollow(threadId: string, projectId: string | null): { summary: string | null; progress: SessionProgress | null } {
+  const read = useSharedSessionPlan(threadId, { enabled: !!projectId, scopeKey: projectId });
+  if (projectId && read.status === "error") {
+    return { summary: [401, 403, 404, 405].includes(read.error?.status ?? 0) ? null : "Plan unavailable", progress: null };
+  }
+  const plan = projectId && read.status === "ready" ? read.data?.plan : null;
+  return plan ? { summary: describe(plan), progress: progressOf(plan) } : { summary: null, progress: null };
+}
+
+/** The plan's progress as one small button; it opens the next step in full, and Session from there. */
+function ProgressPill({ progress, summary, onOpenSession }: { progress: SessionProgress; summary: string; onOpenSession(): void }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const { done, total, next } = progress;
+  const steps = `${done} of ${total} steps done`;
+  return <>
+    <button className="session-progress" type="button" aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
+      title={summary} aria-label={`Plan progress, ${steps}`}
+      onClick={(event) => {
+        const target = event.currentTarget;
+        setAnchor((was) => (was ? null : target));
+      }}>
+      <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
+        <circle cx={6} cy={6} r={5} opacity={0.3} />
+        {done > 0 ? <circle cx={6} cy={6} r={5} pathLength={total} strokeDasharray={`${done} ${total}`} transform="rotate(-90 6 6)" /> : null}
+      </svg>
+      {done}/{total}
+    </button>
+    {anchor ? (
+      <ToolbarPopover anchor={anchor} label="Plan progress" align="start" width={300} onClose={() => setAnchor(null)}>
+        {(dismiss) => (
+          <div className="session-progress-detail">
+            <strong>{steps}</strong>
+            <p>{next ? `Next: ${next}` : done === total ? "All steps checked" : "No step is ready to start"}</p>
+            <button type="button" className="btn" onClick={() => { dismiss(); onOpenSession(); }}>Open Session</button>
+          </div>
+        )}
+      </ToolbarPopover>
+    ) : null}
+  </>;
+}
+
+export function SessionFollowTitle({ thread, summary, progress, narrow, bots }: {
   thread: Pick<Thread, "id" | "title">;
   summary: string | null;
+  progress?: SessionProgress | null;
   narrow: boolean;
   bots?: readonly DelegatedBotSummary[];
 }) {
@@ -68,10 +122,12 @@ export function SessionFollowTitle({ thread, summary, narrow, bots }: {
   }, [target, allowed]);
   const subtitle = followSubtitle(summary, thread.title);
   return <>
-    <div className="session-follow-title" data-follow={subtitle ? "true" : undefined}>
+    <div className="session-follow-title" data-follow={subtitle ? (narrow ? "stacked" : "inline") : undefined}>
       <h1 tabIndex={-1} data-page-title title={thread.title}>{thread.title}</h1>
       {subtitle && (narrow
         ? <span className="session-follow" title={subtitle}>{subtitle}</span>
+        : progress
+        ? <ProgressPill key={thread.id} progress={progress} summary={subtitle} onOpenSession={() => setOpen(true)} />
         : <button className="session-follow" type="button" aria-haspopup="dialog" title={subtitle}
             aria-label={`Open Session · ${subtitle}`} onClick={() => setOpen(true)}>{subtitle}</button>)}
     </div>

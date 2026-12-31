@@ -209,6 +209,40 @@ it("omits plan.title from the subtitle when it matches thread.title (trimmed, ca
   expect(emptyTitleBtn).toHaveTextContent("Invoice exports · 1/2 · Verify download");
 });
 
+it("shows progress as a pill whose details name the next step and open Session", async () => {
+  const user = userEvent.setup();
+  mock.handle("POST", path, { expected_revision: 0, plan });
+  const thread = mock.threads.find((item) => item.id === "t-done")!;
+  const view = render(<SessionFollowTitle thread={thread} summary="Invoice exports · 1/2 · Verify download"
+    progress={{ done: 1, total: 2, next: "Verify download" }} narrow={false} />);
+  const pill = screen.getByRole("button", { name: "Plan progress, 1 of 2 steps done" });
+  expect(pill).toHaveTextContent(/^1\/2$/);
+  expect(screen.queryByText(/Verify download/)).toBeNull();
+  await user.click(pill);
+  const details = await screen.findByRole("dialog", { name: "Plan progress" });
+  expect(details).toHaveTextContent("Next: Verify download");
+  await user.click(within(details).getByRole("button", { name: "Open Session" }));
+  expect(await screen.findByText("1 of 2 complete")).toBeVisible();
+  view.rerender(<SessionFollowTitle thread={thread} summary="Invoice exports · 2/2 · All steps checked"
+    progress={{ done: 2, total: 2, next: null }} narrow={false} />);
+  expect(screen.getByText("2/2")).toBeInTheDocument();
+});
+
+it("closes the Plan progress popover when clicking the progress pill a second time", async () => {
+  const user = userEvent.setup();
+  const thread = mock.threads.find((item) => item.id === "t-done")!;
+  render(<SessionFollowTitle thread={thread} summary="Invoice exports · 1/2 · Verify download"
+    progress={{ done: 1, total: 2, next: "Verify download" }} narrow={false} />);
+  const pill = screen.getByRole("button", { name: "Plan progress, 1 of 2 steps done" });
+  expect(pill).toHaveAttribute("aria-expanded", "false");
+  await user.click(pill);
+  expect(await screen.findByRole("dialog", { name: "Plan progress" })).toBeVisible();
+  expect(pill).toHaveAttribute("aria-expanded", "true");
+  await user.click(pill);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Plan progress" })).toBeNull());
+  expect(pill).toHaveAttribute("aria-expanded", "false");
+});
+
 describe("threadSessionStore single-flight and timer sharing", () => {
   beforeEach(() => {
     resetThreadSessionStoreForTests();

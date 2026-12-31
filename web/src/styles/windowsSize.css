@@ -10,16 +10,6 @@
   --text-kbd: 12px;
 }
 
-/* Bar buttons */
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) > .titlebar .tbi {
-  width: 32px;
-  height: 32px;
-}
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) > .titlebar .tbi svg {
-  width: 18px;
-  height: 18px;
-}
-
 /* Sidebar */
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .search-trigger {
   height: 38px;
