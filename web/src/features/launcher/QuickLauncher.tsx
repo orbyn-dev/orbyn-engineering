@@ -1,5 +1,5 @@
 import { Check, Loader2, MessageSquare, Search, SquarePen } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useUi } from "../../product/state/ui";
 import { useWaitingThreadIds } from "../../product/state/waitingThreads";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
@@ -39,11 +39,22 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
   const listId = useId();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const [scrollNonce, setScrollNonce] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const pointerMoveRef = useRef(false);
+  const lastSyncRef = useRef<{
+    query: string;
+    flatRows: QuickLauncherRow[];
+    scrollNonce: number;
+  } | null>(null);
 
   const resetOnOpen = useCallback(() => {
+    pointerMoveRef.current = false;
     setQuery("");
     setActive(0);
+    setScrollNonce((nonce) => nonce + 1);
+    if (listRef.current) listRef.current.scrollTop = 0;
     inputRef.current?.focus();
   }, []);
 
@@ -87,10 +98,26 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
   const clampedActive = total > 0 ? Math.min(active, total - 1) : 0;
   const activeOptionId = total > 0 ? `${listId}-option-${clampedActive}` : undefined;
 
-  useEffect(() => {
-    if (!activeOptionId) return;
+  useLayoutEffect(() => {
+    const listEl = listRef.current;
+    const prev = lastSyncRef.current;
+    const listOrQueryChanged =
+      !prev ||
+      prev.query !== query ||
+      prev.flatRows !== model.flatRows ||
+      prev.scrollNonce !== scrollNonce;
+    lastSyncRef.current = { query, flatRows: model.flatRows, scrollNonce };
+
+    const isPointerMove = pointerMoveRef.current;
+    pointerMoveRef.current = false;
+    if (!activeOptionId || total === 0) {
+      if (listEl) listEl.scrollTop = 0;
+      return;
+    }
+    if (isPointerMove && !listOrQueryChanged) return;
+    if (clampedActive === 0 && listEl) listEl.scrollTop = 0;
     document.getElementById(activeOptionId)?.scrollIntoView?.({ block: "nearest" });
-  }, [activeOptionId]);
+  }, [activeOptionId, clampedActive, model.flatRows, query, scrollNonce, total]);
 
   const close = () => {
     if (onClose) onClose();
@@ -119,8 +146,11 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (total === 0) return;
       event.preventDefault();
+      pointerMoveRef.current = false;
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setActive((clampedActive + step + total) % total);
+      const next = (clampedActive + step + total) % total;
+      setActive(next);
+      if (next === clampedActive) setScrollNonce((nonce) => nonce + 1);
       return;
     }
     if (event.key === "Enter") {
@@ -147,14 +177,30 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
           placeholder="Find a chat or start a new one"
           value={query}
           onChange={(event) => {
+            pointerMoveRef.current = false;
             setQuery(event.target.value);
             setActive(0);
+          }}
+          onPaste={() => {
+            pointerMoveRef.current = false;
+            setScrollNonce((nonce) => nonce + 1);
+          }}
+          onCompositionEnd={() => {
+            pointerMoveRef.current = false;
+            setScrollNonce((nonce) => nonce + 1);
           }}
         />
         <button type="button" className="ql-esc" aria-label="Close quick launcher" onClick={close}>Esc</button>
       </div>
 
-      <div id={listId} className="ql-list" role="listbox" aria-label="Quick launcher options">
+      <div
+        ref={listRef}
+        id={listId}
+        className="ql-list"
+        role="listbox"
+        aria-label="Quick launcher options"
+        onMouseDown={(event) => event.preventDefault()}
+      >
         {model.groups.map((group) => (
           <div key={group.id}>
             <div className="ql-group">{group.label}</div>
@@ -169,11 +215,15 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
                   type="button"
                   role="option"
                   tabIndex={-1}
-                  onMouseDown={event => event.preventDefault()}
                   aria-selected={isSelected}
                   className="ql-row"
                   data-active={isSelected || undefined}
-                  onMouseMove={() => setActive(index)}
+                  onMouseMove={() => {
+                    if (clampedActive !== index) {
+                      pointerMoveRef.current = true;
+                      setActive(index);
+                    }
+                  }}
                   onClick={() => pick(row)}
                 >
                   <span className="ql-row-glyph">{rowGlyph(row)}</span>
@@ -200,7 +250,7 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
         ) : null}
       </div>
 
-      <div className="ql-foot">
+      <div className="ql-foot" onMouseDown={(event) => event.preventDefault()}>
         <span>↵ Open</span>
         <span>↑ ↓ Move</span>
         <span>Esc Close</span>
