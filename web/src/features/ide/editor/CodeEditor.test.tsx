@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -259,5 +259,215 @@ describe("CodeEditor", () => {
     const line = view.state.doc.lineAt(pos);
     expect({ line: line.number, column: pos - line.from + 1 }).toEqual({ line: 3, column: 7 });
     expect(session.find("jump.ts")?.jump).toBeUndefined();
+  });
+
+  it.each([false, true])(
+    "returns Escape focus from editor ContextMenu to .cm-content (not .cm-scroller) and preserves ArrowRight in locked=%s mode",
+    async (locked) => {
+      const session = await openDoc("menu.ts", "alpha beta gamma\n");
+      const doc = session.find("menu.ts")!;
+      const { container } = render(
+        <CodeEditor session={session} doc={doc} locked={locked} onFocus={() => undefined} />,
+      );
+
+      const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+      expect(view.contentDOM).toHaveAttribute("tabindex", "0");
+
+      // 1. Right-click context menu with an active selection.
+      act(() => {
+        view.focus();
+        view.dispatch({ selection: { anchor: 6, head: 10 } });
+      });
+      fireEvent.contextMenu(view.contentDOM, { clientX: 40, clientY: 40 });
+      const menuAfterRightClick = screen.getByRole("menu", { name: "Editor" });
+      expect(menuAfterRightClick).toContainElement(document.activeElement as HTMLElement);
+
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+      expect(view.contentDOM).toHaveFocus();
+      expect(view.scrollDOM).not.toHaveFocus();
+      expect(view.state.selection.main).toMatchObject({ from: 6, to: 10 });
+
+      // ArrowRight collapses selection on .cm-content instead of scrolling .cm-scroller.
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowRight", code: "ArrowRight" });
+      expect(view.state.selection.main).toMatchObject({ anchor: 10, head: 10, empty: true });
+
+      // 2. Keyboard contextmenu event (clientX/clientY === 0) and Shift+F10.
+      fireEvent.contextMenu(view.contentDOM, { clientX: 0, clientY: 0 });
+      expect(screen.getByRole("menu", { name: "Editor" })).toContainElement(document.activeElement as HTMLElement);
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(view.contentDOM).toHaveFocus();
+      expect(view.scrollDOM).not.toHaveFocus();
+
+      fireEvent.keyDown(view.contentDOM, { key: "F10", shiftKey: true });
+      expect(screen.getByRole("menu", { name: "Editor" })).toContainElement(document.activeElement as HTMLElement);
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(view.contentDOM).toHaveFocus();
+      expect(view.scrollDOM).not.toHaveFocus();
+
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowRight", code: "ArrowRight" });
+      expect(view.state.selection.main).toMatchObject({ anchor: 11, head: 11, empty: true });
+    },
+  );
+
+  it("dismisses editor ContextMenu on external button click without stealing focus back to .cm-content", async () => {
+    const session = await openDoc("outside.ts", "const a = 1;\n");
+    const doc = session.find("outside.ts")!;
+    const { container } = render(
+      <div>
+        <CodeEditor session={session} doc={doc} locked={false} onFocus={() => undefined} />
+        <button type="button">External action</button>
+      </div>,
+    );
+
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+    const external = screen.getByRole("button", { name: "External action" });
+
+    act(() => view.focus());
+    fireEvent.contextMenu(view.contentDOM, { clientX: 40, clientY: 40 });
+    expect(screen.getByRole("menu", { name: "Editor" })).toBeInTheDocument();
+
+    fireEvent.pointerDown(external);
+    external.focus();
+    fireEvent.click(external);
+    await waitFor(() => {
+      expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    });
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+
+    expect(external).toHaveFocus();
+    expect(view.contentDOM).not.toHaveFocus();
+  });
+
+  it("returns Escape focus to the originating split pane's .cm-content and lets Find take focus", async () => {
+    const sessionA = await openDoc("pane-a.ts", "pane A content\n");
+    const sessionB = await openDoc("pane-b.ts", "pane B content\n");
+    const { container } = render(
+      <div>
+        <div data-testid="pane-a">
+          <CodeEditor session={sessionA} doc={sessionA.find("pane-a.ts")!} locked={false} onFocus={() => undefined} />
+        </div>
+        <div data-testid="pane-b">
+          <CodeEditor session={sessionB} doc={sessionB.find("pane-b.ts")!} locked={false} onFocus={() => undefined} />
+        </div>
+      </div>,
+    );
+
+    const viewA = EditorView.findFromDOM(container.querySelector<HTMLElement>('[data-testid="pane-a"] .cm-editor')!)!;
+    const viewB = EditorView.findFromDOM(container.querySelector<HTMLElement>('[data-testid="pane-b"] .cm-editor')!)!;
+
+    act(() => viewA.focus());
+    fireEvent.contextMenu(viewA.contentDOM, { clientX: 30, clientY: 30 });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(viewA.contentDOM).toHaveFocus();
+    expect(viewB.contentDOM).not.toHaveFocus();
+
+    act(() => viewB.focus());
+    fireEvent.contextMenu(viewB.contentDOM, { clientX: 80, clientY: 80 });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(viewB.contentDOM).toHaveFocus();
+    expect(viewA.contentDOM).not.toHaveFocus();
+
+    // Selecting Find moves focus to the search input without getting overwritten.
+    fireEvent.contextMenu(viewB.contentDOM, { clientX: 80, clientY: 80 });
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Find/ }));
+    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    const searchInput = viewB.dom.querySelector<HTMLInputElement>('.cm-panel.cm-search input[name="search"]');
+    expect(searchInput).not.toBeNull();
+    await waitFor(() => expect(searchInput).toHaveFocus());
+
+    // Selecting Go to Line moves focus to the goto-line input without getting overwritten.
+    act(() => viewA.focus());
+    fireEvent.contextMenu(viewA.contentDOM, { clientX: 30, clientY: 30 });
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Go to Line/ }));
+    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    const gotoLineInput = viewA.dom.querySelector<HTMLInputElement>(".cm-panel.cm-goto-line input");
+    expect(gotoLineInput).not.toBeNull();
+    await waitFor(() => expect(gotoLineInput).toHaveFocus());
+  });
+
+  it("ignores Shift+F10 and ContextMenu during IME composition and inside .cm-panels", async () => {
+    const session = await openDoc("guards.ts", "const ime = true;\n");
+    const doc = session.find("guards.ts")!;
+    const { container } = render(
+      <CodeEditor session={session} doc={doc} locked={false} onFocus={() => undefined} />,
+    );
+
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+    act(() => view.focus());
+
+    // During IME composition lifecycle
+    fireEvent.compositionStart(view.contentDOM);
+    fireEvent.keyDown(view.contentDOM, { key: "F10", shiftKey: true });
+    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    fireEvent.keyDown(view.contentDOM, { key: "ContextMenu" });
+    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    fireEvent.compositionEnd(view.contentDOM);
+
+    // isComposing and keyCode 229 guards
+    fireEvent.keyDown(view.contentDOM, { key: "F10", shiftKey: true, isComposing: true });
+    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    fireEvent.keyDown(view.contentDOM, { key: "ContextMenu", keyCode: 229 });
+    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    fireEvent.keyUp(view.contentDOM, { key: "Enter", keyCode: 13 });
+    fireEvent.compositionEnd(view.contentDOM);
+
+    // Open search panel and verify events inside .cm-panels do not open editor menu
+    fireEvent.keyDown(view.contentDOM, { key: "ContextMenu" });
+    expect(screen.getByRole("menu", { name: "Editor" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Find/ }));
+    const searchInput = view.dom.querySelector<HTMLInputElement>('.cm-panel.cm-search input[name="search"]')!;
+    expect(searchInput).not.toBeNull();
+
+    fireEvent.keyDown(searchInput, { key: "F10", shiftKey: true });
+    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    fireEvent.keyDown(searchInput, { key: "ContextMenu" });
+    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+    fireEvent.contextMenu(searchInput, { clientX: 20, clientY: 20 });
+    expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+  });
+
+  it("opens via ContextMenu key, restores .cm-content on Escape, and anchors scrolled fallback to host rect", async () => {
+    const session = await openDoc("scrolled.ts", "line 1\nline 2\n");
+    const doc = session.find("scrolled.ts")!;
+    const { container } = render(
+      <CodeEditor session={session} doc={doc} locked={false} onFocus={() => undefined} />,
+    );
+
+    const editorHost = container.querySelector<HTMLElement>(".code-editor")!;
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+    act(() => view.focus());
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) } as DOMRect);
+
+    vi.spyOn(editorHost, "getBoundingClientRect").mockReturnValue(makeRect(120, 80, 500, 400));
+    vi.spyOn(view.contentDOM, "getBoundingClientRect").mockReturnValue(makeRect(120, -900, 500, 1100));
+    const coordsSpy = vi.spyOn(view, "coordsAtPos").mockReturnValue(null);
+
+    try {
+      // Null caret falls back to host rect (120+8, 80+8) rather than negative .cm-content top (-900).
+      fireEvent.keyDown(view.contentDOM, { key: "ContextMenu" });
+      const menuFromHost = screen.getByRole("menu", { name: "Editor" });
+      expect(menuFromHost).toContainElement(document.activeElement as HTMLElement);
+      expect(menuFromHost.style.left).toBe("128px");
+      expect(menuFromHost.style.top).toBe("88px");
+
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(screen.queryByRole("menu", { name: "Editor" })).toBeNull();
+      expect(view.contentDOM).toHaveFocus();
+      expect(view.scrollDOM).not.toHaveFocus();
+
+      // Off-pane caret coords are clamped inside host rect.
+      coordsSpy.mockReturnValue({ left: 200, right: 200, top: -50, bottom: -30 });
+      fireEvent.keyDown(view.contentDOM, { key: "ContextMenu" });
+      const clampedMenu = screen.getByRole("menu", { name: "Editor" });
+      expect(clampedMenu.style.left).toBe("200px");
+      expect(clampedMenu.style.top).toBe("88px");
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

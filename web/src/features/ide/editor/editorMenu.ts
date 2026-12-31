@@ -135,6 +135,18 @@ export interface EditorMenuOptions {
   onSendSelection?: (selection: EditorSelectionRange) => void;
 }
 
+function focusPanelInput(view: EditorView, selector: string) {
+  const focusInput = (): boolean => {
+    if (!view.dom.isConnected) return false;
+    const input = view.dom.querySelector<HTMLInputElement>(selector);
+    if (!input) return false;
+    input.focus();
+    input.select();
+    return document.activeElement === input;
+  };
+  if (!focusInput()) requestAnimationFrame(() => { focusInput(); });
+}
+
 /** Builds native Orbyn ContextMenu sections for the CodeMirror 6 editor. */
 export function buildEditorMenuSections({
   view,
@@ -227,6 +239,7 @@ export function buildEditorMenuSections({
           onSelect: () => {
             view.focus();
             openSearchPanel(view);
+            focusPanelInput(view, '.cm-panel.cm-search input[name="search"]');
           },
         },
         {
@@ -236,6 +249,7 @@ export function buildEditorMenuSections({
           onSelect: () => {
             view.focus();
             gotoLine(view);
+            focusPanelInput(view, ".cm-panel.cm-goto-line input");
           },
         },
       ],
