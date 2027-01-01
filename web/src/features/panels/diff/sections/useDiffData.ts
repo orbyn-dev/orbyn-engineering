@@ -4,7 +4,7 @@ import { isAbortError, useAsync } from "../../../../lib/useAsync";
 import { listedCurrent } from "../../../../product/git/branchList";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { chooseRepo, type usePickedRepo, type useThreadRepos } from "../../../repos";
+import { chooseRepo, threadWireRepoId, type usePickedRepo, type useThreadRepos } from "../../../repos";
 import { useOnBranchChange } from "../../../workspace";
 import { ApiFailure, api, pullsApi } from "../../api";
 import type { RepoFile } from "../ChangedFiles";
@@ -88,7 +88,7 @@ export function useDiffData({
         const scope = `turn&run=${encodeURIComponent(turn.run_id)}`;
         if (!totalsRepos || totalsRepos.length === 0) return api.diff(threadId, signal, scope).then(sumOf, () => null);
         const reads = await Promise.all(totalsRepos.filter((repo) => repo.trusted).map((repo) =>
-          api.diff(threadId, signal, scope, repo.repo_id === projectId ? undefined : repo.repo_id).then(sumOf, () => null)));
+          api.diff(threadId, signal, scope, threadWireRepoId(totalsRepos, repo.repo_id)).then(sumOf, () => null)));
         const counted = reads.filter((one): one is NonNullable<typeof one> => one !== null);
         if (counted.length === 0) return null;
         return { added: counted.reduce((sum, one) => sum + one.added, 0), removed: counted.reduce((sum, one) => sum + one.removed, 0), files: counted.reduce((sum, one) => sum + one.files, 0), skipped: totalsRepos.length - counted.length };
@@ -169,7 +169,7 @@ export function useDiffData({
     // branch comparison is one repository's, so those scopes read only the repository the pickers are on.
     const only = (source === "commit" || source === "branch") && choice.selected ? choice.selected.repo_id : null;
     const reads = await Promise.allSettled(repoList.filter((repo) => repo.trusted && (only === null || repo.repo_id === only)).map(async (repo) => {
-      const files = await api.diff(threadId, signal, scope, repo.repo_id === projectId ? undefined : repo.repo_id);
+      const files = await api.diff(threadId, signal, scope, threadWireRepoId(repoList, repo.repo_id));
       return files.map((file): RepoFile => ({ ...file, repo_id: repo.repo_id }));
     }));
     // A repository that can't be read (untrusted, say) lists nothing; the thread's Changes fail only when none could be read.

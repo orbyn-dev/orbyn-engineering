@@ -70,6 +70,29 @@ describe("pull request chip across a thread's repositories", () => {
     expect(pullsApi.linked).toHaveBeenCalledWith("t", undefined, "r2");
   });
 
+  it("routes A,B,P linked/detail/mergeable/navigation/step-watches cleanly without colliding P onto A", async () => {
+    const abpThread = { id: "t", project_id: "P" } as Thread;
+    const abp = [repo("A", "Repo A"), repo("B", "Repo B"), repo("P", "Repo P")];
+    setReposApi(createReposMock({ threads: { t: abp } }));
+    serve({ primary: [pull(11)], B: [pull(22)], P: [pull(33)] });
+    const detailSpy = vi.mocked(pullsApi.detail);
+    const unlink = vi.spyOn(pullsApi, "unlink").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<PullChip thread={abpThread} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "PRs 3, Pull requests" })).toBeVisible());
+    expect(pullsApi.linked).toHaveBeenCalledWith("t");
+    expect(pullsApi.linked).toHaveBeenCalledWith("t", undefined, "B");
+    expect(pullsApi.linked).toHaveBeenCalledWith("t", undefined, "P");
+    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith("P", 11, undefined, undefined, false, "A"));
+    await user.click(screen.getByRole("button", { name: "PRs 3, Pull requests" }));
+    const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("/api/threads/t/step-watches?repo_id=P"))).toBe(true));
+    await user.click(within(dialog).getByRole("button", { name: "Unlink #33 (Repo P)" }));
+    await waitFor(() => expect(unlink).toHaveBeenCalledWith("t", 33, "P"));
+    await user.click(await within(dialog).findByRole("button", { name: "Repo A #11 Pull 11" }));
+    expect(window.location.hash).toBe("#/pulls/P/11?repo=A");
+  });
+
   it("lists both repositories in one list, each row named by its repository", async () => {
     setReposApi(createReposMock({ threads: { t: two() } }));
     serve({ primary: [pull(12)], r2: [pull(31)] });

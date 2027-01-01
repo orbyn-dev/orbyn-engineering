@@ -96,7 +96,7 @@ export function GitActions({ thread, branch }: { thread: Thread; branch?: string
         <ChevronDown size={12} aria-hidden />
       </button>
       <Presence>{anchor ? <Menu trigger={anchor.trigger} followExit={anchor.exit} x={anchor.x} y={anchor.y} label="Git actions" footer={status} {...(choice.selected ? { heading: repoLabel(choice.selected.name) } : {})} items={items} onClose={() => setAnchor(null)} /> : null}</Presence>
-      {plan ? <GitActionDialog thread={thread} plan={plan} checkoutBranch={choice.selected ? plainBranch(choice.selected.branch) : branch ?? null} repo={choice.selected ? { id: choice.repoId, name: repoLabel(choice.selected.name) } : undefined} onClose={() => setPlan(null)} /> : null}
+      {plan ? <GitActionDialog thread={thread} plan={plan} checkoutBranch={choice.selected ? plainBranch(choice.selected.branch) : branch ?? null} repo={choice.selected ? { id: choice.repoId, repoId: choice.selected.repo_id, name: repoLabel(choice.selected.name) } : undefined} onClose={() => setPlan(null)} /> : null}
       {publishing ? <PublishDialog thread={thread} onClose={() => setPublishing(false)} /> : null}
       {switchingBranch ? <BranchDialog thread={thread} onClose={() => setSwitchingBranch(false)} /> : null}
     </>

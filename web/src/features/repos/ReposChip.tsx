@@ -6,7 +6,7 @@ import { useLayoutWidth } from "../../lib/useLayout";
 import { useUi } from "../../product/state/ui";
 import { ContextMenu, NativeButton, StatusPill } from "../../ui/native";
 import { ActionDialog } from "./ActionDialog";
-import { chooseRepo } from "./choice";
+import { chooseRepo, threadPrimaryRepoId } from "./choice";
 import { ToolbarPopover } from "../pulls";
 import { reposApi, useRepos, useTaskFolder, useThreadRepos } from "./api";
 import type { ThreadRepo } from "./contract";
@@ -61,8 +61,8 @@ export function RepoList({ thread, repos, reload }: { thread: Thread; repos: Thr
   const addStatusId = useId();
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState<ThreadRepo | null>(null);
-  // The project's own repository is the primary; when the list does not hold it, the first is.
-  const primaryId = (repos.find((entry) => entry.repo_id === thread.project_id) ?? repos[0])?.repo_id;
+  // Position 0 is the thread's primary repository (`remove_thread_repo` refuses position 0, not `project_id`).
+  const primaryId = threadPrimaryRepoId(repos);
   const limit = view?.max_per_thread ?? 8;
   const isLoading = loading || !settled;
   const atLimit = !isLoading && error === null && repos.length >= limit;

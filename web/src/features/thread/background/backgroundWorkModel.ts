@@ -259,7 +259,10 @@ export function buildBackgroundWorkSummary(input: BackgroundWorkInput): Backgrou
       target: {
         kind: "pull",
         number: pull.number,
-        ...(repo.primary ? {} : { repoId: repo.id }),
+        ...((() => {
+          const detailRepoId = "detailRepoId" in repo ? repo.detailRepoId : (repo.primary ? undefined : repo.id);
+          return detailRepoId === undefined ? {} : { repoId: detailRepoId };
+        })()),
       },
     };
   });

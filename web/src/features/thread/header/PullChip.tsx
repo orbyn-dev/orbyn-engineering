@@ -167,7 +167,8 @@ function Row({ thread, row, onOpen, stepWatch, canWatch, keepOpenWhenEmpty }: { 
         aria-label={`${name}${numberLabel(pull)} ${pull.title}`}
         onClick={() => {
           onOpen();
-          navigate({ name: "pulls", project: thread.project_id, number: pull.number, ...(repoId === undefined ? {} : { repo: repoId }) });
+          const detailRepoId = "detailRepoId" in repo ? repo.detailRepoId : repoId;
+          navigate({ name: "pulls", project: thread.project_id, number: pull.number, ...(detailRepoId === undefined ? {} : { repo: detailRepoId }) });
         }}
       >
         <span className="pr-title">
@@ -207,7 +208,7 @@ function Row({ thread, row, onOpen, stepWatch, canWatch, keepOpenWhenEmpty }: { 
         Unlink
       </button>
       {canWatch && (pull.state === "open" || stepWatch) && <PullStepWatch
-        target={{ thread_id: thread.id, project_id: thread.project_id, repo_id: repoId ?? thread.project_id, number: pull.number }}
+        target={{ thread_id: thread.id, project_id: thread.project_id, repo_id: repo.repoId ?? repoId ?? thread.project_id, wireRepoId: repo.primary ? null : (repo.id ?? null), number: pull.number }}
         watch={stepWatch} legacy={watching} offline={offline} />}
     </div>
   );
@@ -232,8 +233,12 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false, keepOpenWh
   const pulls = entry.pulls ?? [];
   const rows = entry.rows ?? [];
   const remote = useConnection((state) => state.remote);
-  const repos = [...new Set(rows.map((row) => row.repo.primary ? thread.project_id : row.repo.id).filter((id): id is string => !!id))];
-  const watches = useStepWatches(thread.project_id, thread.id, repos);
+  const watchRepos = rows.map((row) => ({
+    repoId: row.repo.repoId ?? (row.repo.primary ? thread.project_id : row.repo.id!),
+    wireRepoId: row.repo.primary ? null : (row.repo.id ?? null),
+  })).filter((entry, index, all) =>
+    Boolean(entry.repoId) && all.findIndex((other) => other.repoId === entry.repoId && other.wireRepoId === entry.wireRepoId) === index);
+  const watches = useStepWatches(thread.project_id, thread.id, watchRepos);
   const loaded = entry.pulls !== null;
   const multi = entry.repos !== null;
   const firstFailed = !multi && entry.pulls === null && entry.failed;
@@ -335,11 +340,15 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false, keepOpenWh
           </>
         ) : null
       ) : (
-        rows.map((row) => <Row key={rowKey(row)} thread={thread} row={row} onOpen={onOpen} keepOpenWhenEmpty={keepOpenWhenEmpty}
-          canWatch={!remote && watches.data !== null && (row.repo.primary || !!row.repo.id)}
-          stepWatch={watches.data?.find((watch) => watch.active && watch.thread_id === thread.id &&
-            watch.project_id === thread.project_id && watch.repo_id === (row.repo.primary ? thread.project_id : row.repo.id) &&
-            watch.number === row.pull.number)} />)
+        rows.map((row) => {
+          const foundWatch = watches.data?.find((watch) => watch.active && watch.thread_id === thread.id &&
+            watch.project_id === thread.project_id && watch.repo_id === (row.repo.repoId ?? (row.repo.primary ? thread.project_id : row.repo.id)) &&
+            watch.number === row.pull.number);
+          const stepWatch = foundWatch ? { ...foundWatch, wireRepoId: row.repo.primary ? null : (row.repo.id ?? null) } : undefined;
+          return <Row key={rowKey(row)} thread={thread} row={row} onOpen={onOpen} keepOpenWhenEmpty={keepOpenWhenEmpty}
+            canWatch={!remote && watches.data !== null && (row.repo.primary || !!row.repo.id)}
+            stepWatch={stepWatch} />;
+        })
       )}
       {!remote && watches.error && <div className="pr-note" role="alert">
         Couldn’t refresh watched checks. <Button small onClick={watches.reload}>Retry</Button>

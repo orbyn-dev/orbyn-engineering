@@ -8,13 +8,18 @@ export function refreshStepWatches() {
   for (const update of updates) update();
 }
 
+export type StepWatchRepoScope = string | { repoId: string; wireRepoId?: string | null };
+
 /** Read the local projection. Only the service contacts the forge. */
-export function useStepWatches(project: string, thread?: string, repos: string[] = []) {
+export function useStepWatches(project: string, thread?: string, repos: StepWatchRepoScope[] = []) {
   const remote = useConnection((state) => state.remote);
   const enabled = !remote && !!project && (!thread || repos.length > 0);
   const read = useAsync(JSON.stringify(["step-watches", project, thread, repos]), async (signal) => {
     if (!thread) return stepWatchApi.project(project, signal);
-    const results = await Promise.all(repos.map((repo) => stepWatchApi.thread(thread, project, repo, signal)));
+    const results = await Promise.all(repos.map((entry) =>
+      typeof entry === "string"
+        ? stepWatchApi.thread(thread, project, entry, signal)
+        : stepWatchApi.thread(thread, project, entry.repoId, signal, entry.wireRepoId)));
     return results.flat();
   }, { enabled });
   const { reload } = read;

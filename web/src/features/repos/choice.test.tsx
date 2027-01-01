@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { createReposMock } from "../../../mock/repos";
 import { useWorkspace } from "../../product/state/workspace";
 import { setReposApi } from "./api";
-import { chooseRepo, repoChoiceLabels, RepoChooser, repoLabel, usePickedRepo, useRepoChoice } from "./choice";
+import { chooseRepo, repoChoiceLabels, RepoChooser, repoLabel, threadPrimaryRepoId, threadWireRepoId, usePickedRepo, useRepoChoice } from "./choice";
 import type { ThreadRepo } from "./contract";
 
 const repo = (id: string, name: string, over: Partial<ThreadRepo> = {}): ThreadRepo => ({ repo_id: id, name, branch: "fix/x", added: 0, deleted: 0, trusted: true, ...over });
@@ -18,10 +18,37 @@ function Harness() {
   return <><RepoChooser choice={choice} /><output>{choice.repoId ?? "primary"}</output></>;
 }
 
-it("defaults to the primary (the project's own repository) and sends no repo_id for it", () => {
+it("defaults to position 0 as the primary (matching orbyn-core) and sends repo_id when picking a project added later", () => {
   const { result } = renderHook(() => usePickedRepo("t", [repo("planner", "planner"), repo("p", "app")]));
-  expect(result.current.selected?.repo_id).toBe("p");
+  expect(result.current.primary?.repo_id).toBe("planner");
+  expect(result.current.selected?.repo_id).toBe("planner");
   expect(result.current.repoId).toBeUndefined();
+  act(() => result.current.choose("p"));
+  expect(result.current.selected?.repo_id).toBe("p");
+  expect(result.current.repoId).toBe("p");
+});
+
+it("routes A,B,P (project added last), P absent, P first, and ordinary threads identically to orbyn-core", () => {
+  useWorkspace.setState({ threads: { t: { id: "t", project_id: "P" } as never, "t-ab": { id: "t-ab", project_id: "P" } as never, "t-pab": { id: "t-pab", project_id: "P" } as never } });
+  const abp = [repo("A", "Repo A"), repo("B", "Repo B"), repo("P", "Repo P")];
+  expect(threadPrimaryRepoId(abp)).toBe("A");
+  expect(abp.map((r) => threadWireRepoId(abp, r.repo_id))).toEqual([undefined, "B", "P"]);
+  const { result: abpHook } = renderHook(() => usePickedRepo("t", abp));
+  expect([abpHook.current.selected?.repo_id, abpHook.current.repoId]).toEqual(["A", undefined]);
+  for (const [pick, wire] of [["B", "B"], ["P", "P"], ["A", undefined]] as const) {
+    act(() => abpHook.current.choose(pick));
+    expect([abpHook.current.selected?.repo_id, abpHook.current.repoId]).toEqual([pick, wire]);
+  }
+  const { result: abHook } = renderHook(() => usePickedRepo("t-ab", abp.slice(0, 2)));
+  expect([abHook.current.selected?.repo_id, abHook.current.repoId]).toEqual(["A", undefined]);
+  act(() => abHook.current.choose("B"));
+  expect(abHook.current.repoId).toBe("B");
+  const { result: pabHook } = renderHook(() => usePickedRepo("t-pab", [abp[2]!, abp[0]!, abp[1]!]));
+  expect([pabHook.current.selected?.repo_id, pabHook.current.repoId]).toEqual(["P", undefined]);
+  act(() => pabHook.current.choose("A"));
+  expect(pabHook.current.repoId).toBe("A");
+  chooseRepo("t-ab", null);
+  chooseRepo("t-pab", null);
 });
 
 it("takes the first repository as the primary when the list does not hold the project's", () => {

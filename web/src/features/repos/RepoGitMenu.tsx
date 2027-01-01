@@ -31,7 +31,7 @@ const STATE_WORDS: Record<string, string> = { open: "Open", merged: "Merged", cl
  * trust prompt. Push is one write per click (the ref refuses a second click before the first renders); the rest ask in a dialog the
  * person confirms, through the shared one-write dialog.
  */
-export function RepoGitMenu({ threadId, repo, onChanged }: { threadId: string; repo: ThreadRepo; onChanged(): void }) {
+export function RepoGitMenu({ threadId, repo, primary: explicitPrimary, onChanged }: { threadId: string; repo: ThreadRepo; primary?: boolean; onChanged(): void }) {
   const pushToast = useUi((state) => state.pushToast);
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -43,8 +43,8 @@ export function RepoGitMenu({ threadId, repo, onChanged }: { threadId: string; r
   // One choice per opening: a second click on an item while the menu is closing is not a second choice.
   const picked = useRef(false);
   const name = plain(repo.name);
-  // The project's own repository has the project's id; the service takes no `repo_id` for it.
-  const primary = projectId !== undefined && repo.repo_id === projectId;
+  // Only the thread's position-0 repository omits `repo_id` in `orbyn-core`; standalone callers default to `project_id`.
+  const primary = explicitPrimary ?? (projectId !== undefined && repo.repo_id === projectId);
   /** `true` when the failure was one the person can act on here, and so is already answered. */
   const answered = async (failure: unknown): Promise<boolean> => {
     if (!(failure instanceof ApiFailure)) return false;
@@ -82,17 +82,19 @@ export function RepoGitMenu({ threadId, repo, onChanged }: { threadId: string; r
     }
   };
   const pull = repo.pull_request ?? null;
+  const detailRepoId = projectId !== undefined && repo.repo_id !== projectId ? repo.repo_id : undefined;
   const pullHeadSha = pull && "head_sha" in pull && typeof (pull as { head_sha?: unknown }).head_sha === "string"
     ? (pull as { head_sha: string }).head_sha
     : null;
   const currentSnapshot = useMemo<RepoMergeSnapshot | null>(() => pull ? {
-    threadId, projectId, rawRepoId: repo.repo_id, repoId: primary ? undefined : repo.repo_id, name, branch: repo.branch,
+    threadId, projectId, rawRepoId: repo.repo_id, repoId: primary ? undefined : repo.repo_id, detailRepoId, name, branch: repo.branch,
     number: Number(pull.number), state: pull.state, head: pull.head, base: pull.base, url: pull.url, title: pull.title, draft: pull.draft,
     headSha: pullHeadSha, trusted: repo.trusted,
-  } : null, [threadId, projectId, repo.repo_id, primary, name, repo.branch, pull, pullHeadSha, repo.trusted]);
+  } : null, [threadId, projectId, repo.repo_id, primary, detailRepoId, name, repo.branch, pull, pullHeadSha, repo.trusted]);
   const isOpen = pull?.state === "open";
   const reviewMatches = open?.kind === "review" && currentSnapshot !== null && isOpen
     && currentSnapshot.number === open.snapshot.number && currentSnapshot.repoId === open.snapshot.repoId
+    && currentSnapshot.detailRepoId === open.snapshot.detailRepoId
     && currentSnapshot.rawRepoId === open.snapshot.rawRepoId && currentSnapshot.threadId === open.snapshot.threadId
     && currentSnapshot.projectId === open.snapshot.projectId;
   useEffect(() => { if (open?.kind === "review" && !reviewMatches) setOpen(null); }, [open, reviewMatches]);
