@@ -304,4 +304,87 @@ describe("RealityRecord controls", () => {
     expect(screen.queryByText(/use Inspect below/)).toBeNull();
     expect(screen.getByText(/Next step: review each candidate’s branch/)).toBeVisible();
   });
+
+  it.each([
+    { label: "empty string", value: "", mode: "omit" as const },
+    { label: "whitespace only", value: "  ", mode: "omit" as const },
+    { label: "valid object", value: '{"unmetered":true}', mode: "object" as const },
+    { label: "boolean false", value: "false", mode: "reject" as const },
+    { label: "null literal", value: "null", mode: "reject" as const },
+    { label: "zero scalar", value: "0", mode: "reject" as const },
+    { label: "non-zero number", value: "123", mode: "reject" as const },
+    { label: "empty JSON string", value: '""', mode: "reject" as const },
+    { label: "non-empty JSON string", value: '"str"', mode: "reject" as const },
+    { label: "boolean true", value: "true", mode: "reject" as const },
+    { label: "array literal", value: "[]", mode: "reject" as const },
+    { label: "malformed JSON", value: "{", mode: "reject" as const },
+  ])("UX-988: handles gate profile input ($label)", async ({ value, mode }) => {
+    const user = userEvent.setup();
+    const request = vi.spyOn(client, "request").mockResolvedValue(run("compared"));
+    const write = (action: () => Promise<unknown>) => { void action(); };
+    render(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [run("proposed")] }} write={write} busy={false} />);
+    await user.click(screen.getByText("Bind and import Counterexamples measurements"));
+    await user.type(screen.getByLabelText("Bound comparison ID"), "cmp-1");
+    const profileField = screen.getByLabelText("Independent gate profile JSON (optional)");
+    fireEvent.change(profileField, { target: { value } });
+    await user.click(screen.getByRole("button", { name: "Import measurements" }));
+
+    if (mode === "reject") {
+      const expectedError = value === "{" ? "Gate profile must be valid JSON." : "Gate profile must be a JSON object.";
+      expect(request).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert")).toHaveTextContent(expectedError);
+      expect(profileField).toHaveAttribute("aria-invalid", "true");
+      expect(profileField).toHaveAccessibleDescription(new RegExp(expectedError.replace(".", "\\.")));
+      expect(profileField).toHaveValue(value);
+      return;
+    }
+
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(profileField).not.toHaveAttribute("aria-invalid");
+    if (mode === "omit") {
+      expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/reality/real-1/import", {
+        comparisonId: "cmp-1",
+      });
+      expect(request.mock.calls[0]?.[2]).not.toHaveProperty("gateProfile");
+    } else {
+      expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/reality/real-1/import", {
+        comparisonId: "cmp-1",
+        gateProfile: { unmetered: true },
+      });
+    }
+  });
+
+  it("UX-988: clears gate profile error on edit and submits valid replacement", async () => {
+    const user = userEvent.setup();
+    const request = vi.spyOn(client, "request").mockResolvedValue(run("compared"));
+    const write = (action: () => Promise<unknown>) => { void action(); };
+    render(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [run("proposed")] }} write={write} busy={false} />);
+    await user.click(screen.getByText("Bind and import Counterexamples measurements"));
+    await user.type(screen.getByLabelText("Bound comparison ID"), "cmp-1");
+    const profileField = screen.getByLabelText("Independent gate profile JSON (optional)");
+
+    fireEvent.change(profileField, { target: { value: "false" } });
+    await user.click(screen.getByRole("button", { name: "Import measurements" }));
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Gate profile must be a JSON object.");
+    expect(profileField).toHaveAttribute("aria-invalid", "true");
+    expect(profileField).toHaveAccessibleDescription(/Gate profile must be a JSON object\./);
+
+    fireEvent.change(profileField, { target: { value: '{"unmetered":true}' } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(profileField).not.toHaveAttribute("aria-invalid");
+    expect(profileField).toHaveAccessibleDescription(
+      /^Leave blank only if every mapped candidate already has verified gate results for this binding\. Otherwise provide a gate profile JSON to run independent checks before import\.$/,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Import measurements" }));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(profileField).not.toHaveAttribute("aria-invalid");
+    expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/reality/real-1/import", {
+      comparisonId: "cmp-1",
+      gateProfile: { unmetered: true },
+    });
+  });
 });

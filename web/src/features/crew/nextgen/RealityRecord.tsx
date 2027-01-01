@@ -15,6 +15,20 @@ const isLostFocus = (el: Element | null) =>
   el === null || el === document.body || el === document.documentElement;
 const splitInputs = (form: FormData, key: string) => form.getAll(key).map((value) => String(value).trim());
 const gateText = (value: boolean | undefined) => value === undefined ? "N/A" : value ? "Pass" : "Fail";
+
+function parseGateProfileInput(raw: string): { ok: true; gateProfile?: GateProfile } | { ok: false; error: string } {
+  if (!raw.trim()) return { ok: true };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: "Gate profile must be valid JSON." };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, error: "Gate profile must be a JSON object." };
+  }
+  return { ok: true, gateProfile: parsed as GateProfile };
+}
 const RUN_FIELDS = [
   ["Title", "title"], ["Requirement", "requirement"], ["Base revision", "baseRevision"], ["Fixture digest", "fixtureDigest"],
 ] as const;
@@ -122,6 +136,7 @@ function RealityRunCard({ projectId, run, write, busy }: { projectId: string; ru
   const api = crewNextGenApi(projectId);
   const gateProfileId = useId();
   const gateProfileHintId = `${gateProfileId}-hint`;
+  const gateProfileErrorId = `${gateProfileId}-error`;
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [inspectingId, setInspectingId] = useState<string | null>(null);
   const [inspectedOverride, setInspectedOverride] = useState<{ base: CrewRealityRun; run: CrewRealityRun } | null>(null);
@@ -268,13 +283,17 @@ function RealityRunCard({ projectId, run, write, busy }: { projectId: string; ru
   const importRun = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setGateError(null);
-    let gateProfile: GateProfile | undefined;
-    if (gateProfileText.trim()) {
-      try { gateProfile = JSON.parse(gateProfileText) as GateProfile; } catch { setGateError("Gate profile must be valid JSON."); return; }
+    const parsed = parseGateProfileInput(gateProfileText);
+    if (!parsed.ok) {
+      setGateError(parsed.error);
+      return;
     }
     const base = run;
+    const payload = parsed.gateProfile !== undefined
+      ? { comparisonId: importComparisonId.trim(), gateProfile: parsed.gateProfile }
+      : { comparisonId: importComparisonId.trim() };
     void write(async () => {
-      const fresh = await api.importRealityMeasurements(run.id, { comparisonId: importComparisonId.trim(), ...(gateProfile ? { gateProfile } : {}) });
+      const fresh = await api.importRealityMeasurements(run.id, payload);
       setInspectedOverride({ base, run: fresh });
       setBinding(null);
     });
@@ -318,16 +337,20 @@ function RealityRunCard({ projectId, run, write, busy }: { projectId: string; ru
                 <textarea
                   id={gateProfileId}
                   className="cng-textarea"
-                  aria-describedby={gateProfileHintId}
+                  aria-invalid={gateError ? true : undefined}
+                  aria-describedby={gateError ? `${gateProfileHintId} ${gateProfileErrorId}` : gateProfileHintId}
                   value={gateProfileText}
-                  onChange={(event) => setGateProfileText(event.target.value)}
+                  onChange={(event) => {
+                    setGateProfileText(event.target.value);
+                    if (gateError) setGateError(null);
+                  }}
                   placeholder='{"unmetered":true,"tests":{...},"migration":{...},"security":{...}}'
                 />
                 <p id={gateProfileHintId} className="cng-muted">
                   Leave blank only if every mapped candidate already has verified gate results for this binding. Otherwise provide a gate profile JSON to run independent checks before import.
                 </p>
               </div>
-              {gateError ? <p className="cng-red-txt" role="alert">{gateError}</p> : null}
+              {gateError ? <p id={gateProfileErrorId} className="cng-red-txt" role="alert">{gateError}</p> : null}
               <div className="cng-actions"><button type="submit" className="cng-btn cng-btn-primary" disabled={busy}>Import measurements</button></div>
             </form>
           </div>
