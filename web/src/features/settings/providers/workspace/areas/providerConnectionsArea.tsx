@@ -7,7 +7,7 @@ import { useWorkspace } from "../../../../../product/state/workspace";
 import { useEngineModels } from "../../../../../product/state/modelStore";
 import { CopyCommand } from "../../../../../ui/controls";
 import { ConfirmDialog } from "../../../../../ui/Dialog";
-import { NativeButton, ToggleSwitch } from "../../../../../ui/native";
+import { NativeButton } from "../../../../../ui/native";
 import { api, ApiFailure } from "../../../api";
 import { AntigravityCard } from "../../antigravity/AntigravityCard";
 import { ClaudeRouterTokenRow } from "../../claude/ClaudeRouterTokenRow";
@@ -16,7 +16,7 @@ import { CodexCard } from "../../codex/CodexCard";
 import { CursorCard } from "../../cursor/CursorCard";
 import { KeyStorageRow, type KeyStorageState } from "../../../engineHost/KeyStorage";
 import { useKeyStorage } from "../../../../enginehost";
-import { useProvidersInUse } from "../../ProviderTable";
+import { ProviderUseAlert, ProviderUseControl, useProvidersInUse } from "../../ProviderTable";
 import { Callout, Facts, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { defaultModelSummary, familyOf, formatProbeTime, shortenHome, useInstanceBinding, useInstanceSecretKeys } from "../providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../../providerInstanceData";
@@ -291,13 +291,7 @@ function AccountRow({ account, instance, store, onEdit, inUse, limited = false }
         </div>
         <TonePill tone={pill.tone} label={pill.label} />
         <span className="pw-grow" />
-        <ToggleSwitch
-          checked={!inUse.off.includes(account.id)}
-          onChange={(checked) => void inUse.set(account.id, checked)}
-          label={`Use ${account.name}`}
-          disabled={inUse.blocked}
-          hideLabel
-        />
+        <ProviderUseControl id={account.id} name={account.name} inUse={inUse} />
         {instance ? (
           <>
             <NativeButton
@@ -482,7 +476,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
         <span>Accounts <b>{accountEngines.length}</b></span>
       </SummaryStrip>
       {offline ? <p className="pw-muted">Offline · account details are from the last known state.</p> : null}
-      {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
+      <ProviderUseAlert inUse={inUse} />
       {limited ? (
         <Callout title="This adapter has no sign-in action">
           <p>

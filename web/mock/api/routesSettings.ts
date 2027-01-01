@@ -12,18 +12,9 @@ import { handleForgeIdentitySettings, handleProjectForgeIdentity } from "./forge
 import type { MockContext } from "./state.ts";
 import { err, resolveTextModel, TEXT_GENERATOR_SAMPLES, type MockResponse } from "./types.ts";
 import {
-  activeRuns,
-  applyAll,
-  finishStep,
-  groupKeyOf,
-  preferenceViews,
-  refusedForProject,
-  scopeCatalog,
-  scopedPreferences,
-  setup,
-  updatesBody,
-  workspaceBody,
-  writePreferences,
+  activeRuns, applyAll, applyDisabledEngineEdit, finishStep, groupKeyOf,
+  preferenceViews, refusedForProject, scopeCatalog, scopedPreferences,
+  setup, updatesBody, workspaceBody, writePreferences,
 } from "./workspaceHelpers.ts";
 
 /** Write-only secret key names stored per provider instance; values are never retained or echoed. */
@@ -486,6 +477,9 @@ export function handleSettingsRoutes(
             const targets = before.catalog.selection.kind === "all_projects" ? [null] : row.members.map((member) => member.project_id);
             if (edit.op === "reset_overrides") {
               for (const id of edit.project_ids) delete ctx.preferenceOverrides[id]?.[row.key];
+            } else if (edit.op === "set_disabled_engine") {
+              const failure = applyDisabledEngineEdit(ctx, row, edit, targets);
+              if (failure) return failure;
             } else for (const id of targets) {
               const values = id === null ? ctx.preferenceValues : (ctx.preferenceOverrides[id] ??= {});
               // The service merges a retention rule into the stored object; it replaces nothing else.

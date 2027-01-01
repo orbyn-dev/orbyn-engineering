@@ -2,4 +2,4 @@
 import type { JsonValue } from "../../../crates/orbyn-contracts/bindings/serde_json/JsonValue";
 import type { ProjectScript } from "./ProjectScript";
 
-export type PreferenceEdit = { "op": "set", value: JsonValue, } | { "op": "inherit", } | { "op": "reset_overrides", project_ids: Array<string>, } | { "op": "add_project_script", script: ProjectScript, } | { "op": "update_project_script", name: string, script: ProjectScript, } | { "op": "remove_project_script", name: string, };
+export type PreferenceEdit = { "op": "set", value: JsonValue, } | { "op": "inherit", } | { "op": "reset_overrides", project_ids: Array<string>, } | { "op": "add_project_script", script: ProjectScript, } | { "op": "update_project_script", name: string, script: ProjectScript, } | { "op": "remove_project_script", name: string, } | { "op": "set_disabled_engine", engine: string, disabled: boolean, };

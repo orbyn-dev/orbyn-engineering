@@ -7,11 +7,11 @@ import type { ProviderList } from "../../../../generated/ProviderList";
 import type { ReadinessStep } from "../../../../generated/ReadinessStep";
 import { useEngineModels } from "../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { NativeButton, ToggleSwitch } from "../../../../ui/native";
+import { NativeButton } from "../../../../ui/native";
 import { UtilityModelRow } from "../../pages/TextGenerators";
 import { FallbackModel, ProjectModelDefaults } from "../../projects/ProjectModelDefaults";
 import { useSettingsScope } from "../../rows/SettingsScopeContext";
-import { useProvidersInUse } from "../ProviderTable";
+import { ProviderUseAlert, ProviderUseControl, useProvidersInUse } from "../ProviderTable";
 import {
   ORBYN_HARNESS_ENGINE_ID, PRIORITY_PROVIDERS, authText, baseEngineFor, defaultModelSummary, familyOf,
   isBuiltinHarness, isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, useReadiness,
@@ -166,15 +166,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
       <td role="cell" data-label="Account">{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
       <td role="cell" data-label="Default model"><b>{model.main}</b>{model.small ? <small>{model.small}</small> : null}</td>
       <td role="cell" data-label="In use">
-        {engine ? (
-          <ToggleSwitch
-            checked={!inUse.off.includes(engine.id)}
-            onChange={(checked) => void inUse.set(engine.id, checked)}
-            label={`Use ${engine.name}`}
-            disabled={inUse.blocked || setup !== null}
-            hideLabel
-          />
-        ) : "—"}
+        {engine ? <ProviderUseControl id={engine.id} name={engine.name} inUse={inUse} disabled={setup !== null} /> : "—"}
       </td>
     </tr>
   );
@@ -344,7 +336,7 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
         <FallbackModel disabled={defaultsBlocked} />
         <UtilityModelRow />
       </section>
-      {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
+      <ProviderUseAlert inUse={inUse} />
       <div id="providers-index-head" tabIndex={-1} className="pw-index-head">
         <div>
           <h2 className="pw-card-title">Providers</h2>

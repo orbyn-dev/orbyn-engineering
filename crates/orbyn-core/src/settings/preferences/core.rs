@@ -376,6 +376,16 @@ impl Core {
         {
             return Err(CoreError::Invalid("Enter a number from 1 to 500.".into()));
         }
+        if let orbyn_contracts::PreferenceEdit::SetDisabledEngine { engine, .. } = edit
+            && (key != "disabled_engines"
+                || engine.trim().is_empty()
+                || engine.trim() != engine
+                || engine.len() > 128)
+        {
+            return Err(CoreError::Invalid(
+                "Choose a valid provider to enable or disable.".into(),
+            ));
+        }
         if let orbyn_contracts::PreferenceEdit::Set { value } = edit {
             if value.to_string().len() > 64 * 1024 {
                 return Err(CoreError::Invalid("Setting value is too large.".into()));
@@ -490,3 +500,62 @@ mod disk_floor_tests {
         assert_eq!(row.detail, json!({"gb": 18}));
     }
 }
+
+pub(super) fn scoped_edit_value(
+    snapshot: &crate::store::scoped_settings::SettingsSnapshot,
+    files: &scoped::Files,
+    key: &str,
+    project: Option<&str>,
+    edit: &orbyn_contracts::PreferenceEdit,
+) -> Result<Option<Value>> {
+    use orbyn_contracts::PreferenceEdit as E;
+    match edit {
+        E::Set { value } => Ok(Some(scoped::set_value(
+            snapshot, files, key, project, value,
+        )?)),
+        E::Inherit {} => Ok(None),
+        E::SetDisabledEngine { engine, disabled } => {
+            if key != "disabled_engines" {
+                return Err(CoreError::Invalid(
+                    "Provider edits apply only to disabled_engines.".into(),
+                ));
+            }
+            let cur = scoped::resolved_views(snapshot, files, project)?
+                .into_iter()
+                .find(|v| v.key == key)
+                .expect("key")
+                .value;
+            let mut list: Vec<String> = cur
+                .as_array()
+                .ok_or_else(|| CoreError::Invalid("disabled_engines is not a list.".into()))?
+                .iter()
+                .map(|v| {
+                    v.as_str().map(ToOwned::to_owned).ok_or_else(|| {
+                        CoreError::Invalid("disabled_engines contains a non-string.".into())
+                    })
+                })
+                .collect::<Result<_>>()?;
+            if *disabled && !list.iter().any(|e| e == engine) {
+                list.push(engine.clone());
+            } else if !*disabled {
+                list.retain(|e| e != engine);
+            }
+            let next = Value::Array(list.into_iter().map(Value::String).collect());
+            Ok(Some(scoped::set_value(
+                snapshot, files, key, project, &next,
+            )?))
+        }
+        E::AddProjectScript { .. }
+        | E::UpdateProjectScript { .. }
+        | E::RemoveProjectScript { .. } => Ok(Some(scoped::script_value(
+            snapshot, files, key, project, edit,
+        )?)),
+        E::ResetOverrides { .. } => Err(CoreError::Invalid(
+            "Choose explicit project overrides from All projects.".into(),
+        )),
+    }
+}
+
+#[cfg(test)]
+#[path = "disabled_engines_tests.rs"]
+mod disabled_engines_tests;
