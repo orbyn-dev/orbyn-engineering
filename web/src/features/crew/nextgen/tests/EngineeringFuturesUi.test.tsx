@@ -137,9 +137,134 @@ describe("Engineering Futures UI — Maintenance, Immunity, and Future State Reh
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(confirm()).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Discard & revoke" }));
+    expect(req).toHaveBeenCalledTimes(2);
+    const discardDialog = screen.getByRole("alertdialog", { name: "Confirm revoke autonomous maintenance" });
+    expect(discardDialog).toHaveTextContent(/job-4/);
+    expect(discardDialog).toHaveTextContent(/queued, deferred, and active/i);
+    await user.click(within(discardDialog).getByRole("button", { name: "Confirm revoke" }));
     expect(req).toHaveBeenLastCalledWith("POST", "/api/crew/projects/p1/maintenance/revoke", { jobKey: "job-4" });
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("PausedUncertainEffect")).toBeNull();
+  });
+
+  it("requires project-wide confirmation before discarding an uncertain job, manages focus, and keeps cancel state-accurate", async () => {
+    const user = userEvent.setup();
+    const req = vi.spyOn(client, "request").mockResolvedValue({ ...samplePolicy, revoked: true });
+    const job = sampleJobs[1]!;
+    const jobs = [job, { ...job, jobKey: "job-4" }];
+    const { rerender } = render(<AutonomousMaintenancePanel projectId="p1" initialPolicy={samplePolicy} initialJobs={jobs} />);
+    const discardButtons = screen.getAllByRole("button", { name: "Discard & revoke" });
+    await user.click(discardButtons[0]!);
+    expect(req).not.toHaveBeenCalled();
+    const jobDialog = screen.getByRole("alertdialog", { name: "Confirm revoke autonomous maintenance" });
+    expect(jobDialog).toHaveTextContent(/project p1/i);
+    expect(jobDialog).toHaveTextContent(/queued, deferred, and active/i);
+    const cancelBtn = within(jobDialog).getByRole("button", { name: "Cancel" });
+    expect(cancelBtn).toHaveFocus();
+    expect(within(jobDialog).queryByRole("button", { name: "Keep paused" })).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(discardButtons[0]).toHaveFocus();
+    await user.click(discardButtons[0]!);
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    expect(discardButtons[0]).toHaveFocus();
+    expect(req).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("button", { name: "Confirm effect & resume" })).toHaveLength(2);
+    await user.click(screen.getAllByRole("button", { name: "Discard & revoke" })[1]!);
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm revoke" }));
+    expect(req).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/maintenance/revoke", { jobKey: "job-4" });
+
+    rerender(<AutonomousMaintenancePanel projectId="p1" initialPolicy={{ ...samplePolicy, paused: true }} initialJobs={sampleJobs} />);
+    await user.click(screen.getByRole("button", { name: "Pause & Revoke" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep paused" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    rerender(<AutonomousMaintenancePanel projectId="p1" initialPolicy={{ ...samplePolicy, paused: true, revoked: true }} initialJobs={sampleJobs} />);
+    await user.click(screen.getByRole("button", { name: "Pause & Revoke" }));
+    const revokedDialog = screen.getByRole("alertdialog");
+    expect(within(revokedDialog).queryByRole("button", { name: "Keep paused" })).toBeNull();
+    await user.click(within(revokedDialog).getByRole("button", { name: "Cancel" }));
+    expect(req).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces continuous charges warning on Retry/intervening actions and validates budgets and intervals", async () => {
+    const user = userEvent.setup();
+    let failMode: "none" | "always" = "always";
+    const req = vi.spyOn(client, "request").mockImplementation(async (_m, _p, body) => {
+      if (failMode === "always") throw new Error("Save refused");
+      return { ...samplePolicy, ...(body as object) };
+    });
+    render(<AutonomousMaintenancePanel projectId="p1" initialPolicy={samplePolicy} initialJobs={sampleJobs} />);
+    await user.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Save refused");
+    await user.click(screen.getByRole("radio", { name: /Continuous/ }));
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(req).toHaveBeenCalledTimes(1);
+    const contDialog = screen.getByRole("alertdialog", { name: "Confirm continuous autonomous maintenance" });
+    expect(contDialog).toHaveTextContent(/charges apply/i);
+    await user.click(within(contDialog).getByRole("button", { name: "Cancel" }));
+    expect(req).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm continuous mode" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Save refused");
+    expect(req).toHaveBeenCalledTimes(2);
+
+    const costInput = screen.getByLabelText("Cost cap (cents)");
+    await user.clear(costInput);
+    await user.type(costInput, "2000");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(req).toHaveBeenCalledTimes(2);
+    const changedDialog = screen.getByRole("alertdialog", { name: "Confirm continuous autonomous maintenance" });
+    await user.click(within(changedDialog).getByRole("button", { name: "Cancel" }));
+
+    // Intervening failed non-continuous save clears continuous confirmation on Retry.
+    await user.click(screen.getByRole("radio", { name: /Autonomous/ }));
+    await user.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(req).toHaveBeenCalledTimes(3);
+    await user.click(screen.getByRole("radio", { name: /Continuous/ }));
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(req).toHaveBeenCalledTimes(3);
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm continuous mode" }));
+    expect(req).toHaveBeenCalledTimes(4);
+
+    // Intervening failed Pause & Revoke clears continuous confirmation on subsequent Save.
+    await user.click(screen.getByRole("button", { name: "Pause & Revoke" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm revoke" }));
+    expect(req).toHaveBeenCalledTimes(5);
+    await user.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(req).toHaveBeenCalledTimes(5);
+    failMode = "none";
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm continuous mode" }));
+    await waitFor(() => expect(req).toHaveBeenCalledTimes(6));
+    expect(await screen.findByText("Saved policy (continuous).")).toBeVisible();
+
+    // Validation errors clear stale statusMsg and block submit for time budget and continuous interval.
+    const timeInput = screen.getByLabelText("Time budget (s)");
+    await user.clear(timeInput);
+    await user.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Time budget \(s\) must be at least 1 second/);
+    expect(screen.queryByText("Saved policy (continuous).")).toBeNull();
+    expect(req).toHaveBeenCalledTimes(6);
+    await user.type(timeInput, "0");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Time budget \(s\) must be at least 1 second/);
+    expect(req).toHaveBeenCalledTimes(6);
+    await user.clear(timeInput);
+    await user.type(timeInput, "1200");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Saved policy (continuous).")).toBeVisible();
+    expect(req).toHaveBeenCalledTimes(7);
+
+    const intervalInput = screen.getByLabelText("Continuous interval (s)");
+    await user.clear(intervalInput);
+    await user.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Continuous interval \(s\) must be at least 1 second/);
+    expect(screen.queryByText("Saved policy (continuous).")).toBeNull();
+    expect(req).toHaveBeenCalledTimes(7);
+    await user.type(intervalInput, "0");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Continuous interval \(s\) must be at least 1 second/);
+    expect(req).toHaveBeenCalledTimes(7);
   });
 
   it("retries failed Revoke without falling back to Save and loads maintenance in while-away ReturnBriefing", async () => {
