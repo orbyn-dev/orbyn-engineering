@@ -222,6 +222,11 @@ describe("Engineering Futures UI — Maintenance, Immunity, and Future State Reh
       { action: "accept", digest: "sha256:88d1" },
     ));
 
+    await user.click(screen.getByRole("tab", { name: /Active \(2\)/ }));
+    const acceptedItem = within(screen.getByRole("list", { name: "Decided immunity rules" }))
+      .getByText(/imm-stale-owner-reply/)
+      .closest("li")!;
+    await user.click(within(acceptedItem).getByRole("button", { name: "Inspect diff" }));
     await user.click(screen.getByRole("button", { name: "Evaluate target" }));
     expect(await screen.findByText(/Evaluation cancelled — incomplete run is not a pass/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Accept rule" })).toBeDisabled();
