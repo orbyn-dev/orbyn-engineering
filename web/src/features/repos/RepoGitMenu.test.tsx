@@ -169,18 +169,22 @@ it("reviews with this repository's repo_id, once, and needs a note for requested
 });
 
 it("merges with this repository's repo_id, with the method and branch choice, and leaves the credits to the account setting", async () => {
+  useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "orbyn-engineering" } as never } });
+  const detail = vi.spyOn(pullsApi, "detail").mockResolvedValue({ head_sha: "abc", pull: pull(7) } as never);
   const merge = vi.spyOn(pullsApi, "threadMerge").mockResolvedValue(undefined);
   vi.spyOn(pullsApi, "refreshLinked").mockResolvedValue([]);
   const { user } = draw(withPull());
   await openMenu(user);
   await user.click(screen.getByRole("menuitem", { name: "Merge…" }));
   const dialog = await screen.findByRole("dialog", { name: "Merge pull request #7 in orbyn-planner" });
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Merge" })).toBeEnabled());
   await user.click(within(dialog).getByLabelText("Merge method"));
   await user.click(screen.getByRole("option", { name: "Rebase and merge" }));
   await user.click(within(dialog).getByRole("checkbox", { name: "Delete the branch" }));
   await user.dblClick(within(dialog).getByRole("button", { name: "Merge" }));
   await waitFor(() => expect(merge).toHaveBeenCalledTimes(1));
-  expect(merge).toHaveBeenCalledWith("thread-1", 7, { method: "rebase", auto: false, delete_branch: true, strip_credits: false }, "orbyn-planner");
+  expect(detail).toHaveBeenCalledWith("orbyn-engineering", 7, expect.any(AbortSignal), undefined, true, "orbyn-planner");
+  expect(merge).toHaveBeenCalledWith("thread-1", 7, { method: "rebase", auto: false, delete_branch: true, strip_credits: false, expected_head: "abc" }, "orbyn-planner");
 });
 
 it("leaves repo_id out of the review and merge of the primary repository", async () => {
@@ -196,11 +200,15 @@ it("leaves repo_id out of the review and merge of the primary repository", async
 });
 
 it("shows the service's refusal of a merge and keeps the dialog open", async () => {
+  useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "orbyn-engineering" } as never } });
+  vi.spyOn(pullsApi, "detail").mockResolvedValue({ head_sha: "abc", pull: pull(7) } as never);
   vi.spyOn(pullsApi, "threadMerge").mockRejectedValue(new ApiFailure("not_mergeable", "Checks are still running.", 409));
   const { user } = draw(withPull());
   await openMenu(user);
   await user.click(screen.getByRole("menuitem", { name: "Merge…" }));
-  await user.click(await screen.findByRole("button", { name: "Merge" }));
+  const mergeButton = await screen.findByRole("button", { name: "Merge" });
+  await waitFor(() => expect(mergeButton).toBeEnabled());
+  await user.click(mergeButton);
   expect(await screen.findByRole("alert")).toHaveTextContent("Checks are still running.");
 });
 
@@ -263,6 +271,11 @@ it("keeps the note but prevents replay after a partially delivered GitLab reposi
 });
 
 async function openMergeFor(repo: ThreadRepo = withPull()) {
+  useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "orbyn-engineering" } as never } });
+  const headSha = repo.pull_request && "head_sha" in repo.pull_request && typeof (repo.pull_request as { head_sha?: unknown }).head_sha === "string"
+    ? (repo.pull_request as { head_sha: string }).head_sha
+    : "abc";
+  vi.spyOn(pullsApi, "detail").mockResolvedValue({ head_sha: headSha, pull: repo.pull_request ?? pull(7) } as never);
   const merge = vi.spyOn(pullsApi, "threadMerge").mockResolvedValue(undefined);
   vi.spyOn(pullsApi, "refreshLinked").mockResolvedValue([]);
   setReposApi(createReposMock());
@@ -271,6 +284,7 @@ async function openMergeFor(repo: ThreadRepo = withPull()) {
   await openMenu(user, repo.name);
   await user.click(screen.getByRole("menuitem", { name: "Merge…" }));
   const dialog = await screen.findByRole("dialog", { name: `Merge pull request #${Number(repo.pull_request!.number)} in ${repo.name}` });
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Merge" })).toBeEnabled());
   await user.click(within(dialog).getByLabelText("Merge method"));
   await user.click(screen.getByRole("option", { name: "Rebase and merge" }));
   await user.click(within(dialog).getByRole("checkbox", { name: "Delete the branch" }));
@@ -292,13 +306,15 @@ it("invalidates pending merge confirmation and resets delete-branch when PR #7 i
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog", { name: /Merge pull request/ })).toBeNull();
   await waitFor(() => expect(screen.getByRole("button", { name: "Git actions for orbyn-planner" })).toHaveFocus());
+  vi.mocked(pullsApi.detail).mockResolvedValue({ head_sha: "def", pull: pull(8) } as never);
   await openMenu(user);
   await user.click(screen.getByRole("menuitem", { name: "Merge…" }));
   const freshDialog = await screen.findByRole("dialog", { name: "Merge pull request #8 in orbyn-planner" });
+  await waitFor(() => expect(within(freshDialog).getByRole("button", { name: "Merge" })).toBeEnabled());
   expect(within(freshDialog).getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
   await user.click(within(freshDialog).getByRole("button", { name: "Merge" }));
   await waitFor(() => expect(merge).toHaveBeenCalledTimes(1));
-  expect(merge).toHaveBeenCalledWith("thread-1", 8, { method: "squash", auto: false, delete_branch: false, strip_credits: false }, "orbyn-planner");
+  expect(merge).toHaveBeenCalledWith("thread-1", 8, { method: "squash", auto: false, delete_branch: false, strip_credits: false, expected_head: "def" }, "orbyn-planner");
 });
 
 it.each(["closed", "merged"] as const)("invalidates pending merge confirmation when PR #7 becomes %s", async (state) => {
