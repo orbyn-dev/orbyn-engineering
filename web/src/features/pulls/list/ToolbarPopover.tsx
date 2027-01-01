@@ -19,6 +19,7 @@ const DRAG_DISMISS_SPEED = 0.5;
 /** Release speed counts only the pointer moves this recent. */
 const SPEED_WINDOW_MS = 100;
 const TABBABLE = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]';
+let nextSheetId = 0;
 
 /** Downward px per ms over the pointer moves in the last 100ms before release; 0 if there were none. */
 function releaseSpeed(moves: { y: number; at: number }[], now: number): number {
@@ -71,11 +72,13 @@ export function ToolbarPopover({
   // A sheet owns one history entry, flagged `history.state.sheet`, pushed when it opens.
   // Back or an in-app navigation takes it off already; any other close pops it once.
   const entry = useRef<"none" | "pushed" | "popped">("none");
+  const sheetId = useRef(0);
   const ignorePop = useRef(false);
   const popEntry = () => {
     if (entry.current !== "pushed") return;
     entry.current = "popped";
-    if ((window.history.state as { sheet?: boolean } | null)?.sheet !== true) return;
+    const state = window.history.state as { sheet?: boolean; sheetId?: number } | null;
+    if (state?.sheet !== true || state.sheetId !== sheetId.current) return;
     ignorePop.current = true;
     window.history.back();
   };
@@ -230,7 +233,12 @@ export function ToolbarPopover({
     if (layout !== "sheet") return;
     // Strict mode runs this twice; the entry is pushed once.
     if (entry.current === "none") {
-      window.history.pushState({ ...(window.history.state as object | null), sheet: true }, "");
+      const id = ++nextSheetId;
+      sheetId.current = id;
+      const current = window.history.state as { sheet?: boolean } | null;
+      const nextState = { ...(current as object | null), sheet: true, sheetId: id };
+      if (current?.sheet === true) window.history.replaceState(nextState, "");
+      else window.history.pushState(nextState, "");
       entry.current = "pushed";
     }
     mounted.current = true;

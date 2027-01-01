@@ -1,14 +1,16 @@
-import { AppWindow, Archive, ArchiveRestore, Brain, CircleCheck, Clock, CloudUpload, Copy, Download, Ellipsis, EyeOff, FileText, GitBranch, GitCommitHorizontal, GitPullRequest, Info, ListChecks, MessageSquareOff, Network, Pencil, Shield, SquareTerminal, Trash2, X } from "lucide-react";
+import { AppWindow, Archive, ArchiveRestore, Brain, CircleCheck, CircleDot, Clock, CloudUpload, Copy, Download, Ellipsis, EyeOff, FileText, FolderGit2, GitBranch, GitCommitHorizontal, GitPullRequest, Info, ListChecks, MessageSquareOff, Network, Pencil, Shield, SquareTerminal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { setThreadChiefCommsMode, useCrewFlag, useCrewProfiles } from "../../crew";
 import { FamilyPanel } from "../../family";
+import { IssueList, useCachedThreadIssues } from "../../issues";
 import { GitActionDialog, PublishDialog } from "../../panels";
 import { ToolbarPopover, useThreadPullEntry, useThreadPulls } from "../../pulls";
-import { repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
+import { RepoList, plain as plainBranch, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
 import { SessionPlanDialog } from "../session-plan/SessionPlanDialog";
 import { api } from "../api";
 import { SCREEN_SHARE_PRIVACY_SHORTCUT, useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
 import { useAsync } from "../../../lib/useAsync";
+import { useLayoutWidth } from "../../../lib/useLayout";
 import { PLANS, type Plan } from "../../../product/git/plans";
 import { chipLabel } from "../../../product/pulls/labels";
 import { useAppMenu, useFocusCapture, useHoldAppMenu } from "../../../product/shell/appMenu";
@@ -58,12 +60,21 @@ export interface ThreadPhoneMenuActions {
   onOpenBranch?: () => void;
 }
 
-/** The thread's own menu at the right of its header: Session, Details, Terminal, Memory (when provided), phone Branch/Git/Pull requests (when provided), then Settle and Snooze, Rename, Copy folder path, Export transcript, Archive (or Unarchive), the App menu on Windows, and Delete thread. */
+export interface ThreadOverflowMenuActions {
+  branch: string | null;
+  git: boolean;
+  prs: boolean;
+  issues: boolean;
+  repos: boolean;
+}
+
+/** The thread's own menu at the right of its header: Session, Details, Terminal, Memory (when provided), phone/overflow header actions (when provided), then Settle and Snooze, Rename, Copy folder path, Export transcript, Archive (or Unarchive), the App menu on Windows, and Delete thread. */
 export function ThreadHeaderMenu({
   thread,
   bots,
   sessionHint,
   phoneActions,
+  overflowActions,
   chiefComms,
   onToggleDetails,
   onToggleTerminal,
@@ -73,6 +84,7 @@ export function ThreadHeaderMenu({
   bots?: readonly DelegatedBotSummary[];
   sessionHint?: string | null;
   phoneActions?: ThreadPhoneMenuActions;
+  overflowActions?: ThreadOverflowMenuActions;
   chiefComms?: ThreadChiefCommsMenuState;
   onToggleDetails?(): void;
   onToggleTerminal?(): void;
@@ -88,7 +100,7 @@ export function ThreadHeaderMenu({
   const [deleting, setDeleting] = useState(false);
   const [gitPlan, setGitPlan] = useState<Plan | null>(null);
   const [publishing, setPublishing] = useState(false);
-  const [pullsOpen, setPullsOpen] = useState(false);
+  const [popover, setPopover] = useState<{ kind: "pulls" | "issues" | "repos"; sheet: boolean } | null>(null);
   const [commsSaving, setCommsSaving] = useState(false);
   const [localComms, setLocalComms] = useState<ThreadBotsResponse | null>(null);
   const [, setModeVersion] = useState(0);
@@ -104,38 +116,47 @@ export function ThreadHeaderMenu({
   const threadIdRef = useRef(thread.id);
   threadIdRef.current = thread.id;
   const saveSeqRef = useRef(0);
+  const isPhone = useLayoutWidth() === "phone";
   const phoneEnabled = Boolean(phoneActions);
-  const phonePullsActive = phoneEnabled && (menu !== null || pullsOpen);
-  const phoneGitActive = menu !== null && phoneEnabled && !thread.active_run;
+  const overflowGit = phoneEnabled || Boolean(overflowActions?.git);
+  const overflowPulls = phoneEnabled || Boolean(overflowActions?.prs);
+  const overflowIssues = Boolean(overflowActions?.issues);
+  const overflowRepos = Boolean(overflowActions?.repos);
+  const pullsSyncActive = overflowPulls && (menu !== null || popover?.kind === "pulls");
+  const pullsRetain = pullsSyncActive || Boolean(overflowActions?.prs);
+  const menuGitActive = menu !== null && overflowGit && !thread.active_run;
   const { repos, settled: reposSettled, reload: reloadRepos } = useThreadRepos(
     thread.id,
     0,
-    phoneEnabled && (menu !== null || pullsOpen || gitPlan !== null || publishing),
+    overflowRepos || popover?.kind === "repos" || gitPlan !== null || publishing || ((overflowGit || overflowPulls) && (menu !== null || popover?.kind === "pulls")),
   );
   const choice = usePickedRepo(thread.id, repos, reloadRepos);
-  const branchKey = phoneGitActive
+  const branchKey = menuGitActive
     ? `git-branches:${thread.id}${choice.repoId === undefined ? "" : `:${choice.repoId}`}`
     : "git-branches:closed";
   const branches = useAsync(
     branchKey,
     (signal) => api.branches(thread.id, signal, ...(choice.repoId === undefined ? [] : [choice.repoId])),
-    { enabled: phoneGitActive, fresh: true },
+    { enabled: menuGitActive, fresh: true },
   );
+  const { items: cachedIssues } = useCachedThreadIssues(thread.id);
   const pullEntry = useThreadPullEntry(thread.id);
   const loadPulls = useThreadPulls((state) => state.load);
   const retainPulls = useThreadPulls((state) => state.retain);
   const syncPullRepos = useThreadPulls((state) => state.syncRepos);
   useEffect(() => {
-    if (!phonePullsActive) return undefined;
-    const release = retainPulls(thread.id);
-    void loadPulls({ id: thread.id, project_id: thread.project_id }, true);
-    return release;
-  }, [phonePullsActive, retainPulls, loadPulls, thread.id, thread.project_id]);
+    if (!pullsRetain) return undefined;
+    return retainPulls(thread.id);
+  }, [pullsRetain, retainPulls, thread.id]);
   useEffect(() => {
-    if (phonePullsActive && reposSettled) {
+    if (!pullsSyncActive) return;
+    void loadPulls({ id: thread.id, project_id: thread.project_id }, true);
+  }, [pullsSyncActive, loadPulls, thread.id, thread.project_id]);
+  useEffect(() => {
+    if (pullsSyncActive && reposSettled) {
       void syncPullRepos({ id: thread.id, project_id: thread.project_id }, repos);
     }
-  }, [phonePullsActive, reposSettled, repos, syncPullRepos, thread.id, thread.project_id]);
+  }, [pullsSyncActive, reposSettled, repos, syncPullRepos, thread.id, thread.project_id]);
 
   useEffect(() => subscribeThreadMode(() => setModeVersion((v) => v + 1)), []);
 
@@ -289,38 +310,28 @@ export function ThreadHeaderMenu({
       },
     ];
     const linkedPulls = pullEntry.pulls ?? [];
-    const pullHint = linkedPulls.length > 0 ? chipLabel(linkedPulls) : null;
-    const phoneItems: MenuItem[] = phoneActions
-      ? [
-          ...(phoneActions.branch
-            ? [{
-                label: "Branch",
-                icon: icon(GitBranch),
-                disabled: thread.active_run !== null,
-                title: thread.active_run !== null ? "Stop the running work first" : phoneActions.branch,
-                content: <span className="session-follow-menu">Branch<small>{phoneActions.branch}</small></span>,
-                onSelect: () => {
-                  if (phoneActions.onOpenBranch) phoneActions.onOpenBranch();
-                  else runHandlers("composer.branch");
-                },
-              }]
-            : []),
-          ...(!thread.active_run
-            ? [{
-                label: "Git…",
-                icon: icon(GitCommitHorizontal),
-                content: activeRepoName ? <span className="session-follow-menu">Git…<small>{activeRepoName}</small></span> : undefined,
-                children: gitChildren,
-              }]
-            : []),
-          {
-            label: "Pull requests",
-            icon: icon(GitPullRequest),
-            content: pullHint ? <span className="session-follow-menu">Pull requests<small>{pullHint}</small></span> : undefined,
-            onSelect: () => setPullsOpen(true),
-          },
-        ].map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item))
-      : [];
+    const pullFailed =
+      linkedPulls.length === 0 &&
+      (pullEntry.repos !== null ? pullEntry.failedRepos.length > 0 : pullEntry.pulls === null && pullEntry.failed);
+    const pullHint = pullFailed ? "Couldn’t load" : linkedPulls.length > 0 ? chipLabel(linkedPulls) : null;
+    const branchLabel = (choice.selected ? plainBranch(choice.selected.branch) : null) ?? phoneActions?.branch ?? overflowActions?.branch ?? null;
+    const issueHint = cachedIssues.length === 1 ? cachedIssues[0]!.display_key : `Issues ${cachedIssues.length}`;
+    const hint = (label: string, sub: string | null) => sub ? <span className="session-follow-menu">{label}<small>{sub}</small></span> : undefined;
+    const overflowItems: MenuItem[] = [
+      ...(overflowGit && branchLabel ? [{
+        label: "Branch", icon: icon(GitBranch), disabled: thread.active_run !== null,
+        title: thread.active_run !== null ? "Stop the running work first" : branchLabel,
+        content: hint("Branch", branchLabel),
+        onSelect: () => { if (phoneActions?.onOpenBranch) phoneActions.onOpenBranch(); else runHandlers("composer.branch"); },
+      }] : []),
+      ...(overflowGit && !thread.active_run ? [{ label: "Git…", icon: icon(GitCommitHorizontal), content: hint("Git…", activeRepoName), children: gitChildren }] : []),
+      ...(phoneEnabled || (overflowActions?.prs && (linkedPulls.length > 0 || pullFailed))
+        ? [{ label: "Pull requests", icon: icon(GitPullRequest), content: hint("Pull requests", pullHint), onSelect: () => setPopover({ kind: "pulls", sheet: isPhone || (phoneEnabled && !overflowActions) }) }] : []),
+      ...(overflowIssues && cachedIssues.length > 0
+        ? [{ label: "Issues", icon: icon(CircleDot), content: hint("Issues", issueHint), onSelect: () => setPopover({ kind: "issues", sheet: isPhone }) }] : []),
+      ...(overflowRepos && repos !== null && repos.length >= 2
+        ? [{ label: "Repositories", icon: icon(FolderGit2), content: hint("Repositories", `Repos ${repos.length}`), onSelect: () => setPopover({ kind: "repos", sheet: isPhone }) }] : []),
+    ].map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item));
     const leading: MenuItem[] = [
       { label: sessionLabel, icon: icon(crewPreview ? FileText : ListChecks), onSelect: () => setSession(true),
         content: sessionHint ? <span className="session-follow-menu">{sessionLabel}<small>{sessionHint}</small></span> : undefined },
@@ -349,7 +360,7 @@ export function ThreadHeaderMenu({
         shortcut: privacyShortcut,
         onSelect: () => togglePrivacyMode(),
       },
-      ...phoneItems,
+      ...overflowItems,
     ];
     return [
       ...leading,
@@ -384,6 +395,17 @@ export function ThreadHeaderMenu({
       },
     ];
   };
+  const menuAnchor = button.current?.querySelector("button") ?? button.current;
+  const popoverMeta = popover?.kind === "pulls" ? {
+    label: "Pull requests", title: "Pull requests", asSheet: popover.sheet, closeNow: !overflowPulls || (popover.sheet && !isPhone && !phoneEnabled),
+    render: (dismiss: () => void, asSheet: boolean) => <PullList thread={thread} sheet={asSheet} keepOpenWhenEmpty focusFirst onOpen={dismiss} />,
+  } : popover?.kind === "issues" ? {
+    label: "Issues", title: cachedIssues.length === 1 ? "Issue" : `${cachedIssues.length} linked issues`, asSheet: popover.sheet, closeNow: !overflowIssues || (popover.sheet && !isPhone),
+    render: (dismiss: () => void, asSheet: boolean) => menuAnchor ? <IssueList anchor={menuAnchor} thread={thread} sheet={asSheet} onOpen={dismiss} /> : null,
+  } : popover?.kind === "repos" && repos ? {
+    label: "Repositories", title: "Repositories", asSheet: popover.sheet, closeNow: !overflowRepos || (popover.sheet && !isPhone),
+    render: () => <RepoList thread={thread} repos={repos} reload={reloadRepos} />,
+  } : null;
   return (
     <div ref={button} className="menu-anchor">
       <IconButton
@@ -420,32 +442,38 @@ export function ThreadHeaderMenu({
         />
       ) : null}
       {publishing ? <PublishDialog thread={thread} onClose={() => setPublishing(false)} /> : null}
-      {pullsOpen && button.current ? (
+      {popoverMeta && menuAnchor ? (
         <ToolbarPopover
-          anchor={button.current.querySelector("button") ?? button.current}
+          key={popoverMeta.label}
+          anchor={menuAnchor}
           triggerLabel="Thread menu"
-          label="Pull requests"
-          layout="sheet"
+          label={popoverMeta.label}
+          layout={popoverMeta.asSheet ? "sheet" : "popover"}
           width={392}
-          closeNow={!phoneEnabled}
-          onClose={() => setPullsOpen(false)}
+          closeNow={popoverMeta.closeNow}
+          onClose={() => {
+            const closing = popover;
+            setPopover((cur) => (cur === closing ? null : cur));
+          }}
         >
-          {(dismiss) => (
-            <>
-              <div className="pulls-sheet-top" data-sheet-handle>
-                <span className="pulls-grab" aria-hidden />
-                <div className="pulls-sheet-head">
-                  <b>Pull requests</b>
-                  <IconButton label="Close" onClick={dismiss}>
-                    <X size={14} aria-hidden />
-                  </IconButton>
+          {(dismiss) =>
+            popoverMeta.asSheet ? (
+              <>
+                <div className="pulls-sheet-top" data-sheet-handle>
+                  <span className="pulls-grab" aria-hidden />
+                  <div className="pulls-sheet-head">
+                    <b>{popoverMeta.title}</b>
+                    <IconButton label="Close" onClick={dismiss}>
+                      <X size={14} aria-hidden />
+                    </IconButton>
+                  </div>
                 </div>
-              </div>
-              <div className="pulls-sheet-body">
-                <PullList thread={thread} sheet keepOpenWhenEmpty focusFirst onOpen={dismiss} />
-              </div>
-            </>
-          )}
+                <div className="pulls-sheet-body">{popoverMeta.render(dismiss, true)}</div>
+              </>
+            ) : (
+              popoverMeta.render(dismiss, false)
+            )
+          }
         </ToolbarPopover>
       ) : null}
       {renaming ? <RenameThreadDialog thread={thread} onClose={() => setRenaming(false)} /> : null}
