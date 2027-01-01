@@ -145,7 +145,9 @@ export function RepoGitMenu({ threadId, repo, primary: explicitPrimary, onChange
         <ActionDialog title={`Commit ${name}`} confirmLabel="Commit" disabled={text.trim() === ""} onClose={close}
           onConfirm={() => run({ kind: "commit", message: text.trim() })}>
           <Field label="Message">{(field) => <input {...field} data-dialog-focus className="dialog-field" value={text} onChange={(event) => setText(event.target.value)} />}</Field>
-          <p className="field-hint">Commits the changes in {name} only, on {plain(repo.branch)}.</p>
+          <p className="field-hint">
+            Stages and commits all changes across the entire {name} working tree on {plain(repo.branch)}, including unstaged changes and hidden files (from filters, caps, or turn views).
+          </p>
         </ActionDialog>
       ) : null}
       {open?.kind === "pull_request" ? (
