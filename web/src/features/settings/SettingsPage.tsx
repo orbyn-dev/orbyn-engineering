@@ -12,6 +12,7 @@ import { ArrowLeft, ChevronRight, Search, X } from "lucide-react";
 import { Component, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { useSettingsRowReveal, type RevealTarget } from "./nav/useSettingsRowReveal";
+import { revealStripItem, useSettingsFocusReveal } from "./nav/useSettingsFocusReveal";
 import { SettingsPanelList } from "./nav/SettingsPanelList";
 import { groups } from "./nav/settingsGroups";
 import { SidebarRail } from "../../product/shell/SidebarRail";
@@ -110,12 +111,14 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   const searchInput = useRef<HTMLInputElement>(null);
   const narrowSearchBtn = useRef<HTMLButtonElement>(null);
   const narrowStrip = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const pendingNoteDismissFocus = useRef(false);
   const focusSearch = useRef(false);
   const searchFocused = useRef(false);
   const restoreSearchFocus = useRef(false);
   const focusedNavTab = useRef<SettingsSection | null>(null);
+  const stripUserScrolled = useRef(false);
   const prevNarrow = useRef(narrow);
   const navId = useId();
   const narrowSearchId = useId();
@@ -251,6 +254,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   }, [section, addressRow, current]);
 
   useSettingsRowReveal(ref, target, current, FALLBACK_TARGETS);
+  useSettingsFocusReveal(scrollRef, narrow);
 
   // The section list scrolls on a short window, so the open section is kept in view.
   const searching = Boolean(query.trim());
@@ -279,17 +283,24 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     observer.observe(menu);
     return () => observer.disconnect();
   }, [searching, safeActiveSearchIndex, narrow, narrowSearchOpen]);
+  const revealStripTarget = (strip: HTMLElement) => {
+    const active = document.activeElement;
+    const link = (active instanceof HTMLElement && strip.contains(active) ? active : null)
+      ?? strip.querySelector<HTMLElement>('[aria-current="page"]');
+    if (link) revealStripItem(strip, link);
+  };
+  useLayoutEffect(() => {
+    stripUserScrolled.current = false;
+    if (!narrow) return;
+    const strip = narrowStrip.current;
+    if (strip) revealStripTarget(strip);
+    updateStripScroll();
+  }, [current, narrow, updateStripScroll]);
   useEffect(() => {
-    if (narrow) {
-      const strip = narrowStrip.current;
-      strip?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-      updateStripScroll();
-      return;
-    }
-    if (searching) return;
+    if (narrow || searching) return;
     const nav = ref.current?.querySelector<HTMLElement>(".settings-nav");
     nav?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [current, searching, narrow, updateStripScroll]);
+  }, [current, searching, narrow]);
   useEffect(() => {
     if (!narrow) {
       setStripCanScrollLeft(false);
@@ -298,7 +309,11 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     }
     const strip = narrowStrip.current;
     if (!strip || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateStripScroll);
+    const syncStrip = () => {
+      if (!stripUserScrolled.current) revealStripTarget(strip);
+      updateStripScroll();
+    };
+    const observer = new ResizeObserver(syncStrip);
     observer.observe(strip);
     updateStripScroll();
     return () => observer.disconnect();
@@ -385,12 +400,12 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     </div>
   );
 
-  const navFocusHandlers = (scroll: ScrollIntoViewOptions) => ({
+  const navFocusHandlers = (revealTarget: (item: HTMLElement) => void) => ({
     onFocus: (event: FocusEvent<HTMLElement>) => {
       if (!(event.target instanceof HTMLElement)) return;
       const tab = event.target.dataset.settingsTab as SettingsSection | undefined;
       if (tab) focusedNavTab.current = tab;
-      event.target.scrollIntoView?.(scroll);
+      revealTarget(event.target);
     },
     onBlur: (event: FocusEvent<HTMLElement>) => {
       const related = event.relatedTarget as Node | null;
@@ -419,7 +434,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
             id={navId}
             className="settings-nav"
             aria-label="Settings sections"
-            {...navFocusHandlers({ block: "nearest" })}
+            {...navFocusHandlers((item) => item.scrollIntoView?.({ block: "nearest" }))}
           >
             <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
               hrefOf={(entry) => routeHref(sectionRoute(entry))}
@@ -452,7 +467,13 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
                 data-scroll-left={stripCanScrollLeft ? "true" : undefined}
                 data-scroll-right={stripCanScrollRight ? "true" : undefined}
                 onScroll={updateStripScroll}
-                {...navFocusHandlers({ inline: "nearest", block: "nearest" })}
+                onWheel={() => { stripUserScrolled.current = true; }}
+                onTouchMove={() => { stripUserScrolled.current = true; }}
+                {...navFocusHandlers((item) => {
+                  stripUserScrolled.current = false;
+                  if (narrowStrip.current) revealStripItem(narrowStrip.current, item);
+                  updateStripScroll();
+                })}
               >
                 <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
                   hrefOf={(entry) => routeHref(sectionRoute(entry))}
@@ -498,7 +519,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
         <header className="settings-head">
           <h1 ref={titleRef} className="settings-title" tabIndex={-1} data-page-title>{labels[current]}</h1>
         </header>
-        <div className="settings-scroll">
+        <div ref={scrollRef} className="settings-scroll">
           <div className="settings-body">
             {note && dismissed !== note.key ? (
               <div className="settings-note" role="status">
