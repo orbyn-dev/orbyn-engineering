@@ -494,6 +494,8 @@ describe("extended instance editor fields", () => {
     });
 
     await user.click(within(dialog).getByRole("button", { name: "Remove secret OPENAI_API_KEY" }));
+    expect(wireWrites().filter((call) => call.method === "DELETE")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Remove secret" }));
     await waitFor(() => expect(within(dialog).queryByText("OPENAI_API_KEY")).toBeNull());
     expect(wireWrites()).toContainEqual({
       method: "DELETE",
