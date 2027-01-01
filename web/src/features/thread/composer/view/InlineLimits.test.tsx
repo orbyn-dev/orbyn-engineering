@@ -114,6 +114,7 @@ it("closes InlineLimits and StashDrawer on Escape restoring opener focus and foc
   const entries = [{ id: "a", text: "first prompt", at: "" }, { id: "b", text: "second prompt", at: "" }];
   const stashView = render(<StashDrawer entries={entries} onRestore={() => undefined} onDelete={() => undefined} onClose={closeStash} />);
   await user.click(screen.getByRole("button", { name: "Delete stash: first prompt" }));
+  await user.click(screen.getByRole("button", { name: "Confirm delete stash: first prompt" }));
   stashView.rerender(<StashDrawer entries={[entries[1]!]} onRestore={() => undefined} onDelete={() => undefined} onClose={closeStash} />);
   expect(screen.getByRole("button", { name: "second prompt" })).toHaveFocus();
   await user.keyboard("{Escape}");
