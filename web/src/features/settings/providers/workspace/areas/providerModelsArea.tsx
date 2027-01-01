@@ -80,8 +80,15 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
   const visibility = useModelListPreferences();
   const hidden = visibility.hidden;
   const order = visibility.order;
-  const [modelId, setModelId] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [addingByAccount, setAddingByAccount] = useState<Record<string, boolean>>({});
+  const draftEditGenRef = useRef<Record<string, number>>({});
+  const modelId = drafts[account.id] ?? "";
+  const adding = addingByAccount[account.id] ?? false;
+  const setAccountDraft = (targetAccountId: string, value: string) => {
+    draftEditGenRef.current[targetAccountId] = (draftEditGenRef.current[targetAccountId] ?? 0) + 1;
+    setDrafts((current) => (current[targetAccountId] === value ? current : { ...current, [targetAccountId]: value }));
+  };
   const saveFavorites = useModelStore((state) => state.saveFavorites);
   const [favouriteError, setFavouriteError] = useState<{ modelId: string; message: string } | null>(null);
   const [savingFavourite, setSavingFavourite] = useState<string | null>(null);
@@ -217,12 +224,24 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
     }
   };
   const addCustom = async () => {
-    const id = modelId.trim();
-    if (!id || custom.disabled || adding) return;
-    setAdding(true);
-    const saved = await custom.add(id, id);
-    setAdding(false);
-    if (saved) setModelId("");
+    const targetAccountId = account.id;
+    const id = (drafts[targetAccountId] ?? "").trim();
+    if (!id || custom.disabled || addingByAccount[targetAccountId]) return;
+    const submittedGen = draftEditGenRef.current[targetAccountId] ?? 0;
+    setAddingByAccount((current) => ({ ...current, [targetAccountId]: true }));
+    try {
+      const saved = await custom.add(id, id);
+      if (saved && (draftEditGenRef.current[targetAccountId] ?? 0) === submittedGen) {
+        setDrafts((current) => (current[targetAccountId] === "" ? current : { ...current, [targetAccountId]: "" }));
+      }
+    } finally {
+      setAddingByAccount((current) => {
+        if (!current[targetAccountId]) return current;
+        const next = { ...current };
+        delete next[targetAccountId];
+        return next;
+      });
+    }
   };
 
   return (
@@ -264,7 +283,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
           </p>
         </Callout>
       ) : null}
-      {list.length > 0 || staleModel ? (
+      {list.length > 0 || staleModel || staleFavouriteRows.length > 0 ? (
         <div className="pw-table-wrap">
           <table ref={tableRef} className="pw-table pw-models-table" aria-label={`Models for ${accountName}`}>
             <thead>
@@ -445,7 +464,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
             value={modelId}
             spellCheck={false}
             placeholder="atlas-custom-1"
-            onChange={(event) => setModelId(event.target.value)}
+            onChange={(event) => setAccountDraft(account.id, event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void addCustom(); } }}
           />
         </label>

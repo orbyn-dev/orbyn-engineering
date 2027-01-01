@@ -28,6 +28,19 @@ const started = new Set<string>();
 /** Revalidations per engine, kept apart from loads so an event never makes a load lose its turn. */
 const revisions = new Map<string, number>();
 const generations = new Map<string, number>();
+/** Favourite mutations per engine so an earlier in-flight list refresh never rolls back newer favourites. */
+const favoriteVersions = new Map<string, number>();
+const favoriteSaveSeqs = new Map<string, number>();
+
+function preserveNewerFavorites(
+  current: EngineModels | undefined,
+  incoming: EngineModels,
+  engine: string,
+  favAt: number,
+): EngineModels {
+  if (!current || (favoriteVersions.get(engine) ?? 0) === favAt) return incoming;
+  return { ...incoming, favorites: current.favorites };
+}
 
 /** Engine model lists. The service keeps a good answer for five minutes. */
 export const useModelStore = create<ModelState>((set, get) => ({
@@ -39,7 +52,11 @@ export const useModelStore = create<ModelState>((set, get) => ({
     await get().load(engine, true);
   },
   async saveFavorites(engine, favorites) {
+    const saveSeq = (favoriteSaveSeqs.get(engine) ?? 0) + 1;
+    favoriteSaveSeqs.set(engine, saveSeq);
     const result = await api.setModelFavorites(engine, [...favorites]);
+    if (favoriteSaveSeqs.get(engine) !== saveSeq) return;
+    favoriteVersions.set(engine, (favoriteVersions.get(engine) ?? 0) + 1);
     const read = readFavouritesReadback(result, favorites);
     set((state) => {
       const current = state.byEngine[engine];
@@ -60,6 +77,7 @@ export const useModelStore = create<ModelState>((set, get) => ({
         // A read the person or the first open started owns the list while it runs; this one would only cut it short.
         if (get().loading[id]) return;
         const loadedAt = generations.get(id) ?? 0;
+        const favAt = favoriteVersions.get(id) ?? 0;
         const mine = (revisions.get(id) ?? 0) + 1;
         revisions.set(id, mine);
         try {
@@ -67,7 +85,7 @@ export const useModelStore = create<ModelState>((set, get) => ({
           // A load that began meanwhile has the newer answer, and a newer revalidation supersedes this one.
           if (generations.get(id) !== loadedAt || revisions.get(id) !== mine || models.error) return;
           set((state) => ({
-            byEngine: { ...state.byEngine, [id]: models },
+            byEngine: { ...state.byEngine, [id]: preserveNewerFavorites(state.byEngine[id], models, id, favAt) },
             errors: { ...state.errors, [id]: null },
             labels: rememberModelLabels(state.labels, id, models.models),
           }));
@@ -82,12 +100,13 @@ export const useModelStore = create<ModelState>((set, get) => ({
     started.add(engine);
     const generation = (generations.get(engine) ?? 0) + 1;
     generations.set(engine, generation);
+    const favAt = favoriteVersions.get(engine) ?? 0;
     set((state) => ({ loading: { ...state.loading, [engine]: true }, errors: { ...state.errors, [engine]: null } }));
     try {
       const models = await api.models(engine, undefined, refresh);
       if (generations.get(engine) !== generation) return;
       set((state) => ({
-        byEngine: { ...state.byEngine, [engine]: models },
+        byEngine: { ...state.byEngine, [engine]: preserveNewerFavorites(state.byEngine[engine], models, engine, favAt) },
         errors: { ...state.errors, [engine]: models.error },
         labels: rememberModelLabels(state.labels, engine, models.models),
       }));
