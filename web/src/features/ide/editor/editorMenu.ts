@@ -1,11 +1,11 @@
 import { selectAll } from "@codemirror/commands";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import { canSendPersonKey } from "../../../api/personKey";
 import { isMacClient } from "../../../lib/platform";
 import { useUi } from "../../../product/state/ui";
 import type { ContextMenuSection } from "../../../ui/native";
-import { detectDefaultBreak, type LineBreak } from "./lineEndings";
+import { detectDefaultBreak, normalizeLineBreaks, type LineBreak } from "./lineEndings";
 
 export const LARGE_FILE_BYTES = 500 * 1024;
 export const MINIFIED_LINE_CHARS = 10_000;
@@ -120,6 +120,78 @@ export async function copyTextToClipboard(text: string, toast?: string): Promise
   }
 }
 
+async function readTextFromClipboard(): Promise<string | null> {
+  const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+  if (!clipboard?.readText) return null;
+  try {
+    return await clipboard.readText();
+  } catch {
+    return null;
+  }
+}
+
+interface ClipboardMutationSnapshot {
+  view: EditorView;
+  doc: EditorView["state"]["doc"];
+  selection: EditorView["state"]["selection"];
+  initialActive: Element | null;
+  hadEditorFocus: boolean;
+  opToken: number;
+  canMutate?: () => boolean;
+}
+
+const activeClipboardOps = new WeakMap<EditorView, number>();
+
+function isViewWritable(view: EditorView, canMutate?: () => boolean): boolean {
+  if (!view.dom.isConnected || view.composing || view.compositionStarted) return false;
+  if (view.state.readOnly || !view.state.facet(EditorView.editable)) return false;
+  if (view.dom.closest("[inert], [hidden]")) return false;
+  if (canMutate && !canMutate()) return false;
+  return true;
+}
+
+function captureClipboardSnapshot(
+  view: EditorView,
+  canMutate?: () => boolean,
+): ClipboardMutationSnapshot | null {
+  if (!isViewWritable(view, canMutate)) return null;
+  const ownerDoc = view.dom.ownerDocument;
+  const initialActive = ownerDoc.activeElement;
+  const hadEditorFocus = view.contentDOM.contains(initialActive);
+  if (
+    !hadEditorFocus &&
+    initialActive &&
+    initialActive !== ownerDoc.body &&
+    initialActive !== ownerDoc.documentElement
+  ) {
+    return null;
+  }
+  const opToken = (activeClipboardOps.get(view) ?? 0) + 1;
+  activeClipboardOps.set(view, opToken);
+  return {
+    view,
+    doc: view.state.doc,
+    selection: view.state.selection,
+    initialActive,
+    hadEditorFocus,
+    opToken,
+    canMutate,
+  };
+}
+
+function matchesClipboardSnapshot(snapshot: ClipboardMutationSnapshot): boolean {
+  const { view, doc, selection, initialActive, hadEditorFocus, opToken, canMutate } = snapshot;
+  if (activeClipboardOps.get(view) !== opToken) return false;
+  if (!isViewWritable(view, canMutate)) return false;
+  if (view.state.doc !== doc) return false;
+  if (!view.state.selection.eq(selection)) return false;
+  const active = view.dom.ownerDocument.activeElement;
+  if (hadEditorFocus) {
+    return view.contentDOM.contains(active);
+  }
+  return active === initialActive;
+}
+
 export interface EditorSelectionRange {
   line: number;
   end: number;
@@ -131,6 +203,7 @@ export interface EditorMenuOptions {
   path: string;
   cwd?: string;
   locked: boolean;
+  canMutate?: () => boolean;
   onRevealInFinder?: (path: string) => void;
   onSendSelection?: (selection: EditorSelectionRange) => void;
 }
@@ -153,13 +226,13 @@ export function buildEditorMenuSections({
   path,
   cwd,
   locked,
+  canMutate,
   onRevealInFinder,
   onSendSelection,
 }: EditorMenuOptions): ContextMenuSection[] {
   const mac = isMacClient();
   const mod = (key: string) => (mac ? `⌘${key}` : `Ctrl+${key}`);
   const { from, to, empty } = view.state.selection.main;
-  const selectedText = empty ? "" : view.state.sliceDoc(from, to);
   const selectionRange: EditorSelectionRange | null = empty
     ? null
     : {
@@ -179,13 +252,18 @@ export function buildEditorMenuSections({
           shortcut: mod("X"),
           disabled: locked || empty,
           onSelect: () => {
-            if (locked || empty) return;
-            void copyTextToClipboard(selectedText).then((copied) => {
-              if (!copied || !view.dom.isConnected || view.state.readOnly) return;
-              const live = view.state.selection.main;
-              if (live.empty) return;
-              view.dispatch({ changes: { from: live.from, to: live.to, insert: "" }, selection: { anchor: live.from } });
-              view.focus();
+            if (locked) return;
+            const snapshot = captureClipboardSnapshot(view, canMutate);
+            if (!snapshot || snapshot.selection.main.empty) return;
+            const { from: cutFrom, to: cutTo } = snapshot.selection.main;
+            const textToCopy = snapshot.doc.sliceString(cutFrom, cutTo);
+            void copyTextToClipboard(textToCopy).then((copied) => {
+              if (!copied || !matchesClipboardSnapshot(snapshot)) return;
+              snapshot.view.dispatch({
+                changes: { from: cutFrom, to: cutTo, insert: "" },
+                selection: { anchor: cutFrom },
+              });
+              if (snapshot.hadEditorFocus) snapshot.view.focus();
             });
           },
         },
@@ -195,8 +273,9 @@ export function buildEditorMenuSections({
           shortcut: mod("C"),
           disabled: empty,
           onSelect: () => {
-            if (empty) return;
-            void copyTextToClipboard(selectedText);
+            const { from: copyFrom, to: copyTo, empty: copyEmpty } = view.state.selection.main;
+            if (copyEmpty) return;
+            void copyTextToClipboard(view.state.sliceDoc(copyFrom, copyTo));
             view.focus();
           },
         },
@@ -206,16 +285,19 @@ export function buildEditorMenuSections({
           shortcut: mod("V"),
           disabled: locked,
           onSelect: () => {
-            if (locked || !navigator.clipboard?.readText) return;
-            void navigator.clipboard.readText().then((clip) => {
-              if (!clip || !view.dom.isConnected || view.state.readOnly) return;
-              const range = view.state.selection.main;
-              view.dispatch({
-                changes: { from: range.from, to: range.to, insert: clip },
-                selection: { anchor: range.from + clip.length },
+            if (locked) return;
+            const snapshot = captureClipboardSnapshot(view, canMutate);
+            if (!snapshot) return;
+            void readTextFromClipboard().then((clip) => {
+              if (!clip || !matchesClipboardSnapshot(snapshot)) return;
+              const { from: pasteFrom, to: pasteTo } = snapshot.selection.main;
+              const insertedLength = normalizeLineBreaks(clip).length;
+              snapshot.view.dispatch({
+                changes: { from: pasteFrom, to: pasteTo, insert: clip },
+                selection: { anchor: pasteFrom + insertedLength },
               });
-              view.focus();
-            }).catch(() => undefined);
+              if (snapshot.hadEditorFocus) snapshot.view.focus();
+            });
           },
         },
         {
