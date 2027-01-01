@@ -196,6 +196,7 @@ pub enum PreferenceEdit {
     AddProjectScript { script: ProjectScript },
     UpdateProjectScript { name: String, script: ProjectScript },
     RemoveProjectScript { name: String },
+    SetDisabledEngine { engine: String, disabled: bool },
 }
 }
 

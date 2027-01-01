@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../../api/client";
 import { listProviders, queryPreferences, updatePreferences } from "../api";
 import type { ProviderEntry } from "../../../generated/ProviderEntry";
@@ -7,6 +7,7 @@ import type { ProviderList } from "../../../generated/ProviderList";
 import { GROUPS, LABEL_TEXT, type PlaceKey, type VisibleProviderLabel } from "./providerLabels";
 import type { EngineStatus } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
+import type { ScopedPreferenceRow } from "../../../generated/ScopedPreferenceRow";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -20,33 +21,93 @@ import { hasProviderDetail } from "./providerDetailFamily";
 
 const KEY = "disabled_engines";
 
+export type ProviderUseState = { state: "on" | "off" | "mixed" | "unknown"; enabledCount: number; totalCount: number };
+
+export function providerUseState(row: ScopedPreferenceRow | undefined, id: string): ProviderUseState {
+  if (!row) return { state: "unknown", enabledCount: 0, totalCount: 0 };
+  const bad = (v: unknown) => !Array.isArray(v) || v.some((e) => typeof e !== "string");
+  if (row.members.length > 0) {
+    const total = row.members.length;
+    if (row.members.some((m) => bad(m.view.value))) return { state: "unknown", enabledCount: 0, totalCount: total };
+    const offCount = row.members.filter((m) => (m.view.value as string[]).includes(id)).length;
+    return { state: offCount === total ? "off" : offCount === 0 ? "on" : "mixed", enabledCount: total - offCount, totalCount: total };
+  }
+  if (row.mixed || bad(row.value)) return { state: "unknown", enabledCount: 0, totalCount: 0 };
+  const off = (row.value as string[]).includes(id);
+  return { state: off ? "off" : "on", enabledCount: off ? 0 : 1, totalCount: 1 };
+}
+
 /** Which providers new threads may use here: the list holds the ones turned off. */
 export function useProvidersInUse() {
   const scope = useSettingsScope();
   const query = scope?.active ? scope.query : {};
-  const list = useAsync(JSON.stringify(["in-use", query]), (signal) =>
-    queryPreferences({ scope: query, keys: [KEY] }, signal), { keep: true });
+  const scopeKey = JSON.stringify(query);
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const list = useAsync(`in-use:${scopeKey}`, (signal) => queryPreferences({ scope: query, keys: [KEY] }, signal), { keep: true });
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
-  const row = list.data?.rows.find((entry) => entry.key === KEY);
+  const lastEdit = useRef<PreferenceEdit | null>(null);
+  const lastConflict = useRef(false);
+  useEffect(() => { setError(null); lastEdit.current = null; lastConflict.current = false; }, [scopeKey]);
+  const loadError = list.error?.message ?? null;
+  const row = list.error ? undefined : list.data?.rows.find((entry) => entry.key === KEY);
   const off = Array.isArray(row?.value) ? row.value.filter((id): id is string => typeof id === "string") : [];
-  const blocked = !row || list.refreshing || scope?.loading === true || scope?.catalog?.selection.kind === "unavailable";
+  const blocked = !row || Boolean(list.error) || list.refreshing || scope?.loading === true || scope?.catalog?.selection.kind === "unavailable";
+  const reload = () => { setError(null); lastEdit.current = null; lastConflict.current = false; return list.reload(); };
   const write = async (edit: PreferenceEdit) => {
     if (!row || !list.data || pending.current || blocked) return;
-    pending.current = true;
-    setError(null);
+    const sentScope = scopeKey;
+    pending.current = true; lastEdit.current = edit; lastConflict.current = false; setError(null);
     try {
-      await updatePreferences({ scope: query, membership_version: list.data.catalog.version,
-        if_match: { [KEY]: row.revision }, edits: { [KEY]: edit } });
-      useUi.getState().bumpPreferencesRevision();
-      list.reload();
-    } catch (failure) { setError(toFailure(failure).message); } finally { pending.current = false; }
+      await updatePreferences({ scope: query, membership_version: list.data.catalog.version, if_match: { [KEY]: row.revision }, edits: { [KEY]: edit } });
+      if (scopeKeyRef.current !== sentScope) return;
+      lastEdit.current = null; useUi.getState().bumpPreferencesRevision(); list.reload();
+    } catch (failure) {
+      if (scopeKeyRef.current !== sentScope) return;
+      const parsed = toFailure(failure);
+      lastConflict.current = parsed.code === "settings_conflict" || parsed.status === 409;
+      setError(parsed.message);
+    } finally { pending.current = false; }
   };
-  const set = (id: string, on: boolean) => {
-    const base = row?.mixed ? [] : off;
-    return write({ op: "set", value: on ? base.filter((entry) => entry !== id) : [...new Set([...base, id])] });
-  };
-  return { row, off, blocked, error, set, reset: (ids: string[]) => write({ op: "reset_overrides", project_ids: ids }), reload: list.reload, scope };
+  const set = (id: string, on: boolean) => row?.mixed
+    ? write({ op: "set_disabled_engine", engine: id, disabled: !on })
+    : write({ op: "set", value: on ? off.filter((entry) => entry !== id) : [...new Set([...off, id])] });
+  const retry = () => lastEdit.current && !lastConflict.current && !blocked ? write(lastEdit.current) : reload();
+  return { row, off, blocked, error, loadError, stateOf: (id: string) => providerUseState(row, id), set, retry, reset: (ids: string[]) => write({ op: "reset_overrides", project_ids: ids }), reload, scope };
+}
+
+export function ProviderUseControl({ id, name, inUse, disabled = false }: {
+  id: string; name: string; inUse: ReturnType<typeof useProvidersInUse>; disabled?: boolean;
+}) {
+  const descId = useId(), wrapRef = useRef<HTMLSpanElement | null>(null), restoreRef = useRef(false);
+  const { state, enabledCount, totalCount } = inUse.stateOf(id);
+  const label = `Use ${name}`, isDisabled = disabled || inUse.blocked;
+  useLayoutEffect(() => {
+    if (inUse.error) { restoreRef.current = false; return; }
+    if (state !== "mixed" && restoreRef.current) {
+      restoreRef.current = false;
+      const active = document.activeElement;
+      if (!active || active === document.body || active === document.documentElement) wrapRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    }
+  }, [state, inUse.error]);
+  if (state === "mixed") {
+    return (
+      <span ref={wrapRef} className="pw-use-mixed" data-disabled={isDisabled ? "true" : undefined}>
+        <button type="button" role="checkbox" aria-checked="mixed" aria-label={label} aria-describedby={descId} disabled={isDisabled} className="native-toggle-track" data-checked="mixed"
+          onClick={(e) => { if (document.activeElement === e.currentTarget) restoreRef.current = true; void inUse.set(id, true); }}>
+          <span className="native-toggle-thumb" aria-hidden="true" />
+        </button>
+        <span id={descId} className="pw-use-mixed-label">Mixed<span className="sr-only"> ({enabledCount} of {totalCount} projects)</span></span>
+      </span>
+    );
+  }
+  return <span ref={wrapRef}><ToggleSwitch checked={state === "on"} onChange={(checked) => void inUse.set(id, checked)} label={label} disabled={isDisabled || state === "unknown"} hideLabel /></span>;
+}
+
+export function ProviderUseAlert({ inUse }: { inUse: ReturnType<typeof useProvidersInUse> }) {
+  const message = inUse.loadError ?? inUse.error;
+  return message ? <p className="pw-error pw-use-alert" role="alert"><span>{message}</span> <NativeButton size="sm" onClick={() => void (inUse.loadError ? inUse.reload() : inUse.retry())}>Retry</NativeButton></p> : null;
 }
 
 /** The status cell: what the person has to do, else that the provider is ready. A listed engine that was not found says so through its label. */
@@ -151,31 +212,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
       : null;
     const statusNode = <Status engine={engine} labelled={entry?.labels.includes("not_found") ?? false} entry={entry} />;
     const labelsNode = <Labels entry={entry} showsCantStart={engine.installed} />;
-    const switchLabel = `Use ${accessibleName}`;
-    const inUseSwitch = row ? (
-      row.mixed ? (
-        <button
-          type="button"
-          role="switch"
-          aria-label={switchLabel}
-          aria-checked="mixed"
-          disabled={inUse.blocked}
-          className="native-toggle-track"
-          data-checked="mixed"
-          onClick={() => void inUse.set(engine.id, true)}
-        >
-          <span className="native-toggle-thumb" aria-hidden="true" />
-        </button>
-      ) : (
-        <ToggleSwitch
-          checked={!inUse.off.includes(engine.id)}
-          onChange={(checked) => void inUse.set(engine.id, checked)}
-          label={switchLabel}
-          disabled={inUse.blocked}
-          hideLabel
-        />
-      )
-    ) : null;
+    const inUseSwitch = row ? <ProviderUseControl id={engine.id} name={accessibleName} inUse={inUse} /> : null;
     return (
       <div key={engine.id} role="row" className={openable ? "set-tr set-tr-open" : "set-tr"} onClick={openable ? () => onOpen(engine.id) : undefined}>
         <span role="cell">
@@ -248,7 +285,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
         ?? { id: engine.id, name: engine.name, group: engine.installed ? "in_use" : "not_found", labels: engine.installed ? [] : ["not_found"], registered: true, openable: true } satisfies ProviderEntry;
       if (entry.group === "planned") continue;
       const startable = entry.group === "in_use" || entry.group === "found" || entry.group === "more";
-      const place: PlaceKey = startable ? (!row?.mixed && inUse.off.includes(engine.id) ? (entry.group === "more" ? "more" : "found") : "in_use") : entry.group;
+      const place: PlaceKey = startable ? (inUse.stateOf(engine.id).state === "off" ? (entry.group === "more" ? "more" : "found") : "in_use") : entry.group;
       rows.push({ place, node: engineRow(engine, entry) });
     }
     for (const entry of catalog.providers) {
@@ -272,7 +309,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
           </div>
         )) : engines.map((engine) => engineRow(engine))}
       </div>
-      {inUse.error ? <p className="field-error" role="alert">{inUse.error} <NativeButton size="sm" onClick={inUse.reload}>Reload</NativeButton></p> : null}
+      {(inUse.loadError || inUse.error) ? <p className="field-error" role="alert">{inUse.loadError ?? inUse.error} <NativeButton size="sm" onClick={() => void (inUse.loadError ? inUse.reload() : inUse.retry())}>Retry</NativeButton></p> : null}
       {removing ? (
         <ConfirmDialog
           title={`Remove ${removing.name}?`}

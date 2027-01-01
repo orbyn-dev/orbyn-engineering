@@ -21,7 +21,7 @@ use crate::util::sha256_hex;
 const MAX_KEYS: usize = 128;
 const MAX_VALUE_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
-type Files = BTreeMap<String, ProjectFileView>;
+pub(super) type Files = BTreeMap<String, ProjectFileView>;
 
 fn read_targets(targets: Vec<(String, PathBuf)>) -> Files {
     targets
@@ -242,7 +242,7 @@ pub(super) fn prepare_write(
     }
 }
 
-fn set_value(
+pub(super) fn set_value(
     snapshot: &SettingsSnapshot,
     files: &Files,
     key: &str,
@@ -281,7 +281,7 @@ fn set_value(
 
 /// Targeted action edits derive a separate list from each checkout's effective
 /// value, so an append to Mixed settings cannot replace another member's actions.
-fn script_value(
+pub(super) fn script_value(
     snapshot: &SettingsSnapshot,
     files: &Files,
     key: &str,
@@ -560,15 +560,11 @@ impl Core {
                     | PreferenceEdit::AddProjectScript { .. }
                     | PreferenceEdit::UpdateProjectScript { .. }
                     | PreferenceEdit::RemoveProjectScript { .. }
+                    | PreferenceEdit::SetDisabledEngine { .. }
                     | PreferenceEdit::Inherit {} => {
                         for &s in &targets {
-                            let val = match edit {
-                                PreferenceEdit::Set { value } => {
-                                    Some(set_value(snapshot, &files, key, s, value)?)
-                                }
-                                PreferenceEdit::Inherit {} => None,
-                                _ => Some(script_value(snapshot, &files, key, s, edit)?),
-                            };
+                            let val =
+                                super::core::scoped_edit_value(snapshot, &files, key, s, edit)?;
                             prepare_write(&mut writes, key, s, val.as_ref());
                         }
                     }

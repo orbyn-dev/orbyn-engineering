@@ -3,8 +3,10 @@ import type { EarlierMessage } from "../../src/generated/EarlierMessage.ts";
 import type { EarlierPage } from "../../src/generated/EarlierPage.ts";
 import type { ThreadFamily } from "../../src/generated/ThreadFamily.ts";
 import type { Thread } from "../../src/generated/Thread.ts";
+import type { PreferenceEdit } from "../../src/generated/PreferenceEdit.ts";
 import type { ProjectScopeCatalog } from "../../src/generated/ProjectScopeCatalog.ts";
 import type { ProjectScopesQuery } from "../../src/generated/ProjectScopesQuery.ts";
+import type { ScopedPreferenceRow } from "../../src/generated/ScopedPreferenceRow.ts";
 import type { ScopedPreferencesResult } from "../../src/generated/ScopedPreferencesResult.ts";
 import * as fixtures from "../fixtures.ts";
 import { projectPreferenceKeys } from "../preferenceCatalog.ts";
@@ -265,4 +267,17 @@ export function earlierMessages(thread: Thread, before: string | null): MockResp
     messages: (older ? PROVIDER_EARLIER_OLDER : PROVIDER_EARLIER_LATEST).map((message) => ({ ...message })),
   };
   return { status: 200, body: page };
+}
+
+export function applyDisabledEngineEdit(ctx: MockContext, row: ScopedPreferenceRow, edit: Extract<PreferenceEdit, { op: "set_disabled_engine" }>, targets: (string | null)[]): MockResponse | null {
+  if (row.key !== "disabled_engines" || typeof edit.engine !== "string" || typeof edit.disabled !== "boolean" || edit.engine.trim() === "" || edit.engine.trim() !== edit.engine || edit.engine.length > 128) {
+    return err(400, "invalid_input", "Choose a valid provider to enable or disable.");
+  }
+  for (const id of targets) {
+    const values = id === null ? ctx.preferenceValues : (ctx.preferenceOverrides[id] ??= {});
+    const cur = id === null ? row.environment.value : row.members.find((m) => m.project_id === id)?.view.value ?? row.environment.value;
+    const list = Array.isArray(cur) ? cur.filter((entry): entry is string => typeof entry === "string") : [];
+    values[row.key] = edit.disabled ? (list.includes(edit.engine) ? list : [...list, edit.engine]) : list.filter((entry) => entry !== edit.engine);
+  }
+  return null;
 }
