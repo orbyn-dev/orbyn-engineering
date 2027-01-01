@@ -32,6 +32,7 @@
   padding: 0 2px;
   overflow-x: auto;
   overflow-y: hidden;
+  scroll-padding-inline: 4px;
   scrollbar-width: none;
 }
 .ctx-tabs::-webkit-scrollbar {
@@ -419,6 +420,39 @@
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
   padding-left: max(8px, var(--bar-lead, 0px));
+}
+.context[data-maximized] {
+  container: panel-context / inline-size;
+}
+/* When maximized at narrow widths (e.g. 600px/640px across UI 14-20, or Windows with sidebar),
+   drop the strip below the floating titlebar so titlebar controls keep their band and tabs keep full width. */
+@container panel-context (max-width: 740px) {
+  .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip,
+  .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
+    margin-top: var(--titlebar-h);
+    padding-left: 6px;
+    padding-right: 6px;
+    border-bottom: 0;
+    box-shadow: inset 0 1px var(--color-divider), inset 0 -1px var(--color-divider);
+  }
+}
+@container panel-context (max-width: 600px) {
+  :root[data-window-frame="windows"] .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
+    margin-top: var(--titlebar-h);
+    padding-left: 6px;
+    padding-right: 6px;
+    border-bottom: 0;
+    box-shadow: inset 0 1px var(--color-divider), inset 0 -1px var(--color-divider);
+  }
+}
+@container panel-context (max-width: 520px) {
+  .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
+    margin-top: var(--titlebar-h);
+    padding-left: 6px;
+    padding-right: 6px;
+    border-bottom: 0;
+    box-shadow: inset 0 1px var(--color-divider), inset 0 -1px var(--color-divider);
+  }
 }
 /* Compact single-toolbar chrome inside PanelHost for Terminal and Browser (Redesign #4). */
 .context .term-head[data-panel-host="true"] {

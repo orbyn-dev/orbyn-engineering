@@ -18,7 +18,7 @@ import { usePanelShortcuts } from "./usePanelShortcuts";
 import { PanelEmpty } from "./strip/PanelEmpty";
 import { PanelResizer } from "./strip/PanelResizer";
 import "./strip/panelWorkflow.css";
-import { PanelTabBar } from "./strip/PanelTabBar";
+import { PanelTabBar, revealPanelTab } from "./strip/PanelTabBar";
 import { buildPanelLauncherItems } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
@@ -200,6 +200,15 @@ export function PanelHost({
     : placed.projectId === thread.project_id || !names.project ? names.worktree : `${names.project} · ${names.worktree}`;
   const latest = useRef({ count, tab });
   latest.current = { count, tab };
+  const revealTab = useCallback((id: RightTab) => {
+    const listEl = list.current;
+    if (!listEl) return;
+    revealPanelTab(
+      listEl,
+      listEl.querySelector<HTMLElement>(tabItemSelector(id)),
+      listEl.querySelector<HTMLElement>(tabSelector(id)),
+    );
+  }, []);
   const lastRoom = useRef<number | null>(null);
   const refit = useCallback(() => {
     const head = strip.current;
@@ -229,11 +238,9 @@ export function PanelHost({
     setVisibleSlots((prev) => (prev === next ? prev : next));
     if (lastRoom.current !== room) {
       lastRoom.current = room;
-      if (latest.current.tab) {
-        list.current?.querySelector<HTMLElement>(tabItemSelector(latest.current.tab))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-      }
+      if (latest.current.tab) revealTab(latest.current.tab);
     }
-  }, []);
+  }, [revealTab]);
   useLayoutEffect(() => {
     const head = strip.current;
     if (!head) return;
@@ -274,7 +281,7 @@ export function PanelHost({
     const prevTab = prevTabRef.current;
     prevTabRef.current = tab;
     if (!tab) return;
-    list.current?.querySelector<HTMLElement>(tabItemSelector(tab))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    revealTab(tab);
     if (closing || prevTab === null || prevTab === tab || !focusInsidePanelRef.current) return;
     const active = document.activeElement;
     // Recover focus to the newly selected tab when switching tabs unmounted the trigger (e.g. Open conversation).
@@ -282,7 +289,7 @@ export function PanelHost({
     const tabButton = list.current?.querySelector<HTMLElement>(tabSelector(tab));
     if (tabButton) tabButton.focus({ preventScroll: true });
     else sheetTitle.current?.focus({ preventScroll: true });
-  }, [tab, closing]);
+  }, [tab, closing, revealTab]);
   const { drag, start: startDrag, wasDrag } = useTabDrag({
     list,
     shown: rowIds,
@@ -309,9 +316,9 @@ export function PanelHost({
     };
   }, [botTabMeta, repoName, folders, waiting]);
   const focusTab = useCallback((id: RightTab) => requestAnimationFrame(() => {
-    list.current?.querySelector<HTMLElement>(tabItemSelector(id))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    list.current?.querySelector<HTMLElement>(tabSelector(id))?.focus();
-  }), []);
+    revealTab(id);
+    list.current?.querySelector<HTMLElement>(tabSelector(id))?.focus({ preventScroll: true });
+  }), [revealTab]);
   const attentionIds = useMemo(
     () => rowIds.filter((id) => id !== tab && id === "devices" && waiting > 0),
     [rowIds, tab, waiting],
