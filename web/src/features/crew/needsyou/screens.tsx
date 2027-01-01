@@ -129,7 +129,7 @@ function PanelHead() {
         <b>Crew</b>
         <span className="cx-cwpv">Preview</span>
         <span className="cx-pha">
-          <Btn className="cx-ghost" style={{ height: "24px", fontSize: "12px", padding: "0 9px" }}>Open in Crew</Btn>
+          <Btn className="cx-ghost" style={{ minHeight: "24px", fontSize: "12px", padding: "0 9px" }}>Open in Crew</Btn>
           <Btn className="cx-icb" aria-label="Tab menu"><Ic n="more" sm /></Btn>
         </span>
       </div>
