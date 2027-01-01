@@ -11,8 +11,9 @@ import { Dialog } from "../../../ui/Dialog";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { GitActionDialog, PublishDialog } from "../../panels";
-import { plain as plainBranch, RepoChooser, repoLabel, useRepoChoice } from "../../repos";
+import { plain as plainBranch, RepoChooser, repoLabel, reposApi, useRepoChoice } from "../../repos";
 import { PLANS, type Plan } from "../../../product/git/plans";
+import { resolvePublishState, targetsProjectRoot, type PublishSource } from "../../../product/git/publishEligibility";
 import { useOnBranchChange } from "../../workspace";
 import { listedCurrent } from "../../../product/git/branchList";
 
@@ -23,20 +24,43 @@ const only = (repoId: string | undefined): [] | [string] => (repoId === undefine
 export function GitActions({ thread, branch }: { thread: Thread; branch?: string | null }) {
   const [anchor, setAnchor] = useState<{ x: number; y: number; trigger: HTMLButtonElement; exit: Element | null } | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [publishing, setPublishing] = useState(false);
+  const [publishing, setPublishing] = useState<PublishSource | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState(false);
   // A thread in several repositories acts on the chosen one; any other thread has no choice and no `repo_id`.
   const choice = useRepoChoice(thread.id);
+  const project = useWorkspace((state) => state.projects.data?.find((entry) => entry.id === thread.project_id) ?? null);
+  const managedBranch = useWorkspace(
+    (state) => state.managed.data?.targets.find((entry) => entry.project_id === thread.project_id)?.branch ?? null,
+  );
   const shownBranch = (choice.selected ? plainBranch(choice.selected.branch) : null) || branch || null;
   // Reset the closed menu's data so a second open cannot focus a stale action
   // just before the new branch read disables it.
   const branchKey = anchor ? `git-branches:${thread.id}${choice.repoId === undefined ? "" : `:${choice.repoId}`}` : "git-branches:closed";
   const branches = useAsync(branchKey, (signal) => api.branches(thread.id, signal, ...only(choice.repoId)), { enabled: !!anchor, fresh: true });
+  const targetsProject = targetsProjectRoot(choice, thread.project_id);
+  const projectRepoEnabled = Boolean(anchor) && targetsProject && !thread.scratch && !thread.project_removed;
+  const projectReposKey = projectRepoEnabled ? `git-project-repos:${thread.project_id}` : "git-project-repos:closed";
+  const projectRepos = useAsync(
+    projectReposKey,
+    (signal) => reposApi().list(thread.project_id, signal).catch(() => null),
+    { enabled: projectRepoEnabled, fresh: true },
+  );
   // A branch switched outside the app: which one is current is read again.
   useOnBranchChange(anchor ? thread : undefined, branches.refreshQuietly, listedCurrent(branches));
   // Read branch and remote state when the menu opens. Keep the chooser available if a repository cannot answer.
   if (thread.active_run) return null;
-  const hasRemote = branches.data?.some((branch) => branch.remote) ?? false;
+  const projectRepo = projectRepos.data?.repositories.find((row) => row.id === thread.project_id) ?? null;
+  const publish = resolvePublishState({
+    thread,
+    project,
+    managedBranch,
+    projectRepo,
+    projectRepoSettled: !projectRepoEnabled || projectRepos.status !== "loading",
+    choice,
+    branchesStatus: branches.status,
+    branches: branches.data ?? undefined,
+    threadBranch: shownBranch,
+  });
   const unavailable = branches.status === "error" ? "Git isn't available in this repository." : undefined;
   const status = branches.status === "loading" ? "Checking branches…" : unavailable;
   const items: MenuItem[] = [
@@ -51,10 +75,9 @@ export function GitActions({ thread, branch }: { thread: Thread; branch?: string
       label: "Publish repository",
       icon: <CloudUpload size={14} aria-hidden />,
       separatorBefore: true,
-      // Publishing belongs to the project's primary repository: the publish route takes no `repo_id`.
-      disabled: branches.status !== "ready" || hasRemote || choice.repoId !== undefined,
-      ...(choice.repoId === undefined ? {} : { title: "Publishing applies to the project's primary repository." }),
-      onSelect: () => setPublishing(true),
+      disabled: publish.disabled,
+      ...(publish.reason ? { title: publish.reason } : {}),
+      onSelect: () => setPublishing(publish.source),
     },
     {
       label: "Switch branch…",
@@ -97,7 +120,7 @@ export function GitActions({ thread, branch }: { thread: Thread; branch?: string
       </button>
       <Presence>{anchor ? <Menu trigger={anchor.trigger} followExit={anchor.exit} x={anchor.x} y={anchor.y} label="Git actions" footer={status} {...(choice.selected ? { heading: repoLabel(choice.selected.name) } : {})} items={items} onClose={() => setAnchor(null)} /> : null}</Presence>
       {plan ? <GitActionDialog thread={thread} plan={plan} checkoutBranch={choice.selected ? plainBranch(choice.selected.branch) : branch ?? null} repo={choice.selected ? { id: choice.repoId, repoId: choice.selected.repo_id, name: repoLabel(choice.selected.name) } : undefined} onClose={() => setPlan(null)} /> : null}
-      {publishing ? <PublishDialog thread={thread} onClose={() => setPublishing(false)} /> : null}
+      {publishing ? <PublishDialog thread={thread} source={publishing} onClose={() => setPublishing(null)} /> : null}
       {switchingBranch ? <BranchDialog thread={thread} onClose={() => setSwitchingBranch(false)} /> : null}
     </>
   );

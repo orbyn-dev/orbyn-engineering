@@ -372,3 +372,7 @@
   min-height: 0;
   overflow: clip;
 }
+.set-dlg-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--color-sunken); }
+.set-dlg-kv { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 26px; color: var(--color-muted); }
+.set-dlg-kv b { min-width: 0; font-weight: 400; color: var(--color-text); text-align: right; overflow-wrap: anywhere; }
+.set-dlg-kv b.mono { font-family: var(--font-mono); }

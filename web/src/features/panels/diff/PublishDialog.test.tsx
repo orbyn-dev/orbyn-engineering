@@ -1,10 +1,14 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ForgeStatus, Thread } from "../../../api/types";
+import type { ForgeStatus, Project, Thread, WorkspaceStatus } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import * as panels from "../api";
 import { PublishDialog } from "./PublishDialog";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  useWorkspace.setState({ projects: useWorkspace.getInitialState().projects, managed: useWorkspace.getInitialState().managed });
+  vi.restoreAllMocks();
+});
 
 const HOST_LABELS: Record<string, string> = { github: "GitHub", gitlab: "GitLab", azure: "Azure DevOps", forgejo: "Forgejo" };
 function setup(forge: string, accounts: string[] = []) {
@@ -64,4 +68,27 @@ it("does not carry host fields or public visibility across providers", async () 
   chooseHost("github");
   fireEvent.click(submit());
   expect(publish).toHaveBeenCalledWith("p", { name: "app", private: true });
+});
+
+it("identifies the project root folder and branch, notes worktree divergence, and retires if target changes", () => {
+  useWorkspace.setState({
+    projects: { data: [{ id: "p", name: "Root App", path: "/repos/root-app", trusted: true, is_git: true } as Project], loading: false, error: null },
+    managed: { data: { configured: true, default_url: "", library: null, targets: [{ project_id: "p", path: "/repos/root-app", git_root: "/repos/root-app", revision: null, branch: "main", dirty: false, worktrees: [], instructions: [], same_name_skills: [], problem: null }] } as WorkspaceStatus, loading: false, error: null },
+  });
+  const onClose = vi.fn();
+  const publish = vi.spyOn(panels.api, "publishProject").mockResolvedValue();
+  const view = render(<PublishDialog thread={{ id: "t1", project_id: "p", cwd: "/wt/t1", worktree: { path: "/wt/t1", branch: "feat/wt" } } as Thread} onClose={onClose} />);
+  const source = within(screen.getByRole("group", { name: "Publish source" }));
+  expect(source.getByText("Root App")).toBeVisible();
+  expect(source.getByText("/repos/root-app")).toBeVisible();
+  expect(source.getByText("main")).toBeVisible();
+  expect(screen.getByRole("note")).toHaveTextContent("Publishes the project root checkout on main, not this thread's worktree on feat/wt.");
+
+  view.rerender(<PublishDialog thread={{ id: "t1", project_id: "p", cwd: "/wt/t1" } as Thread} source={{ name: "Root App", path: "/repos/root-app", rootBranch: "main", threadBranch: null, multiRepo: true }} onClose={onClose} />);
+  expect(screen.getByRole("note")).toHaveTextContent("Publishes the project root checkout on main, not this thread's worktree.");
+
+  view.rerender(<PublishDialog thread={{ id: "t1", project_id: "other", cwd: "/wt/t1" } as Thread} onClose={onClose} />);
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+  expect(publish).not.toHaveBeenCalled();
 });

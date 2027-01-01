@@ -5,13 +5,14 @@ import { FamilyPanel } from "../../family";
 import { IssueList, useCachedThreadIssues } from "../../issues";
 import { GitActionDialog, PublishDialog } from "../../panels";
 import { ToolbarPopover, useThreadPullEntry, useThreadPulls } from "../../pulls";
-import { RepoList, plain as plainBranch, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
+import { RepoList, plain as plainBranch, repoLabel, reposApi, usePickedRepo, useThreadRepos } from "../../repos";
 import { SessionPlanDialog } from "../session-plan/SessionPlanDialog";
 import { api } from "../api";
 import { SCREEN_SHARE_PRIVACY_SHORTCUT, useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
 import { useAsync } from "../../../lib/useAsync";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { PLANS, type Plan } from "../../../product/git/plans";
+import { resolvePublishState, targetsProjectRoot, type PublishSource } from "../../../product/git/publishEligibility";
 import { chipLabel } from "../../../product/pulls/labels";
 import { useAppMenu, useFocusCapture, useHoldAppMenu } from "../../../product/shell/appMenu";
 import { formatShortcut, runHandlers } from "../../../product/shell/shortcuts";
@@ -99,7 +100,7 @@ export function ThreadHeaderMenu({
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [gitPlan, setGitPlan] = useState<Plan | null>(null);
-  const [publishing, setPublishing] = useState(false);
+  const [publishing, setPublishing] = useState<PublishSource | null>(null);
   const [popover, setPopover] = useState<{ kind: "pulls" | "issues" | "repos"; sheet: boolean } | null>(null);
   const [commsSaving, setCommsSaving] = useState(false);
   const [localComms, setLocalComms] = useState<ThreadBotsResponse | null>(null);
@@ -111,6 +112,10 @@ export function ThreadHeaderMenu({
   const privacyShortcut = formatShortcut(SCREEN_SHARE_PRIVACY_SHORTCUT);
   const sessionLabel = crewPreview ? "Session plan" : "Session";
   const threads = useWorkspace((state) => state.threads);
+  const project = useWorkspace((state) => state.projects.data?.find((entry) => entry.id === thread.project_id) ?? null);
+  const managedBranch = useWorkspace(
+    (state) => state.managed.data?.targets.find((entry) => entry.project_id === thread.project_id)?.branch ?? null,
+  );
   const engine = useWorkspace((state) => engineById(state.engines.data, thread.engine));
   const button = useRef<HTMLDivElement>(null);
   const threadIdRef = useRef(thread.id);
@@ -125,12 +130,12 @@ export function ThreadHeaderMenu({
   const pullsSyncActive = overflowPulls && (menu !== null || popover?.kind === "pulls");
   const pullsRetain = pullsSyncActive || Boolean(overflowActions?.prs);
   const menuGitActive = menu !== null && overflowGit && !thread.active_run;
-  const { repos, settled: reposSettled, reload: reloadRepos } = useThreadRepos(
+  const { repos, settled: reposSettled, failed: reposFailed, reload: reloadRepos } = useThreadRepos(
     thread.id,
     0,
-    overflowRepos || popover?.kind === "repos" || gitPlan !== null || publishing || ((overflowGit || overflowPulls) && (menu !== null || popover?.kind === "pulls")),
+    overflowRepos || popover?.kind === "repos" || gitPlan !== null || publishing !== null || ((overflowGit || overflowPulls) && (menu !== null || popover?.kind === "pulls")),
   );
-  const choice = usePickedRepo(thread.id, repos, reloadRepos);
+  const choice = usePickedRepo(thread.id, repos, reloadRepos, reposSettled, reposFailed);
   const branchKey = menuGitActive
     ? `git-branches:${thread.id}${choice.repoId === undefined ? "" : `:${choice.repoId}`}`
     : "git-branches:closed";
@@ -138,6 +143,14 @@ export function ThreadHeaderMenu({
     branchKey,
     (signal) => api.branches(thread.id, signal, ...(choice.repoId === undefined ? [] : [choice.repoId])),
     { enabled: menuGitActive, fresh: true },
+  );
+  const targetsProject = targetsProjectRoot(choice, thread.project_id);
+  const projectRepoEnabled = menuGitActive && targetsProject && !thread.scratch && !thread.project_removed;
+  const projectReposKey = projectRepoEnabled ? `git-project-repos:${thread.project_id}` : "git-project-repos:closed";
+  const projectRepos = useAsync(
+    projectReposKey,
+    (signal) => reposApi().list(thread.project_id, signal).catch(() => null),
+    { enabled: projectRepoEnabled, fresh: true },
   );
   const { items: cachedIssues } = useCachedThreadIssues(thread.id);
   const pullEntry = useThreadPullEntry(thread.id);
@@ -271,7 +284,19 @@ export function ThreadHeaderMenu({
         : blockedByMcp
           ? "Requires MCP — this engine automatically uses Standard mode."
           : "Keep Chief's steps in Activity and show only clear updates in chat. Applies on the next turn.";
-    const hasRemote = branches.data?.some((branch) => branch.remote) ?? false;
+    const branchLabel = (choice.selected ? plainBranch(choice.selected.branch) : null) ?? phoneActions?.branch ?? overflowActions?.branch ?? null;
+    const projectRepo = projectRepos.data?.repositories.find((row) => row.id === thread.project_id) ?? null;
+    const publish = resolvePublishState({
+      thread,
+      project,
+      managedBranch,
+      projectRepo,
+      projectRepoSettled: !projectRepoEnabled || projectRepos.status !== "loading",
+      choice,
+      branchesStatus: branches.status,
+      branches: branches.data ?? undefined,
+      threadBranch: branchLabel,
+    });
     const gitStatusLabel =
       branches.status === "loading"
         ? "Checking branches…"
@@ -304,9 +329,9 @@ export function ThreadHeaderMenu({
         label: "Publish repository",
         icon: icon(CloudUpload),
         separatorBefore: true,
-        disabled: branches.status !== "ready" || hasRemote || choice.repoId !== undefined,
-        ...(choice.repoId === undefined ? {} : { title: "Publishing applies to the project's primary repository." }),
-        onSelect: () => setPublishing(true),
+        disabled: publish.disabled,
+        ...(publish.reason ? { title: publish.reason } : {}),
+        onSelect: () => setPublishing(publish.source),
       },
     ];
     const linkedPulls = pullEntry.pulls ?? [];
@@ -314,7 +339,6 @@ export function ThreadHeaderMenu({
       linkedPulls.length === 0 &&
       (pullEntry.repos !== null ? pullEntry.failedRepos.length > 0 : pullEntry.pulls === null && pullEntry.failed);
     const pullHint = pullFailed ? "Couldn’t load" : linkedPulls.length > 0 ? chipLabel(linkedPulls) : null;
-    const branchLabel = (choice.selected ? plainBranch(choice.selected.branch) : null) ?? phoneActions?.branch ?? overflowActions?.branch ?? null;
     const issueHint = cachedIssues.length === 1 ? cachedIssues[0]!.display_key : `Issues ${cachedIssues.length}`;
     const hint = (label: string, sub: string | null) => sub ? <span className="session-follow-menu">{label}<small>{sub}</small></span> : undefined;
     const overflowItems: MenuItem[] = [
@@ -441,7 +465,7 @@ export function ThreadHeaderMenu({
           onClose={() => setGitPlan(null)}
         />
       ) : null}
-      {publishing ? <PublishDialog thread={thread} onClose={() => setPublishing(false)} /> : null}
+      {publishing ? <PublishDialog thread={thread} source={publishing} onClose={() => setPublishing(null)} /> : null}
       {popoverMeta && menuAnchor ? (
         <ToolbarPopover
           key={popoverMeta.label}

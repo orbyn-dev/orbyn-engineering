@@ -321,13 +321,17 @@ export interface RepoChoice {
   primary: ThreadRepo | null;
   /** The `repo_id` every call for the selected repository sends: undefined for the primary repository (`repos[0]`), whose calls leave it out. */
   repoId: string | undefined;
+  /** False until the thread repository read has answered (or failed/404'd). */
+  settled: boolean;
+  /** True when the thread repository read failed with a non-404 error. */
+  failed: boolean;
   threadId: string;
   choose(repoId: string | null): void;
   reload(): void;
 }
 
 /** The choice over a repository list the caller already holds (the Changes panel reads it for its groups). */
-export function usePickedRepo(threadId: string, repos: ThreadRepo[] | null, reload: () => void = () => {}): RepoChoice {
+export function usePickedRepo(threadId: string, repos: ThreadRepo[] | null, reload: () => void = () => {}, settled = true, failed = false): RepoChoice {
   const pickedId = useChosen((state) => state.picked[threadId]);
   const pick = useChosen((state) => state.pick);
   const list = repos ?? [];
@@ -337,14 +341,14 @@ export function usePickedRepo(threadId: string, repos: ThreadRepo[] | null, relo
   const primary = multi ? list[0]! : null;
   const selected = multi ? list.find((repo) => repo.repo_id === pickedId) ?? primary : null;
   const repoId = selected ? threadWireRepoId(list, selected.repo_id) : undefined;
-  return { multi, repos: list, selected, primary, repoId, threadId, choose: (id) => pick(threadId, id), reload };
+  return { multi, repos: list, selected, primary, repoId, settled, failed, threadId, choose: (id) => pick(threadId, id), reload };
 }
 
 /** Reads the thread's repositories and the choice over them; an ordinary thread reads a `404` and gets no chooser and no `repo_id`. */
 export function useRepoChoice(threadId: string): RepoChoice {
   const version = useThreadLogs((state) => state.diffVersion[threadId] ?? 0);
-  const { repos, reload } = useThreadRepos(threadId, version);
-  return usePickedRepo(threadId, repos, reload);
+  const { repos, settled, failed, reload } = useThreadRepos(threadId, version);
+  return usePickedRepo(threadId, repos, reload, settled, failed);
 }
 
 /**
