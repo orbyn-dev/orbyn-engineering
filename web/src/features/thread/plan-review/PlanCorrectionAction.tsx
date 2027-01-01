@@ -24,11 +24,18 @@ type Origin = Scope & {
 };
 const MessageAction = createContext<Action | null>(null);
 
-function current({ threadId, project }: Scope) {
+function validScope(scope: Scope) {
   const route = parseRoute(window.location.hash);
   const connection = useConnection.getState();
-  return route.name === "thread" && route.id === threadId && !connection.remote &&
-    !connectionKind(connection) && canSendPersonKey() && eligiblePlanThread(useWorkspace.getState(), threadId) === project;
+  const state = useWorkspace.getState();
+  return route.name === "thread" && route.id === scope.threadId && !connection.remote &&
+    canSendPersonKey() && (eligiblePlanThread(state, scope.threadId) === scope.project || cachedScope(state, scope));
+}
+
+function current(scope: Scope) {
+  const connection = useConnection.getState();
+  return !connectionKind(connection) && validScope(scope) &&
+    eligiblePlanThread(useWorkspace.getState(), scope.threadId) === scope.project;
 }
 
 // Dialog normally restores its opener. A windowed row may have been replaced
@@ -74,7 +81,7 @@ export function PlanCorrectionProvider({ children }: { children: ReactNode }) {
   const project = useWorkspace((state) => {
     const id = threadId && eligiblePlanThread(state, threadId);
     if (id) return state.projects.data?.find((item) => item.id === id);
-    return message?.kind === "memory" && message.threadId === threadId && cachedScope(state, message)
+    return message && message.threadId === threadId && cachedScope(state, message)
       ? "cached" as const : undefined;
   });
   const connection = useConnection((state) => state.remote ? "remote" : connectionKind(state));
@@ -91,10 +98,10 @@ export function PlanCorrectionProvider({ children }: { children: ReactNode }) {
       });
     } };
   }, [allowed, connection, project, threadId]);
-  // A failed POST can mark the service down. Keep edits locally through that
-  // outage, but never carry the draft to another project, thread or device.
-  const visible = allowed && message && message.threadId === threadId && message.project === projectId &&
-    (!connection || message.kind === "memory");
+  // A failed POST or temporary outage can mark the connection down. Keep edits
+  // locally through that outage, but never carry the draft to another project,
+  // thread or device.
+  const visible = allowed && message && message.threadId === threadId && message.project === projectId;
   if (message && !visible) setMessage(null);
   const close = () => {
     if (message && current(message)) {
@@ -119,7 +126,8 @@ export function PlanCorrectionProvider({ children }: { children: ReactNode }) {
           await createMemory(input);
           if (current(message)) useUi.getState().pushToast("Memory saved", "done");
         }}
-      /> : <SessionPlanDialog threadId={message.threadId} correction={{ text: message.text, current: () => current(message) }}
+      /> : <SessionPlanDialog threadId={message.threadId}
+        correction={{ text: message.text, current: () => current(message), canReview: () => validScope(message), unavailable: !action }}
         onClose={close} />,
       document.body,
     )}

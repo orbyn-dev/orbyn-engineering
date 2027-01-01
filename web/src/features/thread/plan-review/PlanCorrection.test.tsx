@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { projects, threads } from "../../../../mock/fixtures";
+import { ApiFailure, NETWORK_ERROR } from "../../../api/client";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
 import { useConnection } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
@@ -39,7 +40,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  useConnection.setState({ remote: false });
+  useConnection.setState({ remote: false, offline: false, serviceDown: false });
 });
 
 function message() {
@@ -258,3 +259,188 @@ it("hides actions for a nested foreign timeline or a row without a correction pr
   expect(screen.queryByRole("button", { name: action })).toBeNull();
   expect(wire().filter((request) => request.path.includes("session-plan"))).toEqual([]);
 });
+
+it.each(["offline", "service-down"] as const)(
+  "preserves an unreviewed plan correction through a temporary %s outage, blocks writes until reconnected, and saves after recovery",
+  async (kind) => {
+    const user = await choose();
+    const patch = kind === "offline" ? { offline: true } : { serviceDown: true };
+    const clear = kind === "offline" ? { offline: false } : { serviceDown: false };
+    act(() => useConnection.setState(patch));
+    expect(screen.getByLabelText("Plan step")).toHaveTextContent("2. Resolve two failed date edits");
+    expect(screen.getByRole("textbox", { name: "Proposed acceptance check" })).toHaveValue(proposal);
+    expect(screen.queryByRole("button", { name: action })).toBeNull();
+    // Local edit and transition to review stay available without emitting any write.
+    const edited = `${proposal} (edited offline)`;
+    fireEvent.change(screen.getByRole("textbox", { name: "Proposed acceptance check" }), { target: { value: edited } });
+    await user.click(button("Review revision"));
+    expect(await screen.findByRole("dialog", { name: "Revise plan" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Affected steps" })).toHaveTextContent(edited);
+    expect(button("Save revision")).toBeDisabled();
+    await user.click(button("Save revision"));
+    expect(wireWrites()).toEqual([]);
+
+    act(() => useConnection.setState(clear));
+    expect(button("Save revision")).toBeEnabled();
+    expect(wireWrites()).toEqual([]);
+    await user.click(button("Save revision"));
+    await screen.findByText("Revision 3 saved");
+    expect(current().plan?.steps[1]?.acceptance).toBe(edited);
+    expect(wireWrites()).toMatchObject([{ method: "POST", path, body: { expected_revision: 2 } }]);
+    expect(useUi.getState().drafts[source.id]).toBe(draft);
+  },
+);
+
+it.each(["offline", "service-down"] as const)(
+  "preserves a plan correction already in review through a temporary %s outage without retrying on reconnect",
+  async (kind) => {
+    const user = await choose();
+    await user.click(button("Review revision"));
+    await screen.findByRole("dialog", { name: "Revise plan" });
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Draft kept across outage" } });
+    const patch = kind === "offline" ? { offline: true } : { serviceDown: true };
+    const clear = kind === "offline" ? { offline: false } : { serviceDown: false };
+    act(() => useConnection.setState(patch));
+    expect(screen.getByLabelText("Title")).toHaveValue("Draft kept across outage");
+    expect(screen.getByRole("region", { name: "Affected steps" })).toHaveTextContent(proposal);
+    expect(button("Save revision")).toBeDisabled();
+    await user.click(button("Save revision"));
+    expect(wireWrites()).toEqual([]);
+
+    act(() => useConnection.setState(clear));
+    expect(button("Save revision")).toBeEnabled();
+    expect(screen.getByLabelText("Title")).toHaveValue("Draft kept across outage");
+    expect(wireWrites()).toEqual([]);
+    await user.click(button("Save revision"));
+    await screen.findByText("Revision 3 saved");
+    expect(current().plan?.title).toBe("Draft kept across outage");
+    expect(current().plan?.steps[1]?.acceptance).toBe(proposal);
+    expect(wireWrites()).toHaveLength(1);
+  },
+);
+
+it.each(["offline", "service-down"] as const)(
+  "matches the memory variant durability during a %s outage and blocks submission until reconnected",
+  async (kind) => {
+    const baseFetch = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url !== "/api/memory" || init?.method !== "POST") return baseFetch(url, init);
+      const input = JSON.parse(String(init.body));
+      return Response.json({
+        ...input, id: "memory-1", status: "approved", saved_by: "user",
+        checked_at: null, created_at: "2026-07-10T00:00:00Z", updated_at: "2026-07-10T00:00:00Z",
+      });
+    }));
+    render(timeline(message()));
+    const user = userEvent.setup();
+    await user.click(button("Save as memory"));
+    const memoryDialog = await screen.findByRole("dialog", { name: "Save as memory" });
+    await user.type(within(memoryDialog).getByRole("textbox", { name: "Title" }), "Timezone lesson");
+    const patch = kind === "offline" ? { offline: true } : { serviceDown: true };
+    const clear = kind === "offline" ? { offline: false } : { serviceDown: false };
+    act(() => useConnection.setState(patch));
+    expect(within(memoryDialog).getByRole("textbox", { name: "Lesson" })).toHaveValue(text);
+    expect(button("Save memory")).toBeDisabled();
+    await user.click(button("Save memory"));
+    expect(wireWrites()).toEqual([]);
+
+    act(() => useConnection.setState(clear));
+    expect(button("Save memory")).toBeEnabled();
+    await user.click(button("Save memory"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(wireWrites()).toEqual([{
+      method: "POST",
+      path: "/api/memory",
+      body: { title: "Timezone lesson", lesson: text, why: null, scope: "project", project_id: source.project_id },
+    }]);
+  },
+);
+
+it("retains a plan correction across transient catalog network errors and failed POSTs until revalidated", async () => {
+  const user = await choose();
+  await user.click(button("Review revision"));
+  await screen.findByRole("dialog", { name: "Revise plan" });
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Cached scope draft" } });
+
+  const networkError = new ApiFailure(NETWORK_ERROR, "Disconnected", 0);
+  act(() => useWorkspace.setState({
+    projects: { ...ready(projects), error: networkError },
+    threadIds: { [source.project_id]: { ...ready([source.id, "other"]), error: networkError } },
+  }));
+  expect(screen.getByLabelText("Title")).toHaveValue("Cached scope draft");
+  expect(screen.getByRole("region", { name: "Affected steps" })).toHaveTextContent(proposal);
+  expect(button("Save revision")).toBeDisabled();
+  await user.click(button("Save revision"));
+  expect(wireWrites()).toEqual([]);
+
+  // Revalidating only projects leaves the thread catalog unconfirmed, so saving stays blocked.
+  act(() => useWorkspace.setState({ projects: ready(projects) }));
+  expect(button("Save revision")).toBeDisabled();
+  act(() => useWorkspace.setState({ threadIds: { [source.project_id]: ready([source.id, "other"]) } }));
+  expect(button("Save revision")).toBeEnabled();
+
+  // A failed POST that marks the service down keeps the draft for explicit retry after recovery.
+  api.fail(path, 1, 503, "unavailable", "Service down", "POST");
+  await user.click(button("Save revision"));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Service down"));
+  act(() => useConnection.setState({ serviceDown: true }));
+  expect(screen.getByLabelText("Title")).toHaveValue("Cached scope draft");
+  expect(button("Save revision")).toBeDisabled();
+  act(() => useConnection.setState({ serviceDown: false }));
+  expect(button("Save revision")).toBeEnabled();
+  await user.click(button("Save revision"));
+  await screen.findByText("Revision 3 saved");
+  expect(current().plan?.title).toBe("Cached scope draft");
+});
+
+it.each(["route", "timeline", "project", "trust", "remote", "forbidden", "cancel"] as const)(
+  "clears and isolates an open correction draft on %s even while disconnected",
+  async (change) => {
+    const view = render(timeline(message()));
+    const user = await propose();
+    if (change !== "cancel") {
+      await user.click(button("Review revision"));
+      await screen.findByRole("dialog", { name: "Revise plan" });
+    }
+    act(() => useConnection.setState({ offline: true }));
+    expect(screen.getByRole("dialog")).toBeVisible();
+
+    if (change === "route") {
+      act(() => navigate({ name: "thread", id: "other" }));
+    } else if (change === "timeline") {
+      view.rerender(timeline(null, "other"));
+    } else if (change === "project") {
+      const moved = { ...source, project_id: "new-project" };
+      const original = projects.find((project) => project.id === source.project_id)!;
+      act(() => useWorkspace.setState({
+        projects: ready([...projects, { ...original, id: moved.project_id, path: "/new-project" }]),
+        threadIds: { [moved.project_id]: ready([moved.id]) },
+        threads: { [moved.id]: moved },
+      }));
+    } else if (change === "trust") {
+      act(() => useWorkspace.setState({
+        projects: ready(projects.map((project) => ({ ...project, trusted: false }))),
+      }));
+    } else if (change === "remote") {
+      act(() => useConnection.setState({ remote: true }));
+    } else if (change === "forbidden") {
+      act(() => useWorkspace.setState({
+        projects: { ...ready(projects), error: new ApiFailure("forbidden", "Access revoked", 403) },
+      }));
+    } else {
+      await user.click(button("Cancel"));
+    }
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.body).not.toHaveTextContent(proposal);
+    expect(current().revision).toBe(2);
+    expect(wireWrites()).toEqual([]);
+
+    if (change === "cancel") {
+      act(() => useConnection.setState({ offline: false }));
+      await user.click(button(action));
+      expect(await screen.findByLabelText("Plan step")).toHaveTextContent("Choose a step");
+      expect(screen.getByRole("textbox", { name: "Proposed acceptance check" })).toHaveValue(text);
+    }
+  },
+);
