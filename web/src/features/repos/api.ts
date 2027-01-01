@@ -210,25 +210,25 @@ export function useRepos(projectId: string): {
  * thread's list while the new thread's read is on its way: a multi-repository thread's chooser and tree are not drawn for an
  * ordinary one.
  */
-export function useThreadRepos(threadId: string, refreshKey = 0, enabled = true): { repos: ThreadRepo[] | null; settled: boolean; reload(): void } {
+export function useThreadRepos(threadId: string, refreshKey = 0, enabled = true): { repos: ThreadRepo[] | null; settled: boolean; failed: boolean; reload(): void } {
   const version = useApiVersion();
   const project = useWorkspace((state) => state.threads[threadId]?.project_id);
   const key = JSON.stringify(["repos", project, threadId, version, refreshKey]);
-  const [held, setHeld] = useState<{ key: string; repos: ThreadRepo[] | null; settled: boolean } | null>(null);
+  const [held, setHeld] = useState<{ key: string; repos: ThreadRepo[] | null; settled: boolean; failed: boolean } | null>(null);
   const read = useCallback((fresh = true) => {
     // Off: nothing is asked (a panel that needs the names only while a repository's file is open).
     if (!enabled) return () => undefined;
     const abort = new AbortController();
     readChatHint(key,
       () => reposApi().threadRepos(threadId, abort.signal), (rows) => rows?.length === 0, () => [], abort.signal, fresh).then(
-      (next) => { if (!abort.signal.aborted) setHeld({ key, repos: next, settled: true }); },
-      () => { if (!abort.signal.aborted) setHeld({ key, repos: null, settled: true }); },
+      (next) => { if (!abort.signal.aborted) setHeld({ key, repos: next, settled: true, failed: false }); },
+      () => { if (!abort.signal.aborted) setHeld({ key, repos: null, settled: true, failed: true }); },
     );
     return () => abort.abort();
   }, [threadId, key, enabled]);
   useEffect(() => read(false), [read]);
   const mine = enabled && held?.key === key ? held : null;
-  return { repos: mine?.repos ?? null, settled: mine?.settled === true, reload: read };
+  return { repos: mine?.repos ?? null, settled: mine?.settled === true, failed: mine?.failed === true, reload: read };
 }
 
 /** The thread's task folder; `folder` is `null` while loading, for a thread with none, and when the service has no such route. */
