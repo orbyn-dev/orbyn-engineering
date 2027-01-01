@@ -29,6 +29,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -281,5 +282,29 @@ describe("NeedsYouInbox continuity across Inbox <-> Thread navigation", () => {
     expect(main.scrollTop).toBe(0);
 
     main.remove();
+  });
+
+  it("preserves saved scroll across in-place ready -> loading -> ready transitions with ResizeObserver active", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    function ReloadingInbox({ loading }: { loading: boolean }) {
+      const state = useNeedsYou(null);
+      const current = loading ? ({ status: "loading" } as const) : state;
+      return (
+        <SharedNeedsContext.Provider value={{ project: null, inboxProject: null, state: current, setRequestId: vi.fn() }}>
+          <ShellHarness showInbox />
+        </SharedNeedsContext.Provider>
+      );
+    }
+    const view = render(<ReloadingInbox loading={false} />);
+    await screen.findByRole("list", { name: "Needs you" });
+    const main = document.getElementById("main")!;
+    main.scrollTop = 180;
+    act(() => { main.dispatchEvent(new Event("scroll")); });
+
+    view.rerender(<ReloadingInbox loading />);
+    main.scrollTop = 0;
+    view.rerender(<ReloadingInbox loading={false} />);
+    await screen.findByRole("list", { name: "Needs you" });
+    expect(main.scrollTop).toBe(180);
   });
 });

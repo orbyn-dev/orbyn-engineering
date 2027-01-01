@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
 import { DecisionTitle } from "./decisions/DecisionTitle";
 import { StepWatchCard } from "../stepWatch/StepWatchCard";
 import { useUi } from "../../../product/state/ui";
@@ -48,11 +48,40 @@ export interface NeedsActions {
   answer?(item: NeedsItem, reply: string): Promise<boolean>;
   /** Busy, error and disabled state for an inline reply to a `crew_ask` question. */
   replyState?(item: NeedsItem): { busy: boolean; error: string | null; disabled?: string | null };
+  /** Reads the unsent inline reply draft for an ask item when lifted above layout switches. */
+  replyDraft?(item: NeedsItem): string;
+  /** Updates the unsent inline reply draft for an ask item. */
+  setReplyDraft?(item: NeedsItem, value: string): void;
+}
+
+/** Stable key isolating unsent inline reply drafts per project, item, and question ID. */
+export function replyDraftKey(item: NeedsItem): string | null {
+  if (item.kind !== "questions" || !item.questionId) return null;
+  return `${item.project ?? ""}\0${item.id}\0${item.questionId}`;
+}
+
+/** Updates a keyed draft map immutably, removing cleared drafts so completed asks leave no residue. */
+export function updateReplyDrafts(current: Record<string, string>, key: string, value: string): Record<string, string> {
+  if (value === "") {
+    if (!(key in current)) return current;
+    const next = { ...current };
+    delete next[key];
+    return next;
+  }
+  if (current[key] === value) return current;
+  return { ...current, [key]: value };
 }
 
 function InlineQuestionReply({ item, handlers }: { item: NeedsItem; handlers: NeedsActions }) {
-  const [reply, setReply] = useState("");
+  const [localReply, setLocalReply] = useState("");
   if (item.kind !== "questions" || !item.questionId) return null;
+  const readDraft = handlers.replyDraft;
+  const writeDraft = handlers.setReplyDraft;
+  const reply = readDraft && writeDraft ? readDraft(item) : localReply;
+  const setReply = (value: string) => {
+    if (readDraft && writeDraft) writeDraft(item, value);
+    else setLocalReply(value);
+  };
   const state = handlers.replyState?.(item);
   const disabledReason = !handlers.answer ? UNAVAILABLE_REASON : state?.disabled ?? null;
   const busy = state?.busy ?? false;
@@ -297,8 +326,64 @@ export function kindChips(view: NeedsView, total: number): Chip<NeedsKind | "all
   return [{ key: "all", label: "Needs you", count: total }, ...view.filters.map((one) => ({ key: one.kind, label: one.label, count: one.count }))];
 }
 
+type FocusSnapshot =
+  | { kind: "reply"; requestId: string; selectionStart: number | null; selectionEnd: number | null; selectionDirection: "forward" | "backward" | "none" | null }
+  | { kind: "summary"; requestId: string }
+  | { kind: "control"; requestId: string; tag: string; ariaLabel: string | null; text: string | null }
+  | { kind: "row"; requestId: string; focusKept: boolean };
+
+function captureFocusSnapshot(el: HTMLElement): FocusSnapshot | null {
+  const row = el.closest<HTMLElement>("[data-request-id]");
+  if (!row) return null;
+  const requestId = row.dataset.requestId;
+  if (!requestId) return null;
+  if (el === row) return { kind: "row", requestId, focusKept: row.hasAttribute("data-focus-kept") };
+  if (el instanceof HTMLInputElement && el.classList.contains("ny-reply-field")) {
+    return {
+      kind: "reply",
+      requestId,
+      selectionStart: el.selectionStart,
+      selectionEnd: el.selectionEnd,
+      selectionDirection: el.selectionDirection,
+    };
+  }
+  if (el.tagName === "SUMMARY") return { kind: "summary", requestId };
+  return { kind: "control", requestId, tag: el.tagName, ariaLabel: el.getAttribute("aria-label"), text: el.textContent };
+}
+
+function restoreFocusSnapshot(listEl: HTMLOListElement, snap: FocusSnapshot): void {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== document.documentElement && active.isConnected) return;
+  const row = Array.from(listEl.querySelectorAll<HTMLElement>("[data-request-id]")).find((node) => node.dataset.requestId === snap.requestId);
+  if (!row) return;
+  if (snap.kind === "row") {
+    if (snap.focusKept) {
+      row.setAttribute("data-focus-kept", "true");
+      row.addEventListener("blur", () => row.removeAttribute("data-focus-kept"), { once: true });
+    }
+    row.focus({ preventScroll: true });
+    return;
+  }
+  if (snap.kind === "reply") {
+    const input = row.querySelector<HTMLInputElement>("input.ny-reply-field");
+    if (!input || input.disabled) return;
+    input.focus({ preventScroll: true });
+    if (snap.selectionStart !== null && snap.selectionEnd !== null) {
+      input.setSelectionRange(snap.selectionStart, snap.selectionEnd, snap.selectionDirection ?? undefined);
+    }
+    return;
+  }
+  if (snap.kind === "summary") {
+    row.querySelector<HTMLElement>("details.ny-preview > summary")?.focus({ preventScroll: true });
+    return;
+  }
+  const controls = Array.from(row.querySelectorAll<HTMLElement>(snap.tag.toLowerCase()));
+  const target = controls.find((node) => (snap.ariaLabel ? node.getAttribute("aria-label") === snap.ariaLabel : node.textContent === snap.text));
+  target?.focus({ preventScroll: true });
+}
+
 /** The inbox's list, as rows or, in a narrow panel, as cards. */
-export function NeedsList({ items, unscopedAt, requestId, narrow, handlers, label = "Needs you", errors = [], onRetry }: {
+export function NeedsList({ items, unscopedAt, requestId, narrow, handlers: incomingHandlers, label = "Needs you", errors = [], onRetry }: {
   items: NeedsItem[];
   unscopedAt?: number;
   requestId?: string;
@@ -311,6 +396,35 @@ export function NeedsList({ items, unscopedAt, requestId, narrow, handlers, labe
   const list = useRef<HTMLOListElement>(null);
   const focused = useRef<string | null>(null);
   const active = useRef<{ id: string; index: number } | null>(null);
+  const [fallbackDrafts, setFallbackDrafts] = useState<Record<string, string>>({});
+  const handlers = useMemo<NeedsActions>(() => {
+    if (incomingHandlers.replyDraft && incomingHandlers.setReplyDraft) return incomingHandlers;
+    return {
+      ...incomingHandlers,
+      replyDraft: (item) => {
+        const key = replyDraftKey(item);
+        return key ? (fallbackDrafts[key] ?? "") : "";
+      },
+      setReplyDraft: (item, value) => {
+        const key = replyDraftKey(item);
+        if (!key) return;
+        setFallbackDrafts((current) => updateReplyDrafts(current, key, value));
+      },
+    };
+  }, [incomingHandlers, fallbackDrafts]);
+  const prevNarrow = useRef(narrow);
+  const pendingFocus = useRef<FocusSnapshot | null>(null);
+  if (prevNarrow.current !== narrow) {
+    const activeEl = document.activeElement;
+    pendingFocus.current = activeEl instanceof HTMLElement && list.current?.contains(activeEl) ? captureFocusSnapshot(activeEl) : null;
+  }
+  useLayoutEffect(() => {
+    const layoutChanged = prevNarrow.current !== narrow;
+    prevNarrow.current = narrow;
+    const snap = pendingFocus.current;
+    pendingFocus.current = null;
+    if (layoutChanged && snap && list.current) restoreFocusSnapshot(list.current, snap);
+  }, [narrow]);
   const rememberFocus = () => {
     const id = document.activeElement?.closest<HTMLElement>("[data-request-id]")?.dataset.requestId;
     active.current = id ? { id, index: items.findIndex((item) => item.id === id) } : null;

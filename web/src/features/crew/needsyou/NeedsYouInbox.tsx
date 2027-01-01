@@ -16,7 +16,7 @@ import { useTerminalWaits } from "../../../product/state/terminalWaits";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
 import type { NeedsAction, NeedsItem, NeedsKind } from "./model";
-import { kindChips, NeedsBar, NeedsEmpty, NeedsList, useNarrow, type NeedsActions } from "./NeedsYou";
+import { kindChips, NeedsBar, NeedsEmpty, NeedsList, replyDraftKey, updateReplyDrafts, useNarrow, type NeedsActions } from "./NeedsYou";
 import { useNeedsYou, type NeedsState } from "./useNeedsYou";
 import { useSharedNeeds } from "./NeedsYouShared";
 
@@ -47,21 +47,21 @@ export function resetInboxContinuity(): void {
 export function NeedsYouInbox({ requestId }: { requestId?: string } = {}) {
   // A service with Crew Preview off answers 404, and so does one with no Crew routes: both read as off, and no other route is read.
   const shared = useSharedNeeds();
-  return shared ? <Inbox key={shared.inboxProject ?? "__all__"} project={shared.inboxProject} state={shared.state} requestId={requestId} /> : <PreviewInbox />;
+  return shared ? <Inbox key={shared.inboxProject ?? "__all__"} project={shared.inboxProject} state={shared.state} requestId={requestId} /> : <PreviewInbox requestId={requestId} />;
 }
 
-function PreviewInbox() {
-  return useCrewPreview() ? <Alone /> : null;
+function PreviewInbox({ requestId }: { requestId?: string }) {
+  return useCrewPreview() ? <Alone requestId={requestId} /> : null;
 }
 
 /** Where no shared read is mounted (the Preview route), the inbox reads for itself. */
-function Alone() {
+function Alone({ requestId }: { requestId?: string }) {
   // Standalone design previews use their fixture context. A live inbox uses the explicit scope.
   const repo = useRepo();
   const route = useRoute();
   const project = route.name === "crew" && route.tab === "inbox" ? route.repo ?? null : repo === "loading" || repo === null ? null : repo.id;
   const state = useNeedsYou(project);
-  return <Inbox key={project ?? "__all__"} project={project} state={state} />;
+  return <Inbox key={project ?? "__all__"} project={project} state={state} requestId={requestId} />;
 }
 
 function Inbox({ project, state, requestId }: { project: string | null; state: NeedsState; requestId?: string }) {
@@ -86,7 +86,11 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   const ref = useCallback(
     (node: HTMLElement | null) => {
       rootRef.current = node;
-      narrowRef(node);
+      const cleanup = narrowRef(node);
+      return () => {
+        rootRef.current = null;
+        if (typeof cleanup === "function") cleanup();
+      };
     },
     [narrowRef],
   );
@@ -170,6 +174,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     retryScroll.current = null;
   }, [checking, scopeKey, state.status, requestId, behindSettings]);
   const [asking, setAsking] = useState<NeedsItem | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const ops = useWrites((writes) => writes.ops);
   const remote = useConnection((connection) => connection.remote);
   const disconnected = useConnectionKind() !== null;
@@ -306,7 +311,22 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     },
     answer(item, reply) {
       if (disconnected || !item.questionId) return Promise.resolve(false);
-      return state.answer(item.questionId, reply);
+      return state.answer(item.questionId, reply).then((ok) => {
+        if (ok) {
+          const key = replyDraftKey(item);
+          if (key) setDrafts((current) => updateReplyDrafts(current, key, ""));
+        }
+        return ok;
+      });
+    },
+    replyDraft(item) {
+      const key = replyDraftKey(item);
+      return key ? (drafts[key] ?? "") : "";
+    },
+    setReplyDraft(item, value) {
+      const key = replyDraftKey(item);
+      if (!key) return;
+      setDrafts((current) => updateReplyDrafts(current, key, value));
     },
     replyState(item) {
       if (!item.questionId) return { busy: false, error: null };
