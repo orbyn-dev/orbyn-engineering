@@ -23,9 +23,10 @@ export function useHarnessDiscovery(
   enabled: string[],
   saved?: Record<string, HarnessModelSettings>,
   revision = "",
+  savedRoute?: DiscoverHarnessModelsPayload,
 ) {
   const pending = useRef<AbortController | null>(null);
-  const [original] = useState(() => ({ route: { ...route, api_key: undefined }, revision }));
+  const [original] = useState(() => ({ route: { ...(savedRoute ?? route), api_key: undefined }, revision }));
   const [invalidated, setInvalidated] = useState(false);
   const [preview, setPreview] = useState<{ route: DiscoverHarnessModelsPayload; result: DiscoverHarnessModelsResult }>();
   const listing = preview && sameRoute(preview.route, route) ? preview.result : undefined;

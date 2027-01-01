@@ -27,10 +27,13 @@ import { SettingsBanner } from "../rows/SettingsBanner";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { HarnessPresetGrid } from "./HarnessPresetGrid";
 import { HarnessProfileCard, type ProbeFeedback, type ProbeKind } from "./HarnessProfileCard";
-import { HarnessSetupForm } from "./HarnessSetupForm";
+import { HarnessSetupForm, type HarnessSetupDraft } from "./HarnessSetupForm";
 import { HarnessStatusCard } from "./HarnessStatusCard";
 import { VERIFICATION_STATUS, formatHarnessError, type HarnessPreset } from "./harnessPresets";
 import "./orbynHarness.css";
+
+const presetDraftKey = (presetId: string) => `preset:${presetId}`;
+const profileDraftKey = (profileId: string) => `profile:${profileId}`;
 
 function summarizeProbe(result: ProfileConnectionTestResult, kind: ProbeKind): ProbeFeedback {
   if (result.status === "cancelled") {
@@ -90,6 +93,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   const [addingOpen, setAddingOpen] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<HarnessPreset | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, HarnessSetupDraft>>({});
   const [saving, setSaving] = useState(false);
   const [savingScope, setSavingScope] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -102,24 +106,52 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   const addProviderBtnRef = useRef<HTMLButtonElement | null>(null);
   const addFormOpenerRef = useRef<HTMLButtonElement | null>(null);
   const prevSelectedPresetRef = useRef<HarnessPreset | null>(null);
+  const selectedPresetIdRef = useRef<string | null>(null);
+  selectedPresetIdRef.current = selectedPreset?.id ?? null;
+  const pendingAddFocusReturnRef = useRef(false);
+
+  const updateDraft = useCallback((key: string, next: HarnessSetupDraft | null) => {
+    setDrafts((prev) => {
+      if (next === null) {
+        if (!Object.hasOwn(prev, key)) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      }
+      if (prev[key] === next) return prev;
+      return { ...prev, [key]: next };
+    });
+  }, []);
 
   useLayoutEffect(() => {
     const wasOpen = prevSelectedPresetRef.current !== null;
     prevSelectedPresetRef.current = selectedPreset;
-    if (!wasOpen || selectedPreset !== null || editingId !== null) return;
+    if (selectedPreset !== null || editingId !== null) {
+      pendingAddFocusReturnRef.current = false;
+      return;
+    }
+    if (wasOpen) pendingAddFocusReturnRef.current = true;
+    if (!pendingAddFocusReturnRef.current) return;
     const active = document.activeElement;
     const droppedToBody = !active || active === document.body || active === document.documentElement;
+    if (!droppedToBody) {
+      pendingAddFocusReturnRef.current = false;
+      addFormOpenerRef.current = null;
+      return;
+    }
     const opener = addFormOpenerRef.current;
-    addFormOpenerRef.current = null;
-    if (!droppedToBody) return;
     const target =
       opener && opener.isConnected && !opener.disabled
         ? opener
         : addProviderBtnRef.current && addProviderBtnRef.current.isConnected && !addProviderBtnRef.current.disabled
           ? addProviderBtnRef.current
           : null;
-    target?.focus();
-  }, [selectedPreset, editingId]);
+    if (target) {
+      pendingAddFocusReturnRef.current = false;
+      addFormOpenerRef.current = null;
+      target.focus();
+    }
+  }, [selectedPreset, editingId, offline, saving]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -184,6 +216,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   };
 
   const handleSaveNew = async (spec: UpsertProfileSpec) => {
+    const submittedPresetId = selectedPreset?.id ?? null;
     setSaving(true);
     setActionError(null);
     try {
@@ -195,8 +228,11 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
           ? prev.map((p) => (p.profile_id === saved.profile_id ? saved : p))
           : [...prev, saved],
       );
-      setSelectedPreset(null);
-      setAddingOpen(false);
+      if (submittedPresetId) updateDraft(presetDraftKey(submittedPresetId), null);
+      if (selectedPresetIdRef.current === submittedPresetId) {
+        setSelectedPreset(null);
+        setAddingOpen(false);
+      }
       await refreshEffective();
     } finally {
       if (mountedRef.current) setSaving(false);
@@ -204,6 +240,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   };
 
   const handleSaveEdit = async (spec: UpsertProfileSpec) => {
+    const submittedId = spec.profile_id;
     setSaving(true);
     setActionError(null);
     try {
@@ -211,7 +248,8 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
       syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) => prev.map((p) => (p.profile_id === saved.profile_id ? saved : p)));
-      setEditingId(null);
+      updateDraft(profileDraftKey(submittedId), null);
+      setEditingId((cur) => (cur === submittedId ? null : cur));
       await refreshEffective();
     } finally {
       if (mountedRef.current) setSaving(false);
@@ -304,7 +342,8 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
         delete next[target.profile_id];
         return next;
       });
-      if (editingId === target.profile_id) setEditingId(null);
+      updateDraft(profileDraftKey(target.profile_id), null);
+      setEditingId((cur) => (cur === target.profile_id ? null : cur));
       await refreshEffective();
     } catch (failure) {
       const message = formatHarnessError(failure);
@@ -408,9 +447,10 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
               size="sm"
               variant={addingOpen ? "ghost" : "primary"}
               type="button"
-              disabled={offline}
+              disabled={offline || saving}
               icon={addingOpen ? <X size={14} aria-hidden /> : <Plus size={14} aria-hidden />}
               onClick={() => {
+                if (saving) return;
                 setAddingOpen((prev) => {
                   const next = !prev;
                   if (!next) setSelectedPreset(null);
@@ -430,6 +470,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
               selectedId={selectedPreset?.id ?? null}
               disabled={offline || saving}
               onSelect={(preset, trigger) => {
+                if (saving) return;
                 addFormOpenerRef.current = trigger ?? null;
                 setSelectedPreset(preset);
                 setEditingId(null);
@@ -441,11 +482,14 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
                 key={selectedPreset.id}
                 localStore={localStore}
                 preset={selectedPreset}
+                draft={drafts[presetDraftKey(selectedPreset.id)]}
                 existingProfileIds={existingIds}
                 saving={saving}
                 offline={offline}
+                onDraftChange={(next) => updateDraft(presetDraftKey(selectedPreset.id), next)}
                 onSubmit={handleSaveNew}
                 onCancel={() => {
+                  updateDraft(presetDraftKey(selectedPreset.id), null);
                   setSelectedPreset(null);
                   if (profiles.length > 0) setAddingOpen(false);
                 }}
@@ -458,34 +502,45 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
           <p className="oh-muted" role="status">Loading Orbyn Harness providers…</p>
         ) : profiles.length > 0 ? (
           <div className="oh-profile-list">
-            {profiles.map((profile) => (
-              <HarnessProfileCard
-                key={profile.profile_id}
-                profile={profile}
-                localStore={localStore && !loadError}
-                existingProfileIds={existingIds}
-                isEditing={editingId === profile.profile_id}
-                isProbing={probingId === profile.profile_id}
-                anyProbing={probingId !== null}
-                isBusy={busyId === profile.profile_id || savingScope}
-                saving={saving}
-                offline={offline}
-                feedback={probeFeedback[profile.profile_id]}
-                onStartEdit={() => {
-                  setEditingId(profile.profile_id);
-                  setAddingOpen(false);
-                  setSelectedPreset(null);
-                }}
-                onCancelEdit={() => setEditingId(null)}
-                onSaveEdit={handleSaveEdit}
-                onReplaceSecret={handleReplaceSecret}
-                onProbe={runProbe}
-                onStopProbe={() => probeControllerRef.current?.abort()}
-                onRetry={() => void loadAll()}
-                onInlineRevokeKey={revokeProfileKey}
-                onRequestDelete={(target) => setPendingDelete(target)}
-              />
-            ))}
+            {profiles.map((profile) => {
+              const key = profileDraftKey(profile.profile_id);
+              const rawDraft = drafts[key];
+              const draft = rawDraft && rawDraft.baseRevision === profile.revision ? rawDraft : undefined;
+              return (
+                <HarnessProfileCard
+                  key={profile.profile_id}
+                  profile={profile}
+                  localStore={localStore && !loadError}
+                  existingProfileIds={existingIds}
+                  draft={draft}
+                  isEditing={editingId === profile.profile_id}
+                  isProbing={probingId === profile.profile_id}
+                  anyProbing={probingId !== null}
+                  isBusy={busyId === profile.profile_id || savingScope}
+                  saving={saving}
+                  offline={offline}
+                  feedback={probeFeedback[profile.profile_id]}
+                  onDraftChange={(next) => updateDraft(key, next)}
+                  onStartEdit={() => {
+                    if (saving) return;
+                    setEditingId(profile.profile_id);
+                    setAddingOpen(false);
+                    setSelectedPreset(null);
+                  }}
+                  onCancelEdit={() => {
+                    updateDraft(key, null);
+                    setEditingId((cur) => (cur === profile.profile_id ? null : cur));
+                  }}
+                  onSaveEdit={handleSaveEdit}
+                  onReplaceSecret={handleReplaceSecret}
+                  onProbe={runProbe}
+                  onStopProbe={() => probeControllerRef.current?.abort()}
+                  onRetry={() => void loadAll()}
+                  onInlineRevokeKey={revokeProfileKey}
+                  onRequestDelete={(target) => setPendingDelete(target)}
+                />
+              );
+            })}
           </div>
         ) : null}
       </section>
