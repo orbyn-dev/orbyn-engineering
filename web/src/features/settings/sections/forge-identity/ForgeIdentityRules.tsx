@@ -1,5 +1,5 @@
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { canSendPersonKey } from "../../../../api/personKey";
 import type { ForgeHostAccount } from "../../../../generated/ForgeHostAccount";
 import type { ForgeIdentityRule } from "../../../../generated/ForgeIdentityRule";
@@ -69,7 +69,22 @@ export function ForgeIdentityRules({
   const [newTarget, setNewTarget] = useState("");
   const [newAccount, setNewAccount] = useState("");
   const seenVersion = useRef(rulesVersion);
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const addTargetInputRef = useRef<HTMLInputElement>(null);
+  const latestDraftRef = useRef({ adding, scope: newScope, host: newHost, target: newTarget, account: newAccount });
   const canMutate = canSendPersonKey();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    latestDraftRef.current = { adding, scope: newScope, host: newHost, target: newTarget, account: newAccount };
+  });
 
   useEffect(() => {
     if (seenVersion.current !== rulesVersion) {
@@ -110,40 +125,59 @@ export function ForgeIdentityRules({
     key: string,
     body: { host: string; scope: ForgeIdentityScope; target: string; account: string },
   ): Promise<boolean> => {
-    if (!canMutate || offline || busyKey) return false;
+    if (!canMutate || offline || busyKey || inFlightRef.current) return false;
+    inFlightRef.current = true;
     setBusyKey(key);
     setError(null);
     try {
       await forgeIdentityEndpoints.upsertForgeIdentityRule({ provider: "github", ...body });
+      if (!mountedRef.current) return false;
       rulesState.reload();
       onRulesChanged?.();
       return true;
     } catch (cause) {
-      setError(toFailure(cause).message);
+      if (mountedRef.current) {
+        setError(toFailure(cause).message);
+      }
       return false;
     } finally {
-      setBusyKey(null);
+      inFlightRef.current = false;
+      if (mountedRef.current) {
+        setBusyKey(null);
+      }
     }
   };
 
   const removeRule = async (rule: ForgeIdentityRule, index: number, trigger: HTMLButtonElement) => {
-    if (!canMutate || offline || busyKey) return;
+    if (!canMutate || offline || busyKey || inFlightRef.current) return;
+    inFlightRef.current = true;
     if (trigger.contains(document.activeElement)) pendingRemoveFocus.current = { id: rule.id, index };
     setBusyKey(rule.id);
     setError(null);
     try {
       await forgeIdentityEndpoints.deleteForgeIdentityRule(rule.id);
+      if (!mountedRef.current) return;
       rulesState.reload();
       onRulesChanged?.();
     } catch (cause) {
       if (pendingRemoveFocus.current?.id === rule.id) pendingRemoveFocus.current = null;
-      setError(toFailure(cause).message);
+      if (mountedRef.current) {
+        setError(toFailure(cause).message);
+      }
     } finally {
-      setBusyKey(null);
+      inFlightRef.current = false;
+      if (mountedRef.current) {
+        setBusyKey(null);
+      }
     }
   };
 
   const openAddForm = () => {
+    if (!canMutate || offline || busyKey !== null || inFlightRef.current) return;
+    if (adding) {
+      addTargetInputRef.current?.focus({ preventScroll: true });
+      return;
+    }
     const defaultHost = hosts[0] ?? "github.com";
     const firstAvailable = accountsForHost(defaultHost).find((entry) => entry.available)?.account ?? "";
     setNewHost(defaultHost);
@@ -154,25 +188,50 @@ export function ForgeIdentityRules({
   };
 
   const submitAdd = async (trigger: HTMLButtonElement) => {
+    if (!canMutate || offline || busyKey !== null || inFlightRef.current) return;
     const target = newTarget.trim();
     if (!target || !newAccount) {
       setError("Enter a target and choose an account.");
       return;
     }
+    const submitted = {
+      scope: newScope,
+      host: newHost,
+      target: newTarget,
+      account: newAccount,
+    };
     pendingAddCloseFocus.current = trigger.contains(document.activeElement);
-    const saved = await saveRule("add", { host: newHost, scope: newScope, target, account: newAccount });
+    const saved = await saveRule("add", {
+      host: submitted.host,
+      scope: submitted.scope,
+      target,
+      account: submitted.account,
+    });
+    if (!mountedRef.current) return;
     if (saved) {
-      setAdding(false);
-      setNewTarget("");
+      const current = latestDraftRef.current;
+      const unchanged =
+        current.adding &&
+        current.scope === submitted.scope &&
+        current.host === submitted.host &&
+        current.target === submitted.target &&
+        current.account === submitted.account;
+      if (unchanged) {
+        setAdding(false);
+        setNewTarget("");
+      } else {
+        pendingAddCloseFocus.current = false;
+      }
     } else {
       pendingAddCloseFocus.current = false;
     }
   };
 
   const availableForNewHost = accountsForHost(newHost).filter((entry) => entry.available);
+  const savingAdd = busyKey === "add";
   const controlsDisabled = !canMutate || offline || busyKey !== null;
   const anyBlocked = rules.some((rule) => !isAvailable(rule.host, rule.account));
-  const shouldAutoExpand = hostAccounts.length > 1 || scopedRules.length > 0 || anyBlocked;
+  const shouldAutoExpand = hostAccounts.length > 1 || scopedRules.length > 0 || anyBlocked || adding;
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const open = userOpen ?? shouldAutoExpand;
   const bodyId = useId();
@@ -189,9 +248,9 @@ export function ForgeIdentityRules({
     pendingAddCloseFocus.current = false;
     const active = document.activeElement;
     if (active === null || active === document.body || active === document.documentElement) {
-      addRuleBtnRef.current?.focus({ preventScroll: true });
+      (open && !addRuleBtnRef.current?.disabled ? addRuleBtnRef.current : toggleBtnRef.current)?.focus({ preventScroll: true });
     }
-  }, [adding, busyKey]);
+  }, [adding, busyKey, open]);
 
   useEffect(() => {
     const pending = pendingRemoveFocus.current;
@@ -274,6 +333,7 @@ export function ForgeIdentityRules({
               <NativeSelect
                 ariaLabel="Rule scope"
                 value={newScope}
+                disabled={savingAdd}
                 options={[
                   { value: "owner", label: "Org / Owner" },
                   { value: "repository", label: "Repository" },
@@ -287,6 +347,7 @@ export function ForgeIdentityRules({
                 <NativeSelect
                   ariaLabel="Rule host"
                   value={newHost}
+                  disabled={savingAdd}
                   options={hosts.map((host) => ({ value: host, label: host }))}
                   onChange={(host) => {
                     setNewHost(host);
@@ -298,8 +359,10 @@ export function ForgeIdentityRules({
             <label className="fi-add-field">
               <span>{newScope === "owner" ? "Org or owner" : "Repository (owner/repo)"}</span>
               <input
+                ref={addTargetInputRef}
                 type="text"
                 value={newTarget}
+                disabled={savingAdd}
                 placeholder={newScope === "owner" ? "team" : "team/a"}
                 onChange={(event) => setNewTarget(event.target.value)}
               />
@@ -309,6 +372,7 @@ export function ForgeIdentityRules({
               <NativeSelect
                 ariaLabel="Rule account"
                 value={newAccount}
+                disabled={savingAdd}
                 placeholder="Choose account…"
                 options={accountOptionsFor(availableForNewHost)}
                 onChange={setNewAccount}
@@ -316,13 +380,15 @@ export function ForgeIdentityRules({
             </div>
           </div>
           <div className="fi-add-actions">
-            <NativeButton size="sm" onClick={(event) => { pendingAddCloseFocus.current = event.currentTarget.contains(document.activeElement); setAdding(false); }} disabled={busyKey === "add"}>
+            <NativeButton size="sm" onClick={(event) => { pendingAddCloseFocus.current = event.currentTarget.contains(document.activeElement); setAdding(false); }} disabled={savingAdd}>
               Cancel
             </NativeButton>
             <NativeButton
               size="sm"
               variant="primary"
-              disabled={busyKey === "add" || !newTarget.trim() || !newAccount}
+              busy={savingAdd}
+              focusableWhenBusy
+              disabled={offline || (busyKey !== null && !savingAdd) || !newTarget.trim() || !newAccount}
               onClick={(event) => void submitAdd(event.currentTarget)}
             >
               Save rule

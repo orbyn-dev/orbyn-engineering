@@ -194,6 +194,238 @@ describe("ForgeIdentityRules", () => {
     await waitFor(() => expect(toggle).toHaveAttribute("aria-expanded", "false"));
     expect(toggle).toHaveFocus();
   });
+
+  it("keeps later account-rule edits or locks them until the submitted owner is saved", async () => {
+    const user = userEvent.setup();
+    const saved: ForgeIdentityRule = { ...INITIAL_RULES[1]!, id: "audit-owner", target: "first-owner" };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const submitted: string[] = [];
+    let committed = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url !== "/api/settings/forge-identities") throw new Error("Unexpected mock route");
+      if ((init?.method ?? "GET") === "GET") return Response.json(committed ? [...INITIAL_RULES, saved] : INITIAL_RULES);
+      if (init?.method !== "PUT") throw new Error("Unexpected mock mutation");
+      submitted.push(JSON.parse(String(init.body)).target);
+      await gate;
+      committed = true;
+      return Response.json(saved);
+    }));
+    render(<ForgeIdentityRules forges={makeGitHubForge(ACCOUNTS)} offline={false} />);
+    await screen.findByText("github.com/team/*");
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    const target = screen.getByPlaceholderText("team") as HTMLInputElement;
+    await user.type(target, "first-owner");
+    const saveButton = screen.getByRole("button", { name: "Save rule" });
+    await user.click(saveButton);
+    try {
+      await waitFor(() => expect(submitted).toEqual(["first-owner"]));
+      expect(screen.getByRole("button", { name: "Rule scope" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Rule account" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Add rule" })).toBeDisabled();
+      expect(saveButton).toHaveAttribute("aria-busy", "true");
+      expect(saveButton).toHaveAttribute("aria-disabled", "true");
+      expect(saveButton).toHaveFocus();
+      if (!target.matches(":disabled") && !target.readOnly) {
+        await user.clear(target);
+        await user.type(target, "next-owner");
+        expect(target).toHaveValue("next-owner");
+      }
+    } finally {
+      release();
+    }
+    const edited = target.value === "next-owner";
+    await screen.findByText("github.com/first-owner/*");
+    expect(submitted).toEqual(["first-owner"]);
+    if (edited) expect(screen.getByPlaceholderText("team")).toHaveValue("next-owner");
+    else expect(screen.getByRole("button", { name: "Add rule" })).toHaveFocus();
+  });
+
+  it("locks multi-host fields while saving and preserves draft and focus on delayed failure", async () => {
+    const user = userEvent.setup();
+    const multiHostAccounts: ForgeHostAccount[] = [
+      ...ACCOUNTS,
+      { host: "ghe.example.com", account: "corp", active: true, available: true },
+    ];
+    let rejectSave!: () => void;
+    const gate = new Promise<void>((resolve) => { rejectSave = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        await gate;
+        return Response.json({ code: "invalid_input", message: "Save rejected by server." }, { status: 400 });
+      }
+      return Response.json(INITIAL_RULES);
+    }));
+
+    render(<ForgeIdentityRules forges={makeGitHubForge(multiHostAccounts)} offline={false} />);
+    await screen.findByText("github.com/team/*");
+
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    const target = screen.getByPlaceholderText("team");
+    await user.type(target, "pending-owner");
+    const saveButton = screen.getByRole("button", { name: "Save rule" });
+    await user.click(saveButton);
+
+    await waitFor(() => expect(saveButton).toHaveAttribute("aria-busy", "true"));
+    expect(screen.getByRole("button", { name: "Rule scope" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Rule host" })).toBeDisabled();
+    expect(target).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Rule account" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(saveButton).toHaveFocus();
+
+    rejectSave();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Save rejected by server.");
+    expect(saveButton).toHaveFocus();
+    expect(target).toBeEnabled();
+    expect(target).toHaveValue("pending-owner");
+    expect(screen.getByRole("button", { name: "Rule host" })).toBeEnabled();
+  });
+
+  it("retains unsaved add-rule draft when re-activating Add rule or toggling disclosure before and during save", async () => {
+    const user = userEvent.setup();
+    const singleAccount: ForgeHostAccount[] = [{ host: "github.com", account: "blue", active: true, available: true }];
+    const saved: ForgeIdentityRule = {
+      id: "r-new",
+      provider: "github",
+      host: "github.com",
+      scope: "owner",
+      target: "draft-owner",
+      account: "blue",
+      updated_at: "2026-04-12T00:00:00Z",
+    };
+    let rules: ForgeIdentityRule[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        await gate;
+        rules = [saved];
+        return Response.json(saved);
+      }
+      return Response.json(rules);
+    }));
+
+    render(<ForgeIdentityRules forges={makeGitHubForge(singleAccount)} offline={false} />);
+    const toggle = await screen.findByRole("button", { name: "GitHub account rules" });
+    await user.click(toggle);
+
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    const target = screen.getByPlaceholderText("team");
+    await user.type(target, "draft-owner");
+
+    // Re-activating Add rule preserves the unsaved draft and focuses the target input.
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    expect(target).toHaveValue("draft-owner");
+    expect(target).toHaveFocus();
+
+    // Toggling disclosure closed and open retains the unsaved draft.
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
+    expect(screen.getByPlaceholderText("team")).toHaveValue("draft-owner");
+
+    // Toggling disclosure closed while a save is pending still completes cleanly.
+    await user.click(screen.getByRole("button", { name: "Save rule" }));
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    release();
+
+    await waitFor(() => expect(toggle).toHaveTextContent("1 custom rule"));
+    await user.click(toggle);
+    expect(await screen.findByText("github.com/draft-owner/*")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Add GitHub account rule" })).toBeNull();
+  });
+
+  it("ignores async save settlement after unmount", async () => {
+    const user = userEvent.setup();
+    const onRulesChanged = vi.fn();
+    let putStarted = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        putStarted = true;
+        await gate;
+        return Response.json({ ...INITIAL_RULES[1]!, id: "r-late", target: "late-owner" });
+      }
+      return Response.json(INITIAL_RULES);
+    }));
+
+    const { unmount } = render(
+      <ForgeIdentityRules forges={makeGitHubForge(ACCOUNTS)} offline={false} onRulesChanged={onRulesChanged} />,
+    );
+    await screen.findByText("github.com/team/*");
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await user.type(screen.getByPlaceholderText("team"), "late-owner");
+    await user.click(screen.getByRole("button", { name: "Save rule" }));
+
+    await waitFor(() => expect(putStarted).toBe(true));
+    unmount();
+    release();
+    await new Promise<void>((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => resolve();
+      channel.port2.postMessage(null);
+    });
+    expect(onRulesChanged).not.toHaveBeenCalled();
+  });
+
+  it("disables saving when going offline and returns cancel focus to the disclosure toggle", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(INITIAL_RULES)));
+    const { rerender } = render(<ForgeIdentityRules forges={makeGitHubForge(ACCOUNTS)} offline={false} />);
+    await screen.findByText("github.com/team/*");
+
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await user.type(screen.getByPlaceholderText("team"), "offline-owner");
+
+    rerender(<ForgeIdentityRules forges={makeGitHubForge(ACCOUNTS)} offline={true} />);
+    expect(screen.getByRole("button", { name: "Save rule" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add rule" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "GitHub account rules" })).toHaveFocus();
+  });
+
+  it("keeps disclosure and add draft open across last-rule removal and collapses on cancel", async () => {
+    const user = userEvent.setup();
+    const singleAccount: ForgeHostAccount[] = [{ host: "github.com", account: "blue", active: true, available: true }];
+    let rules: ForgeIdentityRule[] = [
+      { id: "r-last", provider: "github", host: "github.com", scope: "owner", target: "team", account: "blue", updated_at: "2026-04-12T00:00:00Z" },
+    ];
+    let releaseDelete!: () => void;
+    const deleteGate = new Promise<void>((resolve) => { releaseDelete = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        await deleteGate;
+        rules = [];
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(rules);
+    }));
+
+    render(<ForgeIdentityRules forges={makeGitHubForge(singleAccount)} offline={false} />);
+    await screen.findByText("github.com/team/*");
+
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await user.type(screen.getByPlaceholderText("team"), "keep-draft");
+
+    await user.click(screen.getByRole("button", { name: "Remove rule for team" }));
+    expect(screen.getByRole("button", { name: "Save rule" })).toBeDisabled();
+
+    releaseDelete();
+    await waitFor(() => expect(screen.queryByText("github.com/team/*")).toBeNull());
+    const toggle = screen.getByRole("button", { name: "GitHub account rules" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByPlaceholderText("team")).toHaveValue("keep-draft");
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-expanded", "false"));
+    expect(toggle).toHaveFocus();
+  });
 });
 
 describe("RepositoryAccess identity override", () => {
