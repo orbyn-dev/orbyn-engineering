@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import type { AddTaskCheckBody } from "../../../generated/AddTaskCheckBody";
 import type { CheckKind } from "../../../generated/CheckKind";
 import type { FlowRunAddedCheck } from "../../../generated/FlowRunAddedCheck";
@@ -7,6 +7,7 @@ import { Dialog } from "../../../ui/Dialog";
 import { Button, Field } from "../../../ui/controls";
 import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { flowApi } from "../flow/live/api";
+import { FieldValidationError, parseOptionalInt, revealFieldInDialogBody, type CheckFieldKey } from "./addCheckFocus";
 import "./runpage.css";
 
 interface Props {
@@ -60,17 +61,6 @@ const isPageKind = (kind: CheckKind): boolean =>
 const isNamedKind = (kind: CheckKind): boolean =>
   kind === "repo_required" || kind === "manual";
 
-function parseOptionalInt(raw: string, label: string, min = 0): number | undefined {
-  const trimmed = raw.trim();
-  if (trimmed === "") return undefined;
-  if (!/^\d+$/.test(trimmed)) throw new Error(`${label} must be a whole number.`);
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed) || parsed < min) {
-    throw new Error(`${label} must be at least ${min}.`);
-  }
-  return parsed;
-}
-
 /**
  * Single-confirmation modal to save a new persistent check definition on a closed task (`orbyn-designs#894`).
  * Never calls `/rerun-checks` or `/prove-head`.
@@ -99,14 +89,53 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
   const [namedName, setNamedName] = useState("");
   const [namedNote, setNamedNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ message: string; field: CheckFieldKey | null; attempt: number } | null>(null);
+  const attemptRef = useRef(0);
   const submittingRef = useRef(false);
+  const restoreSaveFocusRef = useRef(false);
+  const saveBtnRef = useRef<HTMLButtonElement | null>(null);
+  const fieldRefs = useRef<Partial<Record<CheckFieldKey, HTMLInputElement | null>>>({});
+  const errorId = useId();
+  const error = errorState?.message ?? null;
+  const invalidField = errorState?.field ?? null;
+
+  useLayoutEffect(() => {
+    if (errorState?.field) {
+      restoreSaveFocusRef.current = false;
+      const target = fieldRefs.current[errorState.field];
+      if (target?.isConnected) {
+        target.focus({ preventScroll: true });
+        revealFieldInDialogBody(target);
+      }
+      return;
+    }
+    if (!busy && restoreSaveFocusRef.current) {
+      restoreSaveFocusRef.current = false;
+      const saveBtn = saveBtnRef.current;
+      const active = document.activeElement;
+      const dialogEl = saveBtn?.closest("dialog") ?? null;
+      if (saveBtn?.isConnected && !saveBtn.disabled && (!active || active === document.body || active === document.documentElement || active === dialogEl || active === saveBtn)) {
+        saveBtn.focus({ preventScroll: true });
+      }
+    }
+  }, [busy, errorState?.attempt, errorState?.field]);
+
+  const bindField = (key: CheckFieldKey, props: { id: string; "aria-describedby"?: string; "aria-invalid"?: boolean }, setter: (v: string) => void) => {
+    const invalid = invalidField === key;
+    return {
+      ...props,
+      ref: (el: HTMLInputElement | null) => { fieldRefs.current[key] = el; },
+      "aria-invalid": invalid ? true : undefined,
+      "aria-describedby": invalid ? [props["aria-describedby"], errorId].filter(Boolean).join(" ") : props["aria-describedby"],
+      onChange: (event: ChangeEvent<HTMLInputElement>) => { setter(event.target.value); setErrorState((prev) => (prev && prev.field === key ? { ...prev, field: null } : prev)); },
+    };
+  };
 
   const buildParams = (): AddTaskCheckBody["params"] => {
     if (isRunKind(kind)) {
       const cmd = runCommand.trim();
-      if (cmd === "") throw new Error("Command is required.");
-      const exitCode = parseOptionalInt(expectExit, "Expected exit code", 0);
+      if (cmd === "") throw new FieldValidationError("runCommand", "Command is required.");
+      const exitCode = parseOptionalInt(expectExit, "Expected exit code", "expectExit", 0);
       return exitCode !== undefined ? { run: cmd, expect_exit: exitCode } : { run: cmd };
     }
     if (kind === "file_scope") {
@@ -114,14 +143,14 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
         .split(/[\n,]/)
         .map((part) => part.trim())
         .filter((part) => part !== "");
-      if (only.length === 0) throw new Error("Enter at least one path pattern.");
+      if (only.length === 0) throw new FieldValidationError("onlyPatterns", "Enter at least one path pattern.");
       return { only };
     }
     if (kind === "diff_size") {
-      const files = parseOptionalInt(maxFiles, "Max files", 1);
-      const lines = parseOptionalInt(maxLines, "Max lines", 1);
+      const files = parseOptionalInt(maxFiles, "Max files", "maxFiles", 1);
+      const lines = parseOptionalInt(maxLines, "Max lines", "maxLines", 1);
       if (files === undefined && lines === undefined) {
-        throw new Error("Set max files or max lines.");
+        throw new FieldValidationError("maxFiles", "Set max files or max lines.");
       }
       const out: Record<string, number> = {};
       if (files !== undefined) out.max_files = files;
@@ -130,52 +159,56 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
     }
     if (kind === "schema") {
       const s = schemaPath.trim();
+      if (s === "") throw new FieldValidationError("schemaPath", "Schema path is required.");
       const i = instancePath.trim();
-      if (s === "" || i === "") throw new Error("Schema path and instance path are required.");
+      if (i === "") throw new FieldValidationError("instancePath", "Instance path is required.");
       return { schema: s, instance: i };
     }
     if (kind === "http_probe") {
       const target = url.trim();
-      if (target === "") throw new Error("Loopback URL is required.");
-      const status = parseOptionalInt(expectStatus, "Expected status", 100);
+      if (target === "") throw new FieldValidationError("url", "Loopback URL is required.");
+      const status = parseOptionalInt(expectStatus, "Expected status", "expectStatus", 100);
       if (status === undefined || status > 599) {
-        throw new Error("Expected status must be between 100 and 599.");
+        throw new FieldValidationError("expectStatus", "Expected status must be between 100 and 599.");
       }
       return { url: target, expect_status: status };
     }
     if (kind === "preview") {
       const serve = serveCommand.trim();
+      if (serve === "") throw new FieldValidationError("serveCommand", "Serve command is required.");
       const target = url.trim();
-      if (serve === "" || target === "") throw new Error("Serve command and loopback URL are required.");
+      if (target === "") throw new FieldValidationError("url", "Loopback URL is required.");
       return screenshot ? { serve, url: target, screenshot: true } : { serve, url: target };
     }
     if (isPageKind(kind)) {
       const target = url.trim();
-      if (target === "") throw new Error("Loopback URL is required.");
+      if (target === "") throw new FieldValidationError("url", "Loopback URL is required.");
       const out: Record<string, string | boolean> = { url: target };
       if (screenshot) out.screenshot = true;
       if (kind === "accessibility_audit" && impact !== "") out.impact = impact;
       return out;
     }
     if (kind === "visual_compare") {
-      const f = frame.trim();
-      const b = baseline.trim();
       const serve = serveCommand.trim();
+      if (serve === "") throw new FieldValidationError("serveCommand", "Serve command is required.");
       const target = url.trim();
-      if (f === "" || b === "" || serve === "" || target === "") {
-        throw new Error("Frame, baseline PNG, serve command, and loopback URL are required.");
-      }
-      const tol = parseOptionalInt(tolerancePermille, "Tolerance", 0);
+      if (target === "") throw new FieldValidationError("url", "Loopback URL is required.");
+      const f = frame.trim();
+      if (f === "") throw new FieldValidationError("frame", "Frame name is required.");
+      const b = baseline.trim();
+      if (b === "") throw new FieldValidationError("baseline", "Baseline PNG path is required.");
+      const tol = parseOptionalInt(tolerancePermille, "Tolerance", "tolerancePermille", 0);
       return tol !== undefined
         ? { frame: f, baseline: b, serve, url: target, tolerance_permille: tol }
         : { frame: f, baseline: b, serve, url: target };
     }
     if (kind === "performance_budget") {
       const serve = serveCommand.trim();
+      if (serve === "") throw new FieldValidationError("serveCommand", "Serve command is required.");
       const target = url.trim();
-      if (serve === "" || target === "") throw new Error("Serve command and loopback URL are required.");
-      const max = parseOptionalInt(budgetMax, "Max value", 1);
-      if (max === undefined) throw new Error("Max value must be at least 1.");
+      if (target === "") throw new FieldValidationError("url", "Loopback URL is required.");
+      const max = parseOptionalInt(budgetMax, "Max value", "budgetMax", 1);
+      if (max === undefined) throw new FieldValidationError("budgetMax", "Max value must be at least 1.");
       return { serve, url: target, metric, max };
     }
     if (isNamedKind(kind)) {
@@ -187,18 +220,27 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
     return {};
   };
 
+  const failValidation = (field: CheckFieldKey | null, message: string) => {
+    attemptRef.current += 1;
+    setErrorState({ message, field, attempt: attemptRef.current });
+  };
+
   const submit = async () => {
     if (submittingRef.current || busy) return;
+    restoreSaveFocusRef.current = false;
     const trimmedProves = proves.trim();
     if (trimmedProves === "") {
-      setError("Describe what this check should prove.");
+      failValidation("proves", "Describe what this check should prove.");
       return;
     }
     let params: AddTaskCheckBody["params"];
     try {
       params = buildParams();
     } catch (validationError) {
-      setError(validationError instanceof Error ? validationError.message : "Invalid check parameters.");
+      failValidation(
+        validationError instanceof FieldValidationError ? validationError.field : null,
+        validationError instanceof Error ? validationError.message : "Invalid check parameters.",
+      );
       return;
     }
     const body: AddTaskCheckBody = {
@@ -209,12 +251,13 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
     };
     submittingRef.current = true;
     setBusy(true);
-    setError(null);
+    setErrorState(null);
     try {
       const saved = await flowApi.addTaskCheck(taskId, body);
       onSaved(saved);
     } catch (failure) {
-      setError(toFailure(failure).message);
+      restoreSaveFocusRef.current = true;
+      failValidation(null, toFailure(failure).message);
       setBusy(false);
       submittingRef.current = false;
     }
@@ -228,10 +271,15 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
       onClose={onClose}
       footer={
         <>
+          {error ? (
+            <p id={errorId} className="rp-verify-bad rp-dialog-error" role="alert">
+              {error}
+            </p>
+          ) : null}
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button tone="primary" busy={busy} disabled={busy} onClick={() => void submit()}>
+          <Button ref={saveBtnRef} tone="primary" busy={busy} onClick={() => void submit()}>
             Save check
           </Button>
         </>
@@ -241,12 +289,11 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
         <Field label="What should it prove?">
           {(props) => (
             <input
-              {...props}
+              {...bindField("proves", props, setProves)}
               type="text"
               data-dialog-focus
               value={proves}
               placeholder="e.g. Rejects external redirect targets in next"
-              onChange={(event) => setProves(event.target.value)}
             />
           )}
         </Field>
@@ -258,7 +305,8 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
               value={kind}
               onChange={(value) => {
                 setKind(value as CheckKind);
-                setError(null);
+                restoreSaveFocusRef.current = false;
+                setErrorState(null);
               }}
             />
           )}
@@ -269,23 +317,21 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             <Field label="Command">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("runCommand", props, setRunCommand)}
                   type="text"
                   value={runCommand}
                   placeholder="e.g. npm test"
-                  onChange={(event) => setRunCommand(event.target.value)}
                 />
               )}
             </Field>
             <Field label="Expected exit code (optional)">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("expectExit", props, setExpectExit)}
                   type="number"
                   min={0}
                   value={expectExit}
                   placeholder="0"
-                  onChange={(event) => setExpectExit(event.target.value)}
                 />
               )}
             </Field>
@@ -296,11 +342,10 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
           <Field label="Allowed path patterns" hint="Comma-separated repository paths or dir/** globs">
             {(props) => (
               <input
-                {...props}
+                {...bindField("onlyPatterns", props, setOnlyPatterns)}
                 type="text"
                 value={onlyPatterns}
                 placeholder="src/**, tests/**"
-                onChange={(event) => setOnlyPatterns(event.target.value)}
               />
             )}
           </Field>
@@ -311,22 +356,20 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             <Field label="Max files (optional)">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("maxFiles", props, setMaxFiles)}
                   type="number"
                   min={1}
                   value={maxFiles}
-                  onChange={(event) => setMaxFiles(event.target.value)}
                 />
               )}
             </Field>
             <Field label="Max lines (optional)">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("maxLines", props, setMaxLines)}
                   type="number"
                   min={1}
                   value={maxLines}
-                  onChange={(event) => setMaxLines(event.target.value)}
                 />
               )}
             </Field>
@@ -338,22 +381,20 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             <Field label="Schema path">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("schemaPath", props, setSchemaPath)}
                   type="text"
                   value={schemaPath}
                   placeholder="schemas/check.json"
-                  onChange={(event) => setSchemaPath(event.target.value)}
                 />
               )}
             </Field>
             <Field label="Instance path">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("instancePath", props, setInstancePath)}
                   type="text"
                   value={instancePath}
                   placeholder="fixtures/sample.json"
-                  onChange={(event) => setInstancePath(event.target.value)}
                 />
               )}
             </Field>
@@ -365,22 +406,20 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             <Field label="Loopback URL">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("url", props, setUrl)}
                   type="text"
                   value={url}
-                  onChange={(event) => setUrl(event.target.value)}
                 />
               )}
             </Field>
             <Field label="Expected status">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("expectStatus", props, setExpectStatus)}
                   type="number"
                   min={100}
                   max={599}
                   value={expectStatus}
-                  onChange={(event) => setExpectStatus(event.target.value)}
                 />
               )}
             </Field>
@@ -392,21 +431,19 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             <Field label="Serve command">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("serveCommand", props, setServeCommand)}
                   type="text"
                   value={serveCommand}
                   placeholder="npm run preview"
-                  onChange={(event) => setServeCommand(event.target.value)}
                 />
               )}
             </Field>
             <Field label="Loopback URL">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("url", props, setUrl)}
                   type="text"
                   value={url}
-                  onChange={(event) => setUrl(event.target.value)}
                 />
               )}
             </Field>
@@ -418,10 +455,9 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             <Field label="Loopback URL">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("url", props, setUrl)}
                   type="text"
                   value={url}
-                  onChange={(event) => setUrl(event.target.value)}
                 />
               )}
             </Field>
@@ -456,35 +492,32 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             <Field label="Frame name">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("frame", props, setFrame)}
                   type="text"
                   value={frame}
                   placeholder="login-page"
-                  onChange={(event) => setFrame(event.target.value)}
                 />
               )}
             </Field>
             <Field label="Baseline PNG path">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("baseline", props, setBaseline)}
                   type="text"
                   value={baseline}
                   placeholder="tests/baselines/login.png"
-                  onChange={(event) => setBaseline(event.target.value)}
                 />
               )}
             </Field>
             <Field label="Tolerance (permille, optional)">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("tolerancePermille", props, setTolerancePermille)}
                   type="number"
                   min={0}
                   max={1}
                   value={tolerancePermille}
                   placeholder="1"
-                  onChange={(event) => setTolerancePermille(event.target.value)}
                 />
               )}
             </Field>
@@ -506,11 +539,10 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             <Field label="Max value">
               {(props) => (
                 <input
-                  {...props}
+                  {...bindField("budgetMax", props, setBudgetMax)}
                   type="number"
                   min={1}
                   value={budgetMax}
-                  onChange={(event) => setBudgetMax(event.target.value)}
                 />
               )}
             </Field>
@@ -559,11 +591,6 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
         </Field>
 
         <p className="rp-muted">Saves this persistent check definition without re-running the closed task.</p>
-        {error ? (
-          <p className="rp-verify-bad" role="alert">
-            {error}
-          </p>
-        ) : null}
       </div>
     </Dialog>
   );

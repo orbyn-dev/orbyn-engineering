@@ -1,4 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useConnection } from "../../../product/state/connection";
@@ -180,5 +182,224 @@ describe("Add check on closed task report (orbyn-designs#894)", () => {
     resolvePost(answer({ code: "invalid_input", message: "Check command refused by rule N1." }, 400));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Check command refused by rule N1.");
     expect(saveBtn).toBeEnabled();
+  });
+});
+
+async function openDialog(fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>) {
+  const user = userEvent.setup();
+  const fetchMock = vi.fn(fetchImpl ?? (async () => answer(runPage())));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<RunPage detail={taskDetail()} pull={142} />);
+  await user.click(await screen.findByRole("button", { name: "Add check" }));
+  return { user, dialog: screen.getByRole("dialog", { name: "Add check" }), fetchMock };
+}
+
+function expectFooterAlert(dialog: HTMLElement, field: HTMLElement, text?: RegExp) {
+  const alerts = within(dialog).getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  const alert = alerts[0]!;
+  expect(dialog.querySelector(".dialog-foot")).toContainElement(alert);
+  if (text) expect(alert).toHaveTextContent(text);
+  expect(field).toHaveFocus();
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(field.getAttribute("aria-describedby")?.split(/\s+/)).toContain(alert.id);
+}
+
+describe("Add check validation visibility and focus (UX-745)", () => {
+  it("focuses blank proof, links aria-describedby to .dialog-foot alert, preserves draft, and re-focuses on repeat", async () => {
+    const { user, dialog, fetchMock } = await openDialog();
+    const proves = within(dialog).getByLabelText("What should it prove?");
+    const cmd = within(dialog).getByLabelText("Command");
+    const save = within(dialog).getByRole("button", { name: "Save check" });
+
+    await user.type(cmd, "npm test");
+    await user.click(save);
+    expectFooterAlert(dialog, proves, /what this check should prove/i);
+    expect(cmd).toHaveValue("npm test");
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+
+    save.focus();
+    await user.click(save);
+    expectFooterAlert(dialog, proves, /what this check should prove/i);
+
+    await user.type(proves, "Checks pass");
+    expect(proves).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("scrolls invalid field into .dialog-body using exact zoom-safe viewportBounds scale math", async () => {
+    const prevZoom = document.documentElement.style.zoom;
+    document.documentElement.style.zoom = "1.25";
+    try {
+      const { user, dialog } = await openDialog();
+      const body = dialog.querySelector<HTMLElement>(".dialog-body")!;
+      const proves = within(dialog).getByLabelText("What should it prove?");
+      const field = proves.closest<HTMLElement>(".field")!;
+      const save = within(dialog).getByRole("button", { name: "Save check" });
+      let scrollTop = 0;
+      Object.defineProperty(body, "clientHeight", { configurable: true, value: 160 });
+      Object.defineProperty(body, "scrollHeight", { configurable: true, value: 600 });
+      Object.defineProperty(body, "scrollTop", { configurable: true, get: () => scrollTop, set: (n: number) => { scrollTop = n; } });
+      body.getBoundingClientRect = () => new DOMRect(0, 100, 400, 200);
+      field.getBoundingClientRect = () => new DOMRect(0, 420, 360, 66);
+      proves.getBoundingClientRect = () => new DOMRect(0, 450, 360, 36);
+
+      await user.click(save);
+      expect(proves).toHaveFocus();
+      expect(scrollTop).toBeCloseTo(158.8, 1);
+
+      // Clipped above via .field label even though input top (92) is inside viewTop (80) + clearance (10)
+      scrollTop = 200;
+      field.getBoundingClientRect = () => new DOMRect(0, 85, 360, 66);
+      proves.getBoundingClientRect = () => new DOMRect(0, 115, 360, 36);
+      await user.click(save);
+      expect(scrollTop).toBeCloseTo(178, 1);
+
+      // Already visible inside .dialog-body -> no-op
+      field.getBoundingClientRect = () => new DOMRect(0, 150, 360, 60);
+      proves.getBoundingClientRect = () => new DOMRect(0, 175, 360, 35);
+      await user.click(save);
+      expect(scrollTop).toBeCloseTo(178, 1);
+    } finally {
+      document.documentElement.style.zoom = prevZoom;
+    }
+  });
+
+  it("merges file_scope hint aria-describedby with alert id, restores hint-only on edit, and enforces footer CSS contract", async () => {
+    const css = readFileSync(join(process.cwd(), "src/features/crew/runpage/runpage.css"), "utf8");
+    expect(css).toContain("width: min(560px, calc((100vw - 32px) / var(--ui-scale, 1)));");
+    expect(css).toMatch(/\.rp-dialog \.dialog-foot\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    expect(css).toMatch(/\.rp-dialog-error\s*\{[^}]*flex:\s*1 0 100%;[^}]*max-height:\s*calc\(25dvh \/ var\(--ui-scale, 1\)\);/s);
+
+    const { user, dialog } = await openDialog();
+    await user.type(within(dialog).getByLabelText("What should it prove?"), "Only touches tests");
+    await user.click(within(dialog).getByLabelText("Check kind"));
+    await user.click(screen.getByRole("option", { name: "File scope" }));
+
+    const patterns = within(dialog).getByLabelText("Allowed path patterns");
+    const hintId = patterns.getAttribute("aria-describedby")!;
+    expect(hintId).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Save check" }));
+    expectFooterAlert(dialog, patterns, /path pattern/i);
+    expect(patterns.getAttribute("aria-describedby")?.split(/\s+/)).toEqual([hintId, within(dialog).getByRole("alert").id]);
+
+    await user.type(patterns, "tests/**");
+    expect(patterns).not.toHaveAttribute("aria-invalid");
+    expect(patterns).toHaveAttribute("aria-describedby", hintId);
+  });
+
+  it("focuses visual_compare and performance_budget fields in visual DOM order and clears on kind switch", async () => {
+    const { user, dialog, fetchMock } = await openDialog();
+    await user.type(within(dialog).getByLabelText("What should it prove?"), "Visual match");
+    await user.click(within(dialog).getByLabelText("Check kind"));
+    await user.click(screen.getByRole("option", { name: "Visual compare" }));
+
+    const serve = within(dialog).getByLabelText("Serve command");
+    const url = within(dialog).getByLabelText("Loopback URL");
+    const frame = within(dialog).getByLabelText("Frame name");
+    const baseline = within(dialog).getByLabelText("Baseline PNG path");
+    const tolerance = within(dialog).getByLabelText("Tolerance (permille, optional)");
+    const save = within(dialog).getByRole("button", { name: "Save check" });
+
+    await user.click(save);
+    expectFooterAlert(dialog, serve);
+    await user.type(serve, "npm run preview");
+    await user.click(save);
+    expectFooterAlert(dialog, frame);
+    await user.type(frame, "login-page");
+    await user.click(save);
+    expectFooterAlert(dialog, baseline);
+    await user.type(baseline, "tests/login.png");
+    fireEvent.change(tolerance, { target: { value: "-1" } });
+    await user.click(save);
+    expectFooterAlert(dialog, tolerance, /whole number/i);
+    expect(serve).toHaveValue("npm run preview");
+    expect(url).toHaveValue("http://127.0.0.1:3000/");
+    expect(frame).toHaveValue("login-page");
+    expect(baseline).toHaveValue("tests/login.png");
+
+    await user.click(within(dialog).getByLabelText("Check kind"));
+    await user.click(screen.getByRole("option", { name: "Performance budget" }));
+    expect(within(dialog).queryAllByRole("alert")).toHaveLength(0);
+
+    const perfServe = within(dialog).getByLabelText("Serve command");
+    const maxInput = within(dialog).getByLabelText("Max value");
+    await user.clear(perfServe);
+    await user.click(save);
+    expectFooterAlert(dialog, perfServe);
+    await user.type(perfServe, "npm run preview");
+    await user.clear(maxInput);
+    await user.type(maxInput, "0");
+    await user.click(save);
+    expectFooterAlert(dialog, maxInput, /at least 1/i);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+  });
+
+  it("restores focus to Save check after busy-blur on server rejection, preserves draft, and retries cleanly", async () => {
+    let attempts = 0;
+    let resolveFirst: (res: Response) => void = () => {};
+    let runState = runPage();
+    const { user, dialog, fetchMock } = await openDialog(async (url, init) => {
+      if (init?.method === "POST" && String(url).endsWith("/checks")) {
+        attempts += 1;
+        if (attempts === 1) return new Promise<Response>((resolve) => { resolveFirst = resolve; });
+        const body = JSON.parse(String(init.body));
+        const created = { id: "chk-retry-1", kind: body.kind, proves: body.proves, does_not_prove: null, label: body.params.run, created_at: "2026-11-07T15:00:00Z" };
+        runState = runPage({ added_checks: [created] });
+        return answer(created, 200);
+      }
+      return answer(runState);
+    });
+
+    const proves = within(dialog).getByLabelText("What should it prove?");
+    const cmd = within(dialog).getByLabelText("Command");
+    const save = within(dialog).getByRole("button", { name: "Save check" });
+    await user.type(proves, "Retry preserves draft");
+    await user.type(cmd, "npm test");
+    save.focus();
+    await user.click(save);
+    expect(save).toBeDisabled();
+    document.body.tabIndex = -1; document.body.focus(); document.body.removeAttribute("tabindex");
+    expect(document.activeElement).toBe(document.body);
+
+    resolveFirst(answer({ code: "invalid_input", message: "Rule N1 rejected command." }, 400));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("Rule N1 rejected command.");
+    expect(dialog.querySelector(".dialog-foot")).toContainElement(alert);
+    expect(save).toBeEnabled();
+    expect(save).toHaveFocus();
+    expect(proves).not.toHaveAttribute("aria-invalid");
+    expect(proves).toHaveValue("Retry preserves draft");
+    expect(cmd).toHaveValue("npm test");
+
+    await user.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add check" })).toBeNull());
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
+    expect(await screen.findByText("Retry preserves draft")).toBeInTheDocument();
+  });
+
+  it("does not steal deliberate focus moved elsewhere while a check save is in flight", async () => {
+    let resolvePost: (res: Response) => void = () => {};
+    const { user, dialog } = await openDialog(async (url, init) => {
+      if (init?.method === "POST" && String(url).endsWith("/checks")) {
+        return new Promise<Response>((resolve) => { resolvePost = resolve; });
+      }
+      return answer(runPage());
+    });
+
+    await user.type(within(dialog).getByLabelText("What should it prove?"), "Keep user focus");
+    await user.type(within(dialog).getByLabelText("Command"), "npm test");
+    const save = within(dialog).getByRole("button", { name: "Save check" });
+    const cmd = within(dialog).getByLabelText("Command");
+    await user.click(save);
+    expect(save).toBeDisabled();
+
+    cmd.focus();
+    expect(cmd).toHaveFocus();
+    resolvePost(answer({ code: "invalid_input", message: "Rejected while editing." }, 400));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Rejected while editing.");
+    expect(save).toBeEnabled();
+    expect(cmd).toHaveFocus();
   });
 });

@@ -47,7 +47,10 @@
 
 /* Crew Designs, frames `runpage-publish-menu` and `runpage-publish-preview`: the save-or-copy panel. */
 /* A percentage follows the zoomed dialog's containing block. Viewport units clip the footer at larger UI sizes. */
-.rp-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100% - 32px); }
+.rp-dialog { width: min(560px, calc((100vw - 32px) / var(--ui-scale, 1))); max-height: calc(100% - 32px); }
+.rp-dialog .dialog-foot { flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.rp-dialog .dialog-foot .btn { max-width: 100%; height: auto; min-height: 30px; padding: 5px 12px; white-space: normal; text-align: center; overflow-wrap: anywhere; }
+.rp-dialog-error { flex: 1 0 100%; min-width: 0; margin: 0; overflow-wrap: anywhere; max-height: calc(25dvh / var(--ui-scale, 1)); overflow-y: auto; }
 .rp-preview-open { min-width: 0; max-width: 100%; padding: 4px; }
 .rp-dialog [data-report-preview-open] { height: auto; max-width: 100%; padding: 5px 12px; border-radius: var(--radius-14); white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .rp-opts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: 8px; }
@@ -88,14 +91,14 @@
 .rp-other-device { border-color: var(--color-border); color: var(--color-muted); }
 
 /* Add check confirmation dialog (`orbyn-designs#894`). */
-.rp-add-check-form { display: flex; flex-direction: column; gap: 10px; }
-.rp-add-check-form .field { display: flex; flex-direction: column; gap: 4px; }
+.rp-add-check-form { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.rp-add-check-form .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .rp-add-check-form input[type="text"],
 .rp-add-check-form input[type="number"],
-.rp-add-check-form select { width: 100%; box-sizing: border-box; font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 6px; padding: 6px 8px; }
+.rp-add-check-form select { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 6px; padding: 6px 8px; }
 .rp-add-check-inline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-text); }
-.rp-add-check-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-@media (max-width: 480px) { .rp-add-check-row { grid-template-columns: 1fr; } }
+.rp-add-check-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+@media (max-width: 480px) { .rp-add-check-row { grid-template-columns: minmax(0, 1fr); } }
 
 /* Crew Designs, `orbyn-designs#892` (`proof-pr`): Proof from Crew summary card on the PR Summary tab. */
 .rp-pr-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--color-border); }
