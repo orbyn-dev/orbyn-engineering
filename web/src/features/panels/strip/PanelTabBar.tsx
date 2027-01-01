@@ -1,6 +1,7 @@
 import { Plus, X, type LucideIcon } from "lucide-react";
-import { memo, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { memo, type FocusEvent as ReactFocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { RightTab } from "../../../product/state/ui";
+import { viewportBounds } from "../../../ui/usePopover";
 import { panelMenuRect } from "../usePanelShortcuts";
 import { slotShift, type TabDrag } from "./tabDrag";
 
@@ -94,14 +95,66 @@ function normalizeProps(props: PanelTabBarProps) {
   };
 }
 
+const TAB_REVEAL_PAD = 4;
+
+/** Reveals the whole focused or active tab pill inside `.ctx-tabs`, clear of scroll edges and adjacent controls. */
+export function revealPanelTab(
+  listEl: HTMLElement | null,
+  tabItem: HTMLElement | null,
+  focusTarget?: HTMLElement | null,
+) {
+  if (!listEl || !tabItem) return;
+  if (listEl.clientWidth === 0) {
+    tabItem.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    return;
+  }
+  const scrollTarget = tabItem.offsetWidth > listEl.clientWidth && focusTarget ? focusTarget : tabItem;
+  const listRect = listEl.getBoundingClientRect?.();
+  const targetRect = scrollTarget.getBoundingClientRect?.();
+  let left: number;
+  let targetWidth: number;
+  if (scrollTarget === tabItem && (tabItem.offsetParent === listEl || !listRect?.width || !targetRect?.width)) {
+    left = tabItem.offsetLeft;
+    targetWidth = tabItem.offsetWidth;
+  } else if (listRect && targetRect && listRect.width > 0 && targetRect.width > 0) {
+    const { scale } = viewportBounds();
+    left = (targetRect.left - listRect.left) / scale + listEl.scrollLeft;
+    targetWidth = targetRect.width / scale;
+  } else {
+    scrollTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    return;
+  }
+  const maxScroll = Math.max(0, listEl.scrollWidth - listEl.clientWidth);
+  const right = left + targetWidth;
+  const pad = Math.min(TAB_REVEAL_PAD, Math.max(0, Math.floor((listEl.clientWidth - targetWidth) / 2)));
+  let nextScrollLeft = listEl.scrollLeft;
+  if (left - pad < listEl.scrollLeft || targetWidth >= listEl.clientWidth) {
+    nextScrollLeft = left - pad;
+  } else if (right + pad > listEl.scrollLeft + listEl.clientWidth) {
+    nextScrollLeft = right + pad - listEl.clientWidth;
+  }
+  nextScrollLeft = Math.min(maxScroll, Math.max(0, nextScrollLeft));
+  if (nextScrollLeft !== listEl.scrollLeft) {
+    listEl.scrollLeft = nextScrollLeft;
+  }
+}
+
 /** Browser-style 44px tab strip shared by the thread panel and file panel. */
 export const PanelTabBar = memo(function PanelTabBar(props: PanelTabBarProps) {
   const { stripRef, listRef, drag = null, onStartDrag, wasDrag, plusRef, plusOpen = false, plusAttention = false } = props;
   const { items, active, idPrefix, controlsPrefix, onSelect, onClose, onKeyDown, onContextMenu, onTogglePlus, endControls } = normalizeProps(props);
 
+  const handleTabsFocus = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target === event.currentTarget) return;
+    const tabItem = target.closest<HTMLElement>(".ctx-tab");
+    if (!tabItem || !event.currentTarget.contains(tabItem)) return;
+    revealPanelTab(event.currentTarget, tabItem, target);
+  };
+
   return (
     <header ref={stripRef} className="ctx-strip">
-      <div ref={listRef} className="ctx-tabs" role={items.length > 0 ? "tablist" : undefined} aria-label={items.length > 0 ? "Panel tabs" : undefined} onKeyDown={onKeyDown}>
+      <div ref={listRef} className="ctx-tabs" role={items.length > 0 ? "tablist" : undefined} aria-label={items.length > 0 ? "Panel tabs" : undefined} onFocus={handleTabsFocus} onKeyDown={onKeyDown}>
         {items.map((item, at) => {
           const { id, keyId, label, icon: Icon, dirty } = item;
           const waiting = item.waiting ?? item.badge;
