@@ -229,6 +229,9 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     await user.click(screen.getByRole("button", { name: /^Resume checkpoint / }));
     expect(onResume).toHaveBeenCalledWith(sampleContinuity.checkpoints[0]);
     await user.click(screen.getByRole("button", { name: /^Abandon checkpoint / }));
+    expect(onAbandon).not.toHaveBeenCalled();
+    const abandonDialog = await screen.findByRole("dialog", { name: /Abandon checkpoint “ckpt-4f91a2”\?/ });
+    await user.click(within(abandonDialog).getByRole("button", { name: "Abandon checkpoint" }));
     expect(onAbandon).toHaveBeenCalledWith(sampleContinuity.checkpoints[0]);
     await user.click(screen.getByRole("button", { name: /^Clear hold:/ }));
     expect(onClearHold).toHaveBeenCalledWith(sampleContinuity.activeHolds[0]);
