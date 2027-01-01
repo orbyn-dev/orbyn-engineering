@@ -56,3 +56,29 @@ it("lets a bad cursor through with its code, for the screen to read as a changed
     status: 422,
   });
 });
+
+it("rejects malformed 200 payloads with invalid_response instead of returning bogus data", async () => {
+  vi.stubGlobal("fetch", answer(200, { id: "t-imported", title: "Redirect loop on logout", imported_at: "2026-11-22T10:00:00Z" }));
+  await expect(earlierApi().read("t-imported", {}, new AbortController().signal)).rejects.toMatchObject({
+    code: "invalid_response",
+    status: 200,
+  });
+
+  vi.stubGlobal("fetch", answer(200, { ...PAGE, messages: "not-an-array" }));
+  await expect(earlierApi().read("t-imported", {}, new AbortController().signal)).rejects.toMatchObject({
+    code: "invalid_response",
+    status: 200,
+  });
+
+  vi.stubGlobal("fetch", answer(200, { ...PAGE, total: -1 }));
+  await expect(earlierApi().read("t-imported", {}, new AbortController().signal)).rejects.toMatchObject({
+    code: "invalid_response",
+    status: 200,
+  });
+});
+
+it("accepts a valid empty EarlierPage", async () => {
+  const empty: EarlierPage = { source: "Claude Code", total: 0, imported_at: "2026-11-21T10:00:00Z", next_before: null, messages: [] };
+  vi.stubGlobal("fetch", answer(200, empty));
+  await expect(earlierApi().read("t1", {}, new AbortController().signal)).resolves.toEqual(empty);
+});
