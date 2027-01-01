@@ -1,25 +1,100 @@
 import type { ClipboardEvent, KeyboardEvent, RefObject } from "react";
 import type { EngineStatus, Thread } from "../../../api/types";
+import type { ComposerChip } from "../../../product/composer/composerContext";
 import { useDockedThreadHeader } from "../../../product/shell/dockedThreadHeader";
 import type { composerMarkup } from "./input/composerMarkup";
 
+export interface PendingDeclineDraft {
+  hasTypedDraft?: boolean;
+  chips?: readonly ComposerChip[];
+  hasFiles?: boolean;
+  hasTranscripts?: boolean;
+  hasSnapshots?: boolean;
+  steering?: boolean;
+}
+
+function declineContextFlags(draft?: PendingDeclineDraft) {
+  const chips = draft?.chips ?? [];
+  const hasTypedDraft = draft?.hasTypedDraft ?? true;
+  const hasFiles = draft?.hasFiles ?? false;
+  const hasTranscripts = draft?.hasTranscripts ?? false;
+  const hasSnapshots = draft?.hasSnapshots ?? false;
+  const steering = draft?.steering ?? false;
+  const hasBlockedContext = chips.some((chip) => chip.kind === "terminal" || chip.kind === "review");
+  const hasAttachments = chips.length > 0 || hasFiles || hasTranscripts || hasSnapshots;
+  return { chips, hasTypedDraft, hasFiles, hasTranscripts, hasSnapshots, steering, hasBlockedContext, hasAttachments };
+}
+
+function describeAttached(chips: readonly ComposerChip[], hasFiles: boolean, hasTranscripts: boolean): string {
+  const parts: string[] = [];
+  if (chips.some((chip) => chip.kind === "citation")) parts.push("citations");
+  if (chips.some((chip) => chip.kind !== "citation")) parts.push("attached chips");
+  if (hasFiles) parts.push("attached files");
+  if (hasTranscripts) parts.push("attached transcripts");
+  if (parts.length === 0) return "";
+  const joined = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return `${joined[0]!.toUpperCase()}${joined.slice(1)}`;
+}
+
 /** Persistent warning shown above the input whenever sending would decline a pending approval. */
-export function pendingDeclineNotice(pendingCount: number, declineFeedback: boolean): string | null {
+export function pendingDeclineNotice(
+  pendingCount: number,
+  declineFeedback: boolean,
+  draft?: PendingDeclineDraft,
+): string | null {
   if (pendingCount <= 0) return null;
-  if (pendingCount > 1) {
-    return `${pendingCount} pending requests — review each request before sending.`;
+  if (pendingCount > 1) return `${pendingCount} pending requests — review each request before sending.`;
+  const { chips, hasTypedDraft, hasFiles, hasTranscripts, hasSnapshots, steering, hasBlockedContext, hasAttachments } =
+    declineContextFlags(draft);
+  if (!hasAttachments) {
+    return declineFeedback
+      ? "Sending declines the pending request with your reply as feedback."
+      : "Sending declines the pending request and redirects the run.";
   }
-  return declineFeedback
-    ? "Sending declines the pending request with your reply as feedback."
-    : "Sending declines the pending request and redirects the run.";
+  if (hasBlockedContext) {
+    return hasTypedDraft
+      ? "Remove attached terminal or review context before replying to an approval."
+      : "Type a reply and remove attached terminal or review context before replying to an approval.";
+  }
+  if (hasSnapshots) return "Review the pending request before sending your snapshot.";
+  const subject = describeAttached(chips, hasFiles, hasTranscripts);
+  if (declineFeedback) {
+    return hasTypedDraft
+      ? `Sending declines the pending request with only your typed reply as feedback. ${subject} aren't sent as feedback and stay in your draft.`
+      : `Type a reason to decline with feedback. ${subject} aren't sent as approval feedback and stay in your draft.`;
+  }
+  if (!hasTypedDraft) {
+    return `Type a reply to decline the pending request and redirect the run. ${subject} stay in your draft until you send.`;
+  }
+  if (steering && (hasFiles || hasTranscripts)) {
+    const kept = describeAttached([], hasFiles, hasTranscripts);
+    return chips.length > 0
+      ? `Sending declines the pending request and steers the run with your reply and attached chips. ${kept} stay in your draft when steering.`
+      : `Sending declines the pending request and steers the run with only your typed reply. ${kept} stay in your draft when steering.`;
+  }
+  return "Sending declines the pending request and redirects the run with your reply and attached context.";
 }
 
 /** Accessible keyboard shortcut hint aligned with pending approval state. */
-export function composerHelpText(pendingCount: number, declineFeedback: boolean): string {
-  if (pendingCount > 1) {
-    return "Review the pending requests before sending. Shift+Enter for a new line";
-  }
+export function composerHelpText(
+  pendingCount: number,
+  declineFeedback: boolean,
+  draft?: PendingDeclineDraft,
+): string {
+  if (pendingCount > 1) return "Review the pending requests before sending. Shift+Enter for a new line";
   if (pendingCount === 1) {
+    const { hasTypedDraft, hasSnapshots, hasBlockedContext, hasAttachments } = declineContextFlags(draft);
+    if (hasBlockedContext) {
+      return "Remove attached terminal or review context before replying to an approval. Shift+Enter for a new line";
+    }
+    if (hasSnapshots) {
+      return "Review the pending request or remove the snapshot before sending. Shift+Enter for a new line";
+    }
+    if (hasAttachments && !hasTypedDraft) {
+      return declineFeedback
+        ? "Type a reason to decline and reply with feedback, Shift+Enter for a new line"
+        : "Type a reply to decline and redirect, Shift+Enter for a new line";
+    }
     return declineFeedback
       ? "Enter to decline and reply with feedback, Shift+Enter for a new line"
       : "Enter to decline and redirect, Shift+Enter for a new line";

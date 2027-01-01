@@ -200,6 +200,14 @@ export function useComposerSend({
       return false;
     }
     const request = pendingHere[0];
+    if (request && typed.trim() === "") {
+      setError(
+        engine?.capabilities.decline_feedback
+          ? "Type a reason to decline with feedback. Your draft and attached context stay here."
+          : "Type a reply to decline and redirect. Your draft and attached context stay here.",
+      );
+      return false;
+    }
     const checkStatus = "Check the decision status before sending. Your draft is kept.";
     if (request && useWorkspace.getState().decisions[request.id]) {
       setError(checkStatus);
@@ -260,6 +268,7 @@ export function useComposerSend({
         // Claude hears a typed reply as the reason it was declined, so nothing is queued.
         if (feedback) {
           if (useUi.getState().drafts[thread.id] === typed) setDraft(thread.id, "");
+          setRecall(null);
           void refreshThread(thread.id);
           recordUserPrompt();
           return true;
