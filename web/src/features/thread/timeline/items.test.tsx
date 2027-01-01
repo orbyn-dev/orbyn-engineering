@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
@@ -359,4 +359,107 @@ it.each(["failed", "pending"])("attributes an engine warning without claiming a 
   view(warning);
   expect(screen.getByRole("status")).toHaveTextContent(`Engine warning: ${message}`);
   expect(screen.queryByText(/Ran on/)).toBeNull();
+});
+
+function deferredRun() {
+  let resolve!: (value: never) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<never>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function mountBannerAndNotice(threadId: string, withAttachments = false) {
+  const events: WireThreadEvent[] = [
+    ...(withAttachments ? [{
+      ...wire(1, { type: "CUSTOM", name: "user.attachments", value: { attachments: [{ id: "att-1", name: "log.txt", mime: "text/plain", size: 50 }] } }),
+      thread_id: threadId,
+    }] : []),
+    ...prompt.map((entry, i) => ({ ...entry, seq: i + 2, thread_id: threadId })),
+    { ...wire(9, { type: "RUN_ERROR", message: NO_REPLY, code: "engine_failed" }), thread_id: threadId },
+  ];
+  const log = applyEvents(threadId, emptyLog, events);
+  const failure = log.items.findLast((item) => item.kind === "notice");
+  if (!failure) throw new Error("no failure item in the test log");
+  useThreadLogs.setState({ logs: { [threadId]: log } });
+  const thread = { ...failedThread, id: threadId };
+  useWorkspace.setState({ threads: { [threadId]: thread } });
+  return {
+    failure,
+    ...render(
+      <>
+        <Toasts />
+        <TimelineThread value={threadId}>
+          <ThreadItemView item={failure} live={false} />
+        </TimelineThread>
+        <ThreadErrorBanner thread={thread} />
+      </>,
+    ),
+  };
+}
+
+it("keeps transcript Resend disabled after dismissing a pending banner resend and recovers after rejection", async () => {
+  const user = userEvent.setup();
+  const pending = deferredRun();
+  const run = vi.spyOn(api, "startRun").mockReturnValueOnce(pending.promise).mockResolvedValueOnce({} as never);
+  mountBannerAndNotice("t-resend-reject", true);
+
+  await user.click(screen.getByRole("button", { name: "Resend" }));
+  expect(run).toHaveBeenCalledExactlyOnceWith("t-resend-reject", "Find out why login sends people back to /home.", ["att-1"]);
+  expect(screen.getByRole("button", { name: "Resend" })).toBeDisabled();
+
+  await user.click(screen.getByRole("button", { name: "Dismiss error" }));
+  expect(screen.queryByRole("button", { name: "Dismiss error" })).toBeNull();
+  const transcriptResend = screen.getByRole("button", { name: "Resend" });
+  expect(transcriptResend).toBeDisabled();
+
+  await user.click(transcriptResend);
+  expect(useThreadLogs.getState().beginResend("t-resend-reject")).toBeNull();
+  expect(run).toHaveBeenCalledTimes(1);
+
+  await act(async () => pending.reject(new ApiFailure("unavailable", "The service is unavailable.", 503)));
+  expect(await screen.findByText("Couldn't resend. The service is unavailable.")).toBeVisible();
+  expect(transcriptResend).toBeEnabled();
+
+  await user.click(transcriptResend);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(run).toHaveBeenLastCalledWith("t-resend-reject", "Find out why login sends people back to /home.", ["att-1"]);
+});
+
+it("clears the shared resend lock when a dismissed pending startRun resolves or unmounts", async () => {
+  const user = userEvent.setup();
+  const first = deferredRun();
+  const second = deferredRun();
+  const firstRefresh = deferredRun();
+  const secondRefresh = deferredRun();
+  const run = vi.spyOn(api, "startRun").mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  vi.spyOn(useWorkspace.getState(), "refreshThread")
+    .mockReturnValueOnce(firstRefresh.promise)
+    .mockReturnValueOnce(secondRefresh.promise);
+  const view = mountBannerAndNotice("t-resend-resolve");
+
+  await user.click(screen.getByRole("button", { name: "Resend" }));
+  await user.click(screen.getByRole("button", { name: "Dismiss error" }));
+  const transcriptResend = screen.getByRole("button", { name: "Resend" });
+  expect(transcriptResend).toBeDisabled();
+  await user.click(transcriptResend);
+  expect(run).toHaveBeenCalledTimes(1);
+
+  await act(async () => first.resolve({} as never));
+  expect(transcriptResend).toBeDisabled();
+  expect(useThreadLogs.getState().pendingResends["t-resend-resolve"]).toBeDefined();
+  await user.click(transcriptResend);
+  expect(run).toHaveBeenCalledTimes(1);
+
+  await act(async () => firstRefresh.resolve(undefined as never));
+  await waitFor(() => expect(transcriptResend).toBeEnabled());
+  expect(useThreadLogs.getState().pendingResends["t-resend-resolve"]).toBeUndefined();
+
+  await user.click(transcriptResend);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(useThreadLogs.getState().pendingResends["t-resend-resolve"]).toBeDefined();
+
+  view.unmount();
+  await act(async () => second.resolve({} as never));
+  await act(async () => secondRefresh.resolve(undefined as never));
+  expect(useThreadLogs.getState().pendingResends["t-resend-resolve"]).toBeUndefined();
 });

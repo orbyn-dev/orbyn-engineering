@@ -22,6 +22,8 @@ interface ThreadLogState {
   streams: Record<string, { status: StreamStatus; failure: ApiFailure | null }>;
   /** Prompts accepted by the server, until the log carries them itself. */
   prompts: Record<string, LocalPrompt[]>;
+  /** Threads with an in-flight recovery send (`Resend` / `Retry`), shared across banner and timeline. */
+  pendingResends: Record<string, symbol>;
   /** Bumped when the log says files may have changed. */
   diffVersion: Record<string, number>;
   /** Bumped when an engine refused a steer, so its text is back in the queue. */
@@ -29,6 +31,8 @@ interface ThreadLogState {
   ingest(threadId: string, events: WireThreadEvent[]): void;
   setStream(threadId: string, status: StreamStatus, failure?: ApiFailure): void;
   addPrompt(threadId: string, prompt: LocalPrompt): void;
+  /** Claims the in-flight recovery-send lock for `threadId`; returns a release callback or `null` if already pending. */
+  beginResend(threadId: string): (() => void) | null;
   /** Marks the checkout changed, for work that leaves no event in the log. */
   touchDiff(threadId: string): void;
   /** Forgets the held log, for a service whose log is another one: the replay from 0 fills it again. */
@@ -104,6 +108,7 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
   logs: {},
   streams: {},
   prompts: {},
+  pendingResends: {},
   diffVersion: {},
   queueVersion: {},
   ingest(threadId, events) {
@@ -162,6 +167,21 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
         [threadId]: [...(state.prompts[threadId] ?? []), prompt],
       },
     }));
+  },
+  beginResend(threadId) {
+    if (get().pendingResends[threadId]) return null;
+    const token = Symbol();
+    set((state) => ({
+      pendingResends: { ...state.pendingResends, [threadId]: token },
+    }));
+    return () => {
+      if (get().pendingResends[threadId] !== token) return;
+      set((state) => {
+        const pendingResends = { ...state.pendingResends };
+        delete pendingResends[threadId];
+        return { pendingResends };
+      });
+    };
   },
 }));
 
