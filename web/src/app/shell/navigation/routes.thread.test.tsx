@@ -54,14 +54,47 @@ it("loads chat only on its route and reports focus after the requested thread mo
 it("a failed direct chat import keeps the reload action and allows navigation away", async () => {
   const { stop } = await observeStream();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  vi.doMock("../../../features/thread", () => { throw new Error("Missing chat chunk"); });
+  vi.doMock("../../../features/thread", () => {
+    throw new TypeError("Failed to fetch dynamically imported module: https://app.example/assets/thread.js");
+  });
   const { RouteView } = await import("../routes");
   const onScreen = vi.fn();
   const view = render(<RouteView route={{ name: "thread", id: "failed" }} needsProject={false} onScreen={onScreen} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("This screen did not open");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("This screen did not open");
+  expect(alert).toHaveTextContent("This screen's code did not arrive. Reload to open it again.");
+  expect(alert).toHaveTextContent("screen_not_loaded");
+  expect(alert).not.toHaveTextContent("app.example");
   await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   await waitFor(() => expect(onScreen).toHaveBeenCalledWith("#/threads/failed"));
+  view.rerender(<RouteView route={{ name: "not-found", path: "missing" }} needsProject={false} onScreen={onScreen} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Page not found")).toBeVisible();
+});
+
+it("a ThreadView render crash shows neutral recovery copy without leaking exception details", async () => {
+  const { stop } = await observeStream();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.doMock("../../../features/thread", () => ({
+    ThreadView: () => {
+      throw new TypeError("secret internal path /Users/alice");
+    },
+  }));
+  const { RouteView } = await import("../routes");
+  const onScreen = vi.fn();
+  const view = render(<RouteView route={{ name: "thread", id: "crashed" }} needsProject={false} onScreen={onScreen} />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("This screen did not open");
+  expect(alert).toHaveTextContent("Something went wrong while showing this screen. Reload to open it again.");
+  expect(alert).toHaveTextContent("screen_render_failed");
+  expect(alert).not.toHaveTextContent("This screen's code did not arrive");
+  expect(alert).not.toHaveTextContent("screen_not_loaded");
+  expect(document.body).not.toHaveTextContent("secret internal path");
+  expect(document.body).not.toHaveTextContent("/Users/alice");
+  await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  await waitFor(() => expect(onScreen).toHaveBeenCalledWith("#/threads/crashed"));
   view.rerender(<RouteView route={{ name: "not-found", path: "missing" }} needsProject={false} onScreen={onScreen} />);
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText("Page not found")).toBeVisible();

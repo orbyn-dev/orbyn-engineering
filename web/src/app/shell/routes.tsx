@@ -1,5 +1,4 @@
 import { Activity, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useAsync } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { QueueScope } from "../../lib/useQueueReturn";
 import { useConnection } from "../../product/state/connection";
@@ -126,9 +125,16 @@ export function ScreenPainted({ screenKey, onScreen }: { screenKey: string; onSc
   return null;
 }
 
+type ThreadComponent = typeof import("../../features/thread").ThreadView;
+
+type ThreadLoadState =
+  | { status: "ready"; Component: ThreadComponent }
+  | { status: "loading" }
+  | { status: "error"; error: unknown };
+
 // Retain only the imported component, never chat data. A warm route mounts
 // synchronously even when Code has unmounted the whole route frame.
-let loadedThread: typeof import("../../features/thread").ThreadView | undefined;
+let loadedThread: ThreadComponent | undefined;
 
 // React can throttle consecutive Suspense reveals during launch. Resolve only
 // the requested chat chunk in a normal update, keeping the shell interactive
@@ -140,15 +146,29 @@ function ThreadScreen({ id, screenKey, onScreen }: { id: string; screenKey: stri
     return thread ? (thread.active_run?.id ?? null) : undefined;
   });
   useThreadStream(id, activeRunId);
-  const [warm] = useState(() => loadedThread);
-  const screen = useAsync("thread-screen", async () => {
-    const module = await import("../../features/thread");
-    loadedThread = module.ThreadView;
-    return loadedThread;
-  }, { enabled: !warm });
-  if (screen.status === "error") throw screen.error;
-  const ThreadView = warm ?? screen.data;
-  if (!ThreadView) return <Loading label="Opening the page" />;
+  const [loadState, setLoadState] = useState<ThreadLoadState>(() =>
+    loadedThread ? { status: "ready", Component: loadedThread } : { status: "loading" },
+  );
+
+  useEffect(() => {
+    if (loadState.status !== "loading") return;
+    let cancelled = false;
+    import("../../features/thread")
+      .then((module) => {
+        loadedThread = module.ThreadView;
+        if (!cancelled) setLoadState({ status: "ready", Component: module.ThreadView });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setLoadState({ status: "error", error });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadState.status]);
+
+  if (loadState.status === "error") throw loadState.error;
+  if (loadState.status === "loading") return <Loading label="Opening the page" />;
+  const ThreadView = loadState.Component;
   return (
     <>
       <ThreadView key={id} id={id} />
