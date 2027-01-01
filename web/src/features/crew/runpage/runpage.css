@@ -96,6 +96,8 @@
 .rp-add-check-form input[type="text"],
 .rp-add-check-form input[type="number"],
 .rp-add-check-form select { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 6px; padding: 6px 8px; }
+.rp-add-check-form input[readonly],
+.rp-add-check-form input:disabled { opacity: 0.55; cursor: not-allowed; }
 .rp-add-check-inline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-text); }
 .rp-add-check-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 @media (max-width: 480px) { .rp-add-check-row { grid-template-columns: minmax(0, 1fr); } }

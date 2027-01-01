@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useConnection } from "../../../product/state/connection";
@@ -401,5 +401,125 @@ describe("Add check validation visibility and focus (UX-745)", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Rejected while editing.");
     expect(save).toBeEnabled();
     expect(cmd).toHaveFocus();
+  });
+});
+
+describe("Add check pending save locks and unmount safety (UX-970)", () => {
+  for (const outcome of ["refuse", "accept"] as const) {
+    for (const edit of ["none", "purpose", "argument"] as const) {
+      it(`locks controls while POST is pending (${outcome} / ${edit})`, async () => {
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        const user = userEvent.setup();
+        let runState = runPage();
+        const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+          if (init?.method === "POST" && String(url) === "/api/crew/tasks/task-redirect/checks") {
+            const body = JSON.parse(String(init.body));
+            await held;
+            if (outcome === "refuse") return answer({ code: "invalid_input", message: "Synthetic A refused" }, 400);
+            const created = {
+              id: "chk-saved-1",
+              kind: body.kind,
+              proves: body.proves,
+              does_not_prove: body.does_not_prove ?? null,
+              label: body.params.run,
+              created_at: "2026-11-07T15:00:00Z",
+            };
+            runState = runPage({ added_checks: [created] });
+            return answer(created, 200);
+          }
+          if (String(url).endsWith("/run")) return answer(runState);
+          return answer({ code: "not_found", message: "not found" }, 404);
+        });
+        vi.stubGlobal("fetch", fetchMock);
+
+        render(<RunPage detail={taskDetail()} pull={142} />);
+        await user.click(await screen.findByRole("button", { name: "Add check" }));
+        const dialog = screen.getByRole("dialog", { name: "Add check" });
+
+        await user.type(within(dialog).getByLabelText("What should it prove?"), "Redirect rejects protocol-relative host");
+        await user.click(within(dialog).getByLabelText("Check kind"));
+        await user.click(screen.getByRole("option", { name: "Test" }));
+        await user.type(within(dialog).getByLabelText("Command"), "pnpm test redirect-regression");
+        await user.type(within(dialog).getByLabelText("What does it not prove? (optional)"), "External SSO providers");
+
+        const save = within(dialog).getByRole("button", { name: "Save check" });
+        await user.click(save);
+        const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+        await waitFor(() => expect(posts()).toHaveLength(1));
+        expect(JSON.parse(String(posts()[0]![1]!.body)).proves).toBe("Redirect rejects protocol-relative host");
+
+        const field = within(dialog).getByLabelText(edit === "argument" ? "Command" : "What should it prove?") as HTMLInputElement;
+        const limitField = within(dialog).getByLabelText("What does it not prove? (optional)") as HTMLInputElement;
+        const kindBtn = within(dialog).getByLabelText("Check kind");
+        expect(field.readOnly).toBe(true);
+        expect(limitField.readOnly).toBe(true);
+        expect(kindBtn).toHaveAttribute("aria-disabled", "true");
+        expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+        if (edit !== "none") {
+          await user.type(field, " draft B");
+          expect(field.value).not.toContain("draft B");
+          await user.click(kindBtn);
+          expect(screen.queryByRole("listbox")).toBeNull();
+        }
+
+        await act(async () => { release(); await held; });
+
+        if (outcome === "refuse") {
+          const alert = await within(dialog).findByRole("alert");
+          expect(alert).toHaveTextContent(/Synthetic A refused/);
+          expect(dialog.querySelector(".dialog-foot")).toContainElement(alert);
+          expect(within(dialog).getByLabelText("What should it prove?")).toHaveValue("Redirect rejects protocol-relative host");
+          expect(within(dialog).getByLabelText("Command")).toHaveValue("pnpm test redirect-regression");
+          expect(limitField).toHaveValue("External SSO providers");
+          expect(field.readOnly).toBe(false);
+          expect(kindBtn).not.toHaveAttribute("aria-disabled");
+          expect(save).toBeEnabled();
+          expect(edit === "none" ? save : kindBtn).toHaveFocus();
+        } else {
+          await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add check" })).toBeNull());
+          expect(await screen.findByText("Saved · not run")).toBeInTheDocument();
+        }
+
+        expect(posts()).toHaveLength(1);
+        expect(String(posts()[0]![1]!.body)).not.toContain("draft B");
+        for (const [url] of fetchMock.mock.calls) {
+          expect(String(url)).not.toMatch(/rerun-checks|prove-head/);
+        }
+      });
+    }
+  }
+
+  it("disables screenshot checkbox while saving and ignores resolution after unmount", async () => {
+    let release!: (res: Response) => void;
+    const held = new Promise<Response>((resolve) => { release = resolve; });
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/checks")) return held;
+      return Promise.resolve(answer(runPage()));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    const view = render(<RunPage detail={taskDetail()} pull={142} />);
+
+    await user.click(await screen.findByRole("button", { name: "Add check" }));
+    const dialog = screen.getByRole("dialog", { name: "Add check" });
+    await user.type(within(dialog).getByLabelText("What should it prove?"), "Preview boots");
+    await user.click(within(dialog).getByLabelText("Check kind"));
+    await user.click(screen.getByRole("option", { name: "Preview" }));
+    await user.type(within(dialog).getByLabelText("Serve command"), "npm run preview");
+    const screenshot = within(dialog).getByLabelText("Capture screenshot") as HTMLInputElement;
+    expect(screenshot).toBeEnabled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Save check" }));
+    expect(screenshot).toBeDisabled();
+    await user.click(screenshot);
+    expect(screenshot.checked).toBe(false);
+
+    view.unmount();
+    await act(async () => {
+      release(answer({ id: "chk-unmount", kind: "preview", proves: "Preview boots", does_not_prove: null, label: "npm run preview", created_at: "2026-11-07T15:00:00Z" }, 200));
+    });
+    expect(useUi.getState().toasts).toHaveLength(0);
   });
 });
