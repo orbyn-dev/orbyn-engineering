@@ -28,7 +28,7 @@ import { AccountComputeStatus } from "../../account";
 import { useEngineHostCrashes } from "../../enginehost";
 import { useHostProcesses } from "../engineHost/HostProcesses";
 import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCrashRow";
-import { LicenceLists, SupportLegalGroup, ThisDeviceGroup, VersionCard } from "./about/AboutParts";
+import { LicenceLists, restoreLostFocus, SupportLegalGroup, ThisDeviceGroup, VersionCard } from "./about/AboutParts";
 import { ConnectionStatusBlock } from "./ConnectionStatusBlock";
 import { ServiceProcesses } from "./Processes";
 import { problemTime, RecentRequestsGroup } from "./RecentRequests";
@@ -391,6 +391,7 @@ export function MaintenanceSection() {
   const actionPending = useRef(false);
   const mounted = useRef(true);
   const versionActionRef = useRef<HTMLButtonElement>(null);
+  const viewLicencesRef = useRef<HTMLButtonElement>(null), wasLicencesOpen = useRef(false);
   const pendingLaterFocus = useRef(false);
   const pendingCheckFocus = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -509,6 +510,7 @@ export function MaintenanceSection() {
     }
   }, [checking, available, ready, installing]);
 
+  useLayoutEffect(() => { if (wasLicencesOpen.current && !licences) restoreLostFocus(viewLicencesRef.current); wasLicencesOpen.current = licences; }, [licences]);
   if (licences) return <LicenceLists onBack={() => setLicences(false)} />;
   const modeTitle = settingsLabel("maintenance-app-update-mode");
   const continueTitle = settingsLabel("maintenance-continue-after-update");
@@ -588,7 +590,7 @@ export function MaintenanceSection() {
       <AdvancedGroup id="maintenance-this-device" label="This device" summary="Default theme and environment icon published to remote viewers">
         <ThisDeviceGroup />
       </AdvancedGroup>
-      <SupportLegalGroup onOpenLicences={() => setLicences(true)} />
+      <SupportLegalGroup onOpenLicences={() => setLicences(true)} viewLicencesRef={viewLicencesRef} />
       <ResetAppGroup />
     </>
   );
