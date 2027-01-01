@@ -38,16 +38,26 @@
 .iss-clear { display: inline-flex; align-items: center; min-width: 24px; min-height: 24px; padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-size: var(--text-label); text-decoration: underline; cursor: pointer; }
 
 /* The picker and the filter panel */
-.iss-pop-list, .iss-panel { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
-.iss-pick-row { display: flex; align-items: center; gap: 6px; }
-.iss-pick { display: flex; flex: 1; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.iss-pop-list, .iss-panel { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; padding: 6px; }
+.iss-pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.iss-pick { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.iss-pop-list > .iss-pick { flex: none; width: 100%; }
+.iss-pick-row > .iss-pick { flex: 1 1 160px; }
+.iss-pick-row > .btn { flex: none; max-width: 100%; }
+.iss-pick > svg { flex: none; }
 .iss-pick:hover, .iss-pick[aria-pressed="true"] { background: var(--color-rowHover); }
-.iss-pick-name { display: flex; flex: 1; flex-direction: column; min-width: 0; font-size: var(--text-meta); }
-.iss-pick-name span { color: var(--color-muted); font-size: var(--text-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.iss-pop-foot { margin-top: 4px; padding: 6px 8px; border: 0; border-top: 1px solid var(--color-divider); background: none; color: var(--color-muted); font: inherit; font-size: var(--text-label); text-align: left; cursor: pointer; }
-.iss-group { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; }
-.iss-group label { display: flex; align-items: center; gap: 8px; font-size: var(--text-meta); }
-.iss-panel-foot { display: flex; justify-content: flex-end; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--color-divider); }
+.iss-pick:focus-visible, .iss-pop-foot:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.iss-pick-name { display: flex; flex: 1; flex-direction: column; min-width: 0; max-width: 100%; font-size: var(--text-meta); }
+.iss-pick-name b { min-width: 0; overflow-wrap: anywhere; }
+.iss-pick-name > span { color: var(--color-muted); font-size: var(--text-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iss-pick-name > .iss-pick-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 4px; min-width: 0; max-width: 100%; overflow: visible; text-overflow: clip; white-space: normal; }
+.iss-pick-scope { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.iss-pick-sep { flex: none; }
+.iss-pick-status { flex: none; white-space: nowrap; }
+.iss-pop-foot { min-width: 0; max-width: 100%; margin-top: 4px; padding: 6px 8px; border: 0; border-top: 1px solid var(--color-divider); background: none; color: var(--color-muted); font: inherit; font-size: var(--text-label); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.iss-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 6px 8px; }
+.iss-group label { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--text-meta); overflow-wrap: anywhere; }
+.iss-panel-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--color-divider); }
 
 /* The list */
 .iss-table { --iss-cols: minmax(0, 1fr) 170px 150px 110px 50px; display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-x: auto; padding: 0 28px 24px; }
@@ -131,7 +141,29 @@
 .iss-start-issue { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; font-size: var(--text-meta); }
 
 /* The thread header chip, its popover and the row marker */
-.iss-chip-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 1px solid var(--color-divider); border-radius: 14px; background: none; color: inherit; font: inherit; font-size: var(--text-meta); cursor: pointer; }
+.iss-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  height: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--color-divider);
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-meta);
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  cursor: pointer;
+}
+.iss-chip-btn > svg { flex: none; }
 .iss-chip-btn[data-pressed] { background: var(--color-rowHover); }
 .iss-pop { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px; }
 .iss-pop-head { padding: 4px 8px; color: var(--color-muted); font-size: var(--text-label); }
@@ -476,6 +508,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 .iss-related-compact {
   padding: 10px 12px;
@@ -499,11 +532,13 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 .iss-related-item {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
   padding-top: 8px;
   border-top: 1px solid var(--color-divider);
 }
@@ -537,6 +572,8 @@
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .iss-related-missing {
   margin: 0;

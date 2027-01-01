@@ -33,14 +33,34 @@ function TrackerGroup({ query, trackers, onPick, dismiss }: { query: IssueQuery;
     <div className="iss-pop-list" role="group" aria-label="Tracker">
       <button type="button" className="iss-pick" aria-pressed={query.tracker === null} onClick={() => { onPick(null); dismiss?.(); }}>
         <span className="iss-badge" aria-hidden>All</span>
-        <span className="iss-pick-name"><b>All trackers</b><span>{connected} connected</span></span>
+        <span className="iss-pick-name">
+          <b>All trackers</b>{" "}
+          <span className="iss-pick-meta"><span className="iss-pick-status">{connected} connected</span></span>
+        </span>
         {query.tracker === null ? <Check size={14} aria-hidden /> : null}
       </button>
       {trackers.map((row) => (
         <div key={row.tracker} className="iss-pick-row">
           <button type="button" className="iss-pick" aria-pressed={query.tracker === row.tracker} onClick={() => { onPick(row.tracker); dismiss?.(); }}>
             <span className="iss-badge" aria-hidden>{TRACKER_BADGES[row.tracker]}</span>
-            <span className="iss-pick-name"><b>{TRACKER_NAMES[row.tracker]}</b><span>{row.connected ? `${row.scope ?? ""}${row.scope ? " · " : ""}Connected` : "Not connected"}</span></span>
+            <span className="iss-pick-name">
+              <b>{TRACKER_NAMES[row.tracker]}</b>{" "}
+              <span className="iss-pick-meta">
+                {row.connected ? (
+                  <>
+                    {row.scope ? (
+                      <>
+                        <span className="iss-pick-scope">{row.scope}</span>{" "}
+                        <span className="iss-pick-sep" aria-hidden="true">·</span>{" "}
+                      </>
+                    ) : null}
+                    <span className="iss-pick-status">Connected</span>
+                  </>
+                ) : (
+                  <span className="iss-pick-status">Not connected</span>
+                )}
+              </span>
+            </span>
             {query.tracker === row.tracker ? <Check size={14} aria-hidden /> : null}
           </button>
           {row.connected ? null : (
