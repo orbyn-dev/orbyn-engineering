@@ -1,13 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api } from "../../api/client";
-import type { Run, Thread } from "../../api/types";
+import { ApiFailure, api } from "../../api/client";
+import type { QueuedMessage, Run, Thread } from "../../api/types";
 import { LimitBanner } from "./banners/ThreadBanners";
 import { TimelineRow } from "./timeline/items";
 import type { StoppedItem, ThreadItem } from "../../product/timeline/types";
 import { emptyLog } from "../../product/timeline/projection";
 import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
-import { GoalLine } from "./view/ThreadStatusLines";
+import { GoalLine, inspectGoalQueue, parseQueuedGoalCommand } from "./view/ThreadStatusLines";
 import { useCompacting } from "./useCompacting";
 import { useThreadLogs } from "../../product/state/threadLogs";
 
@@ -20,7 +20,7 @@ const user = (text: string): ThreadItem => ({ kind: "message", key: "u", seq: 1,
 const load = (items: ThreadItem[]) => useThreadLogs.setState((state) => ({ logs: { ...state.logs, t: { ...emptyLog, items } } }));
 
 beforeEach(() => useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} }));
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 it("x-chat-interrupted: marks where a run was stopped, with the time, and keeps it in view", () => {
   const notice: ThreadItem = { kind: "notice", key: "n", seq: 2, runId: "r1", ts: "2026-11-08T14:02:00Z", tone: "neutral", text: "Stopped", code: "run_stopped" };
@@ -326,4 +326,176 @@ it("SA-THR-13: disables GoalLine Pause and Clear while in flight and prevents du
   await waitFor(() => expect(pauseBtn).toBeEnabled());
   expect(clearBtn).toBeEnabled();
   startSpy.mockRestore();
+});
+
+const goalOf = (objective: string, active_run: Run | null = running): Thread => ({
+  ...thread, active_run, goal: { objective, status: "active", tokens_used: 0n, token_budget: null, seconds_used: 0n },
+});
+const queuedMsg = (id: string, prompt: string): QueuedMessage => ({
+  id, thread_id: "t", prompt, attachment_ids: [], held: false, created_at: "",
+});
+
+it("UX-1018: idle GoalLine Clear sends /goal clear immediately without checking the queue", async () => {
+  const queueSpy = vi.spyOn(api, "queue");
+  const startSpy = vi.spyOn(api, "startRun").mockResolvedValue(running);
+  render(<GoalLine thread={goalOf("Ship fix", null)} canPause={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  await waitFor(() => expect(startSpy).toHaveBeenCalledWith("t", "/goal clear"));
+  expect(queueSpy).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("UX-1018: blocks queuing /goal clear when a replacement /goal is already queued, preserving goal B", async () => {
+  vi.spyOn(api, "queue").mockResolvedValue([queuedMsg("q1", "/goal Build dashboard")]);
+  const enqueueSpy = vi.spyOn(api, "enqueue").mockResolvedValue(queuedMsg("q2", "/goal clear"));
+  const view = render(<GoalLine thread={goalOf("Ship fix")} canPause />);
+  const clearBtn = screen.getByRole("button", { name: "Clear" });
+  clearBtn.focus();
+  fireEvent.click(clearBtn);
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("Ship fix");
+  expect(dialog).toHaveTextContent("Build dashboard");
+  expect(enqueueSpy).not.toHaveBeenCalled();
+  const closeBtn = within(dialog).getByRole("button", { name: "Close" });
+  expect(closeBtn).toHaveFocus();
+  fireEvent.click(closeBtn);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(clearBtn).toHaveFocus());
+  view.rerender(<GoalLine thread={goalOf("Build dashboard")} canPause />);
+  expect(screen.getByText(/Goal: Build dashboard/)).toBeVisible();
+  expect(enqueueSpy).not.toHaveBeenCalled();
+});
+
+it("UX-1018: requires ConfirmDialog with Cancel focus during an active run before queuing /goal clear", async () => {
+  vi.spyOn(api, "queue").mockResolvedValue([queuedMsg("q1", "Check tests too")]);
+  const enqueueSpy = vi.spyOn(api, "enqueue").mockResolvedValue(queuedMsg("q2", "/goal clear"));
+  render(<GoalLine thread={goalOf("Ship fix")} canPause />);
+  const clearBtn = screen.getByRole("button", { name: "Clear" });
+  fireEvent.click(clearBtn);
+  const dialog = await screen.findByRole("dialog");
+  expect(enqueueSpy).not.toHaveBeenCalled();
+  expect(dialog).toHaveTextContent("Ship fix");
+  expect(dialog).toHaveTextContent(/1 message is queued ahead of it/i);
+  const cancelBtn = within(dialog).getByRole("button", { name: "Cancel" });
+  expect(cancelBtn).toHaveFocus();
+  fireEvent.click(cancelBtn);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(clearBtn).toHaveFocus());
+  expect(enqueueSpy).not.toHaveBeenCalled();
+  fireEvent.click(clearBtn);
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Queue clear" }));
+  await waitFor(() => expect(enqueueSpy).toHaveBeenCalledWith("t", "/goal clear", []));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("UX-1018: disables confirmation and alerts when the goal changes while the dialog is open", async () => {
+  vi.spyOn(api, "queue").mockResolvedValue([]);
+  const enqueueSpy = vi.spyOn(api, "enqueue").mockResolvedValue(queuedMsg("q2", "/goal clear"));
+  const view = render(<GoalLine thread={goalOf("Goal A")} canPause />);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  const dialog = await screen.findByRole("dialog");
+  view.rerender(<GoalLine thread={goalOf("Goal B")} canPause />);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Goal B");
+  expect(within(dialog).getByRole("button", { name: "Queue clear" })).toBeDisabled();
+  expect(enqueueSpy).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("UX-1018: enforces in-flight lock, shows alert errors, and ignores stale or unmounted queue replies", async () => {
+  let resolveQueue!: (items: QueuedMessage[]) => void;
+  let rejectQueue!: (err: unknown) => void;
+  const queueSpy = vi.spyOn(api, "queue")
+    .mockImplementationOnce(() => new Promise<QueuedMessage[]>((res) => { resolveQueue = res; }))
+    .mockImplementationOnce(() => new Promise<QueuedMessage[]>((_, rej) => { rejectQueue = rej; }))
+    .mockResolvedValueOnce([]).mockResolvedValueOnce([])
+    .mockImplementationOnce(() => new Promise<QueuedMessage[]>((res) => { resolveQueue = res; }));
+  const enqueueSpy = vi.spyOn(api, "enqueue").mockRejectedValueOnce(new ApiFailure("unavailable", "Queue offline", 503));
+  const view = render(<GoalLine thread={goalOf("Goal A")} canPause />);
+  const clearBtn = screen.getByRole("button", { name: "Clear" });
+  const pauseBtn = screen.getByRole("button", { name: "Pause" });
+  fireEvent.click(clearBtn);
+  fireEvent.click(clearBtn);
+  fireEvent.click(pauseBtn);
+  expect(queueSpy).toHaveBeenCalledTimes(1);
+  expect(clearBtn).toBeDisabled();
+  expect(pauseBtn).toBeDisabled();
+  expect(clearBtn).toHaveAttribute("aria-busy", "true");
+  view.unmount();
+  await act(async () => { resolveQueue([]); });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const view2 = render(<GoalLine thread={goalOf("Goal A")} canPause />);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  await act(async () => { rejectQueue(new ApiFailure("boom", "Queue read failed", 500)); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Queue read failed");
+  expect(enqueueSpy).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Queue clear" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Queue offline");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  view2.rerender(<GoalLine thread={{ ...goalOf("Goal A"), id: "t-other" }} canPause />);
+  await act(async () => { resolveQueue([]); });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("UX-1018: parses and summarizes queued /goal commands matching RunKind rules", () => {
+  expect(parseQueuedGoalCommand("/goal B")).toEqual({ kind: "set", objective: "B" });
+  expect(parseQueuedGoalCommand("  /goal   clear  ")).toEqual({ kind: "clear" });
+  expect(parseQueuedGoalCommand("/goal pause")).toEqual({ kind: "pause" });
+  expect(parseQueuedGoalCommand("/goal resume")).toEqual({ kind: "resume" });
+  expect(parseQueuedGoalCommand("/goal   ")).toBeNull();
+  expect(parseQueuedGoalCommand("please /goal B")).toBeNull();
+  expect(inspectGoalQueue([queuedMsg("1", "/goal B"), queuedMsg("2", "/goal clear")])).toEqual({
+    queuedCount: 2, replacementGoal: "B", hasQueuedClear: true, hasQueuedControl: false,
+  });
+  expect(inspectGoalQueue([queuedMsg("1", "/goal clear"), queuedMsg("2", "/goal B")])).toEqual({
+    queuedCount: 2, replacementGoal: "B", hasQueuedClear: false, hasQueuedControl: false,
+  });
+});
+
+it("UX-1018: clears pending dialog when goal becomes null and guards TOCTOU / double-click / in-flight goal change", async () => {
+  vi.spyOn(api, "queue").mockResolvedValueOnce([]);
+  const view = render(<GoalLine thread={goalOf("Goal A")} canPause />);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  await screen.findByRole("dialog");
+  view.rerender(<GoalLine thread={{ ...thread, active_run: running, goal: undefined }} canPause />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  view.rerender(<GoalLine thread={goalOf("Goal B")} canPause />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  view.unmount();
+
+  vi.spyOn(api, "queue").mockResolvedValueOnce([]).mockResolvedValueOnce([queuedMsg("q1", "/goal Goal B")]);
+  const enqueueSpy = vi.spyOn(api, "enqueue");
+  const view2 = render(<GoalLine thread={goalOf("Goal A")} canPause />);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Queue clear" }));
+  await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("Goal B"));
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" })).toBeVisible();
+  expect(enqueueSpy).not.toHaveBeenCalled();
+  view2.unmount();
+
+  let resolveEnqueue!: (m: QueuedMessage) => void;
+  vi.spyOn(api, "queue").mockResolvedValue([]);
+  enqueueSpy.mockImplementationOnce(() => new Promise<QueuedMessage>((res) => { resolveEnqueue = res; }));
+  const view3 = render(<GoalLine thread={goalOf("Goal A")} canPause />);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  const queueClearBtn = within(await screen.findByRole("dialog")).getByRole("button", { name: "Queue clear" });
+  fireEvent.click(queueClearBtn);
+  fireEvent.click(queueClearBtn);
+  await waitFor(() => expect(enqueueSpy).toHaveBeenCalledTimes(1));
+  await act(async () => { resolveEnqueue(queuedMsg("q2", "/goal clear")); });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  view3.unmount();
+
+  let resolveInFlight!: (items: QueuedMessage[]) => void;
+  vi.spyOn(api, "queue").mockImplementationOnce(() => new Promise<QueuedMessage[]>((res) => { resolveInFlight = res; }));
+  const view4 = render(<GoalLine thread={goalOf("Goal A")} canPause />);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  view4.rerender(<GoalLine thread={goalOf("Goal B")} canPause />);
+  await act(async () => { resolveInFlight([]); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Goal B");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
