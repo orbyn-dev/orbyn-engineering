@@ -46,10 +46,12 @@ it("retries a failed request page once and clears its error after success", asyn
     await waitFor(() => expect(hook.result.current.data?.next_before).toBe(50));
     await act(hook.result.current.loadMore);
     expect(hook.result.current.error).not.toBeNull();
+    expect(hook.result.current.errorSource).toBe("more");
     const retry = hook.result.current.loadMore;
     await act(async () => { await Promise.all([retry(), retry()]); });
     expect(req.mock.calls.map(([, before]) => before)).toEqual([undefined, 50, 50]);
     expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.errorSource).toBeNull();
     expect(hook.result.current.data?.next_before).toBeNull();
   } finally {
     vi.restoreAllMocks();
@@ -128,11 +130,43 @@ it("useUsageRequests does not leak previous days error or loadingMore while the 
       { initialProps: { active: true, days: 7 as UsageDays, usagePending: false } },
     );
     await waitFor(() => expect(hook.result.current.error).not.toBeNull());
+    expect(hook.result.current.errorSource).toBe("load");
     // Period changes while usage report is still pending -> requests effect returns early.
     hook.rerender({ active: true, days: 30, usagePending: true });
     expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.errorSource).toBeNull();
     expect(hook.result.current.loadingMore).toBe(false);
     expect(req).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it("useUsageRequests marks page-1 refresh failures as load errors while preserving data", async () => {
+  const req = vi.spyOn(api, "usageRequests")
+    .mockResolvedValueOnce(page(50))
+    .mockRejectedValueOnce(new Error("refresh failed"))
+    .mockResolvedValueOnce(page(25));
+  try {
+    const hook = renderHook(
+      ({ usagePending }: { usagePending: boolean }) => useUsageRequests(true, 30, usagePending),
+      { initialProps: { usagePending: false } },
+    );
+    await waitFor(() => expect(hook.result.current.data?.next_before).toBe(50));
+    expect(hook.result.current.errorSource).toBeNull();
+
+    hook.rerender({ usagePending: true });
+    hook.rerender({ usagePending: false });
+    await waitFor(() => expect(hook.result.current.error).not.toBeNull());
+    expect(hook.result.current.errorSource).toBe("load");
+    expect(hook.result.current.data?.next_before).toBe(50);
+
+    hook.rerender({ usagePending: true });
+    hook.rerender({ usagePending: false });
+    await waitFor(() => expect(hook.result.current.data?.next_before).toBe(25));
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.errorSource).toBeNull();
+    expect(req).toHaveBeenCalledTimes(3);
   } finally {
     vi.restoreAllMocks();
   }

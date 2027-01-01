@@ -433,6 +433,9 @@ export function UsagePage() {
                         <UsageCostDetails
                           report={usage.data}
                           requests={requests.data}
+                          loadingMore={requests.loadingMore}
+                          requestsError={requests.error}
+                          requestsErrorSource={requests.errorSource}
                           only={only}
                           nameOf={nameOf}
                           loadMore={() => void requests.loadMore()}
