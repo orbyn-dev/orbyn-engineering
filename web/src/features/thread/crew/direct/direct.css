@@ -112,6 +112,23 @@
   user-select: text;
   font: inherit;
 }
+.crew-direct-discard-scope {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text);
+}
+.crew-direct-discard-preview {
+  flex: none;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-sunken);
+  color: var(--color-text);
+}
+.crew-direct-discard-preview:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .crew-direct-offline {
   margin: 0;
   padding: 5px 8px;
