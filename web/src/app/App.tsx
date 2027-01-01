@@ -14,7 +14,7 @@ import { clearBootPrefetch, useWorkspace } from "../product/state/workspace";
 import { ErrorState, Splash } from "../product/ui/states";
 import { BootWindowChrome } from "./TitleBar";
 import { onShellEvent, ScreenBoundary, Shell } from "./shell";
-import { useConnection, watchConnection } from "../product/state/connection";
+import { clearCrewPreviewOnProbeFailure, setCrewPreviewFromInfo, useConnection, watchConnection } from "../product/state/connection";
 import { migrateLegacyModelPrefsOnce } from "../product/state/modelStore";
 // eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling ide/workspace/repos barrels into initial boot
 import { useIdeMode } from "../features/ide/ideModeStore";
@@ -261,7 +261,7 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
       (info) => {
         if (abort.signal.aborted) return;
         adoptEnvironmentTheme(info.environment_theme);
-        useConnection.setState({ remote: info.remote, crewPreview: info.crew_preview === true });
+        useConnection.setState({ remote: info.remote, crewPreview: info.crew_preview === true, crewPreviewUncertain: false });
         const upgraded = upgradeToast(info);
         if (upgraded) useUi.getState().pushToast(upgraded);
         setBoot({ state: "ready" });
@@ -296,9 +296,9 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
       void api.info().then(
         (info) => {
           adoptEnvironmentTheme(info.environment_theme);
-          useConnection.setState({ crewPreview: info.crew_preview === true });
+          setCrewPreviewFromInfo(info.crew_preview === true);
         },
-        () => useConnection.setState({ crewPreview: false }),
+        () => clearCrewPreviewOnProbeFailure(),
       );
     if (auxiliary) {
       window.addEventListener("focus", recheck);
@@ -315,10 +315,10 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
     if (!ready) return;
     return watchConnection((signal) =>
       api.info(signal).then(
-        (info) => useConnection.setState({ crewPreview: info.crew_preview === true }),
+        (info) => setCrewPreviewFromInfo(info.crew_preview === true),
         (error: unknown) => {
           // Fail closed: a service that does not answer is not known to run Crew Preview.
-          useConnection.setState({ crewPreview: false });
+          clearCrewPreviewOnProbeFailure();
           throw error;
         },
       ),

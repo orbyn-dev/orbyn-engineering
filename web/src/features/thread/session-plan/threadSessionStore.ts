@@ -143,7 +143,7 @@ export function useSharedThreadSession(threadId: string, refreshToken?: string |
     const status = sessionCache.entries.get(threadId)?.snapshot.status;
     if (status === "offline" || status === "disconnected" || status === "unavailable") void refreshThreadSession(threadId, { force: true });
   }, [connection, threadId]);
-  const refresh = useCallback(() => { if (threadId) void refreshThreadSession(threadId, { force: true }); }, [threadId]);
+  const refresh = useCallback(() => (threadId ? refreshThreadSession(threadId, { force: true }) : Promise.resolve()), [threadId]);
   return { ...snapshot, refresh };
 }
 
