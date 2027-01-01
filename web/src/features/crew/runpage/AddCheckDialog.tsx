@@ -7,7 +7,7 @@ import { Dialog } from "../../../ui/Dialog";
 import { Button, Field } from "../../../ui/controls";
 import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { flowApi } from "../flow/live/api";
-import { FieldValidationError, parseOptionalInt, revealFieldInDialogBody, type CheckFieldKey } from "./addCheckFocus";
+import { FieldValidationError, parseOptionalInt, revealFieldInDialogBody, type CheckFieldKey } from "./add-check/addCheckFocus";
 import "./runpage.css";
 
 interface Props {
