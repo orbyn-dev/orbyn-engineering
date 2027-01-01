@@ -18,6 +18,8 @@ interface ConnectionStore {
   remote: boolean;
   /** The service says Crew Preview is on (`crew_preview` in its info, read at start). False until it says so: a failed or slow read shows no Crew entry. */
   crewPreview: boolean;
+  /** True when `/api/info` failed after Crew Preview was active, so held-queue guards stay fail-closed until `/api/info` answers again. */
+  crewPreviewUncertain: boolean;
   setOffline(offline: boolean): void;
   setServiceDown(down: boolean): void;
   setRestarting(restarting: boolean): void;
@@ -29,6 +31,7 @@ export const useConnection = create<ConnectionStore>((set) => ({
   restarting: false,
   remote: false,
   crewPreview: false,
+  crewPreviewUncertain: false,
   setOffline: (offline) => set({ offline }),
   // A service that answers again is no longer restarting.
   setServiceDown: (serviceDown) => set((state) => (state.serviceDown === serviceDown ? state : { serviceDown, restarting: serviceDown && state.restarting })),
@@ -61,6 +64,15 @@ export const useConnectionKind = (): ConnectionKind | null => useConnection(conn
  * False until the info says so, so a read that is loading or failed shows nothing.
  */
 export const useCrewFlag = (): boolean => useConnection((state) => state.crewPreview);
+
+export const setCrewPreviewFromInfo = (crewPreview: boolean) =>
+  useConnection.setState({ crewPreview, crewPreviewUncertain: false });
+
+export const clearCrewPreviewOnProbeFailure = () =>
+  useConnection.setState((state) => ({
+    crewPreview: false,
+    crewPreviewUncertain: state.crewPreview || state.crewPreviewUncertain,
+  }));
 
 const PROBE_MS = 3000;
 /** A probe that has not answered by now counts as failed, so probes never pile up. */

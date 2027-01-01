@@ -9,9 +9,33 @@ import { isCrewChiefNudgePrompt, isCrewWakePrompt } from "../../../product/timel
 import type { QueuedMessage } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { Button, IconButton } from "../../../ui/controls";
-import { useHideFocusRestore, useListRemovalFocus } from "../focus/focusRestore";
+import { findThreadFallback, focusIfDropped, useHideFocusRestore, useListRemovalFocus } from "../focus/focusRestore";
 
 const isMovable = (item: QueuedMessage) => !item.held && !isCrewWakePrompt(item.prompt);
+
+export type HeldTaskStatus = "clear" | "held" | "loading" | "unavailable" | "disconnected" | "offline";
+
+const UNCONFIRMED_HOLD_COPY: Record<
+  Exclude<HeldTaskStatus, "clear" | "held">,
+  { text: string; retryLabel: string | null }
+> = {
+  loading: {
+    text: "Held after the last run stopped · checking whether a task needs attention before resuming…",
+    retryLabel: null,
+  },
+  unavailable: {
+    text: "Held · couldn't confirm whether a task needs attention. Retry before resuming.",
+    retryLabel: "Retry",
+  },
+  disconnected: {
+    text: "Held · disconnected before task status could be confirmed. Check again before resuming.",
+    retryLabel: "Check again",
+  },
+  offline: {
+    text: "Held · offline. Reconnect to confirm task status before resuming.",
+    retryLabel: null,
+  },
+};
 
 const isStaleConflict = (failure: unknown): boolean =>
   failure instanceof ApiFailure
@@ -36,6 +60,9 @@ export function QueuedMessages({
   running,
   canSteer = false,
   heldByTask = false,
+  heldTaskStatus = "clear",
+  heldTaskRefreshing = false,
+  onRetryHeldTaskCheck,
   onInspectHeldTask,
   onChange,
   side = false,
@@ -55,6 +82,10 @@ export function QueuedMessages({
   canSteer?: boolean;
   /** True when the session view shows the thread's task held needs_person: the prompt cannot resume past it. */
   heldByTask?: boolean;
+  /** Confirmed or uncertain state of any Crew task hold before exposing Resume / Send now. */
+  heldTaskStatus?: HeldTaskStatus;
+  heldTaskRefreshing?: boolean;
+  onRetryHeldTaskCheck?(): void;
   onInspectHeldTask?(): void;
   onChange(): void;
   side?: boolean;
@@ -81,9 +112,12 @@ export function QueuedMessages({
   const regionRef = useRef<HTMLDivElement>(null);
   const moveButtonsRef = useRef(new Map<string, HTMLButtonElement | null>());
   const refreshBtnRef = useRef<HTMLButtonElement | null>(null);
+  const heldInspectBtnRef = useRef<HTMLButtonElement | null>(null);
+  const heldRetryBtnRef = useRef<HTMLButtonElement | null>(null);
   const pendingFocusRef = useRef<
     | { kind: "move"; id: string; direction: "up" | "down"; previousIds: string; restoreOnSettle?: boolean }
     | { kind: "refresh" }
+    | { kind: "held-retry"; sawBusy: boolean; initialStatus: HeldTaskStatus }
     | null
   >(null);
   const steering = Boolean(steeringQueue || localSteering);
@@ -91,6 +125,8 @@ export function QueuedMessages({
   const itemIds = useMemo(() => items.map((item) => item.id), [items]);
   const itemsKey = itemIds.join(",");
   const held = items.some((item) => item.held);
+  const effectiveHoldStatus: HeldTaskStatus = heldByTask ? "held" : heldTaskStatus;
+  const holdConfirmedClear = effectiveHoldStatus === "clear";
   const removeFocus = useListRemovalFocus(itemIds, threadId);
   const staleFocus = useHideFocusRestore(!staleMessage, threadId);
   const heldFocus = useHideFocusRestore(!held, threadId);
@@ -129,6 +165,21 @@ export function QueuedMessages({
   useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
     if (!pending || reordering) return;
+    if (pending.kind === "held-retry") {
+      if (heldTaskRefreshing || effectiveHoldStatus === "loading") {
+        pending.sawBusy = true;
+        return;
+      }
+      if (!pending.sawBusy && pending.initialStatus === effectiveHoldStatus) return;
+      pendingFocusRef.current = null;
+      const fallback =
+        heldRetryBtnRef.current ??
+        heldInspectBtnRef.current ??
+        regionRef.current?.querySelector<HTMLElement>(".queue-list button:not(:disabled)") ??
+        findThreadFallback(regionRef.current);
+      focusIfDropped(fallback);
+      return;
+    }
     if (pending.kind === "refresh") {
       if (!staleMessage) return;
       pendingFocusRef.current = null;
@@ -141,7 +192,7 @@ export function QueuedMessages({
     const fallback = moveButtonsRef.current.get(`${pending.id}:${pending.direction === "up" ? "down" : "up"}`);
     if (primary && !primary.disabled) primary.focus();
     else if (fallback && !fallback.disabled) fallback.focus();
-  }, [itemsKey, reordering, staleMessage, error]);
+  }, [itemsKey, reordering, staleMessage, error, heldTaskRefreshing, effectiveHoldStatus]);
 
   const act = (work: Promise<unknown>, onConflict?: () => void) => {
     setError(null);
@@ -358,11 +409,11 @@ export function QueuedMessages({
               >
                 <Pencil size={14} aria-hidden />
               </IconButton>
-              {heldByTask ? null : (
+              {holdConfirmedClear ? (
                 <IconButton label={`Send now: ${item.prompt}`} disabled={reordering} onClick={() => { if (!reorderingRef.current) { removeFocus.arm(item.id, index, regionRef.current); act(api.sendQueuedNow(item.id)); } }}>
                   <Send size={14} aria-hidden />
                 </IconButton>
-              )}
+              ) : null}
               <IconButton label={`Remove: ${item.prompt}`} disabled={reordering} onClick={() => remove(item, index)}>
                 <X size={14} aria-hidden />
               </IconButton>
@@ -372,10 +423,11 @@ export function QueuedMessages({
       })}
       </ol>
       {held ? (
-        heldByTask ? (
-          <div className="queue-row" data-held-by-task="true">
+        effectiveHoldStatus === "held" ? (
+          <div key="held" className="queue-row" data-held-by-task="true">
             <span className="queue-text muted">Held while the task needs a person. Resume the task first; this queued prompt stays held.</span>
             <Button
+              ref={heldInspectBtnRef}
               small
               disabled={reordering}
               onClick={() => (onInspectHeldTask ? onInspectHeldTask() : useUi.getState().openPanelTab(SESSION_TAB))}
@@ -383,12 +435,32 @@ export function QueuedMessages({
               Inspect held task
             </Button>
           </div>
-        ) : (
-          <div className="queue-row">
+        ) : effectiveHoldStatus === "clear" ? (
+          <div key="clear" className="queue-row">
             <span className="queue-text muted">Held after the last run stopped.</span>
             <Button small disabled={reordering} onClick={() => { if (!reorderingRef.current) { heldFocus.arm(regionRef.current, regionRef.current?.querySelector<HTMLElement>(".queue-list button:not(:disabled)") ?? undefined); act(api.resumeQueue(threadId)); } }}>
               Resume
             </Button>
+          </div>
+        ) : (
+          <div key={effectiveHoldStatus} className="queue-row" role="status" data-held-task-status={effectiveHoldStatus}>
+            <span className="queue-text muted">{UNCONFIRMED_HOLD_COPY[effectiveHoldStatus].text}</span>
+            {UNCONFIRMED_HOLD_COPY[effectiveHoldStatus].retryLabel && onRetryHeldTaskCheck ? (
+              <Button
+                ref={heldRetryBtnRef}
+                small
+                busy={heldTaskRefreshing}
+                disabled={reordering || heldTaskRefreshing}
+                onClick={() => {
+                  if (document.activeElement === heldRetryBtnRef.current) {
+                    pendingFocusRef.current = { kind: "held-retry", sawBusy: false, initialStatus: effectiveHoldStatus };
+                  }
+                  onRetryHeldTaskCheck();
+                }}
+              >
+                {UNCONFIRMED_HOLD_COPY[effectiveHoldStatus].retryLabel}
+              </Button>
+            ) : null}
           </div>
         )
       ) : null}

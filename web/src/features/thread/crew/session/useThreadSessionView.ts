@@ -15,7 +15,7 @@ export interface ThreadSessionViewState {
   lastUpdatedAt: number | null;
   /** True while the panel is refreshing with a view already on screen. */
   refreshing: boolean;
-  refresh: () => void;
+  refresh: () => Promise<void> | void;
 }
 
 /** Reads and refreshes the thread-scoped session view via the shared single-flight store. */
