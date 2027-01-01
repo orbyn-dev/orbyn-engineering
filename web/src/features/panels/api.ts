@@ -90,8 +90,8 @@ export function previewRecordingEndpoint(threadId: string, tabId: string) {
   return `${preview(threadId, tabId)}/recording`;
 }
 
-export function choosePreviewFiles(threadId: string, tabId: string, files: string[]) {
-  return request("POST", `${preview(threadId, tabId)}/chooser`, { files });
+export function choosePreviewFiles(threadId: string, tabId: string, files: string[], signal?: AbortSignal) {
+  return request("POST", `${preview(threadId, tabId)}/chooser`, { files }, signal);
 }
 
 export function listThreadServers(threadId: string, signal?: AbortSignal) {
