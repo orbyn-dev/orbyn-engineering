@@ -33,9 +33,9 @@ const clear = () => {
   useUndoNotice.setState({ notice: null });
 };
 
-/** Adjacent actions of one kind undo together, as one notice. */
+/** Adjacent multi-item actions undo together; single-slot draft discards supersede the prior discard. */
 export function pushUndo(action: UndoAction, undo: () => Promise<unknown>, snooze?: UndoEntry["snooze"]): void {
-  if (entries.at(-1)?.action !== action) entries = [];
+  if (entries.at(-1)?.action !== action || action === "Discarded") entries = [];
   const previous = snooze && entries.find((entry) => entry.snooze?.threadId === snooze.threadId);
   if (previous && snooze) {
     // Preserve the first deadline only across consecutive changes, never across a wake.
