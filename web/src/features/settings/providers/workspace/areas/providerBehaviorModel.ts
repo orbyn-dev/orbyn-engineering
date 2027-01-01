@@ -127,6 +127,44 @@ export interface ModelOptionDraft {
   optionChoices: Record<string, string>;
 }
 
+export interface BehaviorDraft extends ModelOptionDraft {
+  modelChoice: string;
+  byModel?: Record<string, ModelOptionDraft>;
+}
+
+export const LAYER_LABEL: Record<string, string> = {
+  turn_override: "Turn override",
+  pinned_assignment: "Pinned assignment",
+  project_role: "Project role",
+  account_default: "Account default",
+  harness_default: "Harness default",
+};
+
+/** Computes initial account-default editor choices from the current view and offered model options. */
+export function resolveInitialBehaviorDraft(
+  view: ProviderBehaviorView,
+  rows: BehaviorRow[],
+  models: EngineModels | null,
+  matrix: EngineControlMatrixEntry | null,
+): BehaviorDraft {
+  const offeredModels = rows.find((row) => row.key === "model")?.offeredIds ?? [];
+  const requestedModel = view.options.find((option) => option.id === "model")?.requested;
+  const modelChoice = requestedModel && offeredModels.includes(requestedModel)
+    ? requestedModel
+    : (view.model && offeredModels.includes(view.model) ? view.model : offeredModels[0] ?? "");
+  const reasoning = reasoningRowOf(rows);
+  const offeredEffort = reasoning ? offeredLabels(reasoning.raw, models, modelChoice, matrix).ids : [];
+  const requestedEffort = reasoning?.requestedRaw ?? null;
+  const effortChoice = reasoning && requestedEffort && offeredEffort.includes(requestedEffort) && !reasoning.invalidSaved ? requestedEffort : "default";
+  const optionChoices: Record<string, string> = {};
+  for (const row of otherRowsOf(rows)) {
+    const offered = offeredLabels(row.raw, models, modelChoice, matrix).ids;
+    const requested = row.requestedRaw;
+    optionChoices[row.key] = requested && offered.includes(requested) && !row.invalidSaved ? requested : "default";
+  }
+  return { modelChoice, effortChoice, optionChoices };
+}
+
 /** Resolves reasoning and option choices when switching models: restores stashed per-model choices when offered, otherwise carries over compatible current (or saved) choices and falls back to default. */
 export function resolveModelSwitchDraft(params: {
   nextModel: string;

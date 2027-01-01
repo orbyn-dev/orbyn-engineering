@@ -14,7 +14,7 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
 import {
-  buildRows, labelOf, offeredLabels, otherRowsOf, reasoningRowOf, resolveModelSwitchDraft, type ModelOptionDraft,
+  buildRows, LAYER_LABEL, labelOf, offeredLabels, otherRowsOf, reasoningRowOf, resolveInitialBehaviorDraft, resolveModelSwitchDraft, type BehaviorDraft, type ModelOptionDraft,
 } from "./providerBehaviorModel";
 
 export interface BehaviorAreaProps {
@@ -28,19 +28,6 @@ export interface BehaviorAreaProps {
 }
 
 type ProviderInstanceRecord = { id: string; name?: string; server_url?: string; base_url?: string; endpoint_origin?: string };
-
-interface BehaviorDraft extends ModelOptionDraft {
-  modelChoice: string;
-  byModel?: Record<string, ModelOptionDraft>;
-}
-
-const LAYER_LABEL: Record<string, string> = {
-  turn_override: "Turn override",
-  pinned_assignment: "Pinned assignment",
-  project_role: "Project role",
-  account_default: "Account default",
-  harness_default: "Harness default",
-};
 
 export function BehaviorArea({ engine, engines, instances, matrix, record, onOpenModels, onRefreshModels }: BehaviorAreaProps) {
   const family = familyOf(engine);
@@ -71,7 +58,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const [effortChoice, setEffortChoice] = useState("default");
   const [optionChoices, setOptionChoices] = useState<Record<string, string>>({});
   const [storedDraft, setStoredDraft] = useDraftValue<BehaviorDraft | null>(`behavior-editor:${engine.id}:${account.id}`, null);
+  const draftRevisionRef = useRef(0);
   const persistDraft = (next: BehaviorDraft) => {
+    draftRevisionRef.current += 1;
     setModelChoice(next.modelChoice);
     setEffortChoice(next.effortChoice);
     setOptionChoices(next.optionChoices);
@@ -119,46 +108,36 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   // Start the account-default editor from the saved default when it is offered; otherwise from the effective model and Default.
   useEffect(() => {
     if (!view || rows.length === 0) return;
-    if (storedDraft) {
-      setModelChoice(storedDraft.modelChoice);
-      setEffortChoice(storedDraft.effortChoice);
-      setOptionChoices(storedDraft.optionChoices);
-      return;
-    }
-    const offeredModels = rows.find((row) => row.key === "model")?.offeredIds ?? [];
-    const requestedModel = view.options.find((option) => option.id === "model")?.requested;
-    const initialModel = requestedModel && offeredModels.includes(requestedModel) ? requestedModel : (view.model && offeredModels.includes(view.model) ? view.model : offeredModels[0] ?? "");
-    setModelChoice(initialModel);
-    const reasoning = reasoningRowOf(rows);
-    const offeredEffort = reasoning ? offeredLabels(reasoning.raw, models, initialModel, effectiveMatrix).ids : [];
-    const requestedEffort = reasoning?.requestedRaw ?? null;
-    setEffortChoice(reasoning && requestedEffort && offeredEffort.includes(requestedEffort) && !reasoning.invalidSaved ? requestedEffort : "default");
-    const next: Record<string, string> = {};
-    for (const row of otherRowsOf(rows)) {
-      const offered = offeredLabels(row.raw, models, initialModel, effectiveMatrix).ids;
-      const requested = row.requestedRaw;
-      next[row.key] = requested && offered.includes(requested) && !row.invalidSaved ? requested : "default";
-    }
-    setOptionChoices(next);
+    const initial = storedDraft ?? resolveInitialBehaviorDraft(view, rows, models, effectiveMatrix);
+    setModelChoice(initial.modelChoice);
+    setEffortChoice(initial.effortChoice);
+    setOptionChoices(initial.optionChoices);
     // Re-seed only when there is no unsent draft and the saved default or the layer changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view?.generation, view?.selection.model, view?.selection.effort?.id, selectedId, storedDraft]);
 
   const reloadControllerRef = useRef<AbortController | null>(null);
   const activeAccountRef = useRef(account.id);
+  const scopeEpochRef = useRef(0);
   const mountedRef = useRef(true);
   const staleRefreshFailedRef = useRef(false);
+
+  const isCurrentRequestScope = (requestEpoch: number, targetAccount: string) =>
+    mountedRef.current && scopeEpochRef.current === requestEpoch && activeAccountRef.current === targetAccount;
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      scopeEpochRef.current += 1;
       reloadControllerRef.current?.abort();
       reloadControllerRef.current = null;
     };
   }, []);
 
   useEffect(() => {
+    scopeEpochRef.current += 1;
+    draftRevisionRef.current += 1;
     activeAccountRef.current = account.id;
     restoreSaveFocusAccountRef.current = null;
     setError(null);
@@ -167,6 +146,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     setBusy(null);
     staleRefreshFailedRef.current = false;
     return () => {
+      scopeEpochRef.current += 1;
       reloadControllerRef.current?.abort();
       reloadControllerRef.current = null;
     };
@@ -189,9 +169,10 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     const controller = new AbortController();
     reloadControllerRef.current = controller;
     const targetAccount = account.id;
+    const requestEpoch = scopeEpochRef.current;
     try {
       const fresh = await api.providerBehavior(engine.id, query, controller.signal);
-      if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== targetAccount) return "aborted";
+      if (controller.signal.aborted || !isCurrentRequestScope(requestEpoch, targetAccount)) return "aborted";
       if (reloadControllerRef.current === controller) reloadControllerRef.current = null;
       behavior.setData(fresh);
       setRefreshError(null);
@@ -201,7 +182,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
       }
       return "ok";
     } catch (failure) {
-      if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== targetAccount) return "aborted";
+      if (controller.signal.aborted || !isCurrentRequestScope(requestEpoch, targetAccount)) return "aborted";
       if (reloadControllerRef.current === controller) reloadControllerRef.current = null;
       const message = toFailure(failure).message;
       setRefreshError(message);
@@ -212,6 +193,8 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const saveDefault = async () => {
     if (!view) return;
     const targetAccount = account.id;
+    const requestEpoch = scopeEpochRef.current;
+    const requestDraftRevision = draftRevisionRef.current;
     if (document.activeElement === saveButtonRef.current) {
       restoreSaveFocusAccountRef.current = targetAccount;
     }
@@ -229,18 +212,20 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     if (account.id !== engine.id) body.account = account.id;
     try {
       await api.setProviderBehavior(engine.id, body);
-      if (!mountedRef.current || activeAccountRef.current !== targetAccount) return;
+      if (!isCurrentRequestScope(requestEpoch, targetAccount)) return;
       const reloadStatus = await reloadView();
-      if (reloadStatus === "aborted" || !mountedRef.current || activeAccountRef.current !== targetAccount) return;
-      setStoredDraft(null);
+      if (reloadStatus === "aborted" || !isCurrentRequestScope(requestEpoch, targetAccount)) return;
+      if (draftRevisionRef.current === requestDraftRevision) {
+        setStoredDraft(null);
+      }
       const modelText = list.find((model) => model.id === modelChoice)?.label ?? modelChoice;
       setNotice(`Account default saved for ${accountName}: ${modelText}${effortChoice !== "default" ? ` · ${labelOf(effortChoice, offers.effortLabels)}` : " · effort Default"}.`);
     } catch (failure) {
-      if (!mountedRef.current || activeAccountRef.current !== targetAccount) return;
+      if (!isCurrentRequestScope(requestEpoch, targetAccount)) return;
       const apiFailure = failure instanceof ApiFailure ? failure : null;
       if (apiFailure?.code === "model_generation_stale") {
         const reloadStatus = await reloadView();
-        if (reloadStatus === "aborted" || !mountedRef.current || activeAccountRef.current !== targetAccount) return;
+        if (reloadStatus === "aborted" || !isCurrentRequestScope(requestEpoch, targetAccount)) return;
         const reloadFailed = reloadStatus !== "ok";
         staleRefreshFailedRef.current = reloadFailed;
         setError(
@@ -250,7 +235,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
         );
       } else setError(apiFailure?.message ?? "The account default could not be saved.");
     } finally {
-      if (mountedRef.current && activeAccountRef.current === targetAccount) {
+      if (isCurrentRequestScope(requestEpoch, targetAccount)) {
         setBusy(null);
         if (restoreSaveFocusAccountRef.current === targetAccount) {
           setSaveFocusNonce((n) => n + 1);
@@ -261,6 +246,8 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
 
   const clearDefault = async () => {
     const targetAccount = account.id;
+    const requestEpoch = scopeEpochRef.current;
+    const requestDraftRevision = draftRevisionRef.current;
     setBusy("clear");
     setError(null);
     setRefreshError(null);
@@ -268,16 +255,18 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     staleRefreshFailedRef.current = false;
     try {
       await api.clearProviderBehavior(engine.id, account.id !== engine.id ? account.id : undefined);
-      if (!mountedRef.current || activeAccountRef.current !== targetAccount) return;
+      if (!isCurrentRequestScope(requestEpoch, targetAccount)) return;
       const reloadStatus = await reloadView();
-      if (reloadStatus === "aborted" || !mountedRef.current || activeAccountRef.current !== targetAccount) return;
-      setStoredDraft(null);
+      if (reloadStatus === "aborted" || !isCurrentRequestScope(requestEpoch, targetAccount)) return;
+      if (draftRevisionRef.current === requestDraftRevision) {
+        setStoredDraft(null);
+      }
       setNotice("Account default cleared; the harness default applies again.");
     } catch (failure) {
-      if (!mountedRef.current || activeAccountRef.current !== targetAccount) return;
+      if (!isCurrentRequestScope(requestEpoch, targetAccount)) return;
       setError(failure instanceof ApiFailure ? failure.message : "The account default could not be cleared.");
     } finally {
-      if (mountedRef.current && activeAccountRef.current === targetAccount) setBusy(null);
+      if (isCurrentRequestScope(requestEpoch, targetAccount)) setBusy(null);
     }
   };
 
