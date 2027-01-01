@@ -42,6 +42,9 @@
 
 /* Settings · narrow (< 768 local CSS px via `.settings-page[data-narrow="true"]`): replaces the sidebar with a single-tap horizontal scrollable category strip. */
 .settings-narrow-header {
+  position: relative;
+  z-index: 5;
+  container: settings-narrow / inline-size;
   display: flex;
   flex-direction: column;
   flex: none;
@@ -97,34 +100,35 @@
 .settings-narrow-back:focus-visible,
 .settings-narrow-search-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .settings-nav-strip {
+  --settings-strip-fade: 24px;
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   scroll-snap-type: x proximity;
-  scroll-padding-inline: 28px;
+  scroll-padding-inline: calc(var(--settings-strip-fade) + 4px);
   scrollbar-width: none;
 }
 .settings-nav-strip::-webkit-scrollbar { display: none; }
 .settings-nav-strip[data-scroll-left="true"] {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, black 24px);
-  mask-image: linear-gradient(to right, transparent 0, black 24px);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--settings-strip-fade));
+  mask-image: linear-gradient(to right, transparent 0, black var(--settings-strip-fade));
 }
 .settings-nav-strip[data-scroll-right="true"] {
-  -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - var(--settings-strip-fade)), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - var(--settings-strip-fade)), transparent 100%);
 }
 .settings-nav-strip[data-scroll-left="true"][data-scroll-right="true"] {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, black 24px, black calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, black 24px, black calc(100% - 24px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--settings-strip-fade), black calc(100% - var(--settings-strip-fade)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, black var(--settings-strip-fade), black calc(100% - var(--settings-strip-fade)), transparent 100%);
 }
 .settings-nav-strip .settings-group-list {
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 4px;
-  padding-right: 24px;
+  padding-right: var(--settings-strip-fade);
 }
 .settings-nav-strip a {
   display: inline-flex;
@@ -149,6 +153,13 @@
 .settings-nav-strip a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .settings-narrow-search-panel { padding: 0 16px 8px; }
 .settings-narrow-search-panel .settings-search-wrap { margin: 0; }
+@container settings-narrow (max-width: 520px) {
+  .settings-narrow-strip-bar { padding: 4px 8px; gap: 4px; }
+  .settings-narrow-search-btn { width: var(--hit); padding: 0; }
+  .settings-narrow-search-btn > span { display: none; }
+  .settings-nav-strip { --settings-strip-fade: 16px; }
+  .settings-nav-strip a { padding: 0 10px; gap: 5px; }
+}
 
 .settings-page[data-narrow="true"] {
   grid-template-columns: minmax(0, 1fr);
