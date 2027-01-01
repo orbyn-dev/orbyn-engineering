@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import {
-  changeOf, diffCommentRange, diffSelectionAnchor, findHits, gutterNumber, hunkLabel, isBinaryPatch, isLockFile,
-  isSelectableDiffRow, numberRows, parsePatch, renameOf, splitRows, withoutWhitespaceChanges,
+  changeOf, diffCommentDraftKey, diffCommentRange, diffSelectionAnchor, findHits, gutterNumber, hunkLabel, isBinaryPatch, isLockFile,
+  isSelectableDiffRow, numberRows, parsePatch, renameOf, splitRows, updateCommentDraft, withoutWhitespaceChanges,
 } from "./diffModel";
 
 const PATCH = "diff --git a/n.txt b/n.txt\nindex 1..2 100644\n--- a/n.txt\n+++ b/n.txt\n@@ -1,3 +1,3 @@ fn()\n one\n-two\n+TWO\n three\n";
@@ -91,4 +91,24 @@ it("finds every occurrence, in list order and without regard to case, never in a
     { path: "a", row: 1, start: 0 }, { path: "a", row: 1, start: 5 }, { path: "b", row: 1, start: 2 },
   ]);
   expect(findHits(files, "")).toEqual([]);
+});
+
+it("keys comment drafts by scope and target line range and prunes cleared drafts", () => {
+  const k2 = diffCommentDraftKey("t-1", "worktree", "/repo-a", undefined, "src/app.ts", 3, 3, { line: 2, endLine: 2 });
+  const k3 = diffCommentDraftKey("t-1", "worktree", "/repo-a", undefined, "src/app.ts", 4, 4, { line: 3, endLine: 3 });
+  const kRange = diffCommentDraftKey("t-1", "worktree", "/repo-a", undefined, "src/app.ts", 3, 4, { line: 2, endLine: 3 });
+  const kOtherOrigin = diffCommentDraftKey("t-1", "staged", "/repo-a", undefined, "src/app.ts", 3, 3, { line: 2, endLine: 2 });
+  const kOtherCwd = diffCommentDraftKey("t-1", "worktree", "/repo-b", undefined, "src/app.ts", 3, 3, { line: 2, endLine: 2 });
+  const kNoRange = diffCommentDraftKey("t-1", "worktree", "/repo-a", undefined, "src/app.ts", 4, 2, null);
+
+  expect(new Set([k2, k3, kRange, kOtherOrigin, kOtherCwd, kNoRange]).size).toBe(6);
+  expect(kNoRange).toContain("row:2-4");
+
+  const d1 = updateCommentDraft({}, k2, "Only about line two");
+  expect(d1).toEqual({ [k2]: "Only about line two" });
+  const d2 = updateCommentDraft(d1, k3, "About line three");
+  expect(d2).toEqual({ [k2]: "Only about line two", [k3]: "About line three" });
+  const d3 = updateCommentDraft(d2, k2, "");
+  expect(d3).toEqual({ [k3]: "About line three" });
+  expect(updateCommentDraft(d3, null, "ignored")).toBe(d3);
 });
