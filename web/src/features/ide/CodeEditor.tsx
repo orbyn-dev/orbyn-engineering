@@ -96,9 +96,17 @@ export function CodeEditor({
   const path = doc.file.path;
   const focus = useRef(onFocus);
   const unmount = useRef(onUnmount);
+  const lockedRef = useRef(locked);
+  const docReadOnlyRef = useRef(doc.file.read_only);
+  const pathRef = useRef(path);
+  const sessionRef = useRef(session);
   useLayoutEffect(() => {
     focus.current = onFocus;
     unmount.current = onUnmount;
+    lockedRef.current = locked;
+    docReadOnlyRef.current = doc.file.read_only;
+    pathRef.current = path;
+    sessionRef.current = session;
   });
 
   const codeFont = useUi((state) => state.typography.codeFont);
@@ -505,12 +513,27 @@ export function CodeEditor({
     }
   };
 
-  const menuSections = menu && editor.current
+  const activeMenuView = editor.current;
+  const activeMenuRevision = doc.file.revision;
+  const menuSections = menu && activeMenuView
     ? buildEditorMenuSections({
-      view: editor.current,
+      view: activeMenuView,
       path,
       cwd,
       locked,
+      canMutate: () => {
+        if (editor.current !== activeMenuView || imeActive.current) return false;
+        if (lockedRef.current || docReadOnlyRef.current) return false;
+        if (pendingExternalText.current !== null) return false;
+        if (sessionRef.current !== session || pathRef.current !== path) return false;
+        const liveDoc = session.find(path);
+        return Boolean(
+          liveDoc &&
+          !liveDoc.file.read_only &&
+          liveDoc.file.revision === activeMenuRevision &&
+          eolState.current?.text === liveDoc.text,
+        );
+      },
       onRevealInFinder,
       onSendSelection,
     })
