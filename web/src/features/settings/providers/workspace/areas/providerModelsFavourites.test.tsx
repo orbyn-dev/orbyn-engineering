@@ -2,7 +2,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../../mock/api";
-import { ApiFailure } from "../../../../../api/client";
+import { engines as mockEngines } from "../../../../../../mock/fixtures";
+import type { EngineModels } from "../../../../../generated/EngineModels";
+import { api, ApiFailure } from "../../../../../api/client";
 import * as settingsApi from "../../../api";
 import { useConnection } from "../../../../../product/state/connection";
 import { favouritesLimitError, favouritesOf, nextModelFavourites, readFavouritesReadback, staleFavourites, useModelStore } from "../../../../../product/state/modelStore";
@@ -10,6 +12,7 @@ import { useWorkspace } from "../../../../../product/state/workspace";
 import { installMockFetch } from "../../../../../test-support";
 import { wireWrites } from "../../../../../wire.test-support";
 import { ProvidersSection } from "../../Providers";
+import { ModelsArea } from "./providerModelsArea";
 
 /** Round-23 model favourites: Settings → Providers → Models only; per-account readback/write, stale kept, honest errors. */
 let mock: MockApi;
@@ -19,6 +22,7 @@ beforeEach(async () => {
   useModelStore.setState({ byEngine: {}, labels: {}, loading: {}, errors: {} });
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   useConnection.setState({ offline: false });
 });
 
@@ -298,6 +302,44 @@ describe("model favourites", () => {
     await user.click(within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" }));
     await waitFor(() => expect(within(rowOf(table, "gpt-6-mini")).getByText("Favourited")).toBeVisible());
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([true, false])("keeps the newest saved favourites when an earlier refresh resolves late=%s", async (late) => {
+    const initial: EngineModels = {
+      engine: "codex", source: "engine", favorites: ["A"], error: null,
+      checked_at: "2026-04-12T10:00:00Z", models: [],
+    };
+    useModelStore.setState({ byEngine: { codex: initial }, loading: {}, errors: {} });
+    let release!: (value: EngineModels) => void;
+    const pending = new Promise<EngineModels>((resolve) => { release = resolve; });
+    vi.spyOn(api, "models").mockReturnValue(pending);
+    vi.spyOn(api, "setModelFavorites").mockResolvedValue({ engine: "codex", favorites: ["A", "B"] });
+    const load = useModelStore.getState().reload("codex");
+    if (!late) { release(initial); await load; }
+    await useModelStore.getState().saveFavorites("codex", ["A", "B"]);
+    if (late) { release(initial); await load; }
+    expect(useModelStore.getState().byEngine.codex?.favorites).toEqual(["A", "B"]);
+  });
+
+  it.each([true, false])("lets people remove a saved unlisted favourite with no remembered model, empty=%s", async (empty) => {
+    const engine = mockEngines.find((entry) => entry.id === "codex")!;
+    const data: EngineModels = {
+      engine: "codex",
+      source: "engine",
+      favorites: ["A"],
+      error: null,
+      checked_at: "2026-04-12T10:00:00Z",
+      models: empty ? [] : [
+        { id: "B", label: "Model B", description: null, is_default: true, custom: false, options: [] },
+      ],
+    };
+    vi.spyOn(api, "models").mockResolvedValue(data);
+    useModelStore.setState({ byEngine: { codex: data }, loading: {}, errors: {} });
+    render(
+      <ModelsArea engine={engine} engines={[engine]} instances={[]} matrix={null}
+        onOpenConnections={() => undefined} onOpenBehavior={() => undefined} />,
+    );
+    expect(await screen.findByRole("button", { name: "Remove A from favourites" })).toBeEnabled();
   });
 });
 
