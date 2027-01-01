@@ -578,10 +578,10 @@ async fn lists_narrow_and_read_into_one_shape() {
     assert_eq!(pulls[0]["labels"][0], "bug");
     assert_eq!(pulls[0]["review_state"], "approved");
     let log = f.log();
-    // The base list asks for exactly the fields it always has, so it is as fast as before.
+    // The merge timestamp comes from the base list without a second forge call.
     assert!(
         log.contains(
-            "--json number,title,url,state,headRefName,baseRefName,author,isDraft,updatedAt,labels,reviewDecision,statusCheckRollup "
+            "--json number,title,url,state,headRefName,baseRefName,author,isDraft,updatedAt,mergedAt,labels,reviewDecision,statusCheckRollup "
         ),
         "{log}"
     );

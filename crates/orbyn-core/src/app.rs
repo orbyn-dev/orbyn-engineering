@@ -5,6 +5,7 @@ mod crew_runtime;
 mod facade;
 pub(crate) mod kernel;
 mod owner_lock;
+mod planner;
 mod threads;
 
 #[cfg(test)]
@@ -13,8 +14,7 @@ mod tests;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::agents::driver::codex::auth::CodexAuthDesk;
-use crate::agents::driver::codex::runtime::shadow_home_dir;
+use crate::agents::driver::codex::{auth::CodexAuthDesk, runtime::shadow_home_dir};
 use crate::agents::engines::EngineManager;
 use crate::agents::usage::UsageCenter;
 use crate::browser::preview::PreviewManager;
@@ -39,6 +39,7 @@ use crew_runtime::CrewRuntime;
 use owner_lock::{OwnerLock, clean_stale_run_dirs, restrict_data_dir, take_owner_lock};
 
 pub struct Core {
+    planner: planner::Planner,
     pub config: CoreConfig,
     pub timings: Arc<crate::operations::local_trace::LocalTrace>,
     pub store: Arc<Store>,
@@ -356,6 +357,7 @@ impl Core {
             credentials.backend().clone(),
         ));
         let core = Self {
+            planner: planner::Planner::default(),
             config,
             timings,
             store,

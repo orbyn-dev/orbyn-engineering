@@ -12,6 +12,7 @@ import { PreferenceGroups } from "../rows/PreferenceRows";
 import { ChatSection } from "./ChatSection";
 import { Toggle } from "./parts";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
+import { PlannerConnection, usePlannerAccess } from "./connected-apps/PlannerConnection";
 import { ACTIVITY_PROFILE_DESCRIPTION, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
 
 export function GeneralSection() {
@@ -26,6 +27,7 @@ export function GeneralSection() {
   const info = useAsync("environment-identity", (signal) => api.info(signal), { keep: true });
   const macos = info.data?.platform === "macos";
   const background = useBackgroundPause();
+  const plannerAccess = usePlannerAccess();
 
   return (
     <>
@@ -100,6 +102,7 @@ export function GeneralSection() {
         },
       ] }]} />
       <BackgroundPauseStatus state={background} />
+      {plannerAccess && <PlannerConnection />}
       {/* General stays device-only. A saved project link still scopes its thread preferences. */}
       <SettingsScopeProvider section="general" forceActive={scoped}>
         <ChatSection hideAccessControls />

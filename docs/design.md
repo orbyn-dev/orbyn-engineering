@@ -250,6 +250,13 @@ gates and respects device and permission availability. An unavailable page opens
 General with a notice. Connections reports local status. Tools and connectors
 manages integrations.
 
+In General, **Connected apps** follows **App & power** on the local desktop.
+**Connect Orbyn Planner** shows the read-only scope, then a selectable code with
+Copy and Done. Done or leaving General clears the code. The connected row shows
+the creation date and asks for confirmation inline before replacing or removing
+the code. Frames are `settings-connect-planner`, `settings-connect-planner-code`,
+`settings-connect-planner-connected` and `settings-connect-planner-narrow` (400 px).
+
 In [search and recovery](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html#eng2-settings-search),
 “PR”, “shortcut” and “bot” lead to Diffs & pull requests, Keybindings and Crew.
 A result shows its group and section. Selecting it closes the list and focuses

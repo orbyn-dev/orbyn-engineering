@@ -141,7 +141,7 @@
     "crates/orbyn-core/src/redaction/tests.rs": 1047,
     "crates/orbyn-core/src/repos/mod.rs": 644,
     "crates/orbyn-core/src/settings/preferences/scoped.rs": 678,
-    "crates/orbyn-core/src/source_control/scm/pulls.rs": 797,
+    "crates/orbyn-core/src/source_control/scm/pulls.rs": 783,
     "crates/orbyn-core/src/source_control/scm/tests.rs": 769,
     "crates/orbyn-core/src/store_tests/crew_background_tests.rs": 1194,
     "crates/orbyn-core/src/store_tests/crew_escape_retention_tests.rs": 684,
@@ -288,7 +288,7 @@
     "web/src/product/timeline/projection.test.ts": 1105,
     "web/src/styles/composer.css": 634,
     "web/src/styles/toolcalls.css": 655,
-    "web/tools/pr-preview/catalog.mjs": 1525
+    "web/tools/pr-preview/catalog.mjs": 1521
   },
   "folders": {
     "crates/orbyn-contracts/src/crew/channel": 17,

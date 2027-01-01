@@ -1,6 +1,6 @@
 //! Who may reach the service. Every route checks `Host` and `Origin`, which
 //! defeats DNS rebinding; `/api`, `/agui` and `/ws` also need the per-launch
-//! token or a remote session cookie.
+//! token or a remote session cookie, except scoped reads such as Planner progress.
 
 mod middleware;
 mod person;

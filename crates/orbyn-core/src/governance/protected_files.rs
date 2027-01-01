@@ -136,6 +136,15 @@ mod tests {
     }
 
     #[test]
+    fn planner_files_are_protected() {
+        let (_dir, data) = data_dir();
+        for name in ["planner-link.json", "planner-token.json"] {
+            assert!(is_protected(&data, &data.join(name)));
+            assert!(names_protected(&data, &data.join(name).to_string_lossy()));
+        }
+    }
+
+    #[test]
     fn harness_store_is_private_only_under_the_service_data_root() {
         let (dir, data) = data_dir();
         std::fs::create_dir(data.join("workspace")).unwrap();

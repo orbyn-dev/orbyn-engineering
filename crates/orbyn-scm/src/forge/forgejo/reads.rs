@@ -29,9 +29,6 @@ fn summary(repo: &Repository<'_>, value: &Value) -> Result<PullRequest> {
     pull.author = person(&value["user"]);
     pull.head = field(&value["head"], "ref").to_owned();
     pull.base = field(&value["base"], "ref").to_owned();
-    if value["merged"] == true {
-        pull.state = "merged".into();
-    }
     Ok(pull)
 }
 

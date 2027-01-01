@@ -18,6 +18,10 @@ pub struct PullRequest {
     pub draft: bool,
     #[serde(default)]
     pub updated_at: Option<String>,
+    /// The forge's merge timestamp, if reported.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub merged_at: Option<String>,
     #[serde(default)]
     pub labels: Vec<String>,
     /// `approved`, `changes_requested`, `review_required` or `none`.

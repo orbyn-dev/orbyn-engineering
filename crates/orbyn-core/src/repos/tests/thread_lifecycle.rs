@@ -11,6 +11,7 @@ fn pull_of(number: u64, title: &str, state: &str) -> orbyn_contracts::PullReques
         author: None,
         draft: false,
         updated_at: None,
+        merged_at: None,
         labels: Vec::new(),
         review_state: None,
         checks_state: None,

@@ -1,4 +1,3 @@
-use crate::app::Core;
 use crate::source_control::forge::PullFilter;
 use orbyn_contracts::{ForgeStatus, PublishProject, PullFile, PullRequest};
 use std::collections::BTreeMap;
@@ -19,6 +18,7 @@ fn pull(number: u64, head: &str, base: &str) -> PullRequest {
         author: None,
         draft: false,
         updated_at: None,
+        merged_at: None,
         labels: Vec::new(),
         review_state: None,
         checks_state: None,

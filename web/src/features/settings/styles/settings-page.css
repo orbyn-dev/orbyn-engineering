@@ -362,6 +362,12 @@ p.settings-scope {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.planner-code {
+  font-family: var(--font-mono);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .setting-line-title {
   font-size: var(--text-body);
   font-weight: 400;

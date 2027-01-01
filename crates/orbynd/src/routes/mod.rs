@@ -119,6 +119,8 @@ mod mcp_apps;
 mod media;
 #[path = "threads/memory.rs"]
 mod memory;
+#[path = "account/planner.rs"]
+pub(crate) mod planner;
 mod plugins;
 #[path = "system/precompressed.rs"]
 pub(crate) mod precompressed;
@@ -399,6 +401,7 @@ pub fn router(state: AppState) -> Router {
     let access = state.access.clone();
     let protected = Router::new()
         .merge(account::routes(state.clone()))
+        .merge(planner::routes())
         .merge(crew::routes(state.clone()))
         .merge(devices::routes())
         .merge(agent_device::person_routes())
@@ -464,6 +467,7 @@ pub fn router(state: AppState) -> Router {
         .route_layer(from_fn_with_state(access.clone(), access::require_auth));
     Router::new()
         .merge(protected)
+        .merge(planner::progress_route(state.clone()))
         .merge(auth::routes())
         .merge(automations::public_routes())
         .merge(agent_mcp::routes())

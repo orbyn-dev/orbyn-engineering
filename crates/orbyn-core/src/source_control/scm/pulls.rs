@@ -331,12 +331,7 @@ impl Core {
         check_state(&filter.state)?;
         let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
-        let key = crate::util::swr::key(&[
-            &project.id,
-            &format!("{filter:?}"),
-            &project.path,
-            &disabled.join(","),
-        ]);
+        let key = super::list_key::project(&project, filter, &disabled);
         let filter = filter.clone();
         self.scm_reads
             .project_list
@@ -358,17 +353,8 @@ impl Core {
             .into_iter()
             .filter(|project| project.trusted && project.is_git)
             .collect();
-        let covered: Vec<String> = projects
-            .iter()
-            .map(|project| format!("{}={}", project.id, project.path))
-            .collect();
         let disabled = self.disabled_source_control_hosts()?;
-        let key = crate::util::swr::key(&[
-            "all",
-            &format!("{filter:?}"),
-            &covered.join(","),
-            &disabled.join(","),
-        ]);
+        let key = super::list_key::all(projects.iter(), filter, &disabled);
         let filter = filter.clone();
         self.scm_reads
             .list

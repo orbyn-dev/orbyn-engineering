@@ -57,6 +57,7 @@ pub(super) fn pull(number: u64, title: &str) -> PullRequest {
         author: None,
         draft: false,
         updated_at: None,
+        merged_at: None,
         labels: Vec::new(),
         review_state: None,
         checks_state: None,

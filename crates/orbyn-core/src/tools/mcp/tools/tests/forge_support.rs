@@ -415,6 +415,7 @@ pub(super) fn a_pull(number: u64) -> PullRequest {
         author: Some("ada".into()),
         draft: true,
         updated_at: Some("2026-11-02T00:00:00Z".into()),
+        merged_at: None,
         labels: vec!["bug".into(), "ui".into()],
         review_state: Some("approved".into()),
         checks_state: Some("pass".into()),

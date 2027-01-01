@@ -4,7 +4,7 @@ use orbyn_contracts::{ProfileApplication, Run, RunState, Thread};
 use rusqlite::Row;
 
 use super::thread_row;
-use crate::parse_wire;
+use crate::{Store, error::Result, parse_wire};
 
 pub(crate) fn hydrated_select(from_clause: &str) -> String {
     format!(
@@ -92,6 +92,55 @@ impl crate::Store {
             rusqlite::params![project_id, serde_json::to_string(consoles)?],
             hydrated_thread_row,
         )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+pub struct ProgressThread {
+    pub id: String,
+    pub project_id: String,
+    pub updated_at: String,
+    pub last_run_state: Option<orbyn_contracts::RunState>,
+}
+
+impl Store {
+    /// Only for the selected page. Keep imported and delegated titles out of
+    /// consideration, and return just the first user message for comparison.
+    pub fn progress_title(&self, id: &str) -> Result<(String, String)> {
+        let conn = self.reader();
+        let mut query = conn.prepare_cached(
+            "SELECT t.title, m.text FROM threads t
+             JOIN thread_messages m ON m.thread_id=t.id
+             WHERE t.id=?1 AND t.source IS NULL AND t.imported_at IS NULL
+             AND t.parent_thread_id IS NULL AND t.relation IS NULL
+             AND t.archived_at IS NULL AND m.role='user'
+             ORDER BY m.seq LIMIT 1",
+        )?;
+        Ok(query.query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?)
+    }
+
+    /// One projection for Planner. Never load titles, prompts, or run errors.
+    pub fn progress_threads(&self) -> Result<Vec<ProgressThread>> {
+        let conn = self.reader();
+        let mut query = conn.prepare(
+            "SELECT t.id, t.project_id, t.updated_at,
+              (SELECT r.state FROM runs r WHERE r.thread_id = t.id
+               ORDER BY r.started_at DESC, r.id DESC LIMIT 1)
+             FROM threads t JOIN projects p ON p.id = t.project_id
+             WHERE t.archived_at IS NULL AND t.scratch = 0
+               AND p.scratch = 0 AND p.removed_at IS NULL",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok(ProgressThread {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                updated_at: row.get(2)?,
+                last_run_state: row
+                    .get::<_, Option<String>>(3)?
+                    .map(|s| parse_wire(3, s))
+                    .transpose()?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }

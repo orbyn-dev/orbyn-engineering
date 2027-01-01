@@ -5,7 +5,11 @@ export type PullRequest = { number: bigint, title: string, url: string,
 /**
  * `open`, `merged` or `closed`.
  */
-state: string, head: string, base: string, author: string | null, draft: boolean, updated_at: string | null, labels: Array<string>, 
+state: string, head: string, base: string, author: string | null, draft: boolean, updated_at: string | null, 
+/**
+ * The forge's merge timestamp, if reported.
+ */
+merged_at?: string | null, labels: Array<string>, 
 /**
  * `approved`, `changes_requested`, `review_required` or `none`.
  */

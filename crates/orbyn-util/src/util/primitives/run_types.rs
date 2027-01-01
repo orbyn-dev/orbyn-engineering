@@ -117,6 +117,7 @@ fn same_path(left: &Path, right: &Path) -> bool {
 pub fn is_protected_name(name: &str) -> bool {
     let name = fold_path(name);
     name == PROTECTED_SERVICE_FILE
+        || matches!(name.as_str(), "planner-link.json" | "planner-token.json")
         || name == PROTECTED_CREW_SIGNING_KEY
         || (name.starts_with(PROTECTED_ACCOUNT_PREFIX)
             && PROTECTED_ACCOUNT_SUFFIXES

@@ -46,6 +46,19 @@ import type { VaultUpdateItemInput } from "../../generated/VaultUpdateItemInput"
 
 const q = encodeURIComponent;
 
+const plannerPath = "/api/connected/planner";
+export function readPlannerConnection(signal: AbortSignal) {
+  return request<{ connected: boolean; created_at: string | null }>("GET", plannerPath, undefined, signal);
+}
+
+export function createPlannerCode(signal: AbortSignal) {
+  return request<{ token: string }>("POST", plannerPath, undefined, signal);
+}
+
+export function removePlannerCode(signal: AbortSignal) {
+  return request<void>("DELETE", plannerPath, undefined, signal);
+}
+
 /** The grouped provider list: labels and rows the router's own facts give (Providers page). */
 export function listProviders(signal?: AbortSignal) {
   return request<ProviderList>("GET", "/api/providers", undefined, signal);

@@ -2336,8 +2336,7 @@ Crew goals can create or verify an active Azure draft without auto-completion.
 Forgejo requires an existing open, same-repository PR and `gt` for verification.
 These goal checks do not establish eligibility for the Crew merge queue.
 
-The base pull request list asks the forge CLI for exactly the fields it always has, so
-it is as fast as before, and it never waits on anything below. A row's `checks` (total,
+The base pull request list includes the forge merge time when known and never waits on the details call below. A row's `checks` (total,
 passing, failing, running and up to 20 failing names) are counted from the check data
 that call already carries; a check run counts as running until it is `COMPLETED`, then
 `FAILURE`, `CANCELLED`, `TIMED_OUT`, `ACTION_REQUIRED` and `STARTUP_FAILURE` fail,
@@ -6818,9 +6817,13 @@ so no engine is waiting on the other side and a loaded box must not decide a tes
 ## Service access
 
 - Binds `127.0.0.1` by default on a random port. A per-launch token is required
-  on every `/api`, `/agui` and `/ws` route. Only `/auth/session`, `/hooks/...`, the
+  on ordinary `/api`, `/agui` and `/ws` routes. The [Planner progress read](planner-progress.md),
+  device agent access requests, `/auth/session`, `/hooks/...`, the
   thread-token `/mcp/...` route and the UI fallback sit outside that layer; the
   layers are applied in `crates/orbynd/src/routes/mod.rs`.
+- Planner progress requires a separate revocable bearer and a loopback socket peer, even
+  in remote mode. It refuses every Origin. The service stores only the digest and creation
+  time in `planner-token.json`. Discovery in `planner-link.json` carries only the URL.
 - `Host` must be a loopback name or a configured host (DNS rebinding defence), and
   a present `Origin` must match it.
 - Non-loopback binds need `--remote`, a persisted hashed access key, and
@@ -7310,6 +7313,9 @@ every method, path and which routes need a credential.
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/info` | `ServerInfo` |
+| `GET /api/connected/planner` | Local. Connection state and creation time |
+| `POST, DELETE /api/connected/planner` | Person. Replace and return the token once, or revoke it |
+| `GET /api/connected/planner/progress?since=` | Loopback GET with the Planner bearer only. [Progress contract](planner-progress.md) |
 | `GET, HEAD /api/media/image?url=&download=` | Bounded public HTTPS raster image; authenticated, no redirects; `502 image_unavailable` on refusal/failure; `download` forces an attachment |
 | `GET /api/workspace` | `WorkspaceStatus` |
 | `POST /api/workspace/setup` | Optional. `WorkspaceSetup`: adopt a library, or ask for the clone now; `409 runs_active`, `409 library_dirty` |

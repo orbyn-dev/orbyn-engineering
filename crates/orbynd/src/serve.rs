@@ -302,6 +302,9 @@ pub(crate) async fn serve(args: ServeArgs) -> Result<(), String> {
     {
         tracing::warn!(%error, "the orbyn command will not find this service");
     }
+    if core.start_planner().is_err() {
+        tracing::warn!("Planner discovery unavailable");
+    }
     println!("{start}");
 
     // The shell may still hold the overlay's default mode when this service starts with a
@@ -412,9 +415,12 @@ pub(crate) async fn serve(args: ServeArgs) -> Result<(), String> {
     }
     let shutdown = stop.clone();
     let server = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move { shutdown.cancelled().await })
-            .await
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move { shutdown.cancelled().await })
+        .await
     });
     stop.cancelled().await;
     tracing::info!("stopping");
@@ -447,6 +453,9 @@ pub(crate) async fn serve(args: ServeArgs) -> Result<(), String> {
     let _ = library_upgrades.await;
     let _ = login_path_refresh.await;
     core.shutdown().await;
+    if core.remove_planner_link().is_err() {
+        tracing::warn!("Planner discovery cleanup failed");
+    }
     let _ = orbyn_core::app::remove_service_handle_if_owned(&handle);
     // Open streams never finish on their own; they end with the process.
     let _ = tokio::time::timeout(SHUTDOWN_GRACE, server).await;

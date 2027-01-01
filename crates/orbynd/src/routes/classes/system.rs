@@ -3,6 +3,16 @@
 pub(super) const PERSON: &[(&str, &str, &str)] = &[
     (
         "POST",
+        "/api/connected/planner",
+        "grants Planner read access and reveals the bearer once",
+    ),
+    (
+        "DELETE",
+        "/api/connected/planner",
+        "revokes Planner read access",
+    ),
+    (
+        "POST",
         "/api/approvals/{id}/decide",
         "the person's yes or no on an engine's request; a worker must not approve itself (owner ruling)",
     ),
