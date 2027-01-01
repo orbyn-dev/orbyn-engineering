@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Command as CommandIcon, Files, GitBranch, Search } from "lucide-react";
 import { canSendPersonKey } from "../../api/personKey";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
@@ -32,9 +32,9 @@ import { NarrowToolSwitch, useCompactDesktopCollapse, useWorkbenchPaneBudget } f
 import { TabStrip } from "./workbench/TabStrip";
 import { WorkbenchBanners, WorkbenchDialogs } from "./workbench/WorkbenchDialogs";
 import {
-  clampSidebarWidth, clampSplitRatio, readStoredSidebarWidth, readStoredSplitRatio, revealInFinder,
-  SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SPLIT_DEFAULT_RATIO, SPLIT_MAX_RATIO,
-  SPLIT_MIN_RATIO, writeStoredSidebarWidth, writeStoredSplitRatio,
+  clampSidebarWidth, clampSplitRatio, findTabCloseFocusTarget, readStoredSidebarWidth, readStoredSplitRatio,
+  revealInFinder, scheduleTabCloseFocus, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
+  SPLIT_DEFAULT_RATIO, SPLIT_MAX_RATIO, SPLIT_MIN_RATIO, writeStoredSidebarWidth, writeStoredSplitRatio,
 } from "./workbench/tabUtils";
 import { useWorkbenchMenuCommands } from "./workbench/useWorkbenchMenuCommands";
 import { useWorkbenchSessionState } from "./workbench/useWorkbenchSessionState";
@@ -50,18 +50,8 @@ type Props = { session: CodeSession; row: ExplorerWorktree; git: boolean; refres
 
 export function Workbench({ session, row, git, refreshed, refreshCheckout }: Props) {
   const {
-    docs,
-    hasClosedTabs,
-    active,
-    second,
-    tool,
-    diff,
-    terminal,
-    width,
-    loading,
-    error,
-    version,
-    recoveryLimited,
+    docs, hasClosedTabs, active, second, tool, diff, terminal,
+    width, loading, error, version, recoveryLimited,
   } = useWorkbenchSessionState(session);
   const { request, openFile, openFromPicker } = useExplorerOpen(session);
   useEffect(() => {
@@ -91,6 +81,12 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const [areaHeight, setAreaHeight] = useState(0);
   const gridRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
+  const closeFocusCancel = useRef<(() => void) | null>(null);
+  const scheduleCloseFocus = useCallback(() => {
+    closeFocusCancel.current?.();
+    closeFocusCancel.current = scheduleTabCloseFocus(areaRef.current);
+  }, []);
+  useEffect(() => () => closeFocusCancel.current?.(), []);
   const splitRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLElement>(null);
   const splitRatioRef = useRef(splitRatio);
@@ -263,9 +259,10 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     reveal();
   }
   function close(doc: Document) {
-    if (doc.saving) return;
-    if (dirty(doc)) setClosing(doc.file.path);
-    else session.close(doc.file.path);
+    const live = session.find(doc.file.path);
+    if (!live || live.saving) return;
+    if (dirty(live)) setClosing(live.file.path);
+    else { session.close(live.file.path); scheduleCloseFocus(); }
   }
   function save() {
     if (current && !diff && !locked && !current.file.read_only && !hasConflict(current) && dirty(current)) {
@@ -437,6 +434,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
           showQuickOpen={!topBarHosted}
           onSelect={selectTab}
           onClose={close}
+          onTabsClosed={scheduleCloseFocus}
           onOpenPicker={() => setPicker("file")}
           onSave={save}
           onToggleSplit={toggleSplit}
@@ -579,6 +577,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
         session={session}
         closeDoc={closeDoc}
         locked={locked}
+        fallbackFocus={() => findTabCloseFocusTarget(areaRef.current)}
         onDismissClose={() => setClosing(undefined)}
         onSaveBeforeClose={saveBeforeClose}
       />

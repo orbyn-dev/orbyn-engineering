@@ -13,6 +13,7 @@ import {
   disambiguateTabLabels,
   reorderDocs,
   revealInFinder,
+  scheduleTabCloseFocus,
 } from "./tabUtils";
 import "./ideWorkbench.css";
 
@@ -34,6 +35,7 @@ interface TabStripProps {
   showQuickOpen?: boolean;
   onSelect(path: string): void;
   onClose(doc: Document): void;
+  onTabsClosed?(): void;
   onOpenPicker(): void;
   onSave(): void;
   onToggleSplit(): void;
@@ -56,6 +58,7 @@ export function TabStrip({
   showQuickOpen = false,
   onSelect,
   onClose,
+  onTabsClosed,
   onOpenPicker,
   onSave,
   onToggleSplit,
@@ -69,7 +72,14 @@ export function TabStrip({
   const draggingRef = useRef<string | null>(null);
   const dropTargetRef = useRef<{ path: string; side: "before" | "after" } | null>(null);
   const [dropTarget, setDropTarget] = useState<{ path: string; side: "before" | "after" } | null>(null);
-  const [menu, setMenu] = useState<{ doc: Document; position: ContextMenuPosition } | null>(null);
+  const [menu, setMenu] = useState<{ path: string; position: ContextMenuPosition } | null>(null);
+
+  useEffect(() => {
+    if (menu && !docs.some((item) => item.file.path === menu.path)) {
+      setMenu(null);
+      onTabsClosed?.();
+    }
+  }, [menu, docs, onTabsClosed]);
 
   const labels = useMemo(() => disambiguateTabLabels(docs.map((doc) => doc.file.path)), [docs]);
 
@@ -159,26 +169,50 @@ export function TabStrip({
   const openContextMenu = (event: MouseEvent<HTMLDivElement>, doc: Document) => {
     event.preventDefault();
     menuAnchor.current = event.currentTarget;
-    setMenu({ doc, position: { x: event.clientX, y: event.clientY } });
+    setMenu({ path: doc.file.path, position: { x: event.clientX, y: event.clientY } });
   };
 
   const menuSections: ContextMenuSection[] = useMemo(() => {
     if (!menu) return [];
-    const { doc } = menu;
-    const path = doc.file.path;
+    const { path } = menu;
     const idx = docs.findIndex((item) => item.file.path === path);
+    const doc = idx >= 0 ? docs[idx] : undefined;
+    if (!doc) return [];
     const hasOthersClean = docs.some((item) => item.file.path !== path && !dirty(item) && !item.saving);
-    const hasRightClean = idx >= 0 && docs.slice(idx + 1).some((item) => !dirty(item) && !item.saving);
+    const hasRightClean = docs.slice(idx + 1).some((item) => !dirty(item) && !item.saving);
     const hasSavedClean = docs.some((item) => !dirty(item) && !item.saving);
     const canReveal = canSendPersonKey() && typeof session.api.openOutside === "function";
     return [
       {
         id: "close",
         items: [
-          { id: "close", label: "Close", disabled: Boolean(doc.saving), onSelect: () => onClose(doc) },
-          { id: "close-others", label: "Close Others", disabled: !hasOthersClean, onSelect: () => closeOtherTabs(session, path) },
-          { id: "close-right", label: "Close to the Right", disabled: !hasRightClean, onSelect: () => closeTabsToRight(session, path) },
-          { id: "close-saved", label: "Close Saved", disabled: !hasSavedClean, onSelect: () => closeSavedTabs(session) },
+          {
+            id: "close",
+            label: "Close",
+            disabled: Boolean(doc.saving),
+            onSelect: () => {
+              const live = session.find(path);
+              if (live) onClose(live);
+            },
+          },
+          {
+            id: "close-others",
+            label: "Close Others",
+            disabled: !hasOthersClean,
+            onSelect: () => { if (closeOtherTabs(session, path)) onTabsClosed?.(); },
+          },
+          {
+            id: "close-right",
+            label: "Close to the Right",
+            disabled: !hasRightClean,
+            onSelect: () => { if (closeTabsToRight(session, path)) onTabsClosed?.(); },
+          },
+          {
+            id: "close-saved",
+            label: "Close Saved",
+            disabled: !hasSavedClean,
+            onSelect: () => { if (closeSavedTabs(session)) onTabsClosed?.(); },
+          },
         ],
       },
       {
@@ -214,7 +248,7 @@ export function TabStrip({
         ],
       },
     ];
-  }, [menu, docs, session, cwd, narrow, onClose, onOpenInSplit]);
+  }, [menu, docs, session, cwd, narrow, onClose, onTabsClosed, onOpenInSplit]);
 
   if (docs.length === 0 && !diffActive) return null;
 
@@ -277,14 +311,11 @@ export function TabStrip({
                     const list = event.currentTarget.closest('[role="tablist"]');
                     if (event.key === "Delete") {
                       event.preventDefault();
-                      onClose(doc);
-                      if (!doc.saving && !isDirty) requestAnimationFrame(() => {
-                        if (document.activeElement !== document.body || !list?.isConnected) return;
-                        const next = list.querySelector<HTMLElement>('[role="tab"][tabindex="0"]');
-                        (next
-                          ?? list.closest(".code-tabs")?.querySelector<HTMLElement>('[aria-label="Quick open"]')
-                          ?? document.querySelector<HTMLElement>(".code-quick-open"))?.focus();
-                      });
+                      const live = session.find(path);
+                      onClose(live ?? doc);
+                      if (!onTabsClosed && !live?.saving && (!live || !dirty(live))) {
+                        scheduleTabCloseFocus(list?.closest<HTMLElement>(".code-area, .code-tabs") ?? null);
+                      }
                       return;
                     }
                     const at = event.key === "Home" ? 0
@@ -337,7 +368,7 @@ export function TabStrip({
           <Columns2 size={15} />
         </IconButton>
       )}
-      {menu && (
+      {menu && menuSections.length > 0 && (
         <ContextMenu
           open
           anchorRef={menuAnchor}
