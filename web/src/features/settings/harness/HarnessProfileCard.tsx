@@ -7,7 +7,7 @@ import { HarnessKeyAction } from "./credentials/HarnessKeyAction";
 import type { HarnessSecretUpdate, ManagedProviderProfile, UpsertProfileSpec } from "../../../api/endpoints/harness";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { NativeButton, NativeSelect, StatusPill } from "../../../ui/native";
-import { HarnessSetupForm } from "./HarnessSetupForm";
+import { HarnessSetupForm, type HarnessSetupDraft } from "./HarnessSetupForm";
 import {
   PROTOCOL_LABELS,
   getProfileModels,
@@ -27,12 +27,14 @@ export interface HarnessProfileCardProps {
   localStore: boolean;
   profile: ManagedProviderProfile;
   existingProfileIds: readonly string[];
+  draft?: HarnessSetupDraft;
   isEditing: boolean;
   isProbing: boolean;
   anyProbing: boolean;
   isBusy: boolean;
   saving: boolean;
   offline: boolean;
+  onDraftChange?(draft: HarnessSetupDraft | null): void;
   feedback?: ProbeFeedback & { profile: ManagedProviderProfile; model: string };
   onStartEdit(): void;
   onCancelEdit(): void;
@@ -67,12 +69,14 @@ export function HarnessProfileCard({
   localStore,
   profile,
   existingProfileIds,
+  draft,
   isEditing,
   isProbing,
   anyProbing,
   isBusy,
   saving,
   offline,
+  onDraftChange,
   feedback,
   onStartEdit,
   onCancelEdit,
@@ -93,16 +97,27 @@ export function HarnessProfileCard({
   const [pending, setPending] = useState<{ profile: ManagedProviderProfile; model: string; kind: "tools" | "text" }>();
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const wasEditingRef = useRef(isEditing);
+  const pendingFocusReturnRef = useRef(false);
   useLayoutEffect(() => {
     const wasEditing = wasEditingRef.current;
     wasEditingRef.current = isEditing;
-    if (!wasEditing || isEditing) return;
+    if (isEditing) {
+      pendingFocusReturnRef.current = false;
+      return;
+    }
+    if (wasEditing) pendingFocusReturnRef.current = true;
+    if (!pendingFocusReturnRef.current) return;
     const active = document.activeElement;
     const droppedToBody = !active || active === document.body || active === document.documentElement;
-    if (droppedToBody && editButtonRef.current?.isConnected && !editButtonRef.current.disabled) {
+    if (!droppedToBody) {
+      pendingFocusReturnRef.current = false;
+      return;
+    }
+    if (editButtonRef.current?.isConnected && !editButtonRef.current.disabled) {
+      pendingFocusReturnRef.current = false;
       editButtonRef.current.focus();
     }
-  }, [isEditing]);
+  }, [isEditing, offline, isBusy, isProbing, saving]);
   const model = models.includes(selection) ? selection : profile.model_id;
   const { verification, unsupported } = modelProof(profile, model);
   const needsUpgrade = typeof profile.probe_generation !== "string";
@@ -122,7 +137,7 @@ export function HarnessProfileCard({
         </div>
         <NativeButton ref={editButtonRef} size="sm" variant="ghost" type="button"
           aria-label={isEditing ? `Close edit for ${profile.name}` : `Edit ${profile.name}`}
-          disabled={offline || isBusy || isProbing} aria-expanded={isEditing}
+          disabled={offline || isBusy || isProbing || saving} aria-expanded={isEditing}
           onClick={isEditing ? onCancelEdit : onStartEdit}>
           {isEditing ? "Close edit" : "Edit"}
         </NativeButton>
@@ -220,10 +235,12 @@ export function HarnessProfileCard({
           <HarnessSetupForm
             localStore={localStore}
             initial={profile}
+            draft={draft}
             existingProfileIds={existingProfileIds}
             saving={saving}
             isBusy={isBusy}
             offline={offline}
+            onDraftChange={onDraftChange}
             onSubmit={onSaveEdit}
             onReplaceSecret={onReplaceSecret}
             onRevokeKey={onInlineRevokeKey}

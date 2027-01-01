@@ -27,14 +27,33 @@ import {
 import "./orbynHarness.css";
 import "./harnessForm.css";
 
+export interface HarnessSetupDraft {
+  baseRevision?: number;
+  name: string;
+  protocol: ProviderProtocol;
+  urlMode: EndpointUrlMode;
+  endpointUrl: string;
+  authMode: AuthMode;
+  explicitLocalTrust: boolean;
+  credentialRef: string;
+  modelId: string;
+  allowedModels: string[];
+  detailModel: string;
+  edits: ModelEdits;
+  extraHeaders: HeaderPair[];
+  maxContextTokens: string;
+}
+
 export interface HarnessSetupFormProps {
   localStore?: boolean;
   preset?: HarnessPreset | null;
   initial?: ManagedProviderProfile | null;
+  draft?: HarnessSetupDraft;
   existingProfileIds: readonly string[];
   saving: boolean;
   isBusy?: boolean;
   offline: boolean;
+  onDraftChange?(draft: HarnessSetupDraft | null): void;
   onSubmit(spec: UpsertProfileSpec): Promise<void>;
   onReplaceSecret?(profileId: string, apiKey: HarnessSecretUpdate): Promise<void>;
   onRevokeKey?(profile: ManagedProviderProfile): Promise<void>;
@@ -55,64 +74,92 @@ function recordFromPairs(pairs: readonly HeaderPair[]): Record<string, string> {
   return out;
 }
 
+function cleanDraftFor(
+  initial: ManagedProviderProfile | null,
+  preset: HarnessPreset | null,
+): HarnessSetupDraft {
+  return {
+    baseRevision: initial?.revision,
+    name: initial?.name ?? preset?.defaultName ?? "",
+    protocol: initial?.protocol ?? preset?.protocol ?? "open_ai_chat_completions",
+    urlMode: initial?.url_mode ?? preset?.url_mode ?? "base_url",
+    endpointUrl: initial?.endpoint_url ?? preset?.endpoint_url ?? "",
+    authMode: initial?.auth_mode ?? preset?.auth_mode ?? "bearer_key",
+    explicitLocalTrust: initial?.explicit_local_trust ?? preset?.explicit_local_trust ?? false,
+    credentialRef: initial?.credential_ref && !initial.credential_ref.startsWith("harness:") ? initial.credential_ref : "",
+    modelId: initial?.model_id ?? preset?.defaultModelId ?? "",
+    allowedModels: initial ? getProfileModels(initial) : preset?.defaultModelId ? [preset.defaultModelId] : [],
+    detailModel: "",
+    edits: new Map(),
+    extraHeaders: pairsFromRecord(initial?.extra_headers),
+    maxContextTokens: initial?.capabilities.max_context_tokens != null ? String(initial.capabilities.max_context_tokens) : "",
+  };
+}
+
+function isDraftDirty(current: HarnessSetupDraft, baseline: HarnessSetupDraft): boolean {
+  const scalars: (keyof HarnessSetupDraft)[] = [
+    "name", "protocol", "urlMode", "endpointUrl", "authMode", "explicitLocalTrust",
+    "credentialRef", "modelId", "maxContextTokens", "detailModel",
+  ];
+  return scalars.some((k) => current[k] !== baseline[k]) || current.edits.size > 0
+    || current.allowedModels.length !== baseline.allowedModels.length
+    || current.allowedModels.some((m, i) => m !== baseline.allowedModels[i])
+    || current.extraHeaders.length !== baseline.extraHeaders.length
+    || current.extraHeaders.some((r, i) => r.key !== baseline.extraHeaders[i]?.key || r.value !== baseline.extraHeaders[i]?.value);
+}
+
 export function HarnessSetupForm({
-  localStore = false,
-  preset = null,
-  initial = null,
-  existingProfileIds,
-  saving,
-  isBusy = false,
-  offline,
-  onSubmit,
-  onReplaceSecret,
-  onRevokeKey,
-  onCancel,
+  localStore = false, preset = null, initial = null, draft, existingProfileIds,
+  saving, isBusy = false, offline, onDraftChange, onSubmit, onReplaceSecret, onRevokeKey, onCancel,
 }: HarnessSetupFormProps) {
   const idPrefix = useId();
   const isEditing = initial !== null;
   const focusRef = useRef<HTMLInputElement | null>(null);
   const headerSeqRef = useRef(0);
+  const baseline = useMemo(() => cleanDraftFor(initial, preset), [initial, preset]);
 
-  const [name, setName] = useState(initial?.name ?? preset?.defaultName ?? "");
-  const [protocol, setProtocol] = useState<ProviderProtocol>(
-    initial?.protocol ?? preset?.protocol ?? "open_ai_chat_completions",
-  );
-  const [urlMode, setUrlMode] = useState<EndpointUrlMode>(initial?.url_mode ?? preset?.url_mode ?? "base_url");
-  const [endpointUrl, setEndpointUrl] = useState(initial?.endpoint_url ?? preset?.endpoint_url ?? "");
-  const [authMode, setAuthMode] = useState<AuthMode>(initial?.auth_mode ?? preset?.auth_mode ?? "bearer_key");
-  const [explicitLocalTrust, setExplicitLocalTrust] = useState(
-    initial?.explicit_local_trust ?? preset?.explicit_local_trust ?? false,
-  );
+  const [name, setName] = useState(draft?.name ?? baseline.name);
+  const [protocol, setProtocol] = useState<ProviderProtocol>(draft?.protocol ?? baseline.protocol);
+  const [urlMode, setUrlMode] = useState<EndpointUrlMode>(draft?.urlMode ?? baseline.urlMode);
+  const [endpointUrl, setEndpointUrl] = useState(draft?.endpointUrl ?? baseline.endpointUrl);
+  const [authMode, setAuthMode] = useState<AuthMode>(draft?.authMode ?? baseline.authMode);
+  const [explicitLocalTrust, setExplicitLocalTrust] = useState(draft?.explicitLocalTrust ?? baseline.explicitLocalTrust);
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [replacingKey, setReplacingKey] = useState(false);
   const [savingSecret, setSavingSecret] = useState(false);
   const [secretNote, setSecretNote] = useState<string | null>(null);
-  const [credentialRef, setCredentialRef] = useState(
-    initial?.credential_ref && !initial.credential_ref.startsWith("harness:") ? initial.credential_ref : "",
-  );
-  const [modelId, setModelId] = useState(initial?.model_id ?? preset?.defaultModelId ?? "");
-  const [allowedModels, setAllowedModels] = useState<string[]>(() => {
-    if (initial) return getProfileModels(initial);
-    return preset?.defaultModelId ? [preset.defaultModelId] : [];
-  });
-  const [detailModel, setDetailModel] = useState("");
-  const [edits, setEdits] = useState<ModelEdits>(() => new Map());
+  const [credentialRef, setCredentialRef] = useState(draft?.credentialRef ?? baseline.credentialRef);
+  const [modelId, setModelId] = useState(draft?.modelId ?? baseline.modelId);
+  const [allowedModels, setAllowedModels] = useState<string[]>(() => [...(draft ?? baseline).allowedModels]);
+  const [detailModel, setDetailModel] = useState(draft?.detailModel ?? baseline.detailModel);
+  const [edits, setEdits] = useState<ModelEdits>(() => new Map(draft?.edits));
   const enabledModels = [...new Set([modelId.trim(), ...allowedModels].filter(Boolean))];
-  const [extraHeaders, setExtraHeaders] = useState<HeaderPair[]>(() => pairsFromRecord(initial?.extra_headers));
-  const [maxContextTokens, setMaxContextTokens] = useState(
-    initial?.capabilities.max_context_tokens != null ? String(initial.capabilities.max_context_tokens) : "",
-  );
+  const [extraHeaders, setExtraHeaders] = useState<HeaderPair[]>(() => (draft ?? baseline).extraHeaders.map((pair) => ({ ...pair })));
+  const [maxContextTokens, setMaxContextTokens] = useState(draft?.maxContextTokens ?? baseline.maxContextTokens);
 
   const [error, setError] = useState<string | null>(null);
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  const didSyncInitialDraftRef = useRef(false);
+  const hadInitialDraftRef = useRef(draft !== undefined);
+
+  useEffect(() => { focusRef.current?.focus(); }, []);
+  useEffect(() => { if (replacingKey) focusRef.current?.focus(); }, [replacingKey]);
+
+  const currentDraft = useMemo<HarnessSetupDraft>(() => ({
+    baseRevision: initial?.revision, name, protocol, urlMode, endpointUrl, authMode, explicitLocalTrust,
+    credentialRef, modelId, allowedModels, detailModel, edits, extraHeaders, maxContextTokens,
+  }), [initial?.revision, name, protocol, urlMode, endpointUrl, authMode, explicitLocalTrust, credentialRef, modelId, allowedModels, detailModel, edits, extraHeaders, maxContextTokens]);
 
   useEffect(() => {
-    focusRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (replacingKey) focusRef.current?.focus();
-  }, [replacingKey]);
+    const dirty = isDraftDirty(currentDraft, baseline);
+    if (!didSyncInitialDraftRef.current) {
+      didSyncInitialDraftRef.current = true;
+      if (!dirty && !hadInitialDraftRef.current) return;
+    }
+    onDraftChangeRef.current?.(dirty ? currentDraft : null);
+  }, [currentDraft, baseline]);
 
   const actionLocked = saving || savingSecret || isBusy;
 
@@ -133,6 +180,15 @@ export function HarnessSetupForm({
   const canImport = managed && initial?.credential_status === "legacy" && !endpointBindingChanged
     && !apiKey && !!onReplaceSecret && JSON.stringify(recordFromPairs(extraHeaders)) === JSON.stringify(initial.extra_headers);
 
+  const savedRoute = useMemo<DiscoverHarnessModelsPayload | undefined>(() => (
+    initial ? {
+      protocol: initial.protocol, url_mode: initial.url_mode, endpoint_url: initial.endpoint_url,
+      auth_mode: initial.auth_mode, profile_id: initial.profile_id,
+      ...(baseline.credentialRef ? { credential_ref: baseline.credentialRef } : {}),
+      explicit_local_trust: initial.explicit_local_trust, extra_headers: initial.extra_headers,
+    } : undefined
+  ), [initial, baseline.credentialRef]);
+
   const route = useMemo<DiscoverHarnessModelsPayload>(() => ({
     protocol,
     url_mode: urlMode,
@@ -147,6 +203,7 @@ export function HarnessSetupForm({
   const { checklist, settingsFor, invalidateCredential } = useHarnessDiscovery(
     route, modelId, allowedModels, initial?.model_settings,
     initial ? `${initial.revision}:${initial.capabilities.version}:${initial.credential_revoked}:${initial.has_credential}` : "",
+    savedRoute,
   );
 
   const handleReplaceSecretNow = async () => {
@@ -252,8 +309,11 @@ export function HarnessSetupForm({
   };
 
   const addHeaderRow = () => {
-    headerSeqRef.current += 1;
-    setExtraHeaders((prev) => [...prev, { id: `hdr-new-${headerSeqRef.current}`, key: "", value: "" }]);
+    let nextSeq = headerSeqRef.current + 1;
+    const used = new Set(extraHeaders.map((row) => row.id));
+    while (used.has(`hdr-new-${nextSeq}`)) nextSeq += 1;
+    headerSeqRef.current = nextSeq;
+    setExtraHeaders((prev) => [...prev, { id: `hdr-new-${nextSeq}`, key: "", value: "" }]);
   };
 
   return (
