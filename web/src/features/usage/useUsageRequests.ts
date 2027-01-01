@@ -4,12 +4,15 @@ import { toFailure } from "../../lib/useAsync";
 import { api, type ApiFailure } from "./api";
 import type { UsageDays } from "./usageModel";
 
+export type UsageRequestsErrorSource = "load" | "more";
+
 interface RequestsState {
   days: UsageDays | null;
   data: UsageRequestPage | null;
   pending: boolean;
   loadingMore: boolean;
   error: ApiFailure | null;
+  errorSource: UsageRequestsErrorSource | null;
 }
 
 /**
@@ -18,7 +21,14 @@ interface RequestsState {
  * A refresh of the usage report (pending goes false) reads the current rows again.
  */
 export function useUsageRequests(active: boolean, days: UsageDays, usagePending: boolean) {
-  const [state, setState] = useState<RequestsState>({ days: null, data: null, pending: false, loadingMore: false, error: null });
+  const [state, setState] = useState<RequestsState>({
+    days: null,
+    data: null,
+    pending: false,
+    loadingMore: false,
+    error: null,
+    errorSource: null,
+  });
   const generation = useRef(0);
   const cursorOwner = useRef<RequestsState | null>(null);
 
@@ -39,11 +49,14 @@ export function useUsageRequests(active: boolean, days: UsageDays, usagePending:
       pending: true,
       loadingMore: false,
       error: null,
+      errorSource: null,
     }));
     api
       .usageRequests(days, undefined, controller.signal)
       .then((data) => {
-        if (generation.current === id) setState({ days, data, pending: false, loadingMore: false, error: null });
+        if (generation.current === id) {
+          setState({ days, data, pending: false, loadingMore: false, error: null, errorSource: null });
+        }
       })
       .catch((failure: unknown) => {
         if (generation.current !== id || controller.signal.aborted) return;
@@ -53,6 +66,7 @@ export function useUsageRequests(active: boolean, days: UsageDays, usagePending:
           pending: false,
           loadingMore: false,
           error: toFailure(failure),
+          errorSource: "load",
         }));
       });
     return () => {
@@ -67,7 +81,7 @@ export function useUsageRequests(active: boolean, days: UsageDays, usagePending:
     cursorOwner.current = null;
     const id = generation.current;
     const before = state.data.next_before;
-    setState((previous) => ({ ...previous, loadingMore: true, error: null }));
+    setState((previous) => ({ ...previous, loadingMore: true, error: null, errorSource: null }));
     try {
       const page = await api.usageRequests(days, before);
       if (generation.current !== id) return;
@@ -78,6 +92,8 @@ export function useUsageRequests(active: boolean, days: UsageDays, usagePending:
         return {
           ...previous,
           loadingMore: false,
+          error: null,
+          errorSource: null,
           data: {
             ...page,
             requests: [...previous.data.requests, ...fresh],
@@ -87,19 +103,27 @@ export function useUsageRequests(active: boolean, days: UsageDays, usagePending:
       });
     } catch (failure) {
       if (generation.current !== id) return;
-      setState((previous) => ({ ...previous, loadingMore: false, error: toFailure(failure) }));
+      setState((previous) => ({ ...previous, loadingMore: false, error: toFailure(failure), errorSource: "more" }));
     }
   }, [days, state]);
 
   const current =
     active && state.days === days
       ? state
-      : { days, data: null, pending: active && usagePending === false && state.days !== days, loadingMore: false, error: null };
+      : {
+          days,
+          data: null,
+          pending: active && usagePending === false && state.days !== days,
+          loadingMore: false,
+          error: null,
+          errorSource: null,
+        };
   return {
     data: active ? current.data : null,
     pending: active && (current.pending || (usagePending === false && current.days !== days)),
     loadingMore: active ? current.loadingMore : false,
     error: active ? current.error : null,
+    errorSource: active ? current.errorSource : null,
     loadMore,
   };
 }

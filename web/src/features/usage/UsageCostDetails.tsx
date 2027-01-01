@@ -1,4 +1,6 @@
-import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
+import type { EngineUsage, UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
+import type { ApiFailure } from "./api";
+import type { UsageRequestsErrorSource } from "./useUsageRequests";
 import { costByCurrency, formatCost, readRequestPage, requestPricing, formatCount } from "./usageReadings";
 import { ReadingCard, ReadingTag, UsageDisclosure } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
@@ -19,6 +21,52 @@ function requestTokens(row: UsageRequestRow): { input: string; output: string } 
   return { input, output };
 }
 
+interface ProvenanceRow {
+  key: string;
+  engine: string;
+  model: string;
+  source: string;
+  rateVersion: string | null;
+  estimatedCost: number | null;
+  costCurrency: string;
+  reportedCost: number | null;
+  reportedCurrency: string;
+}
+
+/** Collects rate provenance keyed by engine, model, pricing source, rate version and currencies. */
+function rateProvenanceRows(engines: readonly EngineUsage[]): ProvenanceRow[] {
+  const rows = new Map<string, ProvenanceRow>();
+  for (const engine of engines) {
+    for (const model of engine.models) {
+      const hasReported = model.reported_cost !== null && model.reported_cost !== undefined;
+      const source = model.pricing_source ?? "unpriced";
+      if (model.estimated_cost === null && !hasReported && source === "unpriced") continue;
+      const rateVersion = model.rate_version ?? null;
+      const costCurrency = model.cost_currency ?? "USD";
+      const reportedCurrency = model.reported_currency ?? "USD";
+      const key = `${engine.engine}\0${model.model}\0${source}\0${rateVersion ?? ""}\0${costCurrency}\0${reportedCurrency}`;
+      const existing = rows.get(key);
+      if (existing) {
+        if (model.estimated_cost !== null) existing.estimatedCost = (existing.estimatedCost ?? 0) + model.estimated_cost;
+        if (hasReported) existing.reportedCost = (existing.reportedCost ?? 0) + model.reported_cost!;
+        continue;
+      }
+      rows.set(key, {
+        key,
+        engine: engine.engine,
+        model: model.model,
+        source,
+        rateVersion,
+        estimatedCost: model.estimated_cost,
+        costCurrency,
+        reportedCost: hasReported ? model.reported_cost! : null,
+        reportedCurrency,
+      });
+    }
+  }
+  return [...rows.values()];
+}
+
 /**
  * Cost reading (usage-cost): estimated cost from a versioned rate card, provider-reported cost
  * replacing the estimate for the same request, unpriced requests and separate currencies.
@@ -26,12 +74,18 @@ function requestTokens(row: UsageRequestRow): { input: string; output: string } 
 export function UsageCostDetails({
   report,
   requests,
+  loadingMore = false,
+  requestsError = null,
+  requestsErrorSource = null,
   only,
   nameOf,
   loadMore,
 }: {
   report: UsageReport;
   requests: UsageRequestPage | null;
+  loadingMore?: boolean;
+  requestsError?: ApiFailure | null;
+  requestsErrorSource?: UsageRequestsErrorSource | null;
   only: string | null;
   nameOf(engine: string): string;
   loadMore?: () => void;
@@ -55,14 +109,13 @@ export function UsageCostDetails({
     ? models.reduce((sum, model) => sum + model.unpriced_tokens, 0)
     : null;
   const unpricedValue = unpricedTokens === null || !Number.isSafeInteger(unpricedTokens) ? "Unavailable" : `${formatCount(unpricedTokens)} token${unpricedTokens === 1 ? "" : "s"}`;
-  const modelRows = [...new Map(models.map((model) => [model.model, model])).values()].filter(
-    (model) => model.estimated_cost !== null || model.reported_cost !== null || (model.pricing_source ?? "unpriced") !== "unpriced",
-  );
+  const modelRows = rateProvenanceRows(engines);
   const provenance = [
     ...engines.flatMap((engine) => engine.coverage ?? []),
     ...(requestPage?.coverage ?? []),
   ].filter((note, at, all) => all.indexOf(note) === at);
   const requestNote = requestPage ? "" : " · request detail unavailable";
+  const retryMore = requestsError !== null && requestsErrorSource === "more";
   const breakdown = billable.length
     ? `${billable.length} local request${billable.length === 1 ? "" : "s"} shown${unpriced.length ? ` · ${unpriced.length} unpriced` : ""}`
     : undefined;
@@ -102,7 +155,14 @@ export function UsageCostDetails({
           meta={breakdown}
         >
           {!requestPage ? (
-            <p className="usage-reading-sub">Request-level pricing evidence is not available for this scope; the estimates and reported totals come from aggregated history and this computer’s rate card.</p>
+            requestsError ? (
+              <div className="usage-callout usage-callout-alert" role="alert">
+                <b>Couldn’t load request-level usage</b>
+                <p>{requestsError.message}</p>
+              </div>
+            ) : (
+              <p className="usage-reading-sub">Request-level pricing evidence is not available for this scope; the estimates and reported totals come from aggregated history and this computer’s rate card.</p>
+            )
           ) : billable.length === 0 ? (
             <p className="usage-reading-sub">No billable requests in the local records shown.</p>
           ) : (
@@ -154,8 +214,22 @@ export function UsageCostDetails({
             <div className="usage-reading-controls">
               <span className="usage-reading-sub">Showing newest {requestPage.requests.length} of {requestPage.total} requests.</span>
               {requestPage.next_before !== null && loadMore ? (
-                <button type="button" className="usage-tab-link" onClick={loadMore}>Show older</button>
+                <button
+                  type="button"
+                  className="usage-tab-link"
+                  disabled={loadingMore}
+                  aria-busy={loadingMore || undefined}
+                  onClick={loadMore}
+                >
+                  {loadingMore ? "Loading older…" : retryMore ? "Retry" : "Show older"}
+                </button>
               ) : null}
+            </div>
+          ) : null}
+          {requestsError && requestPage ? (
+            <div className="usage-callout usage-callout-alert" role="alert">
+              <b>{retryMore ? "Couldn’t load older requests" : "Couldn’t refresh request-level usage"}</b>
+              <p>{requestsError.message}</p>
             </div>
           ) : null}
         </UsageDisclosure>
@@ -167,15 +241,14 @@ export function UsageCostDetails({
             <span>No model in this window has a rate card or a reported charge; costs read Unavailable.</span>
           ) : (
             <ul className="usage-key-list">
-              {modelRows.map((model) => {
-                const source = model.pricing_source ?? "unpriced";
-                const version = model.rate_version ? ` · ${model.rate_version}` : "";
+              {modelRows.map((row) => {
+                const version = row.rateVersion ? ` · ${row.rateVersion}` : "";
                 return (
-                  <li key={model.model}>
-                    <b>{model.model}</b>
+                  <li key={row.key}>
+                    <b>{row.model}</b>
                     <span>
-                      {source} · {model.estimated_cost === null ? "no rate-card estimate" : `estimated ${formatCost(model.estimated_cost, model.cost_currency ?? "USD")}`}
-                      {model.reported_cost !== null && model.reported_cost !== undefined ? ` · reported ${formatCost(model.reported_cost, model.reported_currency ?? "USD")}` : ""}
+                      {nameOf(row.engine)} · {row.source} · {row.estimatedCost === null ? "no rate-card estimate" : `estimated ${formatCost(row.estimatedCost, row.costCurrency)}`}
+                      {row.reportedCost !== null ? ` · reported ${formatCost(row.reportedCost, row.reportedCurrency)}` : ""}
                       {version}
                     </span>
                   </li>

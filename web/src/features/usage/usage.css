@@ -844,7 +844,7 @@
   color: var(--color-text); font: inherit; font-size: var(--text-meta); font-weight: 500;
   text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
 }
-.usage-tab-link:hover { color: var(--color-textSoft); }
+.usage-tab-link:hover { color: var(--color-textSoft); } .usage-tab-link:disabled { opacity: 0.55; cursor: default; color: var(--color-text); }
 .usage-coverage { display: flex; flex-direction: column; gap: 10px; }
 .usage-coverage-toggle {
   align-self: flex-start; display: inline-flex; align-items: center; min-height: 28px; padding: 4px 2px;

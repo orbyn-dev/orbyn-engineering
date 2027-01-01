@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { UsageRequestPage, UsageSessionPage } from "../../../api/types";
 import { createMockApi } from "../../../../mock/api";
 import { useUi } from "../../../product/state/ui";
-import { codexLimits, createFakeUsageServer, jsonResponse, type FakeUsageServer } from "../support/fakeUsageServer";
-import { day, engine, model, sessionPage, sessionRow, usageReport } from "../support/usageTestData";
+import { codexLimits, createFakeUsageServer, deferredResponse, jsonResponse, report, type FakeUsageServer } from "../support/fakeUsageServer";
+import { day, engine, model, page, requestRow, sessionPage, sessionRow, usageReport } from "../support/usageTestData";
+import type { ApiFailure } from "../api";
 import { UsageCostDetails } from "../UsageCostDetails";
 import { UsagePage } from "../UsagePage";
 import { UsageView } from "../UsageView";
@@ -255,4 +256,180 @@ it("keeps Usage tabs unclipped, Limits left-aligned, Sessions scrollable with 24
   expect(usageCss).toMatch(/\.usage-session-table\s*\{[^}]*min-width:\s*640px;[^}]*overflow-wrap:\s*normal;/s);
   expect(usageCss).toMatch(/\.usage-session-agent\s*\{[^}]*min-height:\s*var\(--hit\);/s);
   expect(chromeCss).toMatch(/\.page-actions\s*\{[^}]*align-items:\s*center;/s);
+});
+
+for (const scope of [null, "claude", "codex"] as const) {
+  for (const reverse of [false, true]) {
+    it(`keeps rate provenance for scope=${scope ?? "all"} reverse=${reverse}`, async () => {
+      const names: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+      const rows = ["claude", "codex"].map((name, i) =>
+        engine({
+          engine: name,
+          models: [
+            model({
+              model: "same-model",
+              pricing_source: "rate_card",
+              rate_version: "shared-2026-01",
+              estimated_cost: i + 1,
+              cost_currency: "USD",
+              reported_cost: undefined,
+            }),
+          ],
+        }),
+      );
+      render(
+        <UsageCostDetails
+          report={usageReport(reverse ? [...rows].reverse() : rows)}
+          requests={page([])}
+          only={scope}
+          nameOf={(id) => names[id] ?? id}
+        />,
+      );
+      await userEvent.click(screen.getByText("Rate provenance & notes"));
+      const items = Array.from(document.querySelectorAll(".usage-rate-card .usage-key-list li"));
+      expect(items).toHaveLength(scope === null ? 2 : 1);
+      for (const [index, name] of ["claude", "codex"].entries()) {
+        const label = names[name]!;
+        const item = items.find((entry) => entry.textContent?.includes(label));
+        if (scope === null || name === scope) {
+          expect(item).toBeDefined();
+          expect(item).toBeVisible();
+          expect(item).toHaveTextContent("same-model");
+          expect(item).toHaveTextContent(label);
+          expect(item).toHaveTextContent(`estimated $${index + 1}.00`);
+          expect(item).toHaveTextContent("shared-2026-01");
+        } else {
+          expect(item).toBeUndefined();
+        }
+      }
+    });
+  }
+}
+
+it("sums estimated and reported costs when the same engine repeats a provenance key", async () => {
+  const duplicate = usageReport([
+    engine({
+      engine: "claude",
+      models: [
+        model({
+          model: "shared-model",
+          pricing_source: "rate_card",
+          rate_version: "v2026-02",
+          estimated_cost: 1.25,
+          cost_currency: "USD",
+          reported_cost: 0.5,
+          reported_currency: "USD",
+        }),
+        model({
+          model: "shared-model",
+          pricing_source: "rate_card",
+          rate_version: "v2026-02",
+          estimated_cost: 2.75,
+          cost_currency: "USD",
+          reported_cost: 1.5,
+          reported_currency: "USD",
+        }),
+      ],
+    }),
+  ]);
+  render(
+    <UsageCostDetails
+      report={duplicate}
+      requests={page([])}
+      only={null}
+      nameOf={(id) => (id === "claude" ? "Claude Code" : id)}
+    />,
+  );
+  await userEvent.click(screen.getByText("Rate provenance & notes"));
+  const items = Array.from(document.querySelectorAll(".usage-rate-card .usage-key-list li"));
+  expect(items).toHaveLength(1);
+  expect(items[0]).toHaveTextContent("shared-model");
+  expect(items[0]).toHaveTextContent("Claude Code");
+  expect(items[0]).toHaveTextContent("estimated $4.00");
+  expect(items[0]).toHaveTextContent("reported $2.00");
+  expect(items[0]).toHaveTextContent("v2026-02");
+});
+
+it("distinguishes initial load errors from page-1 refresh errors on UsageCostDetails", async () => {
+  const reportData = pricedReport();
+  const view = render(
+    <UsageCostDetails
+      report={reportData}
+      requests={null}
+      requestsError={{ code: "unavailable", message: "Requests offline", status: 503 } as ApiFailure}
+      requestsErrorSource="load"
+      only={null}
+      nameOf={(id) => id}
+    />,
+  );
+  await userEvent.click(screen.getByText("Request breakdown"));
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t load request-level usage");
+  expect(screen.getByRole("alert")).toHaveTextContent("Requests offline");
+
+  view.rerender(
+    <UsageCostDetails
+      report={reportData}
+      requests={page(
+        [requestRow({ id: 2, request_id: "req-new", request_key: "claude:claude-work:-:req-new:a0" })],
+        { total: 2, next_before: 1 },
+      )}
+      requestsError={{ code: "unavailable", message: "Refresh failed", status: 503 } as ApiFailure}
+      requestsErrorSource="load"
+      only={null}
+      nameOf={(id) => id}
+      loadMore={() => undefined}
+    />,
+  );
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("Couldn’t refresh request-level usage");
+  expect(alert).toHaveTextContent("Refresh failed");
+  expect(screen.queryByText("Couldn’t load older requests")).toBeNull();
+  expect(screen.getByRole("button", { name: "Show older" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("communicates a failed older read and keeps the existing row available for retry", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const held = deferredResponse<UsageRequestPage>();
+    let reads = 0;
+    server.setUsage(report(1200));
+    server.onRequests((req) => {
+      if (req.before === undefined) {
+        return page(
+          [requestRow({ id: 2, request_id: "req-new", request_key: "claude:claude-work:-:req-new:a0" })],
+          { total: 2, next_before: 1 },
+        );
+      }
+      if (++reads === 1) return held.promise;
+      return page(
+        [requestRow({ id: 1, request_id: "req-old", request_key: "claude:claude-work:-:req-old:a0" })],
+        { total: 2 },
+      );
+    });
+    render(<UsagePage />);
+    await screen.findByRole("row", { name: /local-model/ });
+    await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
+    await userEvent.click(await screen.findByText("Request breakdown"));
+    const older = await screen.findByRole("button", { name: "Show older" });
+    await userEvent.click(older);
+    await waitFor(() => expect(reads).toBe(1));
+    const pending = older.matches(":disabled,[aria-busy=true],[aria-disabled=true]") || /loading older/i.test(document.body.textContent ?? "");
+    await act(async () => {
+      held.fail("unavailable", "Older requests unavailable", 503);
+      await held.promise;
+    });
+    expect(pending).toBe(true);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Couldn’t load older requests/);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Older requests unavailable/);
+    expect(screen.getByRole("row", { name: /req-new/ })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("row", { name: /req-old/ })).toBeVisible();
+    expect(screen.getByRole("row", { name: /req-new/ })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(reads).toBe(2);
+    expect(errors.mock.calls.some((call) => call.some((arg) => String(arg).includes("same key")))).toBe(false);
+  } finally {
+    errors.mockRestore();
+  }
 });
