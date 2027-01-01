@@ -2,7 +2,7 @@ import { ProviderNotice } from "./ProviderNotice";
 import { mergeGate } from "../model/pullModel";
 import { allows, hostName, PullHost } from "./pullHost";
 import { RefreshCw, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { pullsApi, pullsIn } from "../api";
 import { PullRepoScope, repoPart, usePullRepo } from "./pullRepo";
 import type { PullRequestDetail } from "../../../api/types";
@@ -11,7 +11,7 @@ import { ForgeIdentityBanner } from "../../../product/ui/forge-identity/ForgeIde
 import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { NativeSelect } from "../../../ui/native";
-import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
+import { rememberDeleteBranch, resetMergeOptions, useMergeOptions } from "../model/mergeOptions";
 import { startMergeMethod, useMergeMethodSetting } from "../model/mergeMethod";
 
 const METHOD_WORDS: Record<string, string> = { squash: "Squash and merge", merge: "Create a merge commit", rebase: "Rebase and merge" };
@@ -24,6 +24,7 @@ export function MergeDialog({
   onStale,
   initialMethod,
   fixedMethod,
+  fallbackFocus,
 }: {
   projectId: string;
   detail: PullRequestDetail;
@@ -35,9 +36,12 @@ export function MergeDialog({
   initialMethod: string;
   /** On the page the merge menu has chosen the method, so the dialog only says which. */
   fixedMethod?: boolean;
+  fallbackFocus?: () => HTMLElement | null;
 }) {
   const { number } = detail.pull;
-  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const repoId = usePullRepo();
+  const [initialOpener] = useState<HTMLElement | null>(() =>
+    fallbackFocus?.() ?? (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null));
   const [method, setMethod] = useState(initialMethod);
   // The merge menu offers the same two options: they are one state, for this pull request.
   const { auto: savedAuto, setAuto, deleteBranch: savedDelete, setDeleteBranch } = useMergeOptions(projectId, number, repoId);
@@ -57,11 +61,35 @@ export function MergeDialog({
   const [stale, setStale] = useState(false);
   // The head the person was looking at when the dialog opened, whatever the page reads since.
   const [seenHead] = useState(detail.head_sha);
+  const [opened] = useState(() => ({ projectId, repoId, number: detail.pull.number, head: detail.pull.head, base: detail.pull.base, url: detail.pull.url, title: detail.pull.title, draft: detail.pull.draft }));
+  const targetChanged = opened.projectId !== projectId || opened.repoId !== repoId || opened.number !== detail.pull.number
+    || opened.head !== detail.pull.head || opened.base !== detail.pull.base || opened.url !== detail.pull.url
+    || opened.title !== detail.pull.title || opened.draft !== detail.pull.draft;
+  const pullClosed = detail.pull.state !== undefined && detail.pull.state !== "open";
+  const [latchedReason, setLatchedReason] = useState<string | null>(null);
+  const driftReason = targetChanged
+    ? `Pull request #${opened.number} is no longer the active target. Cancel and open Merge again to confirm.`
+    : pullClosed ? `Pull request #${opened.number} is ${detail.pull.state}. It can no longer be merged.` : null;
+  const invalidNotice = latchedReason ?? (busy ? null : driftReason);
+  const invalidated = !busy && invalidNotice !== null;
+  const runningRef = useRef(false);
+  const mountedRef = useRef(true);
+  const invalidatedRef = useRef(invalidated);
+  const driftRef = useRef(driftReason);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+  useLayoutEffect(() => { invalidatedRef.current = invalidated; driftRef.current = driftReason; }, [invalidated, driftReason]);
+  useLayoutEffect(() => { if (invalidated) cancelRef.current?.focus(); }, [invalidated]);
+  useEffect(() => {
+    if (!busy && driftReason !== null && latchedReason === null) { setLatchedReason(driftReason); resetMergeOptions(); }
+  }, [busy, driftReason, latchedReason]);
   const merge = async () => {
+    if (runningRef.current || invalidatedRef.current) return;
+    runningRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      await api.merge(projectId, number, {
+      await pullsIn(opened.repoId).merge(opened.projectId, opened.number, {
         method,
         auto,
         delete_branch: deleteBranch,
@@ -73,19 +101,47 @@ export function MergeDialog({
         // The commit the person saw, so a push since then is refused rather than merged unseen.
         ...(seenHead ? { expected_head: seenHead } : {}),
       });
-      rememberDeleteBranch(projectId, deleteBranch);
+      if (!mountedRef.current) return;
+      rememberDeleteBranch(opened.projectId, deleteBranch);
       onMerged();
       onClose();
     } catch (failure) {
+      if (!mountedRef.current) return;
       const known = toFailure(failure);
       if (known.code === "pull_head_changed") setStale(true);
       else setError(known.message);
+      if (driftRef.current !== null && latchedReason === null) {
+        setLatchedReason(driftRef.current);
+        resetMergeOptions();
+      }
+      runningRef.current = false;
       setBusy(false);
     }
   };
+  const dialogFallback = () => fallbackFocus?.() ?? initialOpener;
+  if (invalidated) {
+    return (
+      <Dialog
+        key="invalidated"
+        title="Merge pull request"
+        onClose={onClose}
+        fallbackFocus={dialogFallback}
+        footer={<Button ref={cancelRef} data-dialog-focus onClick={onClose}>Cancel</Button>}
+      >
+        <div className="pulls-banner merge-stale" role="alert">
+          <TriangleAlert size={14} aria-hidden />
+          <span className="pulls-banner-body">
+            <b>Merge confirmation invalidated</b>
+            <br />
+            <span className="merge-stale-line">{error ? `${error} ${invalidNotice}` : invalidNotice}</span>
+          </span>
+        </div>
+      </Dialog>
+    );
+  }
   if (!canMerge || refusal) {
     return (
-      <Dialog title="Merge pull request" onClose={onClose} footer={<Button onClick={onClose}>Cancel</Button>}>
+      <Dialog title="Merge pull request" onClose={onClose} fallbackFocus={dialogFallback} footer={<Button onClick={onClose}>Cancel</Button>}>
         <PullHost.Provider value={detail}>
           <ProviderNotice message={refusal ?? "Open the pull request to merge on the host."} />
         </PullHost.Provider>
@@ -99,6 +155,7 @@ export function MergeDialog({
         key="stale"
         title="Merge pull request"
         onClose={onClose}
+        fallbackFocus={dialogFallback}
         footer={
           <>
             <Button onClick={onClose}>Cancel</Button>
@@ -132,6 +189,7 @@ export function MergeDialog({
       title="Merge pull request"
       onClose={onClose}
       busy={busy}
+      fallbackFocus={dialogFallback}
       footer={
         <>
           <Button data-dialog-focus onClick={onClose} disabled={busy}>
@@ -200,13 +258,29 @@ export function MergeDialog({
 
 /** The same dialog from a list row: it reads the pull request first, for its message, and the project's merge method. */
 export function RowMergeDialog({ projectId, repoId, number, onClose, onMerged, onStale }: { projectId: string; repoId?: string; number: number; onClose(): void; onMerged(): void; onStale(): void }) {
-  const detail = useAsync(`pull-merge:${projectId}${repoPart(repoId)}:${number}`, (signal) => pullsIn(repoId).detail(projectId, number, signal));
-  const mergeSetting = useMergeMethodSetting(projectId);
+  const [initialOpener] = useState<HTMLElement | null>(() =>
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  const [opened] = useState(() => ({ projectId, repoId, number }));
+  const [latchedMismatch, setLatchedMismatch] = useState(false);
+  const propMismatch = latchedMismatch || opened.projectId !== projectId || opened.repoId !== repoId || opened.number !== number;
+  const detail = useAsync(`pull-merge:${opened.projectId}${repoPart(opened.repoId)}:${opened.number}`, (signal) => pullsIn(opened.repoId).detail(opened.projectId, opened.number, signal), { enabled: !propMismatch });
+  const targetChanged = propMismatch || (detail.data != null && detail.data.pull.number !== opened.number);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { if (targetChanged) cancelRef.current?.focus(); }, [targetChanged]);
+  useEffect(() => { if (targetChanged && !latchedMismatch) { setLatchedMismatch(true); resetMergeOptions(); } }, [targetChanged, latchedMismatch]);
+  const mergeSetting = useMergeMethodSetting(opened.projectId);
+  if (targetChanged) {
+    return (
+      <Dialog title="Merge pull request" onClose={onClose} fallbackFocus={() => initialOpener} footer={<Button ref={cancelRef} data-dialog-focus onClick={onClose}>Cancel</Button>}>
+        <p className="field-error" role="alert">Pull request #{opened.number} is no longer the active target. Cancel and open Merge again to confirm.</p>
+      </Dialog>
+    );
+  }
   // The method is part of the form, so the dialog opens once it is known; a failed read leaves the fallback.
   if (detail.data && mergeSetting.status !== "loading") {
     return (
-      <PullRepoScope repoId={repoId}>
-        <MergeDialog projectId={projectId} detail={detail.data} initialMethod={startMergeMethod(mergeSetting.data)} onClose={onClose} onMerged={onMerged} onStale={onStale} />
+      <PullRepoScope repoId={opened.repoId}>
+        <MergeDialog projectId={opened.projectId} detail={detail.data} initialMethod={startMergeMethod(mergeSetting.data)} fallbackFocus={() => initialOpener} onClose={onClose} onMerged={onMerged} onStale={onStale} />
       </PullRepoScope>
     );
   }
@@ -214,9 +288,10 @@ export function RowMergeDialog({ projectId, repoId, number, onClose, onMerged, o
     <Dialog
       title="Merge pull request"
       onClose={onClose}
+      fallbackFocus={() => initialOpener}
       footer={
         <>
-          <Button data-dialog-focus onClick={onClose}>
+          <Button ref={cancelRef} data-dialog-focus onClick={onClose}>
             Cancel
           </Button>
           {detail.status === "error" ? (

@@ -261,3 +261,129 @@ it("keeps the note but prevents replay after a partially delivered GitLab reposi
   expect(review).toHaveBeenCalledWith("thread-1", 7, "approve", "Checked the feed.", "orbyn-planner", "abc12345");
   expect(changed).not.toHaveBeenCalled();
 });
+
+async function openMergeFor(repo: ThreadRepo = withPull()) {
+  const merge = vi.spyOn(pullsApi, "threadMerge").mockResolvedValue(undefined);
+  vi.spyOn(pullsApi, "refreshLinked").mockResolvedValue([]);
+  setReposApi(createReposMock());
+  const user = userEvent.setup();
+  const ui = render(<RepoGitMenu threadId="thread-1" repo={repo} onChanged={() => {}} />);
+  await openMenu(user, repo.name);
+  await user.click(screen.getByRole("menuitem", { name: "Merge…" }));
+  const dialog = await screen.findByRole("dialog", { name: `Merge pull request #${Number(repo.pull_request!.number)} in ${repo.name}` });
+  await user.click(within(dialog).getByLabelText("Merge method"));
+  await user.click(screen.getByRole("option", { name: "Rebase and merge" }));
+  await user.click(within(dialog).getByRole("checkbox", { name: "Delete the branch" }));
+  expect(within(dialog).getByRole("checkbox", { name: "Delete the branch" })).toBeChecked();
+  return { ...ui, user, dialog, merge };
+}
+
+it("invalidates pending merge confirmation and resets delete-branch when PR #7 is replaced by PR #8", async () => {
+  const { rerender, user, dialog, merge } = await openMergeFor();
+  rerender(<RepoGitMenu threadId="thread-1" repo={withPull("open", 8)} onChanged={() => {}} />);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(/Pull request #7 changed to #8/);
+  expect(within(dialog).getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: "Delete the branch" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Merge" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+  expect(merge).not.toHaveBeenCalled();
+
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog", { name: /Merge pull request/ })).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Git actions for orbyn-planner" })).toHaveFocus());
+  await openMenu(user);
+  await user.click(screen.getByRole("menuitem", { name: "Merge…" }));
+  const freshDialog = await screen.findByRole("dialog", { name: "Merge pull request #8 in orbyn-planner" });
+  expect(within(freshDialog).getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
+  await user.click(within(freshDialog).getByRole("button", { name: "Merge" }));
+  await waitFor(() => expect(merge).toHaveBeenCalledTimes(1));
+  expect(merge).toHaveBeenCalledWith("thread-1", 8, { method: "squash", auto: false, delete_branch: false, strip_credits: false }, "orbyn-planner");
+});
+
+it.each(["closed", "merged"] as const)("invalidates pending merge confirmation when PR #7 becomes %s", async (state) => {
+  const { rerender, user, dialog, merge } = await openMergeFor();
+  rerender(<RepoGitMenu threadId="thread-1" repo={withPull(state, 7)} onChanged={() => {}} />);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(new RegExp(`Pull request #7 is ${state}`));
+  expect(within(dialog).getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
+  expect(within(dialog).getByRole("button", { name: "Merge" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+  expect(merge).not.toHaveBeenCalled();
+});
+
+it("stays invalidated if PR #7 disappears and another pull request later appears", async () => {
+  const { rerender, user, dialog, merge } = await openMergeFor();
+  rerender(<RepoGitMenu threadId="thread-1" repo={planner} onChanged={() => {}} />);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(/Pull request #7 is no longer available/);
+  expect(within(dialog).getByRole("button", { name: "Merge" })).toBeDisabled();
+  rerender(<RepoGitMenu threadId="thread-1" repo={withPull("open", 8)} onChanged={() => {}} />);
+  expect(within(dialog).getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
+  expect(within(dialog).getByRole("button", { name: "Merge" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+  expect(merge).not.toHaveBeenCalled();
+});
+
+it("invalidates pending merge confirmation when PR #7 head SHA drifts", async () => {
+  const withSha = (headSha: string): ThreadRepo => ({ ...planner, pull_request: Object.assign(pull(7), { head_sha: headSha }) });
+  const { rerender, user, dialog, merge } = await openMergeFor(withSha("a".repeat(40)));
+  rerender(<RepoGitMenu threadId="thread-1" repo={withSha("b".repeat(40))} onChanged={() => {}} />);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(/Pull request #7 changed/);
+  expect(within(dialog).getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
+  expect(within(dialog).getByRole("button", { name: "Merge" })).toBeDisabled();
+  rerender(<RepoGitMenu threadId="thread-1" repo={withSha("a".repeat(40))} onChanged={() => {}} />);
+  expect(within(dialog).getByRole("button", { name: "Merge" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+  expect(merge).not.toHaveBeenCalled();
+});
+
+it.each([
+  { head: "fix/login-v2" },
+  { url: "https://example.test/other" },
+  { draft: true },
+  { title: "Retitled PR" },
+])("invalidates pending merge confirmation on PR #7 metadata drift %o", async (patch) => {
+  const { rerender, user, dialog, merge } = await openMergeFor();
+  rerender(<RepoGitMenu threadId="thread-1" repo={{ ...planner, pull_request: { ...pull(7), ...patch } }} onChanged={() => {}} />);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(/Pull request #7 changed/);
+  expect(within(dialog).getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
+  expect(within(dialog).getByRole("button", { name: "Merge" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+  expect(merge).not.toHaveBeenCalled();
+});
+
+it("keeps server error visible when an in-flight merge rejects after concurrent PR drift", async () => {
+  const { rerender, user, dialog, merge } = await openMergeFor();
+  let rejectMerge!: (err: unknown) => void;
+  merge.mockImplementationOnce(() => new Promise((_res, rej) => { rejectMerge = rej; }));
+  await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+  rerender(<RepoGitMenu threadId="thread-1" repo={withPull("open", 8)} onChanged={() => {}} />);
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  rejectMerge(new ApiFailure("not_mergeable", "Server refused.", 409));
+  await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("Server refused."));
+  expect(within(dialog).getByRole("button", { name: "Merge" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+});
+
+it("closes Review without fetching detail for replacement PR #8", async () => {
+  useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "proj" } as never } });
+  const detail = vi.spyOn(pullsApi, "detail").mockResolvedValue({ head_sha: "abc", pull: pull(7) } as never);
+  setReposApi(createReposMock());
+  const user = userEvent.setup();
+  const { rerender } = render(<RepoGitMenu threadId="thread-1" repo={withPull()} onChanged={() => {}} />);
+  await openMenu(user);
+  await user.click(screen.getByRole("menuitem", { name: "Review…" }));
+  await screen.findByRole("dialog", { name: "Review pull request #7 in orbyn-planner" });
+  rerender(<RepoGitMenu threadId="thread-1" repo={withPull("open", 8)} onChanged={() => {}} />);
+  expect(screen.queryByRole("dialog", { name: /Review pull request/ })).toBeNull();
+  expect(detail.mock.calls.every(([, num]) => num === 7)).toBe(true);
+});
+
+it("invalidates pending merge confirmation if repository trust is revoked", async () => {
+  const { rerender, user, dialog, merge } = await openMergeFor();
+  rerender(<RepoGitMenu threadId="thread-1" repo={{ ...withPull(), trusted: false }} onChanged={() => {}} />);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(/no longer trusted/);
+  expect(within(dialog).getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
+  expect(within(dialog).getByRole("button", { name: "Merge" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+  expect(merge).not.toHaveBeenCalled();
+});
