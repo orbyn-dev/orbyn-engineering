@@ -27,42 +27,94 @@ export function StorageHygieneCard() {
   return <StorageHygieneCardBody />;
 }
 
+interface ScopedPreview {
+  retentionDays: RetentionWindowDays;
+  report: ToolCallHygieneReport;
+}
+
 function StorageHygieneCardBody() {
   const [retentionDays, setRetentionDays] = useState<RetentionWindowDays>(30);
-  const [report, setReport] = useState<ToolCallHygieneReport | null>(null);
+  const [preview, setPreview] = useState<ScopedPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [pruning, setPruning] = useState(false);
   const [lastPrune, setLastPrune] = useState<ToolCallHygieneReport | null>(null);
+  const selectTriggerRef = useRef<HTMLButtonElement | null>(null);
   const pruneTriggerRef = useRef<HTMLButtonElement | null>(null);
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
-  const pendingFocusRef = useRef<"cancel" | "trigger" | null>(null);
+  const retryButtonRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocusRef = useRef<"cancel" | "trigger" | "retry" | null>(null);
+  const retentionDaysRef = useRef<RetentionWindowDays>(retentionDays);
+  const requestSeqRef = useRef(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
-  const loadPreview = useCallback(async (days: RetentionWindowDays, signal?: AbortSignal) => {
+  const loadPreview = useCallback(async (days: RetentionWindowDays) => {
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    const requestId = ++requestSeqRef.current;
+
+    setPreview(null);
+    setConfirming(false);
     setLoading(true);
     setError(null);
+
     try {
-      const next = await previewStorageHygiene(days, signal);
-      if (!signal?.aborted) {
-        setReport(next);
-        setLoading(false);
+      const next = await previewStorageHygiene(days, controller.signal);
+      if (
+        controller.signal.aborted ||
+        requestId !== requestSeqRef.current ||
+        retentionDaysRef.current !== days
+      ) {
+        return;
       }
+      if (next.retention_days !== days) {
+        setPreview(null);
+        setError(
+          `Preview returned ${next.retention_days}-day counts instead of ${days}-day counts. Try again.`,
+        );
+        setLoading(false);
+        return;
+      }
+      setPreview({ retentionDays: days, report: next });
+      setLoading(false);
     } catch (failure) {
-      if (!signal?.aborted) {
-        setError(toFailure(failure).message);
-        setLoading(false);
+      if (
+        controller.signal.aborted ||
+        requestId !== requestSeqRef.current ||
+        retentionDaysRef.current !== days
+      ) {
+        return;
       }
+      setPreview(null);
+      setError(toFailure(failure).message);
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadPreview(retentionDays, controller.signal);
-    return () => controller.abort();
+    mountedRef.current = true;
+    retentionDaysRef.current = retentionDays;
+    void loadPreview(retentionDays);
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+    };
   }, [loadPreview, retentionDays]);
 
-  const candidateRows = report ? report.candidate_events + report.candidate_items : 0;
+  const activeReport =
+    preview &&
+    preview.retentionDays === retentionDays &&
+    preview.report.retention_days === retentionDays
+      ? preview.report
+      : null;
+  const candidateRows = activeReport
+    ? activeReport.candidate_events + activeReport.candidate_items
+    : 0;
 
   useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
@@ -70,35 +122,72 @@ function StorageHygieneCardBody() {
     const active = document.activeElement;
     const droppedToBody = !active || active === document.body || active === document.documentElement;
     if (pending === "cancel") {
-      if (!confirming) return;
+      if (!confirming || !activeReport || loading) return;
       pendingFocusRef.current = null;
       if (droppedToBody && cancelButtonRef.current && !cancelButtonRef.current.disabled) {
         cancelButtonRef.current.focus();
       }
       return;
     }
+    if (pending === "retry") {
+      if (loading || pruning) return;
+      pendingFocusRef.current = null;
+      if (!droppedToBody) return;
+      if (error && retryButtonRef.current && !retryButtonRef.current.disabled) {
+        retryButtonRef.current.focus();
+      } else if (pruneTriggerRef.current && !pruneTriggerRef.current.disabled) {
+        pruneTriggerRef.current.focus();
+      } else if (selectTriggerRef.current && !selectTriggerRef.current.disabled) {
+        selectTriggerRef.current.focus();
+      }
+      return;
+    }
     if (confirming || loading || pruning) return;
     pendingFocusRef.current = null;
-    if (droppedToBody && pruneTriggerRef.current && !pruneTriggerRef.current.disabled) {
+    if (!droppedToBody) return;
+    if (pruneTriggerRef.current && !pruneTriggerRef.current.disabled) {
       pruneTriggerRef.current.focus();
+    } else if (error && retryButtonRef.current && !retryButtonRef.current.disabled) {
+      retryButtonRef.current.focus();
+    } else if (selectTriggerRef.current && !selectTriggerRef.current.disabled) {
+      selectTriggerRef.current.focus();
     }
-  }, [confirming, loading, pruning, candidateRows]);
+  }, [confirming, loading, pruning, candidateRows, activeReport, error]);
 
   const handlePrune = async () => {
-    if (pruning) return;
+    if (pruning || loading || !activeReport || candidateRows === 0) return;
+    const targetDays = activeReport.retention_days as RetentionWindowDays;
+    const pruneGen = requestSeqRef.current;
     setPruning(true);
     setError(null);
     try {
-      const result = await pruneStorageHygiene(retentionDays, false);
+      const result = await pruneStorageHygiene(targetDays, false);
+      if (
+        !mountedRef.current ||
+        retentionDaysRef.current !== targetDays ||
+        requestSeqRef.current !== pruneGen
+      ) {
+        return;
+      }
       pendingFocusRef.current = "trigger";
       setLastPrune(result);
       setConfirming(false);
-      await loadPreview(retentionDays);
+      setPreview(null);
+      await loadPreview(targetDays);
     } catch (failure) {
+      if (
+        !mountedRef.current ||
+        retentionDaysRef.current !== targetDays ||
+        requestSeqRef.current !== pruneGen
+      ) {
+        return;
+      }
       setLastPrune(null);
       setError(toFailure(failure).message);
     } finally {
-      setPruning(false);
+      if (mountedRef.current) {
+        setPruning(false);
+      }
     }
   };
 
@@ -109,6 +198,7 @@ function StorageHygieneCardBody() {
         description="Preview and prune old tool-call arguments and outputs on settled threads. Active threads and receipts are never touched."
       >
         <NativeSelect
+          ref={selectTriggerRef}
           ariaLabel="Tool-call retention window"
           value={String(retentionDays)}
           disabled={pruning}
@@ -118,15 +208,40 @@ function StorageHygieneCardBody() {
           }))}
           onChange={(value) => {
             const next = Number(value) as RetentionWindowDays;
+            if (next === retentionDaysRef.current) return;
             pendingFocusRef.current = null;
+            retentionDaysRef.current = next;
             setRetentionDays(next);
+            setPreview(null);
             setConfirming(false);
             setLastPrune(null);
+            setError(null);
           }}
         />
       </SettingRow>
 
-      {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}
+      {error ? (
+        <SettingsBanner
+          tone="err"
+          actions={
+            !activeReport ? (
+              <NativeButton
+                ref={retryButtonRef}
+                size="sm"
+                disabled={loading || pruning}
+                onClick={() => {
+                  pendingFocusRef.current = "retry";
+                  void loadPreview(retentionDays);
+                }}
+              >
+                Retry
+              </NativeButton>
+            ) : undefined
+          }
+        >
+          {error}
+        </SettingsBanner>
+      ) : null}
 
       {lastPrune ? (
         <SettingsBanner tone="info" icon={<Check size={16} aria-hidden />}>
@@ -142,12 +257,12 @@ function StorageHygieneCardBody() {
         description={
           loading
             ? "Scanning settled threads…"
-            : report
-              ? `${candidateRows} candidate rows (${report.candidate_events} events, ${report.candidate_items} items) · ${formatMegabytes(report.reclaimable_bytes)} reclaimable of ${formatMegabytes(report.total_tool_payload_bytes)} · ${report.protected_active_threads} active threads protected`
+            : activeReport
+              ? `${candidateRows} candidate rows (${activeReport.candidate_events} events, ${activeReport.candidate_items} items) · ${formatMegabytes(activeReport.reclaimable_bytes)} reclaimable of ${formatMegabytes(activeReport.total_tool_payload_bytes)} · ${activeReport.protected_active_threads} active threads protected`
               : "Preview unavailable."
         }
       >
-        {confirming ? (
+        {confirming && activeReport && !loading ? (
           <div
             className="unit-field"
             role="group"
@@ -185,8 +300,9 @@ function StorageHygieneCardBody() {
           <NativeButton
             ref={pruneTriggerRef}
             size="sm"
-            disabled={loading || pruning || !report || candidateRows === 0}
+            disabled={loading || pruning || !activeReport || candidateRows === 0}
             onClick={() => {
+              if (!activeReport || loading || pruning || candidateRows === 0) return;
               pendingFocusRef.current = "cancel";
               setConfirming(true);
             }}
