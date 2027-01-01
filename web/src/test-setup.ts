@@ -7,6 +7,7 @@ import { forgetKept } from "./lib/keptData";
 import { resetLimitsStore } from "./lib/limitsStore";
 import { resetHistoryImportForTests } from "./features/onboarding/historyImport";
 import { clearAttachmentShelvesForTest } from "./features/thread/composer/attachments/useAttachmentShelf";
+import { clearOrphanedDrafts } from "./features/ide/session/orphanedDrafts";
 import { useThreadLogs } from "./product/state/threadLogs";
 import { resetStopRunRegistry } from "./product/runs/stopRunRegistry";
 import { useConnection } from "./product/state/connection";
@@ -29,6 +30,7 @@ afterEach(() => {
   resetLimitsStore();
   resetHistoryImportForTests();
   clearAttachmentShelvesForTest();
+  clearOrphanedDrafts();
   resetStopRunRegistry();
   useWorkspace.setState(useWorkspace.getInitialState(), true);
   useThreadLogs.setState(useThreadLogs.getInitialState(), true);
