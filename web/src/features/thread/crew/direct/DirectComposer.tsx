@@ -7,6 +7,7 @@ import type { DirectBotMessageRequest } from "../../../../generated/DirectBotMes
 import { panelOverlays, useLayoutWidth } from "../../../../lib/useLayout";
 import { useConnectionKind } from "../../../../product/state/connection";
 import { Button } from "../../../../ui/controls";
+import { ConfirmDialog } from "../../../../ui/Dialog";
 import { botAllStopKey, botStopKey, usePendingStop } from "../../../crew";
 import { AttachFilesButton } from "../../composer/attachments/AttachFilesButton";
 import { editDirectBotMessage, postDirectBotMessage, removeDirectBotMessage } from "../session/sessionViewApi";
@@ -50,6 +51,29 @@ import { useDirectQuoteFocus } from "./useDirectQuoteFocus";
 import "./direct.css";
 type EditTarget = { id: string; draftKey: string; text: string; saved?: ScopedEdit };
 const RESTORED_EDIT = "Message locked. Your edit is in the original bot draft.";
+const COMPOSER_FOCUSABLE = 'summary, button:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+
+function discardFallbackFocus(
+  root: HTMLDivElement | null,
+  trigger: HTMLButtonElement | null | undefined,
+  field: HTMLTextAreaElement | null,
+): HTMLElement | null {
+  if (trigger?.isConnected && !trigger.disabled) return trigger;
+  return root?.querySelector<HTMLElement>(".crew-direct-notice > summary")
+    ?? (field?.isConnected && !field.disabled ? field : null)
+    ?? root?.querySelector<HTMLElement>(COMPOSER_FOCUSABLE)
+    ?? null;
+}
+
+function editExcerpt(text: string, max = 48): string {
+  const compact = text.trim().replace(/\s+/g, " ");
+  if (!compact) return "(empty edit)";
+  return compact.length <= max ? compact : compact.slice(0, max - 1).trimEnd() + "…";
+}
+
+function sameScopedEdit(a: ScopedEdit, b: ScopedEdit): boolean {
+  return a.version === b.version && a.id === b.id && a.draftKey === b.draftKey && a.text === b.text && a.locked === b.locked;
+}
 
 export interface DirectComposerProps {
   threadId: string;
@@ -94,6 +118,7 @@ export function DirectComposer({
   const sendingRef = useRef(false);
   const scopeGenRef = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const layout = useLayoutWidth();
   const closeOnAsk = layout === "phone" || panelOverlays(layout);
@@ -123,6 +148,8 @@ export function DirectComposer({
   // An edit belongs to the bot session in which it began, even if the recipient or attempt changes.
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const editText = editTarget?.text ?? "";
+  const [pendingDiscard, setPendingDiscard] = useState<ScopedEdit | null>(null);
+  const discardTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [queueBusy, setQueueBusy] = useState<{ op: "edit" | "remove"; id: string } | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [queueOverrides, setQueueOverrides] = useState<Record<string, DirectBotMessage>>({});
@@ -133,6 +160,7 @@ export function DirectComposer({
     setNotice(null);
     setSending(false);
     setEditTarget(null);
+    setPendingDiscard(null);
     setQueueBusy(null);
     setQueueError(null);
     setQueueOverrides({});
@@ -159,6 +187,18 @@ export function DirectComposer({
   const trimmed = draft.trim();
   const chief = recipient === "chief";
   const directReadOnly = model.readOnly && !chief;
+  const visibleRecoveryEdits = useMemo(
+    () => queueEdits.filter((edit) => {
+      const row = effectiveMessages.find((message) => message.id === edit.id);
+      return !(!edit.locked && !directReadOnly && (deliveries.status !== "ready" || (row && isEditableQueuedMessage(row)) || queueBusy?.id === edit.id));
+    }),
+    [deliveries.status, directReadOnly, effectiveMessages, queueBusy?.id, queueEdits],
+  );
+  const activeDiscardIndex = pendingDiscard ? visibleRecoveryEdits.findIndex((edit) => sameScopedEdit(edit, pendingDiscard)) : -1;
+  const activeDiscardTarget = activeDiscardIndex >= 0 ? visibleRecoveryEdits[activeDiscardIndex] ?? null : null;
+  useEffect(() => {
+    if (pendingDiscard && !activeDiscardTarget) setPendingDiscard(null);
+  }, [activeDiscardTarget, pendingDiscard]);
   const attachmentsReady = !attach.uploading && !attach.blockReason;
   const hasAttachments = attach.attachments.length > 0;
   const steerBlocked = !chief && model.primary === "steer" && hasAttachments;
@@ -411,19 +451,53 @@ export function DirectComposer({
   }, [botId, deliveries, failureStoreKey, offline, onRefreshBots, queueBusy, threadId]);
 
   return (
-    <div className="crew-direct-composer" role="group" aria-label={chief ? ariaLabel : "Direct message to " + botName}>
-      {queueEdits.map((edit) => {
-        const row = effectiveMessages.find((message) => message.id === edit.id);
-        if (!edit.locked && !directReadOnly && (deliveries.status !== "ready" ||
-          (row && isEditableQueuedMessage(row)) || queueBusy?.id === edit.id)) return null;
-        return (
-          <details key={edit.version} className="crew-direct-notice">
-            <summary>Message locked. View your unsent edit.</summary>
-            <textarea className="crew-delivery-edit-input" aria-label="Unsent bot edit" readOnly value={edit.text} />
-            <button className="crew-direct-link" type="button" onClick={() => settleEdit(edit)}>Dismiss edit</button>
-          </details>
-        );
-      })}
+    <div ref={composerRef} className="crew-direct-composer" role="group" aria-label={chief ? ariaLabel : "Direct message to " + botName}>
+      {visibleRecoveryEdits.map((edit, index) => (
+        <details key={edit.version} className="crew-direct-notice">
+          <summary>Message locked. View your unsent edit.</summary>
+          <textarea className="crew-delivery-edit-input" aria-label="Unsent bot edit" readOnly value={edit.text} />
+          <button
+            ref={(node) => {
+              if (node) discardTriggerRefs.current[edit.version] = node;
+              else delete discardTriggerRefs.current[edit.version];
+            }}
+            className="crew-direct-link"
+            type="button"
+            aria-label={visibleRecoveryEdits.length > 1
+              ? `Discard saved edit ${index + 1} of ${visibleRecoveryEdits.length}: ${editExcerpt(edit.text)}`
+              : undefined}
+            onClick={() => setPendingDiscard(edit)}
+          >
+            Discard saved edit
+          </button>
+        </details>
+      ))}
+      {activeDiscardTarget ? (
+        <ConfirmDialog
+          key={activeDiscardTarget.version}
+          title="Discard saved edit?"
+          confirmLabel="Discard permanently"
+          cancelLabel="Cancel"
+          tone="danger"
+          cancelFocus
+          fallbackFocus={() => discardFallbackFocus(composerRef.current, discardTriggerRefs.current[activeDiscardTarget.version], fieldRef.current)}
+          onClose={() => setPendingDiscard(null)}
+          onConfirm={async () => {
+            const current = visibleRecoveryEdits.find((edit) => sameScopedEdit(edit, activeDiscardTarget));
+            if (current) settleEdit(current);
+          }}
+        >
+          <p>
+            This permanently deletes the only saved copy of this locked unsent edit. Cancel if you still want to keep or copy it.
+          </p>
+          {visibleRecoveryEdits.length > 1 ? (
+            <p className="crew-direct-discard-scope">{`Saved edit ${activeDiscardIndex + 1} of ${visibleRecoveryEdits.length}:`}</p>
+          ) : null}
+          <pre className="crew-direct-recovered crew-direct-discard-preview" aria-label="Saved edit to discard" tabIndex={0}>
+            {activeDiscardTarget.text}
+          </pre>
+        </ConfirmDialog>
+      ) : null}
       {directReadOnly ? (
         <div className="crew-direct-readonly" role="note">
           <p>{model.statusLine}</p>
