@@ -1,10 +1,11 @@
 import {
-  clearReconnectDrafts,
   forget,
+  forgetReconnectDrafts,
   hasEdits,
   previousView,
-  saveReconnectDrafts,
   saveView,
+  stageForgetReconnectDrafts,
+  stageReconnectDrafts,
   takeReconnectDrafts,
   unavailableDraft,
   type ReconnectDraftMap,
@@ -549,18 +550,20 @@ export async function prepareCodeExit(pending: PendingChanges, mode: CodeExitMod
       drafts[id] = list;
     }
     for (const session of touched) session.persist();
-    if (!saveReconnectDrafts(drafts)) {
+    const undoStaged = stageReconnectDrafts(drafts);
+    if (!undoStaged) {
       throw new Error("Couldn’t stage all edits for automatic reapply. Copy or download your drafts first.");
     }
     reconnectHandoffActive = true;
     return () => {
       reconnectHandoffActive = false;
-      clearReconnectDrafts();
+      undoStaged();
     };
   }
   const discard = mode === true || mode === "discard";
   if (discard) {
     // Stage the discard until the native application acknowledges the request.
+    const undoStaged = stageForgetReconnectDrafts(live.map(({ session }) => rootKey(session.root)));
     const undo = live.map(({ session, doc }) => {
       const file = doc.conflict ?? doc.file;
       session.update(file.path, { file, text: file.content, conflict: undefined, conflictKind: undefined, recoveryBase: undefined });
@@ -571,7 +574,10 @@ export async function prepareCodeExit(pending: PendingChanges, mode: CodeExitMod
         session.persist();
       };
     });
-    return () => undo.forEach(restore => restore());
+    return () => {
+      undoStaged();
+      undo.forEach(restore => restore());
+    };
   }
   for (const { session, doc } of live) {
     const path = doc.file.path;
@@ -587,6 +593,6 @@ export async function prepareCodeExit(pending: PendingChanges, mode: CodeExitMod
     session.persist();
   }
   if (pendingCodeChanges().length) throw new Error("More edits arrived. Review them before quitting.");
-  clearReconnectDrafts();
+  for (const id of new Set(live.map(({ session }) => rootKey(session.root)))) forgetReconnectDrafts(id);
   return undefined;
 }
