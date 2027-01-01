@@ -35,6 +35,26 @@ export interface MenuItem {
   onSelect?(): void;
 }
 
+const MENU_EDGE_MARGIN = 8;
+const MENU_DEFAULT_MIN_WIDTH = 160;
+const MENU_DEFAULT_MAX_WIDTH = 320;
+
+interface HoverState {
+  lastPointer: { x: number; y: number } | null;
+  guard: { x: number | null; y: number | null } | null;
+}
+
+const menuWidthBounds = (minWidth?: number) => {
+  const bounds = viewportBounds();
+  const availableWidth = Math.max(0, Math.floor(bounds.width - MENU_EDGE_MARGIN * 2));
+  const clampedMinWidth = minWidth !== undefined ? Math.min(minWidth, availableWidth) : undefined;
+  const resolvedMinWidth =
+    clampedMinWidth ?? (availableWidth < MENU_DEFAULT_MIN_WIDTH ? availableWidth : undefined);
+  const maxWidth =
+    availableWidth < Math.max(MENU_DEFAULT_MAX_WIDTH, minWidth ?? 0) ? availableWidth : undefined;
+  return { scale: bounds.scale, minWidth: resolvedMinWidth, maxWidth };
+};
+
 /** Keeps the menu 8px inside the scaled viewport, measured by layout size so the opening scale can't shrink it. */
 const placed = (element: HTMLElement, before?: number) => {
   const bounds = viewportBounds();
@@ -45,13 +65,13 @@ const placed = (element: HTMLElement, before?: number) => {
   const top = rect.top / bounds.scale;
   const width = element.offsetWidth;
   const height = element.offsetHeight;
-  const maxLeft = Math.max(8, bounds.width - width - 8);
-  const maxTop = Math.max(8, bounds.height - height - 8);
-  if (left < 8 || left + width > bounds.width - 8) {
-    element.style.left = `${Math.min(Math.max(8, left), maxLeft)}px`;
+  const maxLeft = Math.max(MENU_EDGE_MARGIN, bounds.width - width - MENU_EDGE_MARGIN);
+  const maxTop = Math.max(MENU_EDGE_MARGIN, bounds.height - height - MENU_EDGE_MARGIN);
+  if (left < MENU_EDGE_MARGIN || left + width > bounds.width - MENU_EDGE_MARGIN) {
+    element.style.left = `${Math.min(Math.max(MENU_EDGE_MARGIN, left), maxLeft)}px`;
   }
-  if (top < 8 || top + height > bounds.height - 8) {
-    element.style.top = `${Math.min(Math.max(8, top), maxTop)}px`;
+  if (top < MENU_EDGE_MARGIN || top + height > bounds.height - MENU_EDGE_MARGIN) {
+    element.style.top = `${Math.min(Math.max(MENU_EDGE_MARGIN, top), maxTop)}px`;
   }
 };
 
@@ -67,6 +87,7 @@ function MenuList({
   submenu,
   closing,
   minWidth,
+  hoverState,
   onClose,
   onBack,
 }: {
@@ -79,6 +100,7 @@ function MenuList({
   heading?: string;
   footer?: string;
   minWidth?: number;
+  hoverState: { current: HoverState };
   items: MenuItem[];
   submenu?: boolean;
   closing?: boolean;
@@ -89,9 +111,17 @@ function MenuList({
   const [open, setOpen] = useState<{ label: string; x: number; before?: number; y: number } | null>(null);
   const activeItem = open ? items.find((entry) => entry.label === open.label && entry.children) : undefined;
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  const closingRef = useRef(closing);
+  closingRef.current = closing;
+
+  const clearHoverTimer = () => {
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = undefined;
+  };
+
+  useEffect(() => () => clearHoverTimer(), []);
   useEffect(() => {
-    if (closing) clearTimeout(hoverTimer.current);
+    if (closing) clearHoverTimer();
   }, [closing]);
 
   useLayoutEffect(() => { if (ref.current) placed(ref.current, before); }, [x, y, before]);
@@ -115,6 +145,8 @@ function MenuList({
   }, [items, closing, before]);
 
   const openSubmenu = (item: MenuItem, button: HTMLElement) => {
+    clearHoverTimer();
+    hoverState.current.guard = null;
     const rect = button.getBoundingClientRect();
     const { scale, width } = viewportBounds();
     const fits = rect.right / scale + 200 < width;
@@ -126,6 +158,22 @@ function MenuList({
     });
   };
 
+  const scheduleHover = (item: MenuItem, button: HTMLElement, fromMove: boolean) => {
+    if (closingRef.current) return;
+    if (fromMove && hoverTimer.current !== undefined) return;
+    if (fromMove) {
+      const wantsOpen = Boolean(item.children && !item.disabled);
+      if (wantsOpen ? open?.label === item.label : open === null) return;
+    }
+    clearHoverTimer();
+    hoverTimer.current = setTimeout(() => {
+      hoverTimer.current = undefined;
+      if (closingRef.current) return;
+      if (item.children && !item.disabled) openSubmenu(item, button);
+      else setOpen(null);
+    }, 100);
+  };
+
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (activeItem) return;
     const buttons = [...(ref.current?.querySelectorAll<HTMLElement>(":scope > button:not(:disabled)") ?? [])];
@@ -133,14 +181,17 @@ function MenuList({
     if (event.key === "Escape") {
       event.stopPropagation();
       event.preventDefault();
+      clearHoverTimer();
       if (onBack) onBack();
       else onClose("escape");
     } else if (event.key === "Tab") {
       event.preventDefault();
+      clearHoverTimer();
       onClose(event.shiftKey ? "shiftTab" : "tab");
     } else if (event.key === "ArrowLeft" && submenu) {
       event.preventDefault();
       event.stopPropagation();
+      clearHoverTimer();
       onBack?.();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -156,7 +207,8 @@ function MenuList({
     }
   };
 
-  const { scale } = viewportBounds();
+  const widthBounds = menuWidthBounds(minWidth);
+  const { scale } = widthBounds;
 
   return (
     <>
@@ -167,11 +219,17 @@ function MenuList({
         tabIndex={-1}
         aria-label={label}
         data-menu-root
-        style={{ left: x / scale, top: y / scale, transformOrigin: origin, ...(minWidth ? { minWidth } : {}) }}
+        style={{
+          left: x / scale,
+          top: y / scale,
+          transformOrigin: origin,
+          ...(widthBounds.maxWidth !== undefined ? { maxWidth: widthBounds.maxWidth } : {}),
+          ...(widthBounds.minWidth !== undefined ? { minWidth: widthBounds.minWidth } : {}),
+        }}
         data-origin={origin}
         onKeyDown={onKeyDown}
         onPointerLeave={() => {
-          clearTimeout(hoverTimer.current);
+          clearHoverTimer();
         }}
         {...closingProps(closing)}
       >
@@ -195,13 +253,29 @@ function MenuList({
               data-checked={item.keepOpen && item.selected ? "" : undefined}
               data-option-on={item.checkbox && item.selected ? "" : undefined}
               onPointerEnter={(event) => {
-                clearTimeout(hoverTimer.current);
-                if (closing) return;
-                const button = event.currentTarget;
-                hoverTimer.current = setTimeout(() => {
-                  if (item.children && !item.disabled) openSubmenu(item, button);
-                  else setOpen(null);
-                }, 100);
+                const hasCoords = Number.isFinite(event.clientX) && Number.isFinite(event.clientY);
+                const guard = hoverState.current.guard;
+                // Ignore synthesized pointerenter when dismissing a submenu uncovers the item under a stationary pointer.
+                if (guard) {
+                  if (!hasCoords || guard.x === null) {
+                    hoverState.current.guard = hasCoords ? { x: event.clientX, y: event.clientY } : guard;
+                    return;
+                  }
+                  if (event.clientX === guard.x && event.clientY === guard.y) return;
+                  hoverState.current.guard = null;
+                }
+                if (hasCoords) hoverState.current.lastPointer = { x: event.clientX, y: event.clientY };
+                scheduleHover(item, event.currentTarget, false);
+              }}
+              onPointerMove={(event) => {
+                const hasCoords = Number.isFinite(event.clientX) && Number.isFinite(event.clientY);
+                if (hasCoords) hoverState.current.lastPointer = { x: event.clientX, y: event.clientY };
+                const guard = hoverState.current.guard;
+                if (guard) {
+                  if (!hasCoords || (guard.x !== null && event.clientX === guard.x && event.clientY === guard.y)) return;
+                  hoverState.current.guard = null;
+                }
+                scheduleHover(item, event.currentTarget, true);
               }}
               onClick={(event) => {
                 if (item.children) {
@@ -217,7 +291,7 @@ function MenuList({
                 <span className="menu-lead">{item.selected ? <Check size={14} aria-hidden /> : null}</span>
               ) : null}
               {item.icon}
-              {item.content ?? <span>{item.label}</span>}
+              {item.content ?? <span className="menu-label">{item.label}</span>}
               {item.value ? <span className="menu-value">{item.value}</span> : null}
               {item.shortcut ? <kbd className="menu-shortcut">{item.shortcut}</kbd> : null}
               {(item.keepOpen || item.checkbox) && item.selected && !item.leadCheck ? <Check size={14} className="menu-check" aria-hidden /> : null}
@@ -237,9 +311,14 @@ function MenuList({
           items={activeItem.children}
           submenu
           closing={closing}
+          hoverState={hoverState}
           onClose={onClose}
           onBack={() => {
             const label = activeItem.label;
+            clearHoverTimer();
+            hoverState.current.guard = hoverState.current.lastPointer
+              ? { ...hoverState.current.lastPointer }
+              : { x: null, y: null };
             setOpen(null);
             ref.current?.querySelector<HTMLElement>(`[data-label="${CSS.escape(label)}"]`)?.focus();
           }}
@@ -384,10 +463,46 @@ export function Menu({
     if (!active || active === document.body || active.closest("[data-menu-root]")) focusReturn.restore();
   }, [closing, focusReturn]);
 
+  // One shared pointer/guard state and one capture listener pair protects all submenu levels together.
+  const hoverState = useRef<HoverState>({ lastPointer: null, guard: null });
+  useEffect(() => {
+    if (closing) return;
+    const onDocPointerMove = (event: PointerEvent) => {
+      if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
+      hoverState.current.lastPointer = { x: event.clientX, y: event.clientY };
+      const guard = hoverState.current.guard;
+      if (guard && (guard.x === null || event.clientX !== guard.x || event.clientY !== guard.y)) {
+        hoverState.current.guard = null;
+      }
+    };
+    const onDocPointerDown = (event: PointerEvent) => {
+      if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
+      hoverState.current.lastPointer = { x: event.clientX, y: event.clientY };
+    };
+    document.addEventListener("pointermove", onDocPointerMove, { capture: true, passive: true });
+    document.addEventListener("pointerdown", onDocPointerDown, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener("pointermove", onDocPointerMove, { capture: true });
+      document.removeEventListener("pointerdown", onDocPointerDown, { capture: true });
+    };
+  }, [closing]);
+
   // Chosen once, so a dialog opening or closing behind the menu doesn't remount it.
   const [host] = useState(menuHost);
   return createPortal(
-    <MenuList x={x + offset} y={y} origin={origin} label={label} heading={heading} footer={footer} items={items} closing={closing} minWidth={minWidth} onClose={dismiss} />,
+    <MenuList
+      x={x + offset}
+      y={y}
+      origin={origin}
+      label={label}
+      heading={heading}
+      footer={footer}
+      items={items}
+      closing={closing}
+      minWidth={minWidth}
+      hoverState={hoverState}
+      onClose={dismiss}
+    />,
     host,
   );
 }
