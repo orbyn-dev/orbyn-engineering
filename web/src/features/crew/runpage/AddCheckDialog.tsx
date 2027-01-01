@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import type { AddTaskCheckBody } from "../../../generated/AddTaskCheckBody";
 import type { CheckKind } from "../../../generated/CheckKind";
 import type { FlowRunAddedCheck } from "../../../generated/FlowRunAddedCheck";
@@ -8,6 +8,7 @@ import { Button, Field } from "../../../ui/controls";
 import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { flowApi } from "../flow/live/api";
 import { FieldValidationError, parseOptionalInt, revealFieldInDialogBody, type CheckFieldKey } from "./add-check/addCheckFocus";
+import { BUDGET_METRICS, BUDGET_METRIC_OPTIONS, CHECK_KINDS, IMPACT_OPTIONS, isNamedKind, isPageKind, isRunKind, type AuditImpact } from "./add-check/checkKindOptions";
 import "./runpage.css";
 
 interface Props {
@@ -16,50 +17,6 @@ interface Props {
   onSaved(check: FlowRunAddedCheck): void;
   onClose(): void;
 }
-
-const CHECK_KINDS: readonly { value: CheckKind; label: string }[] = [
-  { value: "command", label: "Command" },
-  { value: "test", label: "Test" },
-  { value: "lint", label: "Lint" },
-  { value: "typecheck", label: "Typecheck" },
-  { value: "custom_script", label: "Custom script" },
-  { value: "file_scope", label: "File scope" },
-  { value: "diff_size", label: "Diff size" },
-  { value: "schema", label: "Schema" },
-  { value: "http_probe", label: "HTTP probe" },
-  { value: "preview", label: "Preview" },
-  { value: "screenshot_only", label: "Screenshot only" },
-  { value: "accessibility_audit", label: "Accessibility audit" },
-  { value: "performance_budget", label: "Performance budget" },
-  { value: "visual_compare", label: "Visual compare" },
-  { value: "secret_scan", label: "Secret scan" },
-  { value: "licence_scan", label: "Licence scan" },
-  { value: "repo_required", label: "Repo required" },
-  { value: "manual", label: "Manual" },
-];
-
-const BUDGET_METRICS = ["total_bytes", "js_bytes", "dom_nodes", "lcp_ms"] as const;
-const BUDGET_METRIC_OPTIONS: readonly NativeSelectOption[] = BUDGET_METRICS.map((m) => ({
-  value: m,
-  label: m,
-}));
-type AuditImpact = "" | "minor" | "moderate" | "serious" | "critical";
-const IMPACT_OPTIONS: readonly NativeSelectOption[] = [
-  { value: "", label: "Serious (default)" },
-  { value: "minor", label: "Minor" },
-  { value: "moderate", label: "Moderate" },
-  { value: "serious", label: "Serious" },
-  { value: "critical", label: "Critical" },
-];
-
-const isRunKind = (kind: CheckKind): boolean =>
-  kind === "command" || kind === "test" || kind === "lint" || kind === "typecheck" || kind === "custom_script";
-
-const isPageKind = (kind: CheckKind): boolean =>
-  kind === "screenshot_only" || kind === "accessibility_audit";
-
-const isNamedKind = (kind: CheckKind): boolean =>
-  kind === "repo_required" || kind === "manual";
 
 /**
  * Single-confirmation modal to save a new persistent check definition on a closed task (`orbyn-designs#894`).
@@ -92,12 +49,22 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
   const [errorState, setErrorState] = useState<{ message: string; field: CheckFieldKey | null; attempt: number } | null>(null);
   const attemptRef = useRef(0);
   const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeTaskIdRef = useRef(taskId);
+  activeTaskIdRef.current = taskId;
   const restoreSaveFocusRef = useRef(false);
   const saveBtnRef = useRef<HTMLButtonElement | null>(null);
   const fieldRefs = useRef<Partial<Record<CheckFieldKey, HTMLInputElement | null>>>({});
   const errorId = useId();
   const error = errorState?.message ?? null;
   const invalidField = errorState?.field ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (errorState?.field) {
@@ -120,16 +87,38 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
     }
   }, [busy, errorState?.attempt, errorState?.field]);
 
-  const bindField = (key: CheckFieldKey, props: { id: string; "aria-describedby"?: string; "aria-invalid"?: boolean }, setter: (v: string) => void) => {
-    const invalid = invalidField === key;
+  const isLocked = (): boolean => submittingRef.current || busy;
+
+  const bindField = (key: CheckFieldKey | null, props: { id: string; "aria-describedby"?: string; "aria-invalid"?: boolean }, setter: (v: string) => void) => {
+    const invalid = key !== null && invalidField === key;
     return {
       ...props,
-      ref: (el: HTMLInputElement | null) => { fieldRefs.current[key] = el; },
+      ref: key ? (el: HTMLInputElement | null) => { fieldRefs.current[key] = el; } : undefined,
+      // Lock text inputs via readOnly while saving so pending edits cannot be discarded and deliberate focus stays valid.
+      readOnly: busy,
       "aria-invalid": invalid ? true : undefined,
       "aria-describedby": invalid ? [props["aria-describedby"], errorId].filter(Boolean).join(" ") : props["aria-describedby"],
-      onChange: (event: ChangeEvent<HTMLInputElement>) => { setter(event.target.value); setErrorState((prev) => (prev && prev.field === key ? { ...prev, field: null } : prev)); },
+      onChange: (event: ChangeEvent<HTMLInputElement>) => {
+        if (isLocked()) return;
+        setter(event.target.value);
+        if (key) setErrorState((prev) => (prev && prev.field === key ? { ...prev, field: null } : prev));
+      },
     };
   };
+
+  const bindSelect = <T extends string>(
+    props: { id: string; "aria-describedby"?: string; "aria-invalid"?: boolean },
+    options: readonly NativeSelectOption[],
+    value: T,
+    onPick: (next: T) => void,
+  ) => ({
+    ...props,
+    options,
+    value,
+    ariaDisabled: busy,
+    "aria-busy": busy || undefined,
+    onChange: (next: string) => { if (!isLocked()) onPick(next as T); },
+  });
 
   const buildParams = (): AddTaskCheckBody["params"] => {
     if (isRunKind(kind)) {
@@ -249,18 +238,29 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
       does_not_prove: doesNotProve.trim() !== "" ? doesNotProve.trim() : null,
       params,
     };
+    const requestTaskId = taskId;
     submittingRef.current = true;
     setBusy(true);
     setErrorState(null);
     try {
-      const saved = await flowApi.addTaskCheck(taskId, body);
-      onSaved(saved);
+      const saved = await flowApi.addTaskCheck(requestTaskId, body);
+      if (!mountedRef.current) return;
+      if (activeTaskIdRef.current === requestTaskId) onSaved(saved);
+      else { submittingRef.current = false; setBusy(false); }
     } catch (failure) {
-      restoreSaveFocusRef.current = true;
-      failValidation(null, toFailure(failure).message);
+      if (!mountedRef.current) return;
+      if (activeTaskIdRef.current === requestTaskId) {
+        restoreSaveFocusRef.current = true;
+        failValidation(null, toFailure(failure).message);
+      }
       setBusy(false);
       submittingRef.current = false;
     }
+  };
+
+  const handleClose = () => {
+    if (isLocked()) return;
+    onClose();
   };
 
   return (
@@ -268,7 +268,7 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
       title={title}
       className="rp-dialog"
       busy={busy}
-      onClose={onClose}
+      onClose={handleClose}
       footer={
         <>
           {error ? (
@@ -276,7 +276,7 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
               {error}
             </p>
           ) : null}
-          <Button onClick={onClose} disabled={busy}>
+          <Button onClick={handleClose} disabled={busy}>
             Cancel
           </Button>
           <Button ref={saveBtnRef} tone="primary" busy={busy} onClick={() => void submit()}>
@@ -300,14 +300,11 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
         <Field label="Check kind">
           {(props) => (
             <NativeSelect
-              {...props}
-              options={CHECK_KINDS}
-              value={kind}
-              onChange={(value) => {
-                setKind(value as CheckKind);
+              {...bindSelect(props, CHECK_KINDS, kind, (next) => {
+                setKind(next);
                 restoreSaveFocusRef.current = false;
                 setErrorState(null);
-              }}
+              })}
             />
           )}
         </Field>
@@ -463,14 +460,7 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             </Field>
             {kind === "accessibility_audit" ? (
               <Field label="Minimum impact">
-                {(props) => (
-                  <NativeSelect
-                    {...props}
-                    options={IMPACT_OPTIONS}
-                    value={impact}
-                    onChange={(value) => setImpact(value as AuditImpact)}
-                  />
-                )}
+                {(props) => <NativeSelect {...bindSelect(props, IMPACT_OPTIONS, impact, setImpact)} />}
               </Field>
             ) : null}
           </>
@@ -481,7 +471,11 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             <input
               type="checkbox"
               checked={screenshot}
-              onChange={(event) => setScreenshot(event.target.checked)}
+              disabled={busy}
+              onChange={(event) => {
+                if (isLocked()) return;
+                setScreenshot(event.target.checked);
+              }}
             />
             Capture screenshot
           </label>
@@ -527,14 +521,7 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
         {kind === "performance_budget" ? (
           <div className="rp-add-check-row">
             <Field label="Metric">
-              {(props) => (
-                <NativeSelect
-                  {...props}
-                  options={BUDGET_METRIC_OPTIONS}
-                  value={metric}
-                  onChange={(value) => setMetric(value as (typeof BUDGET_METRICS)[number])}
-                />
-              )}
+              {(props) => <NativeSelect {...bindSelect(props, BUDGET_METRIC_OPTIONS, metric, setMetric)} />}
             </Field>
             <Field label="Max value">
               {(props) => (
@@ -552,24 +539,10 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
         {isNamedKind(kind) ? (
           <div className="rp-add-check-row">
             <Field label="Check name (optional)">
-              {(props) => (
-                <input
-                  {...props}
-                  type="text"
-                  value={namedName}
-                  onChange={(event) => setNamedName(event.target.value)}
-                />
-              )}
+              {(props) => <input {...bindField(null, props, setNamedName)} type="text" value={namedName} />}
             </Field>
             <Field label="Note (optional)">
-              {(props) => (
-                <input
-                  {...props}
-                  type="text"
-                  value={namedNote}
-                  onChange={(event) => setNamedNote(event.target.value)}
-                />
-              )}
+              {(props) => <input {...bindField(null, props, setNamedNote)} type="text" value={namedNote} />}
             </Field>
           </div>
         ) : null}
@@ -580,13 +553,7 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
 
         <Field label="What does it not prove? (optional)">
           {(props) => (
-            <input
-              {...props}
-              type="text"
-              value={doesNotProve}
-              placeholder="Optional scope limitation"
-              onChange={(event) => setDoesNotProve(event.target.value)}
-            />
+            <input {...bindField(null, props, setDoesNotProve)} type="text" value={doesNotProve} placeholder="Optional scope limitation" />
           )}
         </Field>
 
