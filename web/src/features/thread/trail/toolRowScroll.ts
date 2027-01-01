@@ -3,6 +3,20 @@ import { viewportBounds } from "../../../ui/usePopover";
 /** Dispatched on a scroller when `revealToolRow` adjusts its `scrollTop` for keyboard/sheet return focus. */
 export const TRANSCRIPT_REVEAL_SCROLL_EVENT = "orbyn:transcript-reveal-scroll";
 
+/** Visual-to-local scale factor for a scroller under CSS `zoom`, avoiding border/rounding drift. */
+export function scrollerScale(element: HTMLElement | null, cssScale = viewportBounds().scale): number {
+  if (!element) return cssScale;
+  const boxHeight = element.offsetHeight > 0 ? element.offsetHeight : element.clientHeight;
+  if (boxHeight <= 0) return cssScale;
+  const rectHeight = element.getBoundingClientRect().height;
+  if (rectHeight <= 0) return cssScale;
+  const cssDiff = Math.abs(rectHeight - boxHeight * cssScale);
+  const unscaledDiff = Math.abs(rectHeight - boxHeight);
+  if (cssDiff <= Math.max(1, cssScale) && cssDiff <= unscaledDiff) return cssScale;
+  if (unscaledDiff <= 1) return 1;
+  return rectHeight / boxHeight;
+}
+
 const TOP_CLEARANCE_PX = 8;
 const BOTTOM_CLEARANCE_PX = 12;
 const JUMP_CLEARANCE_PX = 12;
@@ -35,7 +49,7 @@ function unobstructedVerticalBounds(
   const isRoot = scroller === document.documentElement || scroller === document.scrollingElement;
   const sRect = scroller.getBoundingClientRect();
   if (!isRoot && sRect.height <= 0) return null;
-  const pxScale = !isRoot && scroller.clientHeight > 0 ? sRect.height / scroller.clientHeight : scale;
+  const pxScale = isRoot ? scale : scrollerScale(scroller, scale);
   const vv = window.visualViewport;
   const vpTop = Math.max(0, vv?.offsetTop ?? 0);
   const vpBottom = Math.min(window.innerHeight, vpTop + (vv?.height ?? window.innerHeight));
@@ -84,16 +98,19 @@ function unobstructedVerticalBounds(
   return { top, bottom, pxScale };
 }
 
-function verticalOverflow(row: HTMLElement, bounds: { top: number; bottom: number }): number {
+function verticalOverflow(
+  row: HTMLElement,
+  bounds: { top: number; bottom: number; pxScale: number },
+): { delta: number; tight: boolean } {
   const rect = row.getBoundingClientRect();
-  if (rect.height <= 0) return 0;
+  if (rect.height <= 0) return { delta: 0, tight: false };
   if (bounds.bottom <= bounds.top || rect.height > bounds.bottom - bounds.top) {
     const delta = rect.top - bounds.top;
-    return Math.abs(delta) > TOLERANCE_PX ? delta : 0;
+    return { delta: Math.abs(delta) > Math.max(TOLERANCE_PX, bounds.pxScale * 0.5) ? delta : 0, tight: true };
   }
-  if (rect.top < bounds.top - TOLERANCE_PX) return rect.top - bounds.top;
-  if (rect.bottom > bounds.bottom + TOLERANCE_PX) return rect.bottom - bounds.bottom;
-  return 0;
+  if (rect.top < bounds.top - TOLERANCE_PX) return { delta: rect.top - bounds.top, tight: false };
+  if (rect.bottom > bounds.bottom + TOLERANCE_PX) return { delta: rect.bottom - bounds.bottom, tight: false };
+  return { delta: 0, tight: false };
 }
 
 /**
@@ -108,11 +125,14 @@ export function revealToolRow(row: HTMLElement): boolean {
   for (const scroller of scrollableAncestors(row)) {
     const bounds = unobstructedVerticalBounds(scroller, row, scale);
     if (!bounds) continue;
-    const deltaVisual = verticalOverflow(row, bounds);
+    const { delta: deltaVisual, tight } = verticalOverflow(row, bounds);
     if (deltaVisual === 0) continue;
+    const before = scroller.scrollTop;
     const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const nextTop = Math.min(maxTop, Math.max(0, scroller.scrollTop + deltaVisual / bounds.pxScale));
-    if (Math.abs(nextTop - scroller.scrollTop) > TOLERANCE_PX) {
+    const rawTop = before + deltaVisual / bounds.pxScale;
+    const rounded = tight ? Math.round(rawTop) : deltaVisual < 0 ? Math.floor(rawTop) : Math.ceil(rawTop);
+    const nextTop = Math.min(maxTop, Math.max(0, rounded));
+    if (Math.abs(nextTop - before) * bounds.pxScale > TOLERANCE_PX) {
       scroller.scrollTop = nextTop;
       scroller.dispatchEvent(new CustomEvent(TRANSCRIPT_REVEAL_SCROLL_EVENT));
       moved = true;
