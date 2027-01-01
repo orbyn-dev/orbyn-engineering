@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode, type RefObject } from "react";
+import { ApiFailure } from "../../../api/client";
 import { revealFocusedElement, useRevealTracker } from "./reveal/revealFocusTarget";
 import { getCrewSettings, getProjectCrewProfile } from "../home/crewChannelApi";
 import type { AlwaysOnObservationKind } from "../../../generated/AlwaysOnObservationKind";
@@ -10,6 +11,7 @@ import type { CrewFeatureHealth } from "../../../generated/CrewFeatureHealth";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { CrewRealityProject } from "../../../generated/CrewRealityProject";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
+import type { CrewWorkerCheckpoint } from "../../../generated/CrewWorkerCheckpoint";
 import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState";
 import type { ActivityRunRow } from "../home/continuity/activityRunRowsModel";
 import type { ProofRow } from "../home/proof/proofRowsModel";
@@ -27,7 +29,8 @@ import { WorkspacesRecord } from "./WorkspacesRecord";
 import { BugImmunityPanel, FutureStateRehearsalPanel, IntentDebuggerPanel } from "./futures";
 import "./nextgen.css";
 
-type Write = (action: () => Promise<unknown>, errorMessage?: string) => Promise<boolean>;
+type WriteOptions<T, R> = { throwOnError?: boolean; apply?: (result: R, current: T) => T };
+type Write<T = unknown> = <R>(action: () => Promise<R>, errorMessage?: string, options?: WriteOptions<T, R>) => Promise<boolean>;
 export type RecordDestination = "while-away" | "continuity" | "workspace" | "always-on" | "compare" | "feature-health";
 const DESTINATION_TITLES: Record<RecordDestination, string> = {
   "while-away": "Return briefing", continuity: "Continuity", workspace: "Workspace access",
@@ -40,7 +43,7 @@ const OBSERVATION_KIND_LABELS: Record<AlwaysOnObservationKind, string> = {
 const SCOPE_LABELS = { read: "Read", write: "Write", deploy_preview: "Deploy preview" } as const;
 
 interface RecordView<T> {
-  data: T | null; error: boolean; writeError: string | null; busy: boolean; write: Write; retry: () => void;
+  data: T | null; error: boolean; writeError: string | null; busy: boolean; writing: boolean; write: Write<T>; retry: () => void;
 }
 
 function useRecord<T extends { projectId: string }>(projectId: string, load: (project: string, signal: AbortSignal) => Promise<T>): RecordView<T> {
@@ -49,23 +52,53 @@ function useRecord<T extends { projectId: string }>(projectId: string, load: (pr
   const [writeError, setWriteError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [pending, setPending] = useState(0);
-  useEffect(() => { setData(null); setError(false); setWriteError(null); }, [projectId]);
+  const [loading, setLoading] = useState(true);
+  const epochRef = useRef(0);
+  const writeLockRef = useRef(false);
+  const loadingRef = useRef(true);
+  useEffect(() => {
+    epochRef.current += 1;
+    setData(null); setError(false); setWriteError(null); setPending(0); setLoading(true);
+    writeLockRef.current = false; loadingRef.current = true;
+    return () => { epochRef.current += 1; };
+  }, [projectId]);
   useEffect(() => {
     const controller = new AbortController();
+    const loadEpoch = epochRef.current;
+    loadingRef.current = true; setLoading(true);
     void load(projectId, controller.signal).then((value) => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || epochRef.current !== loadEpoch) return;
       if (value.projectId !== projectId) throw new Error("Wrong project");
-      setData(value); setError(false);
-    }).catch(() => { if (!controller.signal.aborted) { setData(null); setError(true); } });
+      loadingRef.current = false; setData(value); setError(false); setLoading(false);
+    }).catch(() => {
+      if (!controller.signal.aborted && epochRef.current === loadEpoch) { loadingRef.current = false; setData(null); setError(true); setLoading(false); }
+    });
     return () => controller.abort();
   }, [projectId, load, version]);
-  const write: Write = (action, errorMessage = "") => {
-    setPending((count) => count + 1);
-    return action().then(() => { setWriteError(null); setVersion((count) => count + 1); return true; }, () => { setWriteError(errorMessage); return false; })
-      .finally(() => { setPending((count) => count - 1); });
+  const write: Write<T> = (action, errorMessage = "", options) => {
+    if (writeLockRef.current || loadingRef.current) {
+      return options?.throwOnError ? Promise.reject(new ApiFailure("write_locked", errorMessage || "Record is refreshing.", 0)) : Promise.resolve(false);
+    }
+    const writeEpoch = epochRef.current;
+    writeLockRef.current = true; setPending((count) => count + 1);
+    return Promise.resolve().then(action).then((result) => {
+      if (epochRef.current !== writeEpoch) return false;
+      if (options?.apply) setData((current) => (current && epochRef.current === writeEpoch ? options.apply!(result, current) : current));
+      setWriteError(null); loadingRef.current = true; setLoading(true); setVersion((count) => count + 1);
+      return true;
+    }, () => {
+      if (epochRef.current !== writeEpoch) return false;
+      if (options?.throwOnError) throw new ApiFailure("write_failed", errorMessage || "Request failed.", 0);
+      setWriteError(errorMessage);
+      return false;
+    }).finally(() => {
+      if (epochRef.current === writeEpoch) { writeLockRef.current = false; setPending((count) => Math.max(0, count - 1)); }
+    });
   };
-  const retry = useCallback(() => { setError(false); setWriteError(null); setVersion((count) => count + 1); }, []);
-  return { data: data && data.projectId === projectId ? data : null, error, writeError, busy: pending > 0, write, retry };
+  const retry = useCallback(() => {
+    loadingRef.current = true; setError(false); setWriteError(null); setLoading(true); setVersion((count) => count + 1);
+  }, []);
+  return { data: data && data.projectId === projectId ? data : null, error, writeError, busy: pending > 0 || loading, writing: pending > 0, write, retry };
 }
 
 function Receipt({ id, label, tone, mark, summary, meta, state = "ready", actions, writeError, onRetry }: {
@@ -112,6 +145,21 @@ async function resolveFallbackBotId(projectId: string, policy?: CrewFallbackPoli
 }
 
 type ContinuityRecord = CrewContinuityState & { botIds: string[] };
+function applyCheckpointResult(
+  result: unknown,
+  checkpointId: string,
+  fallbackStatus: CrewWorkerCheckpoint["status"],
+  state: ContinuityRecord,
+): ContinuityRecord {
+  const updated = result && typeof result === "object" ? (result as Partial<CrewWorkerCheckpoint>) : null;
+  const nextStatus = updated && typeof updated.status === "string" ? updated.status : fallbackStatus;
+  return {
+    ...state,
+    checkpoints: state.checkpoints.map((cp) =>
+      cp.id === checkpointId ? { ...cp, ...updated, status: nextStatus } : cp,
+    ),
+  };
+}
 async function loadContinuity(projectId: string, signal: AbortSignal): Promise<ContinuityRecord> {
   const state = await crewNextGenApi(projectId).getContinuity(signal);
   const roster = await getProjectCrewProfile(projectId, signal)
@@ -194,7 +242,7 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
           const tone = !alert ? "good" : holds.length && !paused ? "bad" : "wait";
           const mark = !alert ? "✓" : paused ? "⏸" : "!";
           return <Receipt id="continuity" label="Continuity" tone={tone} mark={mark} state={alert ? "ready" : "empty"} summary={summary} meta={paused ? `${mode} · Pause for owner` : mode} writeError={view.writeError} onRetry={view.retry}
-            actions={<>{paused ? <button type="button" className="cng-rec-act primary" disabled={view.busy} onClick={() => void view.write(() => api.resumeCheckpoint(paused.id), "Could not resume checkpoint.")}>Resume</button> : null}
+            actions={<>{paused ? <button type="button" className="cng-rec-act primary" disabled={view.busy} onClick={() => void view.write(() => api.resumeCheckpoint(paused.id), "Could not resume checkpoint.", { apply: (result, current) => applyCheckpointResult(result, paused.id, "resumed", current) })}>Resume</button> : null}
               <button type="button" className="cng-rec-act" aria-label="Open Continuity detail" {...opener("continuity")}>Open</button></>} />;
         }} />
         <RecordSlot onReady={handleOpenerReady} view={workspace} id="workspace" label="Workspace access" render={(state, view) => {
@@ -212,14 +260,14 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
           const first = openObservations[0];
           const leases = state.runnerLeases.length;
           const leaseCount = `${leases} ${leases === 1 ? "active runner" : "active runners"}`;
-          const summary = view.busy && first
+          const summary = view.writing && first
             ? `${OBSERVATION_KIND_LABELS[first.kind]} open · ${leaseCount}`
             : `${openObservations.length} open ${openObservations.length === 1 ? "observation" : "observations"} · ${leaseCount}`;
           const urgent = first?.kind === "ci_failure" || first?.kind === "perf_regression";
           const tone = !first ? "good" : urgent ? "bad" : "blue";
           const mark = !first ? "✓" : urgent ? "!" : "●";
-          return <Receipt id="always-on" label="Always-On" tone={tone} mark={mark} state={view.busy ? "busy" : first ? "ready" : "empty"} summary={summary} meta={first ? `${OBSERVATION_KIND_LABELS[first.kind]} at ${first.revision}` : undefined} writeError={view.writeError} onRetry={view.retry}
-            actions={<><button type="button" className="cng-rec-act" disabled={view.busy || !first} onClick={() => { if (first) void view.write(() => api.dismissObservation(first.id), "Could not dismiss observation."); }}>{view.busy ? "Dismissing…" : "Dismiss"}</button>
+          return <Receipt id="always-on" label="Always-On" tone={tone} mark={mark} state={view.writing ? "busy" : first ? "ready" : "empty"} summary={summary} meta={first ? `${OBSERVATION_KIND_LABELS[first.kind]} at ${first.revision}` : undefined} writeError={view.writeError} onRetry={view.retry}
+            actions={<><button type="button" className="cng-rec-act" disabled={view.busy || !first} onClick={() => { if (first) void view.write(() => api.dismissObservation(first.id), "Could not dismiss observation."); }}>{view.writing ? "Dismissing…" : "Dismiss"}</button>
               <button type="button" className="cng-rec-act" aria-label="Open Always-On detail" {...opener("always-on")}>Open</button></>} />;
         }} />
         <RecordSlot onReady={handleOpenerReady} view={compare} id="compare" label="Compare evidence" render={(data, view) => {
@@ -278,7 +326,7 @@ function DestinationRecord<T extends { projectId: string }>({ projectId, load, n
   projectId: string; load: (project: string, signal: AbortSignal) => Promise<T>; name: string;
   retryFallbackRef?: RefObject<HTMLElement | null>;
   onSettled?: () => void;
-  children: (data: T, write: Write, busy: boolean) => ReactNode;
+  children: (data: T, write: Write<T>, busy: boolean) => ReactNode;
 }): JSX.Element {
   const { data, error, writeError, busy, write, retry } = useRecord<T>(projectId, load);
   const errorRetryRef = useRef<HTMLButtonElement>(null);
@@ -474,8 +522,16 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
                 const botId = selectedBot ?? await resolveFallbackBotId(projectId, policy);
                 await api.setFallbackPolicy({ botId, mode, orderedTargets: policy?.orderedTargets ?? [], requireCapabilityParity: policy?.requireCapabilityParity ?? true });
               }, "Could not save fallback policy.")}
-              onResumeCheckpoint={(checkpoint) => write(() => api.resumeCheckpoint(checkpoint.id), "Could not resume checkpoint.")}
-              onAbandonCheckpoint={(checkpoint) => write(() => api.abandonCheckpoint(checkpoint.id), "Could not abandon checkpoint.")}
+              onResumeCheckpoint={(checkpoint) => write(
+                () => api.resumeCheckpoint(checkpoint.id),
+                "Could not resume checkpoint.",
+                { apply: (result, current) => applyCheckpointResult(result, checkpoint.id, "resumed", current) },
+              )}
+              onAbandonCheckpoint={(checkpoint) => write(
+                () => api.abandonCheckpoint(checkpoint.id),
+                "Could not abandon checkpoint.",
+                { throwOnError: true, apply: (result, current) => applyCheckpointResult(result, checkpoint.id, "abandoned", current) },
+              )}
               onClearHold={(hold) => write(() => api.clearProviderHold(hold.id), "Could not clear provider hold.")} />}
           </DestinationRecord>
         ) : destination === "workspace" ? (
