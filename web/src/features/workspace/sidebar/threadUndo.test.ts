@@ -38,4 +38,28 @@ describe("thread undo", () => {
     vi.advanceTimersByTime(UNDO_MS);
     expect(useUndoNotice.getState().notice).toBeNull();
   });
+
+  it("supersedes the prior discard on consecutive single-slot draft discards", async () => {
+    const first = vi.fn(() => Promise.resolve());
+    const second = vi.fn(() => Promise.resolve());
+    pushUndo("Discarded", first);
+    pushUndo("Discarded", second);
+    expect(useUndoNotice.getState().notice).toEqual({ action: "Discarded", count: 1 });
+    await undoLatest();
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledOnce();
+    expect(useUndoNotice.getState().notice).toBeNull();
+  });
+
+  it("keeps grouping multi-item archived actions together", async () => {
+    const first = vi.fn(() => Promise.resolve());
+    const second = vi.fn(() => Promise.resolve());
+    pushUndo("Archived", first);
+    pushUndo("Archived", second);
+    expect(useUndoNotice.getState().notice).toEqual({ action: "Archived", count: 2 });
+    await undoLatest();
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+    expect(useUndoNotice.getState().notice).toBeNull();
+  });
 });

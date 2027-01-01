@@ -277,3 +277,73 @@ it("includes snapshot-only drafts and restores the exact project, checkout and c
   expect(screen.getByRole("link")).toHaveAttribute("href", "#/new/p1");
   expect(useDraftStore.getState()).toMatchObject({ snapShots: [shot], reuseWorktree: "feature" });
 });
+
+describe("DraftUndoAudit", () => {
+  it("recovers the latest of two consecutive draft discards with its own attachment and project", async () => {
+    await act(async () => {
+      await undoLatest();
+    });
+    useUi.setState({ drafts: {}, draftProject: null, toasts: [] });
+    useDraftStore.setState(useDraftStore.getInitialState(), true);
+    const first = new File(["one"], "first.txt");
+    const second = new File(["two"], "second.txt");
+    render(<DraftRow route={{ name: "thread", id: "test" }} />);
+
+    for (const [text, file, projectId] of [
+      ["first", first, "p1"],
+      ["second", second, "p2"],
+    ] as const) {
+      act(() => {
+        useUi.setState({ drafts: { [DRAFT_KEY]: text }, draftProject: projectId });
+        useDraftStore.setState({ files: [file] });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+      expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
+      expect(useDraftStore.getState().files).toEqual([]);
+      expect(useUndoNotice.getState().notice).toEqual({ action: "Discarded", count: 1 });
+    }
+
+    await act(async () => {
+      await undoLatest();
+    });
+    expect(useUi.getState().drafts[DRAFT_KEY]).toBe("second");
+    expect(useUi.getState().draftProject).toBe("p2");
+    expect(useDraftStore.getState().files).toEqual([second]);
+    expect(useUi.getState().toasts).toEqual([]);
+    expect(useUndoNotice.getState().notice).toBeNull();
+  });
+
+  it("preserves a genuinely newer open draft after two consecutive discards", async () => {
+    await act(async () => {
+      await undoLatest();
+    });
+    useUi.setState({ drafts: {}, draftProject: null, toasts: [] });
+    useDraftStore.setState(useDraftStore.getInitialState(), true);
+    const newer = new File(["three"], "third.txt");
+    render(<DraftRow route={{ name: "thread", id: "test" }} />);
+
+    for (const [text, file] of [
+      ["first", new File(["one"], "first.txt")],
+      ["second", new File(["two"], "second.txt")],
+    ] as const) {
+      act(() => {
+        useUi.setState({ drafts: { [DRAFT_KEY]: text }, draftProject: "p1" });
+        useDraftStore.setState({ files: [file] });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    }
+
+    act(() => {
+      useUi.setState({ drafts: { [DRAFT_KEY]: "third" }, draftProject: "p3" });
+      useDraftStore.setState({ files: [newer] });
+    });
+
+    await act(async () => {
+      await undoLatest();
+    });
+    expect(useUi.getState().drafts[DRAFT_KEY]).toBe("third");
+    expect(useUi.getState().draftProject).toBe("p3");
+    expect(useDraftStore.getState().files).toEqual([newer]);
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("A newer draft is open. It was left unchanged.");
+  });
+});
