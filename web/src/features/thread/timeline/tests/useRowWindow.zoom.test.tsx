@@ -2,16 +2,16 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useThreadLogs } from "../../../product/state/threadLogs";
-import { emptyLog } from "../../../product/timeline/projection";
-import type { TimelineEntry } from "../../../product/timeline/timeline";
-import type { MessageItem, ThreadItem, ToolItem } from "../../../product/timeline/types";
-import { setViewportWidth } from "../../../test-support";
-import { forgetOpenState } from "../../../ui/openState";
-import { Transcript } from "../Transcript";
-import { revealToolRow, scrollerScale, TRANSCRIPT_REVEAL_SCROLL_EVENT } from "../trail/toolRowScroll";
-import { useRowWindow } from "./useRowWindow";
-import { ROW_GAP } from "./windowing";
+import { useThreadLogs } from "../../../../product/state/threadLogs";
+import { emptyLog } from "../../../../product/timeline/projection";
+import type { TimelineEntry } from "../../../../product/timeline/timeline";
+import type { MessageItem, ThreadItem, ToolItem } from "../../../../product/timeline/types";
+import { setViewportWidth } from "../../../../test-support";
+import { forgetOpenState } from "../../../../ui/openState";
+import { Transcript } from "../../Transcript";
+import { revealToolRow, scrollerScale, TRANSCRIPT_REVEAL_SCROLL_EVENT } from "../../trail/toolRowScroll";
+import { useRowWindow } from "../useRowWindow";
+import { ROW_GAP } from "../windowing";
 
 const BASE = Date.parse("2026-11-08T10:00:00.000Z");
 const at = (ms: number) => new Date(BASE + ms).toISOString();
