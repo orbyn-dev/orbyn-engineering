@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import * as fixtures from "../../../../mock/fixtures";
-import { ApiFailure } from "../../../api/client";
-import { useConnection } from "../../../product/state/connection";
-import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
-import * as settingsApi from "../api";
-import { ScheduledTasksPage } from "./ScheduledTasks";
+import * as fixtures from "../../../../../mock/fixtures";
+import { ApiFailure } from "../../../../api/client";
+import { useConnection } from "../../../../product/state/connection";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import * as settingsApi from "../../api";
+import { ScheduledTasksPage } from "../ScheduledTasks";
 
 afterEach(() => {
   vi.restoreAllMocks();
