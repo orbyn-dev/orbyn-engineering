@@ -7,10 +7,23 @@ import type { PullRequest } from "../../../api/types";
 export interface PullRepo {
   /** The `repo_id` its reads and writes carry; absent for the primary repository, which sends no parameter. */
   id?: string;
+  /** The repository's own `repo_id` (present on multi-repository entries, including position 0). */
+  repoId?: string;
+  /** Project-scoped PR `repo` param (`undefined` when `repo_id === projectId`, explicit otherwise including position 0). */
+  detailRepoId?: string;
   /** The repository's name, drawn on its rows only when the thread works in more than one repository. */
   name?: string;
-  /** The thread's primary repository: no `repo_id` is sent for it. */
+  /** The thread's primary repository (`repos[0]`, position 0): no `repo_id` is sent for it. */
   primary: boolean;
+}
+
+/** The `repo` param for project-scoped PR routes: omits `projectId`, keeps any other repo including position-0 `A`. */
+export function projectPullRepoId(
+  repo: { id?: string; repoId?: string },
+  projectId: string,
+): string | undefined {
+  const logical = repo.repoId ?? repo.id;
+  return logical && logical !== projectId ? logical : undefined;
 }
 
 /** One linked pull request with the repository it belongs to. */

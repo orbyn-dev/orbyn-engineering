@@ -184,3 +184,71 @@ it("the branch picker of the primary repository sends no repo_id", async () => {
   expect(create).toHaveBeenCalledExactlyOnceWith("t", "feat/new");
   expect(swap).not.toHaveBeenCalled();
 });
+
+const routingCases = ["ABP", "AB", "PA"].flatMap((order) => ["default", ...order].map((pick) => ({ order, pick })));
+
+it.each(routingCases)("UX-833 GitActions target agrees with displayed repo for $order/$pick", async ({ order, pick }) => {
+  const user = userEvent.setup();
+  const threadId = `ux833-${order}-${pick}`;
+  const scopedThread: Thread = { ...thread, id: threadId, project_id: "P" };
+  const rows: ThreadRepo[] = Array.from(order, (id) => ({
+    repo_id: id, name: `Repo ${id}`, branch: `task/${id}`, added: 0, deleted: 0, trusted: true,
+  }));
+  useWorkspace.setState({ threads: { [threadId]: scopedThread as never } });
+  setReposApi(createReposMock({ threads: { [threadId]: rows } }));
+  const { branches, action } = spies();
+  try {
+    render(<GitActions thread={scopedThread} />);
+    const chooserEl = await screen.findByRole("button", { name: /^Repository: Repo / });
+    if (pick !== "default") await pickRepo(user, chooserEl.getAttribute("aria-label")!.replace("Repository: ", ""), `Repo ${pick}`);
+    const displayed = rows.find((row) => chooserEl.getAttribute("aria-label") === `Repository: ${row.name}`)!;
+    await user.click(screen.getByRole("button", { name: `Git: ${displayed.branch}` }));
+    const commit = await screen.findByRole("menuitem", { name: "Commit" });
+    await waitFor(() => expect(commit).toBeEnabled());
+    await user.click(commit);
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(`Acts on ${displayed.name} only.`)).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Commit" }));
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    const [, body] = action.mock.calls[0]!;
+    const resolve = (id?: string) => id ?? rows[0]!.repo_id;
+    expect(body.repo_id).toBe(rows[0]!.repo_id === displayed.repo_id ? undefined : displayed.repo_id);
+    expect(resolve(body.repo_id)).toBe(displayed.repo_id);
+    expect([...new Set(branches.mock.calls.map((call) => resolve(call[2])))]).toEqual([displayed.repo_id]);
+  } finally {
+    chooseRepo(threadId, null);
+  }
+});
+
+it("UX-833 verifies forge identity on A (not P) for position-0 A push and switches branch on P explicitly in A,B,P", async () => {
+  const user = userEvent.setup();
+  const abpThread: Thread = { ...thread, id: "t-abp", project_id: "P" };
+  const abp: ThreadRepo[] = ["A", "B", "P"].map((id) => ({
+    repo_id: id, name: `Repo ${id}`, branch: `task/${id}`, added: 0, deleted: 0, trusted: true,
+  }));
+  useWorkspace.setState({ threads: { "t-abp": abpThread as never } });
+  setReposApi(createReposMock({ threads: { "t-abp": abp } }));
+  const identity = vi.spyOn(api, "projectForgeIdentity").mockResolvedValue({ ...readyIdentity, repository: "team/a" });
+  const { branches, action, swap } = spies();
+  branches.mockResolvedValue([{ name: "task/p", current: true, remote: false }, { name: "main", current: false, remote: false }] as never);
+  try {
+    render(<><GitActions thread={abpThread} /><BranchRow thread={abpThread} branch="task/a" /></>);
+    await user.click(await screen.findByRole("button", { name: "Git: task/A" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Push" }));
+    const pushBtn = within(await screen.findByRole("dialog")).getByRole("button", { name: "Push" });
+    await waitFor(() => expect(pushBtn).toBeEnabled());
+    expect(identity).toHaveBeenCalledWith("P", "A", expect.any(AbortSignal));
+    await user.click(pushBtn);
+    await waitFor(() => expect(action).toHaveBeenCalledWith("t-abp", { push: true }));
+    await user.click(await screen.findByRole("button", { name: "Close" }));
+    await user.click(await screen.findByRole("button", { name: "Branch task/A" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(await dialog.findByRole("button", { name: "Repository: Repo A" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Repo P" }));
+    await waitFor(() => expect(branches.mock.calls.some((call) => call[2] === "P")).toBe(true));
+    await user.click(await dialog.findByRole("button", { name: /^main/ }));
+    expect(swap).toHaveBeenCalledExactlyOnceWith("t-abp", "main", "P");
+  } finally {
+    chooseRepo("t-abp", null);
+  }
+});

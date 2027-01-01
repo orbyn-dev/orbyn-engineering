@@ -38,15 +38,17 @@ function Phase({ phase }: { phase: GitPhase }) {
   );
 }
 
-/** `repo` names the repository a multi-repository thread acts on: `id` is the `repo_id` to send, `undefined` for the primary. Left out for any other thread. */
-export function GitActionDialog({ thread, plan, repo, checkoutBranch, initialTitle = "", onClose }: { thread: Thread; plan: Plan; checkoutBranch?: string | null; repo?: { id: string | undefined; name: string }; /** The pull request title the field starts with, when the page that opened the dialog already drafted one. */ initialTitle?: string; onClose(): void }) {
+/** `repo` names the repository a multi-repository thread acts on: `id` is the thread wire `repo_id` (`undefined` for position 0), and `repoId` is its logical `repo_id` for project-scoped identity checks. Left out for any ordinary thread. */
+export function GitActionDialog({ thread, plan, repo, checkoutBranch, initialTitle = "", onClose }: { thread: Thread; plan: Plan; checkoutBranch?: string | null; repo?: { id: string | undefined; repoId?: string; name: string }; /** The pull request title the field starts with, when the page that opened the dialog already drafted one. */ initialTitle?: string; onClose(): void }) {
   const [message, setMessage] = useState("");
   const [title, setTitle] = useState(initialTitle);
   const [body, setBody] = useState("");
   const [base, setBase] = useState("");
   const [busy, setBusy] = useState(false);
   const needsRemoteWrite = plan.push || plan.pull;
-  const identityTarget = JSON.stringify([thread.project_id ?? null, repo?.id ?? null]);
+  // Project-scoped forge identity treats omitted `repo_id` as `thread.project_id`, whereas position-0 in `[A, B, P]` is `A`.
+  const identityRepoId = repo?.repoId && repo.repoId !== thread.project_id ? repo.repoId : repo?.id;
+  const identityTarget = JSON.stringify([thread.project_id ?? null, identityRepoId ?? null]);
   // Fail closed for remote writes until ForgeIdentityBanner verifies the active (project, repo).
   const [identityGuard, setIdentityGuard] = useState<{ target: string; blocked: boolean }>(() => ({
     target: identityTarget,
@@ -66,7 +68,7 @@ export function GitActionDialog({ thread, plan, repo, checkoutBranch, initialTit
   const [result, setResult] = useState<GitActionResult | null>(null);
   // A refresh can change the checkout under an open draft. Retire that
   // draft, but keep a submitted action's result visible through its refresh.
-  const target = JSON.stringify([thread.id, thread.project_id, thread.cwd, thread.worktree?.path, repo?.id]);
+  const target = JSON.stringify([thread.id, thread.project_id, thread.cwd, thread.worktree?.path, repo?.id, repo?.repoId]);
   const [openedTarget] = useState(target);
   const branch = useRef(checkoutBranch);
   const retired = useRef(false);
@@ -87,7 +89,11 @@ export function GitActionDialog({ thread, plan, repo, checkoutBranch, initialTit
     }
     close.focus();
   }, [result]);
-  const branches = useAsync(`git-bases:${thread.id}${repo?.id === undefined ? "" : `:${repo.id}`}`, (signal) => (repo?.id === undefined ? api.branches(thread.id, signal) : api.branches(thread.id, signal, repo.id)));
+  const branches = useAsync(
+    `git-bases:${thread.id}${repo?.id === undefined ? "" : `:${repo.id}`}`,
+    (signal) => (repo?.id === undefined ? api.branches(thread.id, signal) : api.branches(thread.id, signal, repo.id)),
+    { enabled: plan.pull && !result },
+  );
   const bases = (branches.data ?? []).filter((branch) => !branch.remote && !branch.current);
   const run = async () => {
     if (busy || identityBlocked) return;
@@ -142,7 +148,7 @@ export function GitActionDialog({ thread, plan, repo, checkoutBranch, initialTit
       {needsRemoteWrite ? (
         <ForgeIdentityBanner
           projectId={thread.project_id}
-          repoId={repo?.id}
+          repoId={identityRepoId}
           onBlockedChange={handleBlockedChange}
           onManageAccounts={onClose}
         />

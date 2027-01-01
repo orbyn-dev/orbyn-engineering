@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import type { FileDiff } from "../../../api/types";
 import { ChangeLetter } from "../../workspace";
 import { Button } from "../../../ui/controls";
-import { groupByRepo, plain, RepoGitMenu, type ThreadRepo } from "../../repos";
+import { groupByRepo, plain, RepoGitMenu, threadPrimaryRepoId, type ThreadRepo } from "../../repos";
 import { changeOf, isBinaryPatch, renameOf } from "../../../product/diff";
 
 /** What a row says before its name, so the name reads as one phrase. */
@@ -152,7 +152,7 @@ export function ChangedFiles({ files, more, selected, filter, onFilter, onPick, 
                 <code>{plain(group.repo.branch)}</code>
                 <span className="num">{`+${count(group.repo.added)} −${count(group.repo.deleted)}`}</span>
                 {(group.repo.files?.length ?? 0) >= REPO_FILE_CAP ? <span className="fl-cap" title="The service lists at most 200 files for a repository.">{`${REPO_FILE_CAP} shown`}</span> : null}
-                {threadId ? <RepoGitMenu threadId={threadId} repo={group.repo} onChanged={onRepoChanged ?? (() => {})} /> : null}
+                {threadId ? <RepoGitMenu threadId={threadId} repo={group.repo} primary={repos ? group.repo.repo_id === threadPrimaryRepoId(repos) : undefined} onChanged={onRepoChanged ?? (() => {})} /> : null}
               </h3>
             ) : <h3 className="fl-repo-head"><span className="nm">Other files</span></h3>}
             {group.files.map(row)}

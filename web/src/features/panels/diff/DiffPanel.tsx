@@ -61,9 +61,9 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const [creating, setCreating] = useState(false);
   // The repository the pull request dialog opened for. Held until it closes, so a repository read that fails while it is
   // open cannot move the submission to the primary repository or drop the note naming the one it acts on.
-  const [creatingRepo, setCreatingRepo] = useState<{ id: string | undefined; name: string } | undefined>(undefined);
+  const [creatingRepo, setCreatingRepo] = useState<{ id: string | undefined; repoId?: string; name: string } | undefined>(undefined);
   const openCreating = () => {
-    setCreatingRepo(choice.selected ? { id: repoId, name: repoLabel(choice.selected.name) } : undefined);
+    setCreatingRepo(choice.selected ? { id: repoId, repoId: choice.selected.repo_id, name: repoLabel(choice.selected.name) } : undefined);
     setCreating(true);
   };
 

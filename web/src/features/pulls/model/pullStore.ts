@@ -4,7 +4,7 @@ import type { PullRequest } from "../../../api/types";
 import { asBackground } from "../../../api/lanes";
 import { parsePullTopic } from "./pullTopics";
 import { checksOf } from "../../../product/pulls/labels";
-import { orderRows, PRIMARY_REPO, repoKey, type PullRepo, type PullRow } from "./pullRows";
+import { orderRows, PRIMARY_REPO, projectPullRepoId, repoKey, type PullRepo, type PullRow } from "./pullRows";
 
 /** What the chip and every list of a thread's pull requests share, so a change in one shows in both. */
 export interface ThreadPullsEntry {
@@ -99,17 +99,16 @@ const MAX_MERGEABLE_READS = 8;
 const MAX_REPOS = 8;
 
 const repoSignature = (repos: PullRepo[] | null) =>
-  repos === null ? "" : repos.map((repo) => `${repo.primary ? "0" : "1"}:${repo.id ?? ""}:${repo.name ?? ""}`).join("|");
+  repos === null ? "" : repos.map((repo) => `${repo.primary ? "0" : "1"}:${repo.id ?? ""}:${repo.repoId ?? ""}:${repo.detailRepoId ?? ""}:${repo.name ?? ""}`).join("|");
 
-/** The thread's repositories as the pull request store reads them; one row is still an ordinary thread. */
+/** The thread's repositories as the pull request store reads them; one row is still an ordinary thread. Position 0 omits `repo_id`, matching `orbyn-core`'s `pull_repo`. */
 function normalizedRepos(thread: ThreadRef, repos: readonly ThreadRepoRef[] | null): PullRepo[] | null {
   if (repos === null || repos.length < 2) return null;
   const limited = repos.slice(0, MAX_REPOS);
-  const found = limited.findIndex((repo) => repo.repo_id === thread.project_id);
-  const primaryAt = found < 0 ? 0 : found;
   return limited.map((repo, index) => {
-    const primary = index === primaryAt;
-    return { id: primary ? undefined : repo.repo_id, name: repo.name, primary };
+    const primary = index === 0;
+    const detailRepoId = projectPullRepoId({ id: repo.repo_id, repoId: repo.repo_id }, thread.project_id);
+    return { id: primary ? undefined : repo.repo_id, repoId: repo.repo_id, detailRepoId, name: repo.name, primary };
   });
 }
 
@@ -147,9 +146,14 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
   async function mergeables(thread: HeldThread, pulls: PullRequest[], known: Record<string, string | null>, fresh: boolean, quiet: boolean) {
     const wanted = pulls.filter(couldBeReady);
     const asked = wanted.filter((pull) => fresh || !(String(pull.number) in known)).slice(0, MAX_MERGEABLE_READS);
+    const primaryRepo = (thread.repos ?? [PRIMARY_REPO]).find((repo) => repo.primary);
+    const detailRepoId = primaryRepo ? projectPullRepoId(primaryRepo, thread.project_id) : undefined;
+    const fetchDetail = (number: number) => detailRepoId === undefined
+      ? pullsApi.detail(thread.project_id, number)
+      : pullsApi.detail(thread.project_id, number, undefined, undefined, false, detailRepoId);
     const entries = await Promise.all(
       asked.map((pull) =>
-        (quiet ? asBackground(() => pullsApi.detail(thread.project_id, pull.number)) : pullsApi.detail(thread.project_id, pull.number)).then(
+        (quiet ? asBackground(() => fetchDetail(pull.number)) : fetchDetail(pull.number)).then(
           (detail) => [String(pull.number), detail.mergeable] as const,
           () => [String(pull.number), null] as const,
         ),
@@ -235,12 +239,15 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
         const one = failed.get(repoKey(repo));
         return one === undefined ? [] : [one];
       });
+      const primaryRepoChanged =
+        prior?.repos?.find((repo) => repo.primary)?.detailRepoId !== thread.repos?.find((repo) => repo.primary)?.detailRepoId;
+      const keptMergeable = primaryRepoChanged ? {} : (prior?.mergeable ?? {});
       patch(thread.id, {
         rows,
         pulls,
         watched: watchedByRepo[""] ?? [],
         watchedByRepo,
-        mergeable: prior?.mergeable ?? {},
+        mergeable: keptMergeable,
         loadedAt: any ? Date.now() : (prior?.loadedAt ?? null),
         failed: failedRepos.some((repo) => repo.primary),
         failedRepos,
@@ -248,7 +255,7 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
       });
       if (primary !== null) {
         // A quiet read did not ask the forge for the list, but mergeable states still matter.
-        const mergeable = await mergeables(thread, primary, prior?.mergeable ?? {}, options.fresh || options.quiet === true, options.quiet === true);
+        const mergeable = await mergeables(thread, primary, keptMergeable, options.fresh || options.quiet === true, options.quiet === true);
         if (current()) patch(thread.id, { mergeable });
       }
     } catch {

@@ -38,7 +38,7 @@ export function DiffHunkAlerts({
           <CircleAlert size={14} aria-hidden />
           <span><b>{hunkActions.notice.title}</b> {hunkActions.notice.detail}</span>
           {hunkActions.notice.untrusted && (hunkActions.notice.untrusted.repoId !== null || choice.multi) ? (
-            <Button small onClick={() => setTrusting(hunkActions.notice?.untrusted?.repoId ?? projectId)}>Trust repository…</Button>
+            <Button small onClick={() => setTrusting(hunkActions.notice?.untrusted?.repoId ?? choice.primary?.repo_id ?? projectId)}>Trust repository…</Button>
           ) : null}
           <Button small onClick={() => { hunkActions.clearNotice(); onReload(); }}>{hunkActions.notice.action}</Button>
         </div>

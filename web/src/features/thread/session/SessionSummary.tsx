@@ -128,13 +128,16 @@ export function SessionSummary({
         </a>
       </li>
     )),
-    ...rows.map(({ repo, pull }) => (
-      <li key={`${repo.id ?? ""}:${pull.number}`}>
-        <a onClick={onClose} href={routeHref({ name: "pulls", project: thread.project_id, number: Number(pull.number), repo: repo.id })}>
-          {repo.name} #{String(pull.number)} · {pull.title}
-        </a>
-      </li>
-    )),
+    ...rows.map(({ repo, pull }) => {
+      const detailRepoId = "detailRepoId" in repo ? repo.detailRepoId : repo.id;
+      return (
+        <li key={`${repo.id ?? ""}:${pull.number}`}>
+          <a onClick={onClose} href={routeHref({ name: "pulls", project: thread.project_id, number: Number(pull.number), ...(detailRepoId === undefined ? {} : { repo: detailRepoId }) })}>
+            {repo.name} #{String(pull.number)} · {pull.title}
+          </a>
+        </li>
+      );
+    }),
   ];
   const linkedMeta = linkedEntries.length === 1
     ? (issues.items[0]?.display_key ?? (rows[0] ? `PR #${String(rows[0].pull.number)}` : undefined))

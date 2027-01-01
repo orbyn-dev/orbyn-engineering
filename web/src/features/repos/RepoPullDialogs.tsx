@@ -14,6 +14,8 @@ export interface RepoPull {
   threadId: string;
   number: number;
   repoId: string | undefined;
+  /** Project-scoped `repo_id` for `pullsApi.detail` (`undefined` when `repo_id === projectId`, explicit otherwise). */
+  detailRepoId?: string | undefined;
   /** The repository's name, plain text, for the title. */
   name: string;
 }
@@ -71,9 +73,10 @@ function RepoReview({ projectId, pull, onClose, onDone }: ReviewProps) {
   const [note, setNote] = useState("");
   const [stale, setStale] = useState<string>();
   const [incomplete, setIncomplete] = useState(false);
+  const detailRepoId = "detailRepoId" in pull ? pull.detailRepoId : pull.repoId;
   const detail = useAsync(
-    JSON.stringify(["repo-review", projectId, pull.repoId, pull.number]),
-    (signal) => pullsApi.detail(projectId!, pull.number, signal, undefined, true, pull.repoId),
+    JSON.stringify(["repo-review", projectId, detailRepoId, pull.number]),
+    (signal) => pullsApi.detail(projectId!, pull.number, signal, undefined, true, detailRepoId),
     { enabled: Boolean(projectId), fresh: true },
   );
   const head = detail.data?.head_sha;

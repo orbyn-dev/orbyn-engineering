@@ -437,7 +437,7 @@ export function ThreadHeaderMenu({
         <GitActionDialog
           thread={thread}
           plan={gitPlan}
-          repo={choice.selected ? { id: choice.repoId, name: repoLabel(choice.selected.name) } : undefined}
+          repo={choice.selected ? { id: choice.repoId, repoId: choice.selected.repo_id, name: repoLabel(choice.selected.name) } : undefined}
           onClose={() => setGitPlan(null)}
         />
       ) : null}

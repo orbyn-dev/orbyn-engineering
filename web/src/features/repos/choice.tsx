@@ -2,7 +2,6 @@ import { Check, ChevronDown, FolderGit2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { create } from "zustand";
 import { useThreadLogs } from "../../product/state/threadLogs";
-import { useWorkspace } from "../../product/state/workspace";
 import { ContextMenu, NativeButton } from "../../ui/native";
 import { useThreadRepos } from "./api";
 import type { ThreadRepo } from "./contract";
@@ -294,20 +293,33 @@ export function repoChoiceLabels(repos: readonly ThreadRepo[]): Map<string, Repo
   return result;
 }
 
+/** The thread's primary repository (`repos[0]`, position 0), matching `orbyn-core`'s `scoped_thread`. */
+export const threadPrimaryRepoId = (
+  repos: readonly Pick<ThreadRepo, "repo_id">[],
+): string | undefined => repos[0]?.repo_id;
+
+/**
+ * The `repo_id` a multi-repository thread's read or write sends for `repoId`: `undefined` for `repos[0]`
+ * (which `orbyn-core` resolves when `repo_id` is omitted), and `repoId` for every other repository.
+ */
+export const threadWireRepoId = (
+  repos: readonly Pick<ThreadRepo, "repo_id">[],
+  repoId: string,
+): string | undefined => (repos[0]?.repo_id === repoId ? undefined : repoId);
+
 /**
  * The repository the Git menu and the branch and commit pickers act on. For an ordinary thread (or a thread in one repository) there
  * is nothing to choose: `multi` is false, `selected` is `null` and `repoId` is `undefined`, so no call carries a `repo_id`.
  * For a thread in several repositories `selected` is always one of them, the primary until the person picks another, and `repoId`
- * is the `repo_id` every read and write sends: `undefined` for the primary repository (the project's own, whose id is the
- * project's), the repository's id for any other.
+ * is the `repo_id` every read and write sends: `undefined` for the primary repository (`repos[0]`), the repository's id for any other.
  */
 export interface RepoChoice {
   multi: boolean;
   repos: ThreadRepo[];
   selected: ThreadRepo | null;
-  /** The thread's primary repository: the project's own (its id is the project's), else the service's first. Null without a choice. */
+  /** The thread's primary repository: the service's first (`repos[0]`, position 0). Null without a choice. */
   primary: ThreadRepo | null;
-  /** The `repo_id` every call for the selected repository sends: undefined for the primary repository, whose calls leave it out. */
+  /** The `repo_id` every call for the selected repository sends: undefined for the primary repository (`repos[0]`), whose calls leave it out. */
   repoId: string | undefined;
   threadId: string;
   choose(repoId: string | null): void;
@@ -316,15 +328,15 @@ export interface RepoChoice {
 
 /** The choice over a repository list the caller already holds (the Changes panel reads it for its groups). */
 export function usePickedRepo(threadId: string, repos: ThreadRepo[] | null, reload: () => void = () => {}): RepoChoice {
-  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id);
   const pickedId = useChosen((state) => state.picked[threadId]);
   const pick = useChosen((state) => state.pick);
   const list = repos ?? [];
   const multi = list.length >= 2;
-  // The primary is the project's own repository; when the list does not hold it, the service's first (position 0) is the primary.
-  const primary = multi ? list.find((repo) => repo.repo_id === projectId) ?? list[0]! : null;
+  // `orbyn-core` resolves an omitted `repo_id` to `repos[0]` (position 0), which is only the project's own
+  // repository when it was included at thread start; a project added later is appended after it.
+  const primary = multi ? list[0]! : null;
   const selected = multi ? list.find((repo) => repo.repo_id === pickedId) ?? primary : null;
-  const repoId = selected && primary && selected.repo_id !== primary.repo_id ? selected.repo_id : undefined;
+  const repoId = selected ? threadWireRepoId(list, selected.repo_id) : undefined;
   return { multi, repos: list, selected, primary, repoId, threadId, choose: (id) => pick(threadId, id), reload };
 }
 
