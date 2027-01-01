@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } f
 import { Button, IconButton } from "../../../ui/controls";
 import type { IssueQuery } from "../contract";
 import {
-  addView, deleteView, forgetView, hasSomething, limitProblem, matches, nameProblem, queryOf, readViews, renameView, summary, updateView, viewOf,
+  addView, deleteView, forgetView, hasSomething, limitProblem, matches, nameProblem, queryOf, readViews, renameView, summary, tryReadViews, updateView, viewOf,
   type SavedView, type ViewsRead,
 } from "../model/views";
 
@@ -23,7 +23,7 @@ type PendingFocus =
 /** The views stored in this browser, read again whenever `refresh` runs (each time the menu opens, and after every change). */
 export function useViews() {
   const [read, setRead] = useState<ViewsRead>(readViews);
-  return { ...read, refresh: () => setRead(readViews()) };
+  return { ...read, refresh: () => setRead((current) => tryReadViews() ?? current) };
 }
 export type ViewsStore = ReturnType<typeof useViews>;
 
@@ -96,7 +96,7 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
     store.refresh();
   };
   // The names are checked against what is stored now, not against what the menu drew when it opened.
-  const fresh = () => readViews().views;
+  const fresh = () => tryReadViews()?.views ?? store.views;
 
   useLayoutEffect(() => {
     if (menuFor === null) return;
@@ -254,7 +254,7 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
       {store.unreadable.map((one) => (
         <p key={one.index} className="iss-view-lost" role="status">
           1 saved view couldn’t be read and was left out.
-          <button type="button" className="iss-clear" onClick={() => { if (forgetView(one.index)) store.refresh(); else fail(); }}>Forget it</button>
+          <button type="button" className="iss-clear" onClick={() => { if (forgetView(one.index)) { setFailure(null); store.refresh(); } else fail(); }}>Forget it</button>
         </p>
       ))}
       <div className="iss-view-actions">

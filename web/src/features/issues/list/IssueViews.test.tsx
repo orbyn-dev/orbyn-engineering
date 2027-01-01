@@ -291,3 +291,84 @@ it("issues-views-row-menu: focuses first item, Escape closes only the row menu, 
   await user.keyboard("{Escape}");
   await gone();
 });
+
+it("issues-views-failed: Forget it preserves readable views and reports failure when reading storage throws", async () => {
+  seed(view("Good one"), { name: "Broken", state: "someday" });
+  const { user, openMenu } = await open();
+  const menu = await openMenu();
+  expect(menu.getByRole("button", { name: "Good one" })).toBeVisible();
+  expect(menu.getByText("1 saved view couldn’t be read and was left out.")).toBeVisible();
+
+  const origGetItem = Storage.prototype.getItem;
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+    if (key === VIEWS_KEY) throw new Error("Temporary storage failure");
+    return origGetItem.call(this, key);
+  });
+  const setSpy = vi.spyOn(Storage.prototype, "setItem");
+  const removeSpy = vi.spyOn(Storage.prototype, "removeItem");
+
+  await user.click(menu.getByRole("button", { name: "Forget it" }));
+
+  expect(setSpy).not.toHaveBeenCalled();
+  expect(removeSpy).not.toHaveBeenCalled();
+  expect(await menu.findByRole("alert")).toHaveTextContent("Views can’t be saved in this browser. Nothing changed.");
+  expect(menu.getByRole("button", { name: "Good one" })).toBeVisible();
+  expect(menu.getByText("1 saved view couldn’t be read and was left out.")).toBeVisible();
+
+  vi.restoreAllMocks();
+  expect(stored()).toEqual([view("Good one"), { name: "Broken", state: "someday" }]);
+});
+
+it("issues-views-failed: Forget it preserves views and reports failure when setItem throws", async () => {
+  seed(view("Good one"), { name: "Broken", state: "someday" });
+  const { user, openMenu } = await open();
+  const menu = await openMenu();
+
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  const removeSpy = vi.spyOn(Storage.prototype, "removeItem");
+
+  await user.click(menu.getByRole("button", { name: "Forget it" }));
+
+  expect(removeSpy).not.toHaveBeenCalled();
+  expect(await menu.findByRole("alert")).toHaveTextContent("Views can’t be saved in this browser. Nothing changed.");
+  expect(menu.getByRole("button", { name: "Good one" })).toBeVisible();
+  expect(menu.getByText("1 saved view couldn’t be read and was left out.")).toBeVisible();
+
+  vi.restoreAllMocks();
+  expect(stored()).toEqual([view("Good one"), { name: "Broken", state: "someday" }]);
+});
+
+it("issues-views-failed: retrying Forget it after a transient read failure clears the alert and removes only the unreadable entry", async () => {
+  seed(view("Good one"), { name: "Broken", state: "someday" });
+  const { user, openMenu } = await open();
+  const menu = await openMenu();
+
+  const origGetItem = Storage.prototype.getItem;
+  let failedOnce = false;
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+    if (key === VIEWS_KEY && !failedOnce) {
+      failedOnce = true;
+      throw new Error("Temporary storage failure");
+    }
+    return origGetItem.call(this, key);
+  });
+  const setSpy = vi.spyOn(Storage.prototype, "setItem");
+  const removeSpy = vi.spyOn(Storage.prototype, "removeItem");
+
+  await user.click(menu.getByRole("button", { name: "Forget it" }));
+  expect(setSpy).not.toHaveBeenCalled();
+  expect(removeSpy).not.toHaveBeenCalled();
+  expect(await menu.findByRole("alert")).toHaveTextContent("Views can’t be saved in this browser. Nothing changed.");
+  expect(menu.getByRole("button", { name: "Good one" })).toBeVisible();
+
+  await user.click(menu.getByRole("button", { name: "Forget it" }));
+  expect(menu.queryByRole("alert")).toBeNull();
+  expect(menu.queryByText(/couldn’t be read/)).toBeNull();
+  expect(menu.getByRole("button", { name: "Good one" })).toBeVisible();
+  expect(removeSpy).not.toHaveBeenCalled();
+
+  vi.restoreAllMocks();
+  expect(stored()).toEqual([view("Good one")]);
+});

@@ -42,23 +42,41 @@ export function parseView(entry: unknown): SavedView | null {
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** The stored array as it is, or null when nothing is stored. Throws when storage cannot be read or the text is not an array. */
-function rawEntries(): unknown[] | null {
-  const text = window.localStorage.getItem(VIEWS_KEY);
-  if (text === null) return null;
-  const parsed: unknown = JSON.parse(text);
-  if (!Array.isArray(parsed)) throw new Error("not a list");
-  return parsed;
+type RawRead =
+  | { kind: "empty" }
+  | { kind: "list"; entries: unknown[] }
+  | { kind: "malformed" }
+  | { kind: "inaccessible" };
+
+/** Reads the stored array, distinguishing an inaccessible storage failure from missing or malformed stored text. */
+function readRaw(): RawRead {
+  let text: string | null;
+  try {
+    text = window.localStorage.getItem(VIEWS_KEY);
+  } catch {
+    return { kind: "inaccessible" };
+  }
+  if (text === null) return { kind: "empty" };
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? { kind: "list", entries: parsed } : { kind: "malformed" };
+  } catch {
+    return { kind: "malformed" };
+  }
+}
+
+/** Reads saved views when storage is accessible, or returns null when storage cannot be read. */
+export function tryReadViews(): ViewsRead | null {
+  const read = readRaw();
+  if (read.kind === "inaccessible") return null;
+  if (read.kind === "empty") return { views: [], unreadable: [] };
+  if (read.kind === "malformed") return { views: [], unreadable: [{ index: 0 }] };
+  return classify(read.entries);
 }
 
 /** The readable views in stored order and the entries left out (a second entry with a name already taken counts as unreadable). */
 export function readViews(): ViewsRead {
-  let raw: unknown[] | null;
-  try { raw = rawEntries(); } catch {
-    // Storage refused the read, or what is stored is not a list at all: the one thing stored there is unreadable, only when it exists.
-    try { return { views: [], unreadable: window.localStorage.getItem(VIEWS_KEY) === null ? [] : [{ index: 0 }] }; } catch { return { views: [], unreadable: [] }; }
-  }
-  return classify(raw ?? []);
+  return tryReadViews() ?? { views: [], unreadable: [] };
 }
 
 function classify(raw: unknown[]): ViewsRead {
@@ -75,15 +93,15 @@ function classify(raw: unknown[]): ViewsRead {
 /** Applies one change to the stored array, entries it could not read kept as they are. False when the browser would not keep it. */
 function mutate(change: (raw: unknown[]) => unknown[] | null): boolean {
   try {
-    let raw: unknown[];
-    try { raw = rawEntries() ?? []; } catch {
-      // A stored value that is not a list is never overwritten by a save: only Forget it replaces it.
-      return false;
-    }
+    const read = readRaw();
+    // A stored value that is not a list, or storage that cannot be read, is never overwritten by a save: only Forget it replaces a malformed value.
+    if (read.kind === "malformed" || read.kind === "inaccessible") return false;
+    const raw = read.kind === "list" ? read.entries : [];
     const next = change(raw);
     if (next === null) return false;
-    window.localStorage.setItem(VIEWS_KEY, JSON.stringify(next));
-    return window.localStorage.getItem(VIEWS_KEY) === JSON.stringify(next);
+    const serialized = JSON.stringify(next);
+    window.localStorage.setItem(VIEWS_KEY, serialized);
+    return window.localStorage.getItem(VIEWS_KEY) === serialized;
   } catch { return false; }
 }
 
@@ -151,13 +169,19 @@ export function renameView(from: string, to: string): boolean {
 export function deleteView(name: string): boolean {
   return mutate((raw) => { const at = indexOfName(raw, name); return at < 0 ? null : raw.filter((_, index) => index !== at); });
 }
-/** Removes one entry that cannot be read, by its place, and only while that entry still cannot be read. A value that is not a list goes whole. */
+/** Removes one entry that cannot be read, by its place, and only while that entry still cannot be read. A malformed non-list value is removed whole at index 0; read failures leave storage untouched and return false. */
 export function forgetView(index: number): boolean {
   try {
-    let raw: unknown[] | null;
-    try { raw = rawEntries(); } catch { window.localStorage.removeItem(VIEWS_KEY); return true; }
-    if (raw === null || !classify(raw).unreadable.some((one) => one.index === index)) return true;
-    window.localStorage.setItem(VIEWS_KEY, JSON.stringify(raw.filter((_, at) => at !== index)));
+    const read = readRaw();
+    if (read.kind === "inaccessible") return false;
+    if (read.kind === "malformed") {
+      if (index !== 0) return true;
+      window.localStorage.removeItem(VIEWS_KEY);
+      return true;
+    }
+    if (read.kind === "empty") return true;
+    if (!classify(read.entries).unreadable.some((one) => one.index === index)) return true;
+    window.localStorage.setItem(VIEWS_KEY, JSON.stringify(read.entries.filter((_, at) => at !== index)));
     return true;
   } catch { return false; }
 }
