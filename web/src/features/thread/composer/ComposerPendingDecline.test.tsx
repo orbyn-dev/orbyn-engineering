@@ -423,4 +423,69 @@ describe("Composer pending approval decline notice", () => {
     expect(composerHelpText(1, false, { hasTypedDraft: false, hasTranscripts: true }))
       .toBe("Type a reply to decline and redirect, Shift+Enter for a new line");
   });
+
+  it.each([
+    { label: "Enter + empty draft", key: "{Enter}", draft: "" },
+    { label: "Enter + nonempty draft", key: "{Enter}", draft: "Keep this draft" },
+    { label: "Space + empty draft", key: " ", draft: "" },
+    { label: "Space + nonempty draft", key: " ", draft: "Keep this draft" },
+  ])("focuses the composer field and preserves draft without deciding approval when removing the last citation via $label", async ({ key, draft }) => {
+    const user = userEvent.setup();
+    useWorkspace.setState({ approvals: { data: [approval("ap-1")], error: null, loading: false } });
+    useComposerChips.setState({ chips: { [baseThread.id]: [citationChip] } });
+    useUi.setState({ drafts: { [baseThread.id]: draft } });
+
+    render(<Composer thread={baseThread} engine={engineWithFeedback(true)} showContext />);
+
+    const removeBtn = screen.getByRole("button", { name: "Remove citation chip: U2 · history" });
+    removeBtn.focus();
+    await user.keyboard(key);
+
+    const input = screen.getByRole("textbox");
+    expect(useComposerChips.getState().chips[baseThread.id]).toEqual([]);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue(draft);
+    await user.keyboard("!");
+    expect(input).toHaveValue(`${draft}!`);
+    expect(transport.requestsFor("POST", "/api/approvals/ap-1/decide")).toHaveLength(0);
+    expect(transport.requestsFor("POST", `/api/threads/${baseThread.id}/runs`)).toHaveLength(0);
+    expect(transport.requestsFor("POST", `/api/threads/${baseThread.id}/queue`)).toHaveLength(0);
+  });
+
+  it("keeps focus on the surviving chip or unrelated control during pointer and background citation removals", async () => {
+    const user = userEvent.setup();
+    useWorkspace.setState({ approvals: { data: [approval("ap-1")], error: null, loading: false } });
+    useComposerChips.setState({ chips: { [baseThread.id]: [citationChip, terminalChip] } });
+    useUi.setState({ drafts: { [baseThread.id]: "Draft text" } });
+
+    render(<Composer thread={baseThread} engine={engineWithFeedback(true)} showContext />);
+
+    await user.click(screen.getByRole("button", { name: "Remove citation chip: U2 · history" }));
+    const terminalRemove = screen.getByRole("button", { name: "Remove terminal chip: Terminal selection lines 1–2" });
+    expect(terminalRemove).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(useComposerChips.getState().chips[baseThread.id]).toEqual([terminalChip]);
+    expect(transport.requestsFor("POST", "/api/approvals/ap-1/decide")).toHaveLength(0);
+
+    const declineBtn = screen.getByRole("button", { name: "Decline and reply" });
+    declineBtn.focus();
+    act(() => useComposerChips.getState().remove(baseThread.id, terminalChip.id));
+    expect(declineBtn).toHaveFocus();
+  });
+
+  it("focuses the composer field on pointer-click removal of the only citation chip without deciding approval", async () => {
+    const user = userEvent.setup();
+    useWorkspace.setState({ approvals: { data: [approval("ap-1")], error: null, loading: false } });
+    useComposerChips.setState({ chips: { [baseThread.id]: [citationChip] } });
+    useUi.setState({ drafts: { [baseThread.id]: "Keep on click" } });
+
+    render(<Composer thread={baseThread} engine={engineWithFeedback(true)} showContext />);
+
+    await user.click(screen.getByRole("button", { name: "Remove citation chip: U2 · history" }));
+    const input = screen.getByRole("textbox");
+    expect(useComposerChips.getState().chips[baseThread.id]).toEqual([]);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Keep on click");
+    expect(transport.requestsFor("POST", "/api/approvals/ap-1/decide")).toHaveLength(0);
+  });
 });

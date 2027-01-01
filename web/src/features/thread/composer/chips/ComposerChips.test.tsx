@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComposerChip, ReviewChip } from "../../../../product/composer/composerContext";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
@@ -38,6 +39,13 @@ const file = (over: Partial<Omit<FileChip, "kind">> = {}): FileChip => ({
   language: "typescript",
   ...over,
   kind: "file",
+});
+
+const citation = (id: string, text = id): ComposerChip => ({
+  id,
+  kind: "citation",
+  threadId: "worker-1",
+  text,
 });
 
 function setClipboard(value: unknown) {
@@ -217,4 +225,99 @@ it("draws no excerpt line when a review comment has none", async () => {
   const dialog = screen.getByRole("dialog", { name: "Review comment src/a.ts:3" });
   expect(dialog.querySelector(".review-chip-excerpt")).toBeNull();
   expect(within(dialog).getByRole("button", { name: "Save comment" })).toBeEnabled();
+});
+
+const EMPTY_CHIPS: readonly ComposerChip[] = [];
+
+function StoreBackedShelf({ threadId = "t", onRemove }: { threadId?: string; onRemove?: (id: string) => void }) {
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const chips = useComposerChips((state) => state.chips[threadId] ?? EMPTY_CHIPS);
+  return (
+    <div>
+      <button type="button">Elsewhere</button>
+      <ComposerChipShelf
+        threadId={threadId}
+        chips={chips}
+        onRemove={onRemove ?? ((id) => useComposerChips.getState().remove(threadId, id))}
+        onCopy={() => undefined}
+        onEmptyFocus={() => fieldRef.current?.focus()}
+      />
+      <textarea ref={fieldRef} aria-label="Draft" />
+    </div>
+  );
+}
+
+it("moves focus to the next, previous, or empty target when removing chips and never steals focus on background removal", async () => {
+  const user = userEvent.setup();
+  const [c1, c2, c3, c4] = [citation("c1", "First"), citation("c2", "Second"), citation("c3", "Third"), citation("c4", "Fourth")];
+  useComposerChips.setState({ chips: { t: [c1, c2, c3, c4] } });
+  render(<StoreBackedShelf />);
+
+  const removeBtn = (label: string) => screen.getByRole("button", { name: `Remove citation chip: ${label}` });
+  removeBtn("First").focus();
+  await user.keyboard("{Enter}");
+  expect(removeBtn("Second")).toHaveFocus();
+
+  removeBtn("Third").focus();
+  await user.keyboard(" ");
+  expect(removeBtn("Fourth")).toHaveFocus();
+
+  await user.click(removeBtn("Fourth"));
+  expect(removeBtn("Second")).toHaveFocus();
+
+  await user.click(removeBtn("Second"));
+  expect(screen.getByRole("textbox", { name: "Draft" })).toHaveFocus();
+
+  useComposerChips.setState({ chips: { t: [c1, c2] } });
+  const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+  elsewhere.focus();
+  act(() => useComposerChips.getState().remove("t", "c1"));
+  expect(elsewhere).toHaveFocus();
+  act(() => useComposerChips.getState().remove("t", "c2"));
+  expect(elsewhere).toHaveFocus();
+});
+
+it("clears pending focus on thread switch or blur, and focuses replacement chips when swapped atomically", async () => {
+  const user = userEvent.setup();
+  const [c1, c2] = [citation("c1", "First"), citation("c2", "Second")];
+  const removeBtn = (label: string) => screen.getByRole("button", { name: `Remove citation chip: ${label}` });
+
+  // (a) Switching threadId clears pending focus so the new thread never steals focus.
+  useComposerChips.setState({ chips: { t1: [c1], t2: [c2] } });
+  const view = render(<StoreBackedShelf threadId="t1" onRemove={() => undefined} />);
+  removeBtn("First").focus();
+  await user.keyboard("{Enter}");
+  view.rerender(<StoreBackedShelf threadId="t2" />);
+  expect(removeBtn("Second")).not.toHaveFocus();
+  expect(screen.getByRole("textbox", { name: "Draft" })).not.toHaveFocus();
+  view.unmount();
+
+  // (b) Moving focus away clears pending focus so a later background removal does not steal focus.
+  const onEmptyFocus = vi.fn();
+  const delayed = render(
+    <div>
+      <button type="button">Elsewhere</button>
+      <ComposerChipShelf threadId="t" chips={[c1]} onRemove={() => undefined} onCopy={() => undefined} onEmptyFocus={onEmptyFocus} />
+    </div>,
+  );
+  removeBtn("First").focus();
+  await user.keyboard("{Enter}");
+  const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+  await user.click(elsewhere);
+  elsewhere.blur();
+  delayed.rerender(
+    <div>
+      <button type="button">Elsewhere</button>
+      <ComposerChipShelf threadId="t" chips={[]} onRemove={() => undefined} onCopy={() => undefined} onEmptyFocus={onEmptyFocus} />
+    </div>,
+  );
+  expect(onEmptyFocus).not.toHaveBeenCalled();
+  delayed.unmount();
+
+  // (c) Simultaneous removal + replacement chip focuses the replacement chip's Remove button.
+  useComposerChips.setState({ chips: { t: [c1] } });
+  render(<StoreBackedShelf onRemove={() => useComposerChips.setState({ chips: { t: [c2] } })} />);
+  removeBtn("First").focus();
+  await user.keyboard("{Enter}");
+  expect(removeBtn("Second")).toHaveFocus();
 });

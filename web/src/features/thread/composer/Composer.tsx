@@ -486,7 +486,7 @@ export function Composer({
               onPick={suggestions.pick}
             />
             <ComposerBoxShelf
-              thread={thread}
+              thread={thread} fieldRef={field}
               draft={draft}
               chips={chips}
               layer={layer}
