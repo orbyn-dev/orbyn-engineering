@@ -33,7 +33,7 @@ import { useIdeMode } from "../../features/ide/ideModeStore";
 // eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the lazy ide workspace into initial boot
 import { chatDrop, useChatDropOffer } from "../../features/ide/tools/chatDrop";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
-import { clampThreadDockWidth, readStoredThreadDockWidth, THREAD_DOCK_DEFAULT_WIDTH, writeStoredThreadDockWidth, type CodeNarrowTab } from "../../features/ide/chrome/chromeTypes";
+import { clampThreadDockWidth, maxThreadDockWidth, readStoredThreadDockWidth, THREAD_DOCK_DEFAULT_WIDTH, THREAD_DOCK_MIN_WIDTH, viewportCssWidth, writeStoredThreadDockWidth, type CodeNarrowTab } from "../../features/ide/chrome/chromeTypes";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
 import { NarrowIdeTabs } from "../../features/ide/chrome/NarrowIdeTabs";
 import { isAltGraphInput, isMacClient } from "../../lib/platform";
@@ -193,11 +193,17 @@ export function Shell() {
   const narrowViewport = useMediaQuery("(max-width: 720px)");
   const narrowIde = layout === "phone" || layout === "small" || narrowViewport;
   const threadDockOpen = localDock === "docked";
+  const uiSize = useUi((state) => state.typography?.uiSize ?? 16);
+  const [viewportWidth, setViewportWidth] = useState(viewportCssWidth);
+  useEffect(() => { const sync = () => setViewportWidth(viewportCssWidth()); sync(); window.addEventListener("resize", sync); return () => window.removeEventListener("resize", sync); }, [uiSize]);
+  const threadDockMax = maxThreadDockWidth(viewportWidth);
   const [threadDockWidth, setThreadDockWidth] = useState(() => readStoredThreadDockWidth());
-  const threadDockWidthRef = useRef(threadDockWidth);
+  const clampedDockWidth = clampThreadDockWidth(threadDockWidth, viewportWidth);
+  const threadDockWidthRef = useRef(clampedDockWidth);
+  threadDockWidthRef.current = clampedDockWidth;
   const resizeThreadDock = (width: number) => {
     // Keyboard resizing commits in the same event, before the next render.
-    threadDockWidthRef.current = clampThreadDockWidth(width);
+    threadDockWidthRef.current = clampThreadDockWidth(width, viewportWidth);
     setThreadDockWidth(threadDockWidthRef.current);
   };
   const ignoreRouteScreen = useCallback(() => undefined, []);
@@ -519,14 +525,11 @@ export function Shell() {
               {integratedIde && threadDockOpen && !narrowIde ? (
                 <div
                   className="ide-dock-splitter"
-                  onDoubleClick={() => {
-                    resizeThreadDock(THREAD_DOCK_DEFAULT_WIDTH);
-                    writeStoredThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH);
-                  }}
+                  onDoubleClick={() => { setThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH); threadDockWidthRef.current = clampThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH, viewportWidth); writeStoredThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH); }}
                 >
                   <PaneSplitter
-                    orientation="vertical"
-                    label="Resize docked chat"
+                    orientation="vertical" label="Resize docked chat"
+                    value={clampedDockWidth} min={THREAD_DOCK_MIN_WIDTH} max={threadDockMax} valueText={`${Math.round(clampedDockWidth)} px`}
                     onDelta={(delta) => resizeThreadDock(threadDockWidthRef.current - delta)}
                     onResizeEnd={() => writeStoredThreadDockWidth(threadDockWidthRef.current)}
                   />
@@ -534,7 +537,7 @@ export function Shell() {
               ) : null}
               <div
                 className="ide-thread-pane"
-                style={integratedIde && threadDockOpen && !narrowIde ? { width: `${threadDockWidth}px` } : undefined}
+                style={integratedIde && threadDockOpen && !narrowIde ? { width: `${clampedDockWidth}px` } : undefined}
                 hidden={threadPaneHidden}
                 inert={threadPaneHidden || undefined}
                 data-drop-active={integratedIde && dropHint.active ? "true" : undefined}

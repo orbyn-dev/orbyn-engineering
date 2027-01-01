@@ -33,7 +33,8 @@ import { TabStrip } from "./workbench/TabStrip";
 import { WorkbenchBanners, WorkbenchDialogs } from "./workbench/WorkbenchDialogs";
 import {
   clampSidebarWidth, clampSplitRatio, readStoredSidebarWidth, readStoredSplitRatio, revealInFinder,
-  SIDEBAR_DEFAULT_WIDTH, SPLIT_DEFAULT_RATIO, writeStoredSidebarWidth, writeStoredSplitRatio,
+  SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SPLIT_DEFAULT_RATIO, SPLIT_MAX_RATIO,
+  SPLIT_MIN_RATIO, writeStoredSidebarWidth, writeStoredSplitRatio,
 } from "./workbench/tabUtils";
 import { useWorkbenchMenuCommands } from "./workbench/useWorkbenchMenuCommands";
 import { useWorkbenchSessionState } from "./workbench/useWorkbenchSessionState";
@@ -410,9 +411,9 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
           {!narrow && !toolOverlay && (
             <div className="code-splitter-host" onDoubleClick={() => { set({ width: SIDEBAR_DEFAULT_WIDTH }); writeStoredSidebarWidth(SIDEBAR_DEFAULT_WIDTH); }}>
               <PaneSplitter
-                orientation="vertical"
-                label="Resize side pane"
-                onDelta={(delta) => set((s) => ({ width: clampSidebarWidth(s.width + delta) }))}
+                orientation="vertical" label="Resize side pane"
+                value={sidebarWidth} min={SIDEBAR_MIN_WIDTH} max={SIDEBAR_MAX_WIDTH} valueText={`${Math.round(sidebarWidth)} px`}
+                onDelta={(delta) => set((s) => ({ width: clampSidebarWidth(clampSidebarWidth(s.width) + delta) }))}
                 onResizeEnd={() => writeStoredSidebarWidth(session.store.getState().width)}
               />
             </div>
@@ -492,12 +493,9 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
                 <>
                   <div className="code-splitter-host" onDoubleClick={() => { resizeSplit(SPLIT_DEFAULT_RATIO); writeStoredSplitRatio(SPLIT_DEFAULT_RATIO); }}>
                     <PaneSplitter
-                      orientation="vertical"
-                      label="Resize split editor"
-                      onDelta={(delta) => {
-                        const totalWidth = splitRef.current?.clientWidth || 800;
-                        resizeSplit(splitRatioRef.current + delta / totalWidth);
-                      }}
+                      orientation="vertical" label="Resize split editor"
+                      value={Math.round(splitRatio * 100)} min={Math.round(SPLIT_MIN_RATIO * 100)} max={Math.round(SPLIT_MAX_RATIO * 100)} valueText={`${Math.round(splitRatio * 100)}%`}
+                      onDelta={(delta) => resizeSplit(splitRatioRef.current + delta / (splitRef.current?.clientWidth || 800))}
                       onResizeEnd={() => writeStoredSplitRatio(splitRatioRef.current)}
                     />
                   </div>
