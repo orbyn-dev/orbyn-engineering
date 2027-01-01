@@ -1,9 +1,9 @@
 import { ready } from "../../../lib/sessionPlanSteps";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../../generated/SessionPlan";
-import { eligiblePlanThread, usePlanStepTarget } from "../../../product/state/planStep";
+import { eligiblePlanThread, retainedPlanThread, usePlanStepTarget, type PlanStepTarget } from "../../../product/state/planStep";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ToolbarPopover } from "../../pulls";
@@ -111,14 +111,25 @@ export function SessionFollowTitle({ thread, summary, progress, narrow, bots }: 
   narrow: boolean;
   bots?: readonly DelegatedBotSummary[];
 }) {
-  const [open, setOpen] = useState(false);
+  const [openThreadId, setOpenThreadId] = useState<string | null>(null);
+  const open = openThreadId === thread.id;
   const target = usePlanStepTarget((state) => state?.thread_id === thread.id ? state : null);
-  const project = useWorkspace((state) => target && eligiblePlanThread(state, thread.id));
+  const admittedRef = useRef<PlanStepTarget | null>(null);
   const offline = useConnectionKind();
   const remote = useConnection((state) => state.remote);
-  const allowed = target && project === target.projectId && !offline && !remote;
-  useEffect(() => {
-    if (target && !allowed) usePlanStepTarget.setState(null, true);
+  const project = useWorkspace((state) => {
+    if (!target) return null;
+    if (admittedRef.current === target) return retainedPlanThread(state, thread.id, target.projectId);
+    return eligiblePlanThread(state, thread.id);
+  });
+  const allowed = Boolean(target && project === target.projectId && !remote && (!offline || admittedRef.current === target));
+  useLayoutEffect(() => {
+    if (allowed) {
+      admittedRef.current = target;
+      return;
+    }
+    admittedRef.current = null;
+    if (target) usePlanStepTarget.setState(null, true);
   }, [target, allowed]);
   const subtitle = followSubtitle(summary, thread.title);
   return <>
@@ -127,12 +138,12 @@ export function SessionFollowTitle({ thread, summary, progress, narrow, bots }: 
       {subtitle && (narrow
         ? <span className="session-follow" title={subtitle}>{subtitle}</span>
         : progress
-        ? <ProgressPill key={thread.id} progress={progress} summary={subtitle} onOpenSession={() => setOpen(true)} />
+        ? <ProgressPill key={thread.id} progress={progress} summary={subtitle} onOpenSession={() => setOpenThreadId(thread.id)} />
         : <button className="session-follow" type="button" aria-haspopup="dialog" title={subtitle}
-            aria-label={`Open Session · ${subtitle}`} onClick={() => setOpen(true)}>{subtitle}</button>)}
+            aria-label={`Open Session · ${subtitle}`} onClick={() => setOpenThreadId(thread.id)}>{subtitle}</button>)}
     </div>
-    {allowed ? <SessionPlanDialog key={JSON.stringify(target)} threadId={thread.id} bots={bots} target={target}
+    {allowed && target ? <SessionPlanDialog key={JSON.stringify(target)} threadId={thread.id} bots={bots} target={target}
       onClose={() => usePlanStepTarget.setState(null, true)} />
-      : open && <SessionPlanDialog threadId={thread.id} bots={bots} onClose={() => setOpen(false)} />}
+      : open && <SessionPlanDialog threadId={thread.id} bots={bots} onClose={() => setOpenThreadId(null)} />}
   </>;
 }
