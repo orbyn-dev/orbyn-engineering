@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Menu, type MenuItem } from "../Menu";
 import { viewportBounds } from "../usePopover";
@@ -55,6 +57,7 @@ function mockZoomedMenuGeometry(sizes: Record<string, { width: number; height: n
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   setViewport(originalInnerWidth, originalInnerHeight, "");
   if (originalOffsetWidth) Object.defineProperty(HTMLElement.prototype, "offsetWidth", originalOffsetWidth);
@@ -222,5 +225,288 @@ describe("Menu scaled viewport clamping", () => {
     rerender(<Menu x={120} y={240} label="Sidebar display options" items={expanded} onClose={vi.fn()} />);
     expect(menu.getBoundingClientRect().bottom).toBeLessThanOrEqual(392);
     expect(convRadio).toHaveFocus();
+  });
+});
+
+describe("UX-583: submenu dismissal under stationary pointer", () => {
+  const sidebarItems = (): MenuItem[] => [
+    {
+      label: "Project order",
+      value: "Created",
+      children: [
+        { label: "Last user message", onSelect: vi.fn() },
+        { label: "Created", onSelect: vi.fn() },
+      ],
+    },
+    {
+      label: "Chat order",
+      value: "Last user message",
+      children: [
+        { label: "Updated", onSelect: vi.fn() },
+        { label: "Created", onSelect: vi.fn() },
+      ],
+    },
+  ];
+
+  it("ignores synthesized pointerenter/mouseenter after Escape until pointer moves, and closes on second Escape", () => {
+    vi.useFakeTimers();
+    setViewport(390, 844, "1.25");
+    mockZoomedMenuGeometry({ default: { width: 220, height: 180 } });
+
+    const trigger = document.createElement("button");
+    trigger.textContent = "Sidebar display";
+    document.body.append(trigger);
+    trigger.focus();
+
+    const onClose = vi.fn();
+    render(<Menu x={24} y={80} trigger={trigger} label="Sidebar display options" items={sidebarItems()} onClose={onClose} />);
+
+    const chatOrder = screen.getByRole("menuitem", { name: "Chat order" });
+    fireEvent.pointerEnter(chatOrder, { clientX: 120, clientY: 180 });
+    act(() => { vi.advanceTimersByTime(100); });
+    const submenu = screen.getByRole("menu", { name: "Chat order" });
+    const submenuItem = screen.getByRole("menuitem", { name: "Updated" });
+    expect(submenu).toBeInTheDocument();
+
+    // Escape closes submenu and returns focus to Chat order without closing the root menu.
+    fireEvent.keyDown(submenuItem, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Chat order" })).toBeNull();
+    expect(chatOrder).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Browser synthesizes hover events at the exact stationary pointer coordinates: must not reopen.
+    fireEvent.mouseEnter(chatOrder, { clientX: 120, clientY: 180 });
+    fireEvent.pointerEnter(chatOrder, { clientX: 120, clientY: 180 });
+    fireEvent.pointerMove(chatOrder, { clientX: 120, clientY: 180 });
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(screen.queryByRole("menu", { name: "Chat order" })).toBeNull();
+
+    // Second Escape closes the parent menu cleanly and restores trigger focus.
+    fireEvent.keyDown(chatOrder, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
+
+  it("ignores stationary hover after ArrowLeft, reopens on deliberate pointermove or keyboard ArrowRight/Enter", () => {
+    vi.useFakeTimers();
+    setViewport(320, 844, "1.25");
+    mockZoomedMenuGeometry({ default: { width: 220, height: 180 } });
+
+    render(<Menu x={16} y={60} label="Sidebar display options" items={sidebarItems()} onClose={vi.fn()} />);
+    const projectOrder = screen.getByRole("menuitem", { name: "Project order" });
+    const chatOrder = screen.getByRole("menuitem", { name: "Chat order" });
+
+    fireEvent.pointerEnter(chatOrder, { clientX: 120, clientY: 180 });
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(screen.getByRole("menu", { name: "Chat order" })).toBeInTheDocument();
+
+    // ArrowLeft dismisses submenu; stationary re-entry at same coords must stay closed.
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Updated" }), { key: "ArrowLeft" });
+    expect(screen.queryByRole("menu", { name: "Chat order" })).toBeNull();
+    expect(chatOrder).toHaveFocus();
+
+    fireEvent.pointerEnter(chatOrder, { clientX: 120, clientY: 180 });
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(screen.queryByRole("menu", { name: "Chat order" })).toBeNull();
+
+    // Deliberate movement on the same submenu item reopens it.
+    fireEvent.pointerMove(chatOrder, { clientX: 128, clientY: 184 });
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(screen.getByRole("menu", { name: "Chat order" })).toBeInTheDocument();
+
+    // Moving inside the submenu before Escape updates the stationary coordinate baseline.
+    fireEvent.pointerMove(screen.getByRole("menuitem", { name: "Updated" }), { clientX: 128, clientY: 140 });
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Updated" }), { key: "Escape" });
+    fireEvent.pointerEnter(projectOrder, { clientX: 128, clientY: 140 });
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(screen.queryByRole("menu", { name: "Project order" })).toBeNull();
+
+    // Deliberate move onto another submenu item opens that submenu.
+    fireEvent.pointerMove(projectOrder, { clientX: 132, clientY: 144 });
+    fireEvent.pointerEnter(projectOrder, { clientX: 132, clientY: 144 });
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(screen.getByRole("menu", { name: "Project order" })).toBeInTheDocument();
+
+    // Keyboard ArrowRight and click/Enter activation still open after Escape while pointer stays still.
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Last user message" }), { key: "Escape" });
+    expect(projectOrder).toHaveFocus();
+    fireEvent.keyDown(projectOrder, { key: "ArrowRight" });
+    expect(screen.getByRole("menu", { name: "Project order" })).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Last user message" }), { key: "Escape" });
+    fireEvent.click(projectOrder);
+    expect(screen.getByRole("menu", { name: "Project order" })).toBeInTheDocument();
+  });
+
+  it("keeps keepOpen radio submenu dismissed on stationary pointer after selection + Escape, and closes root on second Escape", () => {
+    vi.useFakeTimers();
+    setViewport(320, 844, "1.25");
+    mockZoomedMenuGeometry({ default: { width: 220, height: 180 } });
+
+    const trigger = document.createElement("button");
+    trigger.textContent = "Sidebar display";
+    document.body.append(trigger);
+    trigger.focus();
+
+    const onSelectRadio = vi.fn();
+    const onClose = vi.fn();
+    const items: MenuItem[] = [
+      {
+        label: "Chat order",
+        children: [
+          { label: "Updated", keepOpen: true, radio: true, selected: true, onSelect: vi.fn() },
+          { label: "Last user message", keepOpen: true, radio: true, selected: false, onSelect: onSelectRadio },
+        ],
+      },
+    ];
+
+    render(<Menu x={16} y={60} trigger={trigger} label="Sidebar display options" items={items} onClose={onClose} />);
+    const chatOrder = screen.getByRole("menuitem", { name: "Chat order" });
+    fireEvent.pointerEnter(chatOrder, { clientX: 120, clientY: 180 });
+    act(() => { vi.advanceTimersByTime(100); });
+
+    const radio = screen.getByRole("menuitemradio", { name: "Last user message" });
+    fireEvent.pointerDown(radio, { clientX: 124, clientY: 192 });
+    fireEvent.click(radio);
+    expect(onSelectRadio).toHaveBeenCalledOnce();
+    expect(screen.getByRole("menu", { name: "Chat order" })).toBeInTheDocument();
+
+    fireEvent.keyDown(radio, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Chat order" })).toBeNull();
+    expect(chatOrder).toHaveFocus();
+
+    fireEvent.pointerEnter(chatOrder, { clientX: 124, clientY: 192 });
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(screen.queryByRole("menu", { name: "Chat order" })).toBeNull();
+
+    fireEvent.keyDown(chatOrder, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
+
+  it("guards ancestor L0 menu when L2 submenu closes with Escape under a stationary pointer", () => {
+    vi.useFakeTimers();
+    setViewport(320, 844, "1.25");
+    mockZoomedMenuGeometry({ default: { width: 220, height: 180 } });
+
+    const items: MenuItem[] = [
+      {
+        label: "Folder",
+        children: [
+          {
+            label: "Grouping",
+            children: [{ label: "Alpha", onSelect: vi.fn() }],
+          },
+        ],
+      },
+      {
+        label: "Other branch",
+        children: [{ label: "Beta", onSelect: vi.fn() }],
+      },
+    ];
+
+    render(<Menu x={16} y={60} label="Folder menu" items={items} onClose={vi.fn()} />);
+    const folder = screen.getByRole("menuitem", { name: "Folder" });
+    const otherBranch = screen.getByRole("menuitem", { name: "Other branch" });
+
+    fireEvent.pointerEnter(folder, { clientX: 120, clientY: 160 });
+    act(() => { vi.advanceTimersByTime(100); });
+    const grouping = screen.getByRole("menuitem", { name: "Grouping" });
+
+    fireEvent.pointerMove(grouping, { clientX: 120, clientY: 180 });
+    fireEvent.pointerEnter(grouping, { clientX: 120, clientY: 180 });
+    act(() => { vi.advanceTimersByTime(100); });
+    const alpha = screen.getByRole("menuitem", { name: "Alpha" });
+
+    // Dismiss L2 via Escape while pointer remains stationary at (120, 180) over L0's "Other branch".
+    fireEvent.keyDown(alpha, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Grouping" })).toBeNull();
+    expect(screen.getByRole("menu", { name: "Folder" })).toBeInTheDocument();
+    expect(grouping).toHaveFocus();
+
+    fireEvent.pointerEnter(otherBranch, { clientX: 120, clientY: 180 });
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(screen.queryByRole("menu", { name: "Other branch" })).toBeNull();
+    expect(screen.getByRole("menu", { name: "Folder" })).toBeInTheDocument();
+  });
+});
+
+describe("UX-601: zoomed phone max-width clamping and wrapping", () => {
+  it.each([
+    [320, "1.125", 268, 230, 230],
+    [320, "1.25", 240, 230, 230],
+    [320, "1.25", 240, 408, 240],
+    [390, "1.25", 296, 230, 230],
+  ] as const)(
+    "clamps root and submenu maxWidth/minWidth and left inside %ipx @ zoom %s (minWidth=%i)",
+    (vpWidth, zoom, expectedMaxWidth, requestedMinWidth, expectedMinWidth) => {
+      setViewport(vpWidth, 844, zoom);
+      const scale = Number.parseFloat(zoom);
+      mockZoomedMenuGeometry({ default: { width: expectedMaxWidth, height: 180 } });
+
+      const longPurpose = "feature-64-char-worktree-purpose-without-spaces-for-phone-layout";
+      const longProject = "vendor-sdk-with-a-rather-long-repository-name-without-spaces-for-phone-wrapping";
+      const items: MenuItem[] = [
+        { label: longPurpose, selected: true, leadCheck: true, onSelect: vi.fn() },
+        { label: "Revert hunk (partly staged: unstage it first)", disabled: true, onSelect: vi.fn() },
+        {
+          label: longProject,
+          children: [{ label: "Submenu project action with very long unbroken label_1234567890", onSelect: vi.fn() }],
+        },
+      ];
+
+      render(<Menu x={vpWidth - 20} y={40} label="Checkout" minWidth={requestedMinWidth} items={items} onClose={vi.fn()} />);
+
+      const menu = screen.getByRole("menu", { name: "Checkout" });
+      expect(menu.style.maxWidth).toBe(`${expectedMaxWidth}px`);
+      expect(menu.style.minWidth).toBe(`${expectedMinWidth}px`);
+      const rect = menu.getBoundingClientRect();
+      expect(rect.left).toBeGreaterThanOrEqual(8 * scale - 0.01);
+      expect(rect.right).toBeLessThanOrEqual(vpWidth - 8 * scale + 0.01);
+
+      const disabledItem = screen.getByRole("menuitem", { name: "Revert hunk (partly staged: unstage it first)" });
+      expect(disabledItem).toBeDisabled();
+      expect(disabledItem.querySelector(".menu-label")).toHaveTextContent("Revert hunk (partly staged: unstage it first)");
+
+      const triggerItem = screen.getByRole("menuitem", { name: longProject });
+      fireEvent.click(triggerItem);
+      const submenu = screen.getByRole("menu", { name: longProject });
+      expect(submenu.style.maxWidth).toBe(`${expectedMaxWidth}px`);
+      const subRect = submenu.getBoundingClientRect();
+      expect(subRect.left).toBeGreaterThanOrEqual(8 * scale - 0.01);
+      expect(subRect.right).toBeLessThanOrEqual(vpWidth - 8 * scale + 0.01);
+    },
+  );
+
+  it("omits inline maxWidth on wide desktop viewports so Turn/Commit CSS max-width rules stay active", () => {
+    setViewport(1400, 900, "");
+    mockZoomedMenuGeometry({ default: { width: 380, height: 180 } });
+
+    render(
+      <Menu
+        x={100}
+        y={40}
+        label="Commit"
+        minWidth={380}
+        items={[{ label: "Latest commit", onSelect: vi.fn() }]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const menu = screen.getByRole("menu", { name: "Commit" });
+    expect(menu.style.minWidth).toBe("380px");
+    expect(menu.style.maxWidth).toBe("");
+  });
+
+  it("defines flex wrapping and shrink rules in popovers-toasts.css so long labels and headings stay inside menu bounds", () => {
+    const css = readFileSync(path.resolve(__dirname, "../../product/ui/styles/popovers-toasts.css"), "utf8");
+    expect(css).toMatch(/\.popup-menu\s+\.menu-heading\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(css).toMatch(/\.popup-menu\s+button\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(css).toMatch(/\.popup-menu\s+\.menu-label\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(css).toMatch(/\.popup-menu\s+button\s*>\s*svg\s*\{[^}]*flex-shrink:\s*0;/s);
+    expect(css).toMatch(/\.popup-menu\s+\.menu-chev\s*\{[^}]*flex-shrink:\s*0;/s);
+    expect(css).toMatch(/\.popup-menu\s+\.menu-check\s*\{[^}]*flex-shrink:\s*0;/s);
   });
 });
