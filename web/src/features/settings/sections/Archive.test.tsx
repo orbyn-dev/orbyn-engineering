@@ -97,14 +97,16 @@ it("offers Retry when the archive cannot be read and uses the client locale for 
   useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } });
   const thread = archived("load-retry", "Review configuration", { project_id: "p-app" });
   vi.spyOn(api, "archivedThreads").mockRejectedValueOnce(new Error("Load failed")).mockResolvedValueOnce([thread]);
-  const format = vi.spyOn(Date.prototype, "toLocaleDateString");
+  const formatDate = vi.spyOn(Date.prototype, "toLocaleDateString");
+  const formatTime = vi.spyOn(Date.prototype, "toLocaleTimeString");
   const user = userEvent.setup();
   render(<ArchiveSection />);
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Something went wrong.");
   await user.click(within(alert).getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Review configuration")).toBeVisible();
-  expect(format).toHaveBeenCalledWith([], { day: "numeric", month: "short" });
+  expect(formatDate).toHaveBeenCalledWith([], { day: "numeric", month: "short", year: "numeric" });
+  expect(formatTime).toHaveBeenCalledWith([], { hour: "2-digit", minute: "2-digit" });
 });
 
 it("moves focus to the next row or Back to chats after deleting, ahead of page-title fallback", async () => {
@@ -123,4 +125,138 @@ it("moves focus to the next row or Back to chats after deleting, ahead of page-t
   await user.click(screen.getByRole("button", { name: "Delete Second archived" }));
   await user.click(await screen.findByRole("button", { name: "Delete thread" }));
   expect(await screen.findByRole("button", { name: "Back to chats" })).toHaveFocus();
+});
+
+const stamp = (iso: string, seconds = false) => {
+  const at = new Date(iso);
+  return `${at.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) })}`;
+};
+
+for (const variant of ["distinct", "same-day", "different-year", "removed-project"] as const) {
+  it(`distinguishes archived chats before permanent deletion (${variant})`, async () => {
+    const user = userEvent.setup();
+    useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } });
+    const project = variant === "removed-project" ? { project_id: "old", project_removed: true, removed_project_name: "Old project" } : { project_id: "p-app" };
+    const entries = [
+      archived("one", "Review", project),
+      archived("two", variant === "distinct" ? "Another task" : "Review", {
+        ...project, updated_at: variant === "different-year" ? "2025-10-20T09:00:00Z" : "2026-10-20T09:15:00Z",
+      }),
+    ];
+    vi.spyOn(api, "archivedThreads").mockResolvedValue(entries);
+    const remove = vi.spyOn(api, "deleteThread").mockRejectedValue(new Error("No deletion allowed"));
+    render(<ArchiveSection />);
+    const rows = await screen.findAllByRole("row");
+    expect(rows).toHaveLength(2);
+    const descriptions: string[] = [];
+    const deleteNames: string[] = [];
+    for (const row of rows) {
+      const button = within(row).getByRole("button", { name: /^Delete / });
+      deleteNames.push(button.getAttribute("aria-label") ?? "");
+      if (variant !== "distinct") expect(button).not.toHaveAttribute("aria-describedby");
+      await user.click(button);
+      const dialog = await screen.findByRole("dialog");
+      descriptions.push(dialog.textContent ?? "");
+      if (variant === "removed-project") expect(within(dialog).getByText("Old project (Removed)")).toBeVisible();
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    expect(remove).not.toHaveBeenCalled();
+    expect(rows[0]?.textContent).not.toEqual(rows[1]?.textContent);
+    expect(descriptions[0]).not.toEqual(descriptions[1]);
+    expect(deleteNames[0]).not.toEqual(deleteNames[1]);
+    if (variant === "different-year") expect(descriptions.join("\n")).toMatch(/2026[\s\S]*2025/);
+  });
+}
+
+it("distinguishes same-minute archived chats with seconds and never deletes on Cancel", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } });
+  const newer = "2026-10-20T09:00:45Z";
+  const older = "2026-10-20T09:00:05Z";
+  vi.spyOn(api, "archivedThreads").mockResolvedValue([archived("sec-1", "Review", { project_id: "p-app", updated_at: older }), archived("sec-2", "Review", { project_id: "p-app", updated_at: newer })]);
+  const remove = vi.spyOn(api, "deleteThread").mockResolvedValue(undefined);
+  render(<ArchiveSection />);
+  const rows = await screen.findAllByRole("row");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.textContent).toContain(stamp(newer, true));
+  expect(rows[1]?.textContent).toContain(stamp(older, true));
+  const dialogTexts: string[] = [];
+  for (const row of rows) {
+    expect(row.textContent).not.toContain("Entry 1");
+    await user.click(within(row).getByRole("button", { name: /^Delete / }));
+    const dialog = await screen.findByRole("dialog");
+    dialogTexts.push(dialog.textContent ?? "");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(remove).not.toHaveBeenCalled();
+  expect(dialogTexts[0]).toContain(stamp(newer, true));
+  expect(dialogTexts[1]).toContain(stamp(older, true));
+  expect(dialogTexts[0]).not.toContain("Entry 1");
+});
+
+it("disambiguates colliding chats without leaking opaque IDs or parent paths when basenames differ", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } });
+  vi.spyOn(api, "archivedThreads").mockResolvedValue([
+    archived("opaque-thread-alpha", "Review", { project_id: "opaque-removed-proj", project_removed: true, removed_project_name: "   ", worktree: { path: "/tmp/wt-a", branch: "feat-alpha", base: "main" } }),
+    archived("opaque-thread-beta", "Review", { project_id: "opaque-removed-proj", project_removed: true, removed_project_name: undefined, worktree: { path: "/tmp/wt-b", branch: "feat-beta", base: "main" } }),
+    archived("cwd-1", "Deploy", { project_id: "p-app", cwd: "/Users/alex/work/billing", worktree: null }),
+    archived("cwd-2", "Deploy", { project_id: "p-app", cwd: "/Users/alex/work/invoices", worktree: null }),
+    archived("same-base-1", "Audit", { project_id: "p-app", cwd: "/Users/alex/work-a/app", worktree: null }),
+    archived("same-base-2", "Audit", { project_id: "p-app", cwd: "/Users/alex/work-b/app", worktree: null }),
+  ]);
+  const remove = vi.spyOn(api, "deleteThread").mockResolvedValue(undefined);
+  render(<ArchiveSection />);
+  const removed = await screen.findByRole("region", { name: "Removed project" });
+  expect(removed.textContent).not.toContain("opaque-removed-proj");
+  expect(removed.textContent).not.toContain("Entry 1");
+  const removedRows = within(removed).getAllByRole("row");
+  expect(removedRows.map((r) => r.textContent).join("\n")).toMatch(/Branch feat-alpha[\s\S]*Branch feat-beta|Branch feat-beta[\s\S]*Branch feat-alpha/);
+
+  const app = screen.getByRole("region", { name: fixtures.projects[0]?.name ?? "" });
+  expect(within(app).getByText("Folder billing")).toBeVisible();
+  expect(within(app).getByText("Folder invoices")).toBeVisible();
+  expect(app.textContent).not.toContain("/Users/alex/work/");
+  expect(within(app).getByText("Folder /Users/alex/work-a/app")).toBeVisible();
+  expect(within(app).getByText("Folder /Users/alex/work-b/app")).toBeVisible();
+  const unarchiveBtn = within(app).getAllByRole("button", { name: "Unarchive Deploy" })[0]!;
+  expect(unarchiveBtn.getAttribute("aria-describedby")?.trim().split(/\s+/)).toHaveLength(2);
+
+  await user.click(within(removedRows[0]!).getByRole("button", { name: /^Delete / }));
+  const firstDialog = await screen.findByRole("dialog");
+  expect(firstDialog.textContent).toContain("Removed project");
+  expect(firstDialog.textContent).not.toContain("opaque-thread-alpha");
+  await user.click(within(firstDialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(remove).not.toHaveBeenCalled();
+
+  await user.click(within(removedRows[1]!).getByRole("button", { name: /^Delete / }));
+  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete thread" }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith("opaque-thread-beta"));
+});
+
+it("distinguishes matching chats across active and removed projects and deletes only the confirmed target", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } });
+  vi.spyOn(api, "archivedThreads").mockResolvedValue([
+    archived("live-review", "Review", { project_id: "p-app" }),
+    archived("removed-review", "Review", { project_id: "p-old", project_removed: true, removed_project_name: "Legacy repo" }),
+  ]);
+  const remove = vi.spyOn(api, "deleteThread").mockResolvedValue(undefined);
+  render(<ArchiveSection />);
+  const removedBtn = within(await screen.findByRole("region", { name: "Legacy repo" })).getByRole("button", { name: /^Delete / });
+  const liveBtn = within(screen.getByRole("region", { name: fixtures.projects[0]?.name ?? "" })).getByRole("button", { name: /^Delete / });
+  expect(liveBtn.getAttribute("aria-label")).not.toEqual(removedBtn.getAttribute("aria-label"));
+  await user.click(liveBtn);
+  const liveText = (await screen.findByRole("dialog")).textContent ?? "";
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.click(removedBtn);
+  const removedDialog = await screen.findByRole("dialog");
+  expect(removedDialog.textContent).toContain("Legacy repo (Removed)");
+  expect(removedDialog.textContent).not.toEqual(liveText);
+  await user.click(within(removedDialog).getByRole("button", { name: "Delete thread" }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith("removed-review"));
 });

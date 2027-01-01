@@ -19,7 +19,40 @@
   flex-wrap: wrap;
 }
 .set-archive-tbl .set-tr {
-  grid-template-columns: minmax(0, 1fr) 110px 190px;
+  grid-template-columns: minmax(0, 1fr) minmax(170px, auto) 190px;
+  padding-block: 6px;
+}
+.set-archive-tbl .archive-chat-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.set-archive-tbl .archive-chat-time {
+  white-space: nowrap;
+}
+.archive-delete-meta {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+  font-size: var(--text-meta);
+}
+.archive-delete-meta > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.archive-delete-meta dt {
+  color: var(--color-muted);
+}
+.archive-delete-meta dd {
+  margin: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
 }
 .set-requests-tbl .set-tr {
   grid-template-columns: minmax(0, 1fr) 76px 150px 86px;
@@ -42,6 +75,7 @@
   .set-archive-tbl .set-tr > :nth-child(2) {
     grid-column: 1;
     grid-row: 2;
+    white-space: normal;
   }
   .set-archive-tbl .set-tr > :nth-child(3) {
     grid-column: 2;
