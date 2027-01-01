@@ -5,6 +5,7 @@ import { Dialog } from "../../../ui/Dialog";
 import { Button, IconButton } from "../../../ui/controls";
 import { useIdeMode } from "../ideModeStore";
 import { nameOf, type CodeSession, type Document } from "../session/codeSession";
+import { disambiguateTabLabels } from "./tabUtils";
 
 export interface WorkbenchBannersProps {
   session: CodeSession;
@@ -98,6 +99,7 @@ export interface WorkbenchDialogsProps {
   session: CodeSession;
   closeDoc: Document | undefined;
   locked: boolean;
+  fallbackFocus?: () => HTMLElement | null;
   onDismissClose(): void;
   onSaveBeforeClose(doc: Document): Promise<void>;
 }
@@ -106,15 +108,19 @@ export function WorkbenchDialogs({
   session,
   closeDoc,
   locked,
+  fallbackFocus,
   onDismissClose,
   onSaveBeforeClose,
 }: WorkbenchDialogsProps) {
   if (!closeDoc) return null;
+  const label = disambiguateTabLabels(session.store.getState().docs.map((doc) => doc.file.path)).get(closeDoc.file.path);
+  const displayName = label?.dir ? `${label.dir}/${label.name}` : nameOf(closeDoc.file.path);
   return (
     <Dialog
-      title={"Save " + nameOf(closeDoc.file.path) + " before closing?"}
+      title={"Save " + displayName + " before closing?"}
       onClose={onDismissClose}
       busy={closeDoc.saving}
+      fallbackFocus={fallbackFocus}
       footer={(
         <>
           <Button disabled={closeDoc.saving} onClick={onDismissClose}>Cancel</Button>

@@ -130,29 +130,57 @@ export function reorderDocs(
   return next;
 }
 
-export function closeOtherTabs(session: CodeSession, keepPath: string): void {
-  const { docs } = session.store.getState();
-  for (const doc of docs) {
-    if (doc.file.path !== keepPath && !dirty(doc) && !doc.saving) {
-      session.close(doc.file.path);
+function closeCleanTabs(session: CodeSession, paths: readonly string[]): boolean {
+  let closed = false;
+  for (const path of paths) {
+    const live = session.find(path);
+    if (live && !dirty(live) && !live.saving) {
+      session.close(path);
+      closed = true;
     }
   }
+  return closed;
 }
 
-export function closeTabsToRight(session: CodeSession, fromPath: string): void {
+export function closeOtherTabs(session: CodeSession, keepPath: string): boolean {
+  const paths = session.store.getState().docs
+    .filter((doc) => doc.file.path !== keepPath)
+    .map((doc) => doc.file.path);
+  return closeCleanTabs(session, paths);
+}
+
+export function closeTabsToRight(session: CodeSession, fromPath: string): boolean {
   const { docs } = session.store.getState();
   const idx = docs.findIndex((doc) => doc.file.path === fromPath);
-  if (idx < 0) return;
-  for (const doc of docs.slice(idx + 1)) {
-    if (!dirty(doc) && !doc.saving) session.close(doc.file.path);
-  }
+  if (idx < 0) return false;
+  return closeCleanTabs(session, docs.slice(idx + 1).map((doc) => doc.file.path));
 }
 
-export function closeSavedTabs(session: CodeSession): void {
-  const { docs } = session.store.getState();
-  for (const doc of docs) {
-    if (!dirty(doc) && !doc.saving) session.close(doc.file.path);
-  }
+export function closeSavedTabs(session: CodeSession): boolean {
+  const paths = session.store.getState().docs.map((doc) => doc.file.path);
+  return closeCleanTabs(session, paths);
+}
+
+export function findTabCloseFocusTarget(area: HTMLElement | null): HTMLElement | null {
+  if (!area?.isConnected || area.closest("[inert], [hidden]")) return null;
+  const usable = (el: HTMLElement | null) =>
+    el && !el.closest("[inert], [hidden]") && !el.matches(":disabled") ? el : null;
+  const tabs = area.matches(".code-tabs") ? area : area.querySelector<HTMLElement>(".code-tabs");
+  return (
+    usable(tabs?.querySelector<HTMLElement>('[role="tab"][tabindex="0"]') ?? null) ??
+    usable(area.querySelector<HTMLElement>(".code-center button:not(:disabled)")) ??
+    usable(tabs?.querySelector<HTMLElement>('[aria-label="Quick open"]:not(:disabled)') ?? null) ??
+    usable(document.querySelector<HTMLElement>(".code-quick-open:not(:disabled)"))
+  );
+}
+
+export function scheduleTabCloseFocus(area: HTMLElement | null): () => void {
+  const id = requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    findTabCloseFocusTarget(area)?.focus();
+  });
+  return () => cancelAnimationFrame(id);
 }
 
 export async function revealInFinder(session: CodeSession, path: string): Promise<void> {
