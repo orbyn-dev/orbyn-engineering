@@ -32,21 +32,27 @@ export function BugImmunityPanel({ projectId, initialView, staleEvidence = false
   const [componentId, setComponentId] = useState("billing_handoff");
   const [ownerTokenKind, setOwnerTokenKind] = useState("epoch");
   const [provisionalEval, setProvisionalEval] = useState(true);
-  const [decisionReason, setDecisionReason] = useState("");
+  const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [fetchKey, setFetchKey] = useState(initialView ? 0 : 1);
   const actionTokenRef = useRef(0);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const tabRefs = useRef<Partial<Record<TabFilter, HTMLButtonElement | null>>>({});
   const reload = useCallback(() => setFetchKey((k) => k + 1), []);
 
   useEffect(() => {
     actionTokenRef.current += 1;
-    setBusy(false); setError(null); setStatusMsg(null);
+    setBusy(false); setError(null); setStatusMsg(null); setDecisionNotes({});
     return () => { actionTokenRef.current += 1; };
   }, [projectId]);
 
   useEffect(() => {
     if (!initialView) return;
     setView(initialView);
-    setSelectedId((cur) => (cur && initialView.rules.some((r) => r.id === cur) ? cur : initialView.rules[0]?.id ?? null));
+    const visible = tabRef.current === "all" ? initialView.rules : initialView.rules.filter((r) => r.state === tabRef.current);
+    setSelectedId((cur) => (cur && visible.some((r) => r.id === cur) ? cur : visible[0]?.id ?? null));
     setLoading(false); setError(null); setFetchKey(0);
   }, [initialView]);
 
@@ -57,7 +63,8 @@ export function BugImmunityPanel({ projectId, initialView, staleEvidence = false
     void getBugImmunity(projectId, controller.signal).then((data) => {
       if (controller.signal.aborted) return;
       setView(data);
-      setSelectedId((cur) => (cur && data.rules.some((r) => r.id === cur) ? cur : data.rules[0]?.id ?? null));
+      const visible = tabRef.current === "all" ? data.rules : data.rules.filter((r) => r.state === tabRef.current);
+      setSelectedId((cur) => (cur && visible.some((r) => r.id === cur) ? cur : visible[0]?.id ?? null));
       setLoading(false);
     }).catch((err) => {
       if (!controller.signal.aborted) { setError(err instanceof Error ? err.message : "Runner unavailable — no transfer verdict recorded."); setLoading(false); }
@@ -69,8 +76,24 @@ export function BugImmunityPanel({ projectId, initialView, staleEvidence = false
   const filtered = tab === "all" ? rules : rules.filter((r) => r.state === tab);
   const provisionalRules = filtered.filter((r) => r.state === "proposed");
   const decidedRules = filtered.filter((r) => r.state !== "proposed");
-  const selectedRule: ImmunityRuleRecord | null = rules.find((r) => r.id === selectedId) ?? filtered[0] ?? null;
+  const selectedRule: ImmunityRuleRecord | null = selectedId ? (filtered.find((r) => r.id === selectedId) ?? null) : null;
   const latestRun: ImmunityEvaluationReport | null = selectedRule ? (runs.find((run) => run.ruleId === selectedRule.id) ?? null) : null;
+  const decisionReason = selectedRule ? (decisionNotes[selectedRule.id] ?? "") : "";
+
+  const selectRule = (ruleId: string) => {
+    if (ruleId !== selectedId) { setError(null); setStatusMsg(null); }
+    setSelectedId(ruleId);
+  };
+
+  const selectTab = (nextTab: TabFilter) => {
+    setTab(nextTab);
+    const nextFiltered = nextTab === "all" ? rules : rules.filter((r) => r.state === nextTab);
+    if (selectedId && !nextFiltered.some((r) => r.id === selectedId)) {
+      setSelectedId(null);
+      setError(null);
+      setStatusMsg(null);
+    }
+  };
 
   const onTabKey = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {
     const next = event.key === "ArrowRight" ? (index + 1) % TABS.length
@@ -79,8 +102,10 @@ export function BugImmunityPanel({ projectId, initialView, staleEvidence = false
     if (next < 0) return;
     event.preventDefault();
     const target = TABS[next];
-    if (target) setTab(target.id);
-    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+    if (target) {
+      selectTab(target.id);
+      tabRefs.current[target.id]?.focus();
+    }
   };
 
   const runMutation = async (op: (isCurrent: () => boolean) => Promise<void>, errMsg: string) => {
@@ -93,10 +118,22 @@ export function BugImmunityPanel({ projectId, initialView, staleEvidence = false
   };
 
   const handleDecide = (rule: ImmunityRuleRecord, action: ImmunityRuleDecisionAction) => {
+    const reason = (decisionNotes[rule.id] ?? "").trim();
     void runMutation(async (isCurrent) => {
-      const updated = await decideImmunityRule(projectId, rule.id, { action, digest: rule.digest, ...(decisionReason.trim() ? { reason: decisionReason.trim() } : {}) });
+      const updated = await decideImmunityRule(projectId, rule.id, { action, digest: rule.digest, ...(reason ? { reason } : {}) });
       if (!isCurrent()) return;
       setView((cur) => cur ? { ...cur, rules: cur.rules.map((r) => (r.id === updated.id ? updated : r)) } : cur);
+      setDecisionNotes((prev) => {
+        if (!(rule.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[rule.id];
+        return next;
+      });
+      if (tabRef.current !== "all" && updated.state !== tabRef.current) {
+        const shouldRestoreFocus = selectedIdRef.current === updated.id;
+        setSelectedId((cur) => (cur === updated.id ? null : cur));
+        if (shouldRestoreFocus) tabRefs.current[tabRef.current]?.focus();
+      }
       setStatusMsg(`Rule ${updated.title} marked ${updated.state}.`);
     }, "Could not record rule decision.");
   };
@@ -135,7 +172,7 @@ export function BugImmunityPanel({ projectId, initialView, staleEvidence = false
       <div className="ef-tabs" role="tablist" aria-label="Filter immunity rules">
         {TABS.map((item, idx) => {
           const count = item.id === "all" ? rules.length : rules.filter((r) => r.state === item.id).length;
-          return <button key={item.id} type="button" role="tab" className="ef-tab" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)} onKeyDown={(e) => onTabKey(idx, e)}>{item.label} ({count})</button>;
+          return <button key={item.id} ref={(el) => { tabRefs.current[item.id] = el; }} type="button" role="tab" className="ef-tab" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => selectTab(item.id)} onKeyDown={(e) => onTabKey(idx, e)}>{item.label} ({count})</button>;
         })}
       </div>
       {!loading && rules.length === 0 ? <p className="cng-muted">No immunity rules proposed yet.</p> : (
@@ -146,7 +183,7 @@ export function BugImmunityPanel({ projectId, initialView, staleEvidence = false
               {provisionalRules.map((rule) => (
                 <li key={rule.id} className="cng-item">
                   <div><strong>{rule.title} · {rule.sourceComponent}</strong><p className="cng-muted">rev <span className="cng-mono">{rule.sourceRevision}</span> · Person approval required</p></div>
-                  <div className="cng-row"><span className={STATE_PILL[rule.state]}>{rule.state}</span><button type="button" className="cng-btn" onClick={() => setSelectedId(rule.id)}>Inspect diff</button></div>
+                  <div className="cng-row"><span className={STATE_PILL[rule.state]}>{rule.state}</span><button type="button" className="cng-btn" onClick={() => selectRule(rule.id)}>Inspect diff</button></div>
                 </li>
               ))}
             </ul>
@@ -157,7 +194,7 @@ export function BugImmunityPanel({ projectId, initialView, staleEvidence = false
               {decidedRules.map((rule) => (
                 <li key={rule.id} className="cng-item">
                   <div><strong>{rule.title} · {rule.sourceComponent}</strong><p className="cng-muted">{rule.effectiveness.truePositives} true catches · {rule.effectiveness.falsePositives} false positives</p></div>
-                  <div className="cng-row"><span className={STATE_PILL[rule.state]}>{rule.state}</span><button type="button" className="cng-btn" onClick={() => setSelectedId(rule.id)}>Inspect diff</button></div>
+                  <div className="cng-row"><span className={STATE_PILL[rule.state]}>{rule.state}</span><button type="button" className="cng-btn" onClick={() => selectRule(rule.id)}>Inspect diff</button></div>
                 </li>
               ))}
             </ul>
@@ -185,7 +222,7 @@ export function BugImmunityPanel({ projectId, initialView, staleEvidence = false
             </div>
           </div>
           <div className="ef-banner"><span><span className="ef-pill">Person-only</span> Decision requires digest <span className="cng-mono">{selectedRule.digest}</span>; provisional runs never auto-repair.</span></div>
-          <label className="cng-field">Decision note (optional)<input className="cng-input" value={decisionReason} disabled={locked} placeholder="Reason for accept/reject/retire" onChange={(e) => setDecisionReason(e.target.value)} /></label>
+          <label className="cng-field">Decision note (optional)<input key={selectedRule.id} className="cng-input" value={decisionReason} disabled={locked} placeholder="Reason for accept/reject/retire" onChange={(e) => setDecisionNotes((prev) => ({ ...prev, [selectedRule.id]: e.target.value }))} /></label>
           <div className="cng-actions">
             <button type="button" className="cng-btn cng-btn-primary" disabled={acceptBlocked} onClick={() => handleDecide(selectedRule, "accept")}>Accept rule</button>
             <button type="button" className="cng-btn cng-btn-danger" disabled={locked} onClick={() => handleDecide(selectedRule, "reject")}>Reject</button>
