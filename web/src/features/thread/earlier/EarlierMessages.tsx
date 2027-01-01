@@ -3,12 +3,17 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { ApiFailure } from "../../../api/client";
 import { pluralWord } from "../../../lib/format";
 import { Button } from "../../../ui/controls";
-import { earlierApi, type EarlierMessage, type EarlierPage } from "./earlierContract";
+import { earlierApi, parseEarlierPage, type EarlierMessage, type EarlierPage } from "./earlierContract";
+
+type ReadySnapshot = { page: EarlierPage; messages: EarlierMessage[]; more: boolean };
 
 type Read =
   | { state: "idle" | "loading" }
-  | { state: "ready"; page: EarlierPage; messages: EarlierMessage[]; more: boolean; version: number }
-  | { state: "unreadable"; version: number };
+  | ({ state: "ready"; version: number } & ReadySnapshot)
+  | { state: "unreadable"; reason: "moved" | "invalid"; previous?: ReadySnapshot; failedBefore?: string; version: number };
+
+const snapshotOf = (now: Read): ReadySnapshot | undefined =>
+  now.state === "ready" ? { page: now.page, messages: now.messages, more: now.more } : now.state === "unreadable" ? now.previous : undefined;
 
 type PendingAction = "show-earlier" | "retry";
 
@@ -71,12 +76,25 @@ export function EarlierMessages({ threadId, imported }: { threadId: string; impo
       }
       if (before === undefined) setRead({ state: "loading" });
       earlierApi().read(threadId, before === undefined ? {} : { before }, control.signal).then(
-        (page) => {
+        (rawPage) => {
           if (control.signal.aborted) return;
           setLoadingAction(null);
-          if (page === null) {
+          if (rawPage === null) {
             pendingFocusRef.current = null;
             return setRead({ state: "idle" });
+          }
+          const page = parseEarlierPage(rawPage);
+          if (page === null) {
+            loadVersionRef.current += 1;
+            const version = loadVersionRef.current;
+            setRead((now) => ({
+              state: "unreadable",
+              reason: "invalid",
+              previous: before !== undefined ? snapshotOf(now) : undefined,
+              failedBefore: before,
+              version,
+            }));
+            return;
           }
           loadVersionRef.current += 1;
           const version = loadVersionRef.current;
@@ -89,17 +107,26 @@ export function EarlierMessages({ threadId, imported }: { threadId: string; impo
             );
           }
           setRead((now) => {
-            const older = before !== undefined && now.state === "ready" ? now.messages : [];
+            const base = snapshotOf(now);
+            const older = before !== undefined && base ? base.messages : [];
             return { state: "ready", page, messages: [...page.messages, ...older], more, version };
           });
         },
         (failure: unknown) => {
           if (control.signal.aborted) return;
           setLoadingAction(null);
-          const changed = failure instanceof ApiFailure && (failure.code === "history_unreadable" || failure.code === "bad_cursor");
-          if (changed) {
+          const moved = failure instanceof ApiFailure && (failure.code === "history_unreadable" || failure.code === "bad_cursor");
+          const invalid = failure instanceof ApiFailure && failure.code === "invalid_response";
+          if (moved || invalid) {
             loadVersionRef.current += 1;
-            setRead({ state: "unreadable", version: loadVersionRef.current });
+            const version = loadVersionRef.current;
+            setRead((now) => ({
+              state: "unreadable",
+              reason: moved ? "moved" : "invalid",
+              previous: invalid && before !== undefined ? snapshotOf(now) : undefined,
+              failedBefore: invalid ? before : undefined,
+              version,
+            }));
           } else {
             pendingFocusRef.current = null;
             setRead({ state: "idle" });
@@ -144,31 +171,41 @@ export function EarlierMessages({ threadId, imported }: { threadId: string; impo
     }
   }, [read]);
 
-  if (read.state === "unreadable") {
-    return (
+  const section =
+    read.state === "ready"
+      ? read
+      : read.state === "unreadable" && read.previous
+        ? read.previous
+        : null;
+  const banner =
+    read.state === "unreadable" ? (
       <div ref={bannerRef} className="banner earlier-banner" role="status">
         <span>
-          The earlier messages couldn’t be read. The session file has moved or changed. The agent still remembers them and carries on
-          from where it stopped.
+          {read.reason === "moved"
+            ? "The earlier messages couldn’t be read. The session file has moved or changed. The agent still remembers them and carries on from where it stopped."
+            : "The earlier messages couldn’t be read."}
         </span>
-        <Button ref={retryRef} small onClick={() => load(undefined, "retry")}>
+        <Button ref={retryRef} small onClick={() => load(read.failedBefore, "retry")}>
           Try again
         </Button>
       </div>
-    );
-  }
-  if (read.state !== "ready") return null;
-  const { page, messages, more } = read;
+    ) : null;
+
+  if (!section) return banner;
+  const { page, messages, more } = section;
   return (
     <section ref={sectionRef} tabIndex={-1} className="earlier" aria-label="Earlier messages">
-      <span className="sr-only" role="status" aria-live="polite">
-        {announcement}
-      </span>
+      {read.state === "ready" ? (
+        <span className="sr-only" role="status" aria-live="polite">
+          {announcement}
+        </span>
+      ) : null}
+      {banner}
       <div className="earlier-line" role="separator">
         <span>
           {page.source} · {earlierMessageCount(page.total)}
         </span>
-        {more ? (
+        {more && read.state === "ready" ? (
           <Button ref={showEarlierRef} small onClick={() => load(page.next_before ?? undefined, "show-earlier")}>
             Show earlier
           </Button>

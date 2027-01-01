@@ -230,3 +230,48 @@ it("UX-704: preserves source, locale number formatting, and paging for multiple 
   expect(screen.getAllByRole("separator")[0]).toHaveTextContent(`Claude Code · ${formattedTotal} earlier messages`);
   expect(screen.queryByRole("button", { name: "Show earlier" })).toBeNull();
 });
+
+it("UX-698: shows inline Try again without claiming moved file when 200 earlier payload is malformed, and preserves page 1 on page 2 failure", async () => {
+  const user = userEvent.setup();
+  let resolveFirst!: (value: EarlierPage) => void;
+  const read = vi.fn()
+    .mockImplementationOnce(() => new Promise<EarlierPage>((resolve) => { resolveFirst = resolve; }))
+    .mockResolvedValueOnce(page({ next_before: "c1" }))
+    .mockRejectedValueOnce(new ApiFailure("invalid_response", "bad", 200))
+    .mockResolvedValueOnce(page({ next_before: null, messages: [{ role: "user", text: "Older question." }] }));
+  install(read);
+
+  render(<EarlierMessages threadId="t-imported" imported />);
+  expect(read).toHaveBeenCalledWith("t-imported", {}, expect.anything());
+  await act(async () => {
+    resolveFirst({ id: "t-imported", title: "Redirect loop on logout", imported_at: "2026-11-22T10:00:00Z" } as unknown as EarlierPage);
+  });
+
+  const banner = await screen.findByRole("status");
+  expect(banner).toHaveTextContent("The earlier messages couldn’t be read.");
+  expect(banner).not.toHaveTextContent("The session file has moved or changed.");
+
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("The logout page loops.")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Show earlier" }));
+  expect(await screen.findByText("The earlier messages couldn’t be read.")).toBeInTheDocument();
+  expect(screen.getByText("The logout page loops.")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Older question.")).toBeInTheDocument();
+  expect(read).toHaveBeenLastCalledWith("t-imported", { before: "c1" }, expect.anything());
+});
+
+it("UX-698: renders a valid empty EarlierPage cleanly", async () => {
+  let resolveEmpty!: (value: EarlierPage) => void;
+  const read = vi.fn(() => new Promise<EarlierPage>((resolve) => { resolveEmpty = resolve; }));
+  install(read);
+  render(<EarlierMessages threadId="t-empty-earlier" imported />);
+  await act(async () => {
+    resolveEmpty(page({ total: 0, next_before: null, messages: [] }));
+  });
+  expect(screen.getByRole("region", { name: "Earlier messages" })).toBeInTheDocument();
+  expect(screen.getByText(/Claude Code · 0 earlier messages/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show earlier" })).toBeNull();
+});

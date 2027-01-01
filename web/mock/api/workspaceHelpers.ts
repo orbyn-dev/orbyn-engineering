@@ -1,4 +1,6 @@
 import type { ApplyAllResult, JsonValue, Project, UpdateStatus, WorkspaceStatus } from "../../src/api/types.ts";
+import type { EarlierMessage } from "../../src/generated/EarlierMessage.ts";
+import type { EarlierPage } from "../../src/generated/EarlierPage.ts";
 import type { ThreadFamily } from "../../src/generated/ThreadFamily.ts";
 import type { Thread } from "../../src/generated/Thread.ts";
 import type { ProjectScopeCatalog } from "../../src/generated/ProjectScopeCatalog.ts";
@@ -222,4 +224,45 @@ export function threadFamily(ctx: MockContext, thread: Thread): ThreadFamily {
     threads.push(...ctx.threads.filter((t) => t.lifecycle?.parent_thread_id === current.id && !threads.includes(t)));
   }
   return { thread_id: thread.id, root_thread_id: root.id, threads };
+}
+
+const PROVIDER_SOURCES = new Map<string, string>([
+  ["claude", "Claude Code"],
+  ["codex", "Codex"],
+  ["pi", "Pi"],
+]);
+
+const PROVIDER_EARLIER_LATEST: EarlierMessage[] = [
+  { role: "user", text: "The logout page redirects back to itself in a loop." },
+  { role: "tool", text: "Read 3 files" },
+  {
+    role: "assistant",
+    text: "The cookie is cleared after the redirect has already fired, so the next request still looks signed in. I would clear it first.",
+  },
+  { role: "user", text: "Do that, then check the sign-in page does the same." },
+  { role: "tool", text: "Edited auth/logout.ts +4 −1" },
+];
+
+const PROVIDER_EARLIER_OLDER: EarlierMessage[] = [
+  { role: "user", text: "Earlier still: the first report of the loop." },
+];
+
+/** Mirrors core `earlier_messages`: transcripts and non-imported threads answer 404 `not_imported`; provider imports paginate. */
+export function earlierMessages(thread: Thread, before: string | null): MockResponse {
+  const source = PROVIDER_SOURCES.get(thread.engine);
+  if (thread.source != null || !thread.imported_at || !source) {
+    return err(404, "not_imported", "This thread was not imported from an agent's history.");
+  }
+  if (before !== null && before !== "cursor-1") {
+    return err(422, "bad_cursor", "The earlier-messages cursor is not one Orbyn wrote.");
+  }
+  const older = before === "cursor-1";
+  const page: EarlierPage = {
+    source,
+    total: PROVIDER_EARLIER_LATEST.length + PROVIDER_EARLIER_OLDER.length,
+    imported_at: thread.imported_at,
+    next_before: older ? null : "cursor-1",
+    messages: (older ? PROVIDER_EARLIER_OLDER : PROVIDER_EARLIER_LATEST).map((message) => ({ ...message })),
+  };
+  return { status: 200, body: page };
 }
