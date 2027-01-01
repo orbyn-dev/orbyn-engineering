@@ -53,7 +53,7 @@ it("scopes the list to one tracker from the picker and says which are not connec
   await user.click(screen.getByRole("button", { name: /^Tracker/ }));
   const menu = await screen.findByRole("dialog", { name: "Tracker" });
   expect(within(menu).getByText("3 connected")).toBeVisible();
-  expect(within(menu).getByText("orbyn-dev/orbyn-engineering · Connected")).toBeVisible();
+  expect(within(menu).getByRole("button", { name: /GitHub/ }).querySelector(".iss-pick-meta")).toHaveTextContent("orbyn-dev/orbyn-engineering · Connected");
   expect(within(menu).getAllByRole("button", { name: /^Connect / }).map((button) => button.getAttribute("aria-label"))).toEqual([
     "Connect GitLab",
     "Connect Azure DevOps",

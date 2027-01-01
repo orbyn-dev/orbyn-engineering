@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createIssuesMock, type IssuesMock } from "../../../../mock/issues";
+import { applyTheme, useUi } from "../../../product/state/ui";
+import { setViewportWidth } from "../../../test-support";
 import { IssuesPage } from "../list/IssuesPage";
 import { setIssuesApi } from "../api";
 import type { IssueList, IssueState, IssueSummary, TrackerKind, TrackerRow } from "../contract";
@@ -9,8 +13,25 @@ import { TRACKER_BADGES } from "../model/model";
 
 /** t3gap-issues-list-tracker-menu and t3gap-issues-list-all: five trackers in one list, and five distinguishable badges. */
 
-beforeEach(() => { window.location.hash = "#/issues"; });
-afterEach(() => { setIssuesApi(null); window.location.hash = ""; });
+let prevStyle: string | null = null;
+let prevTypography = useUi.getState().typography;
+let prevInnerWidth = window.innerWidth;
+
+beforeEach(() => {
+  window.location.hash = "#/issues";
+  prevStyle = document.documentElement.getAttribute("style");
+  prevTypography = useUi.getState().typography;
+  prevInnerWidth = window.innerWidth;
+});
+afterEach(() => {
+  setIssuesApi(null);
+  window.location.hash = "";
+  setViewportWidth(prevInnerWidth);
+  useUi.setState({ typography: prevTypography });
+  const root = document.documentElement;
+  if (prevStyle === null) root.removeAttribute("style");
+  else root.setAttribute("style", prevStyle);
+});
 
 const KINDS = ["github", "gitlab", "azure_devops", "forgejo", "linear"] as const;
 const rows = () => Array.from(document.querySelectorAll(".iss-rows > li")) as HTMLElement[];
@@ -77,4 +98,67 @@ it("says Add the project to read its issues. on the strip of a connected tracker
   expect(lines).toHaveLength(1);
   expect(lines[0]).toHaveTextContent("GitLab: Add the project to read its issues.");
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("UX-580: defines narrow shrinking, separated scope/status wrapping, Connect stacking, and inset focus clearance in issues.css", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
+  expect(css).toMatch(/\.iss-pop-list,\s*\.iss-panel\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*padding:\s*6px;/s);
+  expect(css).toMatch(/\.iss-pick-row\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  expect(css).toMatch(/\.iss-pick\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  expect(css).toMatch(/\.iss-pop-list\s*>\s*\.iss-pick\s*\{[^}]*flex:\s*none;[^}]*width:\s*100%;/s);
+  expect(css).toMatch(/\.iss-pick-row\s*>\s*\.iss-pick\s*\{[^}]*flex:\s*1\s+1\s+160px;/s);
+  expect(css).toMatch(/\.iss-pick-row\s*>\s*\.btn\s*\{[^}]*flex:\s*none;[^}]*max-width:\s*100%;/s);
+  expect(css).toMatch(/\.iss-pick:focus-visible,\s*\.iss-pop-foot:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus\);[^}]*outline-offset:\s*-2px;/s);
+  expect(css).toMatch(/\.iss-pick-name\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  expect(css).toMatch(/\.iss-pick-name\s*>\s*\.iss-pick-meta\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*white-space:\s*normal;/s);
+  expect(css).toMatch(/\.iss-pick-scope\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s);
+  expect(css).toMatch(/\.iss-pick-status\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
+});
+
+it.each([
+  { width: 320, uiSize: 14, expectedZoom: "0.875", phone: true },
+  { width: 320, uiSize: 16, expectedZoom: "", phone: true },
+  { width: 320, uiSize: 18, expectedZoom: "1.125", phone: true },
+  { width: 320, uiSize: 20, expectedZoom: "1.25", phone: true },
+  { width: 1400, uiSize: 20, expectedZoom: "1.25", phone: false },
+])("UX-580: separates tracker scope and status badge and keeps Connect actions reachable at $width px (UI $uiSize)", async ({ width, uiSize, expectedZoom, phone }) => {
+  setViewportWidth(width);
+  useUi.setState({ typography: { ...prevTypography, uiSize } });
+  applyTheme("light");
+  expect(document.documentElement.style.getPropertyValue("zoom")).toBe(expectedZoom);
+
+  setIssuesApi(createIssuesMock({
+    trackers: [
+      { tracker: "github", connected: true, scope: "orbyn-dev/orbyn-engineering-very-long-repository-name" },
+      { tracker: "gitlab", connected: false, scope: null },
+      { tracker: "azure_devops", connected: false, scope: null },
+      { tracker: "forgejo", connected: true, scope: null },
+      { tracker: "linear", connected: true, scope: "ORB" },
+    ],
+  }));
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  await screen.findByRole("button", { name: "Login sends people back to /home" });
+
+  await user.click(screen.getByRole("button", { name: phone ? "Filters" : /^Tracker/ }));
+  const dialog = await screen.findByRole("dialog", { name: phone ? "Filters" : "Tracker" });
+  const group = within(dialog).getByRole("group", { name: "Tracker" });
+  expect(group).toHaveClass("iss-pop-list");
+  if (phone) expect(dialog).toHaveClass("pulls-sheet");
+
+  const githubBtn = within(group).getByRole("button", { name: /GitHub/ });
+  const scopeEl = githubBtn.querySelector(".iss-pick-scope");
+  const statusEl = githubBtn.querySelector(".iss-pick-status");
+  expect(scopeEl).toHaveTextContent("orbyn-dev/orbyn-engineering-very-long-repository-name");
+  expect(statusEl).toHaveTextContent("Connected");
+  expect(scopeEl).not.toBe(statusEl);
+  expect(githubBtn.querySelector(".iss-pick-meta")).toHaveTextContent("orbyn-dev/orbyn-engineering-very-long-repository-name · Connected");
+  expect(githubBtn.querySelector(".iss-pick-sep")).toHaveAttribute("aria-hidden", "true");
+  expect(githubBtn).toHaveAccessibleName("GitHub orbyn-dev/orbyn-engineering-very-long-repository-name Connected");
+
+  const connectGitLab = within(group).getByRole("button", { name: "Connect GitLab" });
+  expect(connectGitLab.closest(".iss-pick-row")).not.toBeNull();
+  expect(within(group).getByRole("button", { name: "Connect Azure DevOps" }).closest(".iss-pick-row")).not.toBeNull();
+  await user.click(connectGitLab);
+  expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
 });

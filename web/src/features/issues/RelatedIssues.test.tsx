@@ -1,10 +1,14 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createIssuesMock, issueFixtures } from "../../../mock/issues";
 import { ApiFailure } from "../../api/client";
 import type { Project, Thread } from "../../api/types";
+import { applyTheme, useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
+import { setViewportWidth } from "../../test-support";
 import { setIssuesApi } from "./api";
 import type { IssueDetail, IssueMatchResult } from "./contract";
 import { StartThreadDialog } from "./linking/StartThreadDialog";
@@ -71,9 +75,16 @@ function matchResultOf(source: IssueDetail, overrides: Partial<IssueMatchResult>
   };
 }
 
+let prevStyle: string | null = null;
+let prevTypography = useUi.getState().typography;
+let prevInnerWidth = window.innerWidth;
+
 beforeEach(() => {
   resetIssueLinks();
   window.location.hash = "";
+  prevStyle = document.documentElement.getAttribute("style");
+  prevTypography = useUi.getState().typography;
+  prevInnerWidth = window.innerWidth;
   useWorkspace.setState({
     projects: { data: [project], error: null, loading: false },
     threads: { "thread-1": thread1 },
@@ -83,6 +94,11 @@ beforeEach(() => {
 afterEach(() => {
   setIssuesApi(null);
   vi.restoreAllMocks();
+  setViewportWidth(prevInnerWidth);
+  useUi.setState({ typography: prevTypography });
+  const root = document.documentElement;
+  if (prevStyle === null) root.removeAttribute("style");
+  else root.setAttribute("style", prevStyle);
 });
 
 it("displays matches on demand with confidence, reasons, conflicts, missing details, and linked threads", async () => {
@@ -278,4 +294,77 @@ it("prevents refresh during dismissal and hides results on revoked access", asyn
   await act(async () => reject(new ApiFailure("forbidden", "Access revoked.", 403)));
   expect(await screen.findByRole("alert")).toHaveTextContent("Access revoked.");
   expect(screen.queryByText("High match")).toBeNull();
+});
+
+it("UX-716: allows .iss-chip-btn to grow vertically and wrap long or unbroken thread names without regressing sibling topbar chips", () => {
+  const issuesCss = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
+  const chipRule = /\.iss-chip-btn\s*\{([^}]*)\}/.exec(issuesCss)?.[1] ?? "";
+  expect(chipRule).toMatch(/min-height:\s*28px;/);
+  expect(chipRule).toMatch(/height:\s*auto;/);
+  expect(chipRule).toMatch(/min-width:\s*0;/);
+  expect(chipRule).toMatch(/max-width:\s*100%;/);
+  expect(chipRule).toMatch(/padding:\s*4px 9px;/);
+  expect(chipRule).toMatch(/white-space:\s*normal;/);
+  expect(chipRule).toMatch(/overflow-wrap:\s*anywhere;/);
+  expect(chipRule).toMatch(/word-break:\s*break-word;/);
+  expect(issuesCss).toMatch(/\.iss-chip-btn\s*>\s*svg\s*\{\s*flex:\s*none;\s*\}/);
+  expect(issuesCss).toMatch(/\.iss-related\s*\{[^}]*min-width:\s*0;/s);
+  expect(issuesCss).toMatch(/\.iss-related-list\s*\{[^}]*min-width:\s*0;/s);
+  expect(issuesCss).toMatch(/\.iss-related-item\s*\{[^}]*min-width:\s*0;/s);
+  expect(issuesCss).toMatch(/\.iss-related-threads,\s*\.iss-related-acts\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+
+  const threadCss = readFileSync(join(process.cwd(), "src/features/thread/styles/thread-core.css"), "utf8");
+  const topbarChipRule = /\.thread-main > \.topbar \.crumbs :is\(\.fam-chip,\s*\.pr-chip,\s*\.repos-chip,\s*\.iss-chip-btn\)\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
+  expect(topbarChipRule).toMatch(/height:\s*24px;/);
+  expect(topbarChipRule).toMatch(/white-space:\s*nowrap;/);
+});
+
+it.each([
+  { host: "dialog" as const, width: 390, uiSize: 14, expectedZoom: "0.875" },
+  { host: "dialog" as const, width: 390, uiSize: 16, expectedZoom: "" },
+  { host: "dialog" as const, width: 390, uiSize: 20, expectedZoom: "1.25" },
+  { host: "detail" as const, width: 1400, uiSize: 16, expectedZoom: "" },
+  { host: "detail" as const, width: 1400, uiSize: 20, expectedZoom: "1.25" },
+])("UX-716: renders wrapped and unbroken related thread links alongside sibling actions in $host at $width px (UI $uiSize)", async ({ host, width, uiSize, expectedZoom }) => {
+  setViewportWidth(width);
+  useUi.setState({ typography: { ...prevTypography, uiSize } });
+  applyTheme("light");
+  expect(document.documentElement.style.getPropertyValue("zoom")).toBe(expectedZoom);
+
+  const longTitle = "Explain how the event log resumes after reconnect and preserves checkpoints";
+  const unbrokenTitle = "investigate_409_repo_untrusted_event_log_checkpoint_resume_without_spaces";
+  useWorkspace.setState({
+    projects: { data: [project], error: null, loading: false },
+    threads: {
+      "thread-1": { ...thread1, title: longTitle },
+      "thread-unbroken": { ...thread1, id: "thread-unbroken", title: unbrokenTitle },
+    },
+  });
+
+  const source = detailOf({ linked_threads: ["thread-1"] });
+  const result = matchResultOf(source);
+  result.candidates[0]!.linked_threads = ["thread-1", "thread-unbroken"];
+  setIssuesApi({ ...createIssuesMock(), matches: vi.fn(async () => result) });
+
+  const user = userEvent.setup();
+  if (host === "dialog") {
+    render(<StartThreadDialog issue={source} onClose={() => undefined} />);
+    const existing = screen.getByRole("group", { name: "Linked threads" });
+    expect(within(existing).getByRole("link", { name: "Open thread" })).toHaveClass("iss-chip-btn");
+  } else {
+    render(<RelatedIssuesSection issue={source} />);
+  }
+
+  const group = screen.getByRole("group", { name: "Related investigations" });
+  await user.click(within(group).getByRole("button", { name: "Check related investigations" }));
+
+  const longLink = await within(group).findByRole("link", { name: `Open thread: ${longTitle}` });
+  const unbrokenLink = within(group).getByRole("link", { name: `Open thread: ${unbrokenTitle}` });
+  expect(longLink).toHaveClass("iss-chip-btn");
+  expect(longLink).toHaveAttribute("href", "#/threads/thread-1");
+  expect(unbrokenLink).toHaveClass("iss-chip-btn");
+  expect(unbrokenLink).toHaveAttribute("href", "#/threads/thread-unbroken");
+  expect(longLink.closest(".iss-related-threads")).not.toBeNull();
+  expect(within(group).getAllByRole("link", { name: "Open issue" })[0]).toHaveClass("iss-chip-btn");
+  expect(within(group).getAllByRole("button", { name: "Dismiss" })[0]).toBeEnabled();
 });
