@@ -9,7 +9,7 @@ import type { SearchHit } from "../../../generated/SearchHit";
 import { AWAKE, useRefreshOn } from "../../../lib/dataRefresh";
 import { Dialog } from "../../../ui/Dialog";
 import { Button, IconButton } from "../../../ui/controls";
-import { dirty, errorText, parentDirOf as parentOf, type CodeSession } from "../session/codeSession";
+import { dirty, errorText, hasConflict, parentDirOf as parentOf, type CodeSession, type Document } from "../session/codeSession";
 import { ExplorerTree, type InlineTreeOp } from "./explorer/ExplorerTree";
 import { remapRenamedPaths } from "./explorer/explorerRename";
 import { moveTreeFocus } from "./moveTreeFocus";
@@ -74,6 +74,15 @@ function findRowByTitle(root: ParentNode | null, targetPath: string): HTMLElemen
   if (!root || !targetPath) return null;
   const rows = root.querySelectorAll<HTMLElement>(".code-row[title]");
   return Array.from(rows).find((row) => row.getAttribute("title") === targetPath) ?? null;
+}
+
+function hasProtectedDestination(docs: readonly Document[], sourcePath: string, destination: string): boolean {
+  return docs.some((doc) => {
+    const docPath = doc.file.path;
+    if (docPath === sourcePath || docPath.startsWith(sourcePath + "/")) return false;
+    const collides = docPath === destination || docPath.startsWith(destination + "/");
+    return collides && (dirty(doc) || Boolean(doc.saving) || hasConflict(doc));
+  });
 }
 
 export function ExplorerTool({
@@ -251,6 +260,10 @@ export function ExplorerTool({
       setError("This file is read-only. Refresh files to check again.");
       return false;
     }
+    if (action === "move" && hasProtectedDestination(documents(), targetPath, destination)) {
+      setError("Save or discard edited files at the destination first, or choose another name.");
+      return false;
+    }
     setError("");
     setBusy(true);
     try {
@@ -265,8 +278,16 @@ export function ExplorerTool({
           if (!live.saving && !dirty(live)) session.close(doc.file.path, false);
         }
       } else if (action === "move") {
+        const lateCollision = hasProtectedDestination(documents(), targetPath, destination);
         const remapped = remapRenamedPaths(session, targetPath, destination, isDir);
-        if (!isDir && !remapped) {
+        const retainedSource = session.store.getState().docs.some(
+          (doc) => doc.file.path === targetPath || (isDir && doc.file.path.startsWith(targetPath + "/")),
+        );
+        const keptDestination = lateCollision || retainedSource;
+        if (keptDestination) {
+          setError("Moved on disk, but kept unsaved destination edits in their existing tab.");
+        }
+        if (!isDir && !remapped && !keptDestination) {
           void session.open(destination, true);
           reveal();
         } else if (!isDir && remapped && !fromDrag) {
