@@ -1,8 +1,12 @@
-import { afterEach, expect, it } from "vitest";
-import { addView, forgetView, matches, nameProblem, parseView, readViews, summary, viewOf, VIEWS_KEY, type SavedView } from "./views";
+import { afterEach, expect, it, vi } from "vitest";
+import { addView, deleteView, forgetView, matches, nameProblem, parseView, readViews, renameView, summary, tryReadViews, updateView, viewOf, VIEWS_KEY, type SavedView } from "./views";
 import type { IssueQuery } from "../contract";
 
-afterEach(() => window.localStorage.removeItem(VIEWS_KEY));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.localStorage.removeItem(VIEWS_KEY);
+});
 const good: SavedView = { name: "A", state: "open", labels: ["bug"], assignee: "any", text: "", sort: "updated" };
 
 it("issues-views-failed: parseView accepts exactly a view and nothing else, whatever was stored", () => {
@@ -50,4 +54,118 @@ it("issues-views-save: a view cut or deduped on save still matches the query it 
   expect(matches(saved, long, true)).toBe(true);
   expect(matches(saved, { ...long, state: "closed" }, true)).toBe(false);
   expect(matches(saved, { ...long, text: "short" }, true)).toBe(false);
+});
+
+function syntheticStorageFixture(values: unknown[] = [good, null]) {
+  const storage = {
+    getItem: vi.fn(() => JSON.stringify(values)),
+    setItem: vi.fn(),
+    removeItem: vi.fn(),
+  };
+  vi.stubGlobal("localStorage", storage);
+  expect(readViews().unreadable).toEqual([{ index: 1 }]);
+  return storage;
+}
+
+it("issues-views-failed: retains readable saved views if rereading the list fails during forgetView", () => {
+  const store = syntheticStorageFixture();
+  store.getItem.mockImplementationOnce(() => {
+    throw new Error("Temporary storage failure");
+  });
+  const result = forgetView(1);
+  expect(store.removeItem).not.toHaveBeenCalled();
+  expect(store.setItem).not.toHaveBeenCalled();
+  expect(result).toBe(false);
+});
+
+it("issues-views-failed: removes just the unreadable entry when the list remains readable", () => {
+  const store = syntheticStorageFixture();
+  expect(forgetView(1)).toBe(true);
+  expect(store.setItem).toHaveBeenCalledWith(VIEWS_KEY, JSON.stringify([good]));
+  expect(store.removeItem).not.toHaveBeenCalled();
+});
+
+it("issues-views-failed: tryReadViews distinguishes inaccessible storage from empty and malformed values", () => {
+  expect(tryReadViews()).toEqual({ views: [], unreadable: [] });
+  window.localStorage.setItem(VIEWS_KEY, "{bad");
+  expect(tryReadViews()).toEqual({ views: [], unreadable: [{ index: 0 }] });
+  window.localStorage.setItem(VIEWS_KEY, JSON.stringify({ not: "array" }));
+  expect(tryReadViews()).toEqual({ views: [], unreadable: [{ index: 0 }] });
+  window.localStorage.setItem(VIEWS_KEY, JSON.stringify([good]));
+  expect(tryReadViews()).toEqual({ views: [good], unreadable: [] });
+
+  vi.stubGlobal("localStorage", {
+    getItem: vi.fn(() => {
+      throw new Error("Storage blocked");
+    }),
+    setItem: vi.fn(),
+    removeItem: vi.fn(),
+  });
+  expect(tryReadViews()).toBeNull();
+  expect(readViews()).toEqual({ views: [], unreadable: [] });
+});
+
+it("issues-views-failed: malformed JSON or non-array values are removed only at index 0 and refuse writes", () => {
+  for (const rawValue of ["{oops", "null", "123", JSON.stringify({ a: 1 })]) {
+    const store = {
+      getItem: vi.fn(() => rawValue),
+      setItem: vi.fn(),
+      removeItem: vi.fn(),
+    };
+    vi.stubGlobal("localStorage", store);
+    expect(readViews()).toEqual({ views: [], unreadable: [{ index: 0 }] });
+    expect(addView(good)).toBe(false);
+    expect(updateView(good)).toBe(false);
+    expect(renameView(good.name, "B")).toBe(false);
+    expect(deleteView(good.name)).toBe(false);
+    expect(store.setItem).not.toHaveBeenCalled();
+    expect(store.removeItem).not.toHaveBeenCalled();
+
+    // A stale non-zero index does not wipe a non-list value.
+    expect(forgetView(1)).toBe(true);
+    expect(store.removeItem).not.toHaveBeenCalled();
+
+    expect(forgetView(0)).toBe(true);
+    expect(store.removeItem).toHaveBeenCalledWith(VIEWS_KEY);
+    expect(store.setItem).not.toHaveBeenCalled();
+  }
+});
+
+it("issues-views-failed: write failures and read failures in mutations return false cleanly without wiping storage", () => {
+  const store = syntheticStorageFixture();
+  store.setItem.mockImplementationOnce(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  expect(forgetView(1)).toBe(false);
+  expect(store.removeItem).not.toHaveBeenCalled();
+
+  // An index that is now readable is not removed.
+  expect(forgetView(0)).toBe(true);
+  expect(store.setItem).toHaveBeenCalledTimes(1);
+  expect(store.removeItem).not.toHaveBeenCalled();
+
+  const malformedStore = {
+    getItem: vi.fn(() => "{oops"),
+    setItem: vi.fn(),
+    removeItem: vi.fn(() => {
+      throw new Error("Remove blocked");
+    }),
+  };
+  vi.stubGlobal("localStorage", malformedStore);
+  expect(forgetView(0)).toBe(false);
+
+  const blockedStore = {
+    getItem: vi.fn(() => {
+      throw new Error("Read blocked");
+    }),
+    setItem: vi.fn(),
+    removeItem: vi.fn(),
+  };
+  vi.stubGlobal("localStorage", blockedStore);
+  expect(addView(good)).toBe(false);
+  expect(updateView(good)).toBe(false);
+  expect(renameView(good.name, "B")).toBe(false);
+  expect(deleteView(good.name)).toBe(false);
+  expect(blockedStore.setItem).not.toHaveBeenCalled();
+  expect(blockedStore.removeItem).not.toHaveBeenCalled();
 });
