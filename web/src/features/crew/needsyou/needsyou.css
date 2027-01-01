@@ -14,7 +14,7 @@
 .ny-tt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .ny-tt b { font-weight: 500; color: var(--color-text); line-height: 1.35; overflow-wrap: break-word; }
 .ny-m { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; color: var(--color-muted); font-size: 11.5px; }
-.ny-cost { color: var(--color-textSoft); font-size: 12px; }
+.ny-cost { color: var(--color-textSoft); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 .ny-reply { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; min-width: 0; }
 .ny-reply-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .ny-reply-field { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border-radius: 7px; border: 0; box-shadow: inset 0 0 0 1px var(--color-borderStrong); background: var(--color-background); color: var(--color-text); font: inherit; font-size: 12px; }
@@ -31,7 +31,7 @@
 .ny-tag[data-tone="lo"] { background: transparent; box-shadow: inset 0 0 0 1px var(--color-borderStrong); color: var(--color-muted); }
 .ny-err { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 20px; margin: 0; color: var(--color-textSoft); font-size: 12px; background: var(--color-warnSoft); border-bottom: 1px solid var(--color-warnBorder); }
 .ny-note { padding: 6px 20px 0; margin: 0; color: var(--color-muted); font-size: 12px; }
-.ny-reason { grid-column: 2 / -1; color: var(--color-muted); font-size: 11.5px; margin: 0; }
+.ny-reason { grid-column: 2 / -1; color: var(--color-muted); font-size: 11.5px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .ny-group { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .ny-group:hover { background: var(--color-rowActive); }
 .ny-group .ny-n { margin-left: auto; color: var(--color-muted); font-family: var(--font-mono); font-size: 11.5px; }
@@ -40,16 +40,17 @@
 .ny-state b { font-weight: 500; font-size: 15px; color: var(--color-text); }
 .ny-state p { margin: 0; color: var(--color-muted); line-height: 1.5; }
 /* A 320 px panel: each item is a compact card. */
-.ny-cards { list-style: none; margin: 0; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; }
-.ny-card { display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border-radius: var(--radius-lg, 12px); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); min-width: 0; font-size: 12px; color: var(--color-textSoft); }
+.ny-cards { list-style: none; margin: 0; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; min-width: 0; max-width: 100%; }
+.ny-card { display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border-radius: var(--radius-lg, 12px); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); min-width: 0; max-width: 100%; font-size: 12px; color: var(--color-textSoft); }
 .ny-card[data-tone="amber"] { background: var(--color-warnSoft); box-shadow: 0 0 0 1px var(--color-warnBorder); }
 .ny-card-head { display: flex; align-items: center; justify-content: flex-start; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.ny-card-head .ny-status-pill { margin-left: auto; }
-.ny-card .ny-k { color: var(--color-muted); font-size: 11.5px; }
-.ny-card .ny-t { color: var(--color-text); line-height: 1.35; font-weight: 500; font-size: 13px; overflow-wrap: break-word; }
-.ny-card .ny-e { color: var(--color-textSoft); min-width: 0; overflow-wrap: anywhere; }
-.ny-card .ny-ln { color: var(--color-muted); font-size: 11.5px; }
-.ny-card .ny-ca { display: flex; gap: 5px; margin-top: 2px; flex-wrap: wrap; }
+.ny-card-head .ny-status-pill { margin-left: auto; white-space: normal; height: auto; min-height: 18px; padding: 2px 7px; line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; }
+.ny-card .ny-k { color: var(--color-muted); font-size: 11.5px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.ny-card .ny-t { color: var(--color-text); line-height: 1.35; font-weight: 500; font-size: 13px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.ny-card .ny-e { color: var(--color-textSoft); min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.ny-card .ny-ln { color: var(--color-muted); font-size: 11.5px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.ny-card .ny-ca { display: flex; gap: 5px; margin-top: 2px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.ny-card .ny-ca > :is(button, a) { max-width: 100%; white-space: normal; height: auto; padding-block: 3px; text-align: center; overflow-wrap: anywhere; }
 /* The attention budget (needsyou-budget): a plain table of the rules. */
 .ny-sheet { padding: 18px 26px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .ny-sheet h2 { margin: 0; font-size: 15px; font-weight: 500; color: var(--color-text); }
@@ -90,6 +91,10 @@
     min-height: var(--hit);
     padding-block: 10px;
   }
+}
+
+@media (max-width: 480px) {
+  .ny-bar, .ny-err, .ny-note, .ny-list, .ny-groups, .ny-state { padding-inline: 12px; }
 }
 
 @media (max-width: 360px) {

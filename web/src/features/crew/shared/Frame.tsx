@@ -31,7 +31,13 @@ export function Frame({
           <strong>Sample data.</strong> Crew is not connected to this app yet, so nothing here changes a repository.
         </p>
       )}
-      <div className={className} style={{ width: panel ? 320 : width, minHeight: height }}>
+      <div
+        className={className}
+        style={{
+          width: panel ? "min(320px, 100%)" : width !== undefined ? `min(${width}px, 100%)` : undefined,
+          minHeight: height,
+        }}
+      >
         {children}
       </div>
     </div>
