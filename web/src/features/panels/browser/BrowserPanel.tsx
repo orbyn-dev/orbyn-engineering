@@ -550,7 +550,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
           onHandBack={() => void handOver(active.id, false)}
         />
       ) : null}
-      {active && !disconnected ? <PageBridge threadId={threadId} tab={active} onChanged={reload} /> : null}
+      {active && !disconnected ? <PageBridge key={`bridge:${JSON.stringify([threadId, active.id])}`} threadId={threadId} tab={active} onChanged={reload} /> : null}
       {active ? <LoadingBar tab={active} onStop={stopLoad} /> : null}
       {active?.load === "failed" && active.load_error ? (
         <LoadFailed tab={active} onReload={go} />
