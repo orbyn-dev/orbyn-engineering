@@ -19,7 +19,7 @@ import { viewportBounds } from "../../../ui/usePopover";
 import { FILE_CAP, JjChange, linesOf, pickerWidth, Placeholders, TEST_FILE } from "./sections/DiffHelpers";
 import { useDiffData } from "./sections/useDiffData";
 import { useDiffBookmark } from "./sections/useDiffBookmark";
-import { DiffConflictBanner, DiffEmptyOrError, DiffFooterAndDialogs, DiffHunkAlerts, DiffPickerMenu } from "./sections/DiffBanners";
+import { DiffConflictBanner, DiffEmptyOrError, DiffFooterAndDialogs, DiffHunkAlerts, DiffPartialReadBanner, DiffPickerMenu } from "./sections/DiffBanners";
 
 type DiffPanelProps = { threadId: string; bookmark?: RefObject<DiffBookmark | null> };
 
@@ -53,7 +53,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const {
     repoId, projectId, thread, turns, checkpointsStatus, pickedRun, setPickedRun, latestRun, totals,
     pairBranches, canCreate, commits, picked, setPicked, sha, pickedBase, setPickedBase,
-    base, scope, origin, diff, branchAhead,
+    base, scope, origin, diff, diffFiles, failedRepos, refreshOnRepoChange, branchAhead,
   } = useDiffData({ threadId, version, source, setSource, resume, threadRepos, choice, turnPickerOpen });
   const { reload } = diff;
 
@@ -140,11 +140,10 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const pushToast = useUi((state) => state.pushToast);
 
   const files = useMemo(() => {
-    const every: RepoFile[] = diff.data ?? [];
-    const kept = hideTests ? every.filter((file) => !TEST_FILE.test(file.path)) : every;
+    const kept = hideTests ? diffFiles.filter((file) => !TEST_FILE.test(file.path)) : diffFiles;
     // A conflict is listed first: it is the one thing that needs the person.
     return [...kept].sort((a, b) => Number(b.status === "conflicted") - Number(a.status === "conflicted"));
-  }, [diff.data, hideTests]);
+  }, [diffFiles, hideTests]);
   const conflicts = files.filter((file) => file.status === "conflicted").length;
   const listed = useMemo(() => {
     const wanted = filter.trim().toLowerCase();
@@ -230,6 +229,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const loading = diff.status === "loading";
   const failed = diff.status === "error";
   const untrusted = failed && toFailure(diff.error).code === "folder_untrusted";
+  const partialFailedRepos = !loading && !failed ? failedRepos : [];
 
   const isFocusLost = (active: Element | null) =>
     !active || active === document.body || active === document.documentElement || !active.isConnected;
@@ -270,7 +270,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
       root.current?.querySelector<HTMLElement>(".x2banner.err button") ??
       root.current?.querySelector<HTMLElement>('button[aria-label^="Scope:"]');
     target?.focus();
-  }, [loading, diff.refreshing, failed, untrusted, source, files.length, selectedPath, viewMode]);
+  }, [loading, diff.refreshing, failed, untrusted, source, files.length, partialFailedRepos.length, selectedPath, viewMode]);
 
   useDiffBookmark({
     bookmark, root, settled: threadRepos.settled, threadId, repoId, scope, source,
@@ -282,14 +282,14 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   // Nothing changed means nothing to open a pull request for. In the working-tree, turn and thread scopes the list holds
   // every trusted repository's files, so only the chosen repository's count: another repository's change is not this one's
   // to carry, and its pull request dialog would act only on the chosen repository.
-  const changedHere = (diff.data ?? []).filter((file) => !choice.multi || file.repo_id === choice.selected?.repo_id);
+  const changedHere = diffFiles.filter((file) => !choice.multi || file.repo_id === choice.selected?.repo_id);
   const offerPull = canCreate && (changedHere.length > 0 || (branchAhead.data?.length ?? 0) > 0);
   const foot = Boolean(thread && thread.active_run === null && ((source === "turn" && latestRun) || offerPull));
 
   const openRestore = () => {
     if (!latestRun || turnAt < 0 || !thread || thread.active_run !== null || source !== "turn") return;
     const turn = turns[turnAt];
-    const raw = diff.status === "ready" ? diff.data : null;
+    const raw = diff.status === "ready" ? diffFiles : null;
     const own =
       totals.data?.[turnAt] ??
       (raw
@@ -394,7 +394,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
       onMore={() => setAllFiles(true)}
       repos={threadRepos.repos}
       threadId={threadId}
-      onRepoChanged={threadRepos.reload}
+      onRepoChanged={refreshOnRepoChange}
     />
   );
 
@@ -426,31 +426,34 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
         modeToggle={projectId && viewMode === "line" ? <SemDiffModeToggle mode={viewMode} onChange={setViewMode} /> : undefined}
         refreshing={diff.refreshing}
         onRefresh={viewMode === "semantic" ? () => setSemRefresh((n) => n + 1) : reload}
-        total={loading ? null : failed ? undefined : conflicts > 0 ? { conflicts } : { added, removed }}
+        total={loading ? null : failed || (partialFailedRepos.length > 0 && files.length === 0) ? undefined : conflicts > 0 ? { conflicts } : { added, removed }}
       />
       <DiffHunkAlerts hunkActions={hunkActions} choice={choice} projectId={projectId} trusting={trusting}
         setTrusting={setTrusting} onReload={reload} onReloadRepos={threadRepos.reload} pushToast={pushToast} />
       <DiffPickerMenu pickerAt={pickerAt} pickerItems={pickerItems} source={source} pairBranches={pairBranches} onClose={() => setPickerAt(null)} />
       {projectId && viewMode === "semantic" ? (
         <SemDiffView projectId={projectId} threadId={threadId} source={source} base={base} sha={sha} version={version} refreshKey={semRefresh}
-          lineFileCount={(diff.data ?? []).length} onModeChange={setViewMode} onJumpToLine={jumpToLine} onFallbackToLine={() => setViewMode("line")} />
-      ) : loading || untrusted || failed || files.length === 0 ? (
+          lineFileCount={diffFiles.length} onModeChange={setViewMode} onJumpToLine={jumpToLine} onFallbackToLine={() => setViewMode("line")} />
+      ) : loading || untrusted || failed || (files.length === 0 && partialFailedRepos.length === 0) ? (
         <DiffEmptyOrError loading={loading} untrusted={untrusted} failed={failed} errorMessage={failed ? diff.error.message : undefined}
           scopeLabel={scopeLabel} source={source} onReload={retryDiff} onSource={switchFromEmptyScope} />
       ) : (
         <>
+          <DiffPartialReadBanner failedRepos={partialFailedRepos} onRetry={retryDiff} />
           <DiffConflictBanner conflicts={conflicts} threadId={threadId} />
-          {wide ? (
-            <div className="x2cols">
-              <div className="x2main">{view ?? bar}</div>
-              {list}
-            </div>
-          ) : (
-            <>
-              {list}
-              <div className="x2main">{view ?? bar}</div>
-            </>
-          )}
+          {files.length > 0 ? (
+            wide ? (
+              <div className="x2cols">
+                <div className="x2main">{view ?? bar}</div>
+                {list}
+              </div>
+            ) : (
+              <>
+                {list}
+                <div className="x2main">{view ?? bar}</div>
+              </>
+            )
+          ) : null}
         </>
       )}
       <DiffFooterAndDialogs
