@@ -129,16 +129,33 @@
   justify-content: flex-end;
   gap: 2px;
 }
-.task-dialog {
-  width: min(500px, calc(100vw - 32px));
+.dialog.task-dialog {
+  width: min(500px, calc((100vw - 32px) / var(--ui-scale, 1)));
 }
-.task-dialog .dialog-body {
+.dialog.task-dialog .dialog-body {
   padding-bottom: 16px;
 }
-.task-dialog .dialog-foot {
+.dialog.task-dialog .dialog-foot {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
   border-top: 1px solid var(--color-divider);
 }
-.task-dialog .native-select-trigger {
+.dialog.task-dialog .dialog-foot .native-btn {
+  max-width: 100%;
+}
+.task-dialog-error {
+  box-sizing: border-box;
+  flex: 1 0 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  max-height: calc(25dvh / var(--ui-scale, 1));
+  overflow-y: auto;
+}
+.dialog.task-dialog .native-select-trigger {
   width: 100%;
   min-width: 0;
 }
