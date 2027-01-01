@@ -51,6 +51,13 @@
   gap: 6px;
 }
 
+.code-search-confirm-files {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  word-break: break-word;
+}
+
 .code-search-status {
   margin: 4px 12px 6px;
   color: var(--color-muted);

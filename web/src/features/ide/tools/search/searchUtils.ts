@@ -22,6 +22,46 @@ export interface FileSearchGroup {
   hits: ProcessedHit[];
 }
 
+export interface ReplaceAllScope {
+  query: string;
+  replacement: string;
+  options: SearchOptions;
+  regex: RegExp;
+  groups: readonly FileSearchGroup[];
+  signature: string;
+}
+
+export function searchOptionsEqual(a: SearchOptions, b: SearchOptions): boolean {
+  return a.matchCase === b.matchCase
+    && a.wholeWord === b.wholeWord
+    && a.useRegex === b.useRegex
+    && a.include === b.include
+    && a.exclude === b.exclude;
+}
+
+export function buildReplaceAllSignature(
+  query: string,
+  replacement: string,
+  options: SearchOptions,
+  groups: readonly FileSearchGroup[],
+  truncated = false,
+): string {
+  const optsKey = [
+    query,
+    replacement,
+    options.matchCase ? "1" : "0",
+    options.wholeWord ? "1" : "0",
+    options.useRegex ? "1" : "0",
+    options.include,
+    options.exclude,
+    truncated ? "1" : "0",
+  ].join("\u0001");
+  const groupKey = groups
+    .map((group) => `${group.path}\u0002${group.hits.map((hit) => `${hit.line}:${hit.text}`).join("\u0003")}`)
+    .join("\u0004");
+  return `${optsKey}\u0000${groupKey}`;
+}
+
 export function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -401,6 +441,9 @@ export function replaceInFullFileText(
   return { text: out, count, skippedLongLines };
 }
 
+const readLocked = (locked: boolean | (() => boolean)): boolean =>
+  (typeof locked === "function" ? locked() : locked) || !canSendPersonKey();
+
 /**
  * Safely replaces matches on one hit line by reading the full file (handles lines > 512 chars)
  * while respecting read-only, plain-browser, restoring-draft, and conflict guards.
@@ -411,7 +454,7 @@ export async function replaceSingleHit(
   regex: RegExp,
   replacement: string,
   useRegex: boolean,
-  locked: boolean,
+  locked: boolean | (() => boolean),
 ): Promise<{ ok: boolean; error?: string }> {
   if (session.restoringDrafts().some((draft) => draft.file.path === hit.path)) {
     return { ok: false, error: "Wait for unsaved drafts to finish restoring before replacing." };
@@ -422,7 +465,7 @@ export async function replaceSingleHit(
   }
   await session.open(hit.path, true, { line: hit.line, column: hit.column }, true);
   const doc = session.find(hit.path);
-  if (!doc || doc.file.read_only || locked || !canSendPersonKey() || doc.file.binary || doc.file.truncated) {
+  if (!doc || doc.file.read_only || readLocked(locked) || doc.file.binary || doc.file.truncated) {
     return { ok: false, error: "This file cannot be edited." };
   }
   if (hasConflict(doc)) {
@@ -460,40 +503,59 @@ export async function replaceAllInFiles(
   regex: RegExp,
   replacement: string,
   useRegex: boolean,
-  locked: boolean,
+  locked: boolean | (() => boolean),
 ): Promise<ReplaceAllSummary> {
-  if (locked || !canSendPersonKey()) {
+  if (readLocked(locked)) {
     return { replacedMatches: 0, modifiedFiles: 0, skippedFiles: groups.length, error: "This checkout is read-only." };
   }
-  const restoringPaths = new Set(session.restoringDrafts().map((draft) => draft.file.path));
   let replacedMatches = 0;
   let modifiedFiles = 0;
   let skippedFiles = 0;
   let lastError: string | undefined;
 
-  for (const group of groups) {
-    if (restoringPaths.has(group.path)) {
+  const applyToOpenDoc = (doc: NonNullable<ReturnType<CodeSession["find"]>>) => {
+    if (doc.saving || doc.file.read_only || doc.file.binary || doc.file.truncated || hasConflict(doc)) {
+      skippedFiles += 1;
+      return;
+    }
+    const { text, count, skippedLongLines } = replaceInFullFileText(doc.text, regex, replacement, useRegex);
+    if (skippedLongLines) lastError = "Skipped very long lines during regex replacement.";
+    if (count > 0 && text !== doc.text) {
+      session.update(doc.file.path, { text, pinned: true });
+      replacedMatches += count;
+      modifiedFiles += 1;
+    }
+  };
+
+  for (let i = 0; i < groups.length; i += 1) {
+    if (readLocked(locked)) {
+      skippedFiles += groups.length - i;
+      lastError = "Checkout became read-only. Stopped before modifying remaining files.";
+      break;
+    }
+    const group = groups[i]!;
+    if (session.restoringDrafts().some((draft) => draft.file.path === group.path)) {
       skippedFiles += 1;
       lastError = "Skipped files with unsaved drafts still restoring.";
       continue;
     }
     const openDoc = session.find(group.path);
     if (openDoc) {
-      if (openDoc.saving || openDoc.file.read_only || openDoc.file.binary || openDoc.file.truncated || hasConflict(openDoc)) {
-        skippedFiles += 1;
-        continue;
-      }
-      const { text, count, skippedLongLines } = replaceInFullFileText(openDoc.text, regex, replacement, useRegex);
-      if (skippedLongLines) lastError = "Skipped very long lines during regex replacement.";
-      if (count > 0 && text !== openDoc.text) {
-        session.update(group.path, { text, pinned: true });
-        replacedMatches += count;
-        modifiedFiles += 1;
-      }
+      applyToOpenDoc(openDoc);
       continue;
     }
     try {
       const file = await session.api.read(group.path, undefined, true);
+      if (readLocked(locked)) {
+        skippedFiles += groups.length - i;
+        lastError = "Checkout became read-only. Stopped before modifying remaining files.";
+        break;
+      }
+      const openedNow = session.find(group.path);
+      if (openedNow) {
+        applyToOpenDoc(openedNow);
+        continue;
+      }
       if (file.read_only || file.binary || file.truncated) {
         skippedFiles += 1;
         continue;

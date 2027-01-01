@@ -8,13 +8,16 @@ import { Dialog } from "../../../../ui/Dialog";
 import { FileTypeIcon } from "../../../content";
 import { errorText, nameOf, parentDirOf, type CodeSession } from "../../session/codeSession";
 import {
+  buildReplaceAllSignature,
   buildSearchRegex,
   extractSearchAnchors,
   processAndGroupHits,
   replaceAllInFiles,
   replaceLineText,
   replaceSingleHit,
+  searchOptionsEqual,
   type ProcessedHit,
+  type ReplaceAllScope,
   type SearchOptions,
 } from "./searchUtils";
 import "./ideSearch.css";
@@ -53,10 +56,19 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
   const [exclude, setExclude] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [preview, setPreview] = useState<ProcessedHit>();
-  const [confirmAll, setConfirmAll] = useState(false);
+  const [confirmScope, setConfirmScope] = useState<ReplaceAllScope | null>(null);
   const [busyAll, setBusyAll] = useState(false);
   const [summary, setSummary] = useState("");
   const [failure, setFailure] = useState("");
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const mountedRef = useRef(true);
+  const busyAllRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const isBlocked = () => lockedRef.current || !mountedRef.current;
 
   const [rawResult, setRawResult] = useState<{ hits: SearchHit[]; error?: string; busy?: boolean; truncated?: boolean }>({ hits: [] });
 
@@ -135,6 +147,34 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
     () => processAndGroupHits(rawResult.hits, query, options),
     [rawResult.hits, query, options],
   );
+  const isTruncated = Boolean(rawResult.truncated || skippedLongLines);
+  const liveSignature = useMemo(
+    () => buildReplaceAllSignature(query, replacement, options, groups, isTruncated),
+    [query, replacement, options, groups, isTruncated],
+  );
+
+  useEffect(() => {
+    if (!confirmScope || busyAll) return;
+    if (
+      query !== confirmScope.query
+      || replacement !== confirmScope.replacement
+      || !searchOptionsEqual(options, confirmScope.options)
+    ) {
+      setConfirmScope(null);
+      setFailure("Search criteria changed. Review the updated matches and confirm Replace all again.");
+      return;
+    }
+    if (rawResult.busy) return;
+    if (rawResult.error) {
+      setConfirmScope(null);
+      setFailure("Search results could not be refreshed. Review matches and confirm Replace all again.");
+      return;
+    }
+    if (liveSignature !== confirmScope.signature) {
+      setConfirmScope(null);
+      setFailure("Search results changed. Review the updated matches and confirm Replace all again.");
+    }
+  }, [confirmScope, busyAll, query, replacement, options, rawResult.busy, rawResult.error, liveSignature]);
 
   const toggleGroup = (path: string) => {
     setCollapsed((prev) => {
@@ -163,7 +203,8 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
   async function applySingle(hit: ProcessedHit) {
     if (!regex) return;
     setFailure("");
-    const result = await replaceSingleHit(session, hit, regex, replacement, useRegex, locked);
+    const result = await replaceSingleHit(session, hit, regex, replacement, useRegex, isBlocked);
+    if (!mountedRef.current) return;
     if (!result.ok) {
       setFailure(result.error ?? "Could not replace this line.");
       return;
@@ -173,24 +214,62 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
   }
 
   async function applyAll() {
-    if (!regex || busyAll) return;
+    if (!confirmScope || busyAllRef.current) return;
+    if (isBlocked() || !canSendPersonKey()) {
+      setFailure("This checkout is read-only.");
+      return;
+    }
+    if (
+      rawResult.busy
+      || rawResult.error
+      || query !== confirmScope.query
+      || replacement !== confirmScope.replacement
+      || !searchOptionsEqual(options, confirmScope.options)
+      || liveSignature !== confirmScope.signature
+    ) {
+      setConfirmScope(null);
+      setFailure("Search results changed. Review the updated matches and confirm Replace all again.");
+      return;
+    }
+    busyAllRef.current = true;
     setBusyAll(true);
     setSummary("");
     setFailure("");
     try {
-      const res = await replaceAllInFiles(session, groups, regex, replacement, useRegex, locked);
+      const res = await replaceAllInFiles(
+        session,
+        confirmScope.groups,
+        confirmScope.regex,
+        confirmScope.replacement,
+        confirmScope.options.useRegex,
+        isBlocked,
+      );
+      if (!mountedRef.current) return;
       if (res.error) setFailure(res.error);
       const skippedNote = res.skippedFiles > 0 ? ` (${res.skippedFiles} skipped)` : "";
       setSummary(`Replaced ${res.replacedMatches} match${res.replacedMatches === 1 ? "" : "es"} in ${res.modifiedFiles} file${res.modifiedFiles === 1 ? "" : "s"}${skippedNote}`);
-      setConfirmAll(false);
+      setConfirmScope(null);
     } finally {
-      setBusyAll(false);
+      busyAllRef.current = false;
+      if (mountedRef.current) setBusyAll(false);
     }
   }
 
   const canReplaceAll = Boolean(!locked && canSendPersonKey() && regex && groups.length > 0 && !rawResult.busy && !busyAll);
 
-  const isTruncated = Boolean(rawResult.truncated || skippedLongLines);
+  const openConfirmAll = () => {
+    if (!canReplaceAll || !regex) return;
+    setFailure("");
+    setConfirmScope({
+      query,
+      replacement,
+      options,
+      regex,
+      groups,
+      signature: liveSignature,
+    });
+  };
+
   const statusText = regexError
     || rawResult.error
     || (rawResult.busy
@@ -269,7 +348,7 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
           <IconButton
             label="Replace all"
             disabled={!canReplaceAll}
-            onClick={() => { setFailure(""); setConfirmAll(true); }}
+            onClick={openConfirmAll}
           >
             <ReplaceAll size={14} />
           </IconButton>
@@ -295,7 +374,7 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
       </div>
       {query && <p role="status" className="code-search-status">{statusText}</p>}
       {summary && <p role="status" className="code-search-status">{summary}</p>}
-      {!preview && !confirmAll && failure && <p role="alert">{failure}</p>}
+      {!preview && !confirmScope && failure && <p role="alert">{failure}</p>}
       <div className="code-search-results">
         {groups.map((group) => {
           const isOpen = !collapsed.has(group.path);
@@ -359,22 +438,36 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
           {failure && <p role="alert">{failure}</p>}
         </Dialog>
       )}
-      {confirmAll && (
+      {confirmScope && (
         <Dialog
           title="Replace all matches?"
           busy={busyAll}
-          onClose={() => setConfirmAll(false)}
+          fallbackFocus={() => findInputRef.current}
+          onClose={() => { if (!busyAll) setConfirmScope(null); }}
           footer={(
             <>
-              <Button disabled={busyAll} onClick={() => setConfirmAll(false)}>Cancel</Button>
-              <Button tone="primary" busy={busyAll} onClick={() => void applyAll()}>Replace all</Button>
+              <Button disabled={busyAll} onClick={() => setConfirmScope(null)}>Cancel</Button>
+              <Button
+                tone="primary"
+                busy={busyAll}
+                disabled={busyAll || locked || !canSendPersonKey() || Boolean(rawResult.busy) || Boolean(rawResult.error) || liveSignature !== confirmScope.signature}
+                onClick={() => void applyAll()}
+              >
+                Replace all
+              </Button>
             </>
           )}
         >
           <p>
-            Replace matches for <code>{query}</code> across {groups.length} file{groups.length === 1 ? "" : "s"}?
+            Replace matches for <code>{confirmScope.query}</code> across {confirmScope.groups.length} file{confirmScope.groups.length === 1 ? "" : "s"}?
             Unsaved tabs are updated in place; unopened files are saved to disk.
           </p>
+          <p className="code-search-confirm-files">
+            {confirmScope.groups.slice(0, 5).map((group) => group.path).join(", ")}
+            {confirmScope.groups.length > 5 ? ` (+${confirmScope.groups.length - 5} more)` : ""}
+          </p>
+          {rawResult.busy && !busyAll && <p role="status">Refreshing search results…</p>}
+          {(locked || !canSendPersonKey()) && !failure && <p role="alert">This checkout is read-only.</p>}
           {failure && <p role="alert">{failure}</p>}
         </Dialog>
       )}
