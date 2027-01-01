@@ -74,25 +74,43 @@ export const THREAD_DOCK_DEFAULT_WIDTH = 380;
 export const THREAD_DOCK_MIN_WIDTH = 300;
 export const THREAD_DOCK_MAX_WIDTH = 560;
 
-export function clampThreadDockWidth(width: number): number {
-  if (!Number.isFinite(width)) return THREAD_DOCK_DEFAULT_WIDTH;
-  return Math.max(THREAD_DOCK_MIN_WIDTH, Math.min(THREAD_DOCK_MAX_WIDTH, Math.round(width)));
+export function viewportCssWidth(): number {
+  if (typeof window === "undefined") return 1280;
+  if (typeof document === "undefined") return window.innerWidth;
+  const root = document.documentElement;
+  const raw = root.style.getPropertyValue("zoom").trim() || getComputedStyle(root).getPropertyValue("zoom").trim();
+  const parsed = !raw || raw === "normal" ? 1 : raw.endsWith("%") ? Number.parseFloat(raw) / 100 : Number.parseFloat(raw);
+  const scale = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  return window.innerWidth / scale;
 }
 
-export function readStoredThreadDockWidth(): number {
+export function maxThreadDockWidth(viewportWidth = viewportCssWidth()): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return THREAD_DOCK_MAX_WIDTH;
+  return Math.max(THREAD_DOCK_MIN_WIDTH, Math.min(THREAD_DOCK_MAX_WIDTH, Math.floor(viewportWidth * 0.5)));
+}
+
+export function clampThreadDockWidth(width: number, viewportWidth?: number): number {
+  const max = viewportWidth === undefined ? THREAD_DOCK_MAX_WIDTH : maxThreadDockWidth(viewportWidth);
+  if (!Number.isFinite(width)) return Math.min(max, THREAD_DOCK_DEFAULT_WIDTH);
+  return Math.max(THREAD_DOCK_MIN_WIDTH, Math.min(max, Math.round(width)));
+}
+
+export function readStoredThreadDockWidth(viewportWidth?: number): number {
   try {
     const raw = window.localStorage.getItem(THREAD_DOCK_WIDTH_KEY);
-    if (!raw) return THREAD_DOCK_DEFAULT_WIDTH;
+    if (!raw) return clampThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH, viewportWidth);
     const parsed = Number(raw);
-    return Number.isFinite(parsed) ? clampThreadDockWidth(parsed) : THREAD_DOCK_DEFAULT_WIDTH;
+    return Number.isFinite(parsed)
+      ? clampThreadDockWidth(parsed, viewportWidth)
+      : clampThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH, viewportWidth);
   } catch {
-    return THREAD_DOCK_DEFAULT_WIDTH;
+    return clampThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH, viewportWidth);
   }
 }
 
-export function writeStoredThreadDockWidth(width: number): void {
+export function writeStoredThreadDockWidth(width: number, viewportWidth?: number): void {
   try {
-    window.localStorage.setItem(THREAD_DOCK_WIDTH_KEY, String(clampThreadDockWidth(width)));
+    window.localStorage.setItem(THREAD_DOCK_WIDTH_KEY, String(clampThreadDockWidth(width, viewportWidth)));
   } catch {
     // Best-effort persistence.
   }

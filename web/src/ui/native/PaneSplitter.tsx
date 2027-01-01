@@ -5,6 +5,11 @@ export interface PaneSplitterProps {
   onDelta: (px: number) => void;
   onResizeEnd?: () => void;
   label: string;
+  value?: number;
+  min?: number;
+  max?: number;
+  valueText?: string;
+  title?: string;
   step?: number;
   largeStep?: number;
   className?: string;
@@ -15,6 +20,11 @@ export function PaneSplitter({
   onDelta,
   onResizeEnd,
   label,
+  value,
+  min,
+  max,
+  valueText,
+  title,
   step = 16,
   largeStep = 48,
   className,
@@ -59,7 +69,7 @@ export function PaneSplitter({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (activePointer.current) return;
+    if (activePointer.current || event.altKey || event.metaKey || event.ctrlKey) return;
     const amount = event.shiftKey ? largeStep : step;
     let delta = 0;
     if (orientation === "vertical") {
@@ -75,6 +85,20 @@ export function PaneSplitter({
     onResizeEnd?.();
   };
 
+  const hasMin = typeof min === "number" && Number.isFinite(min);
+  const hasMax = typeof max === "number" && Number.isFinite(max);
+  const hasValue = typeof value === "number" && Number.isFinite(value);
+  const effectiveMax = hasMin && hasMax ? Math.max(min, max) : max;
+  const hasEffectiveMax = typeof effectiveMax === "number" && Number.isFinite(effectiveMax);
+  const ariaValueMin = hasMin ? Math.round(min) : undefined;
+  const ariaValueMax = hasEffectiveMax ? Math.round(effectiveMax) : undefined;
+  let clampedValue = hasValue ? value : undefined;
+  if (clampedValue !== undefined) {
+    if (hasMin) clampedValue = Math.max(min, clampedValue);
+    if (hasEffectiveMax) clampedValue = Math.min(effectiveMax, clampedValue);
+  }
+  const ariaValueNow = clampedValue !== undefined ? Math.round(clampedValue) : undefined;
+
   const classes = className
     ? `native-pane-splitter native-pane-splitter-${orientation} ${className}`
     : `native-pane-splitter native-pane-splitter-${orientation}`;
@@ -84,6 +108,11 @@ export function PaneSplitter({
       role="separator"
       aria-orientation={orientation}
       aria-label={label}
+      aria-valuenow={ariaValueNow}
+      aria-valuemin={ariaValueMin}
+      aria-valuemax={ariaValueMax}
+      aria-valuetext={ariaValueNow !== undefined ? valueText : undefined}
+      title={title}
       tabIndex={0}
       className={classes}
       data-orientation={orientation}

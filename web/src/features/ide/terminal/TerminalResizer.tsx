@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 import { PaneSplitter } from "../../../ui/native";
 
 export const TERMINAL_HEIGHT_KEY = "orbyn.ide.terminalHeight";
@@ -63,23 +63,16 @@ export function TerminalResizer({
   onCommit,
   onReset,
 }: TerminalResizerProps) {
-  const wrapRef = useRef<HTMLDivElement>(null);
   const dragLatestRef = useRef<number | null>(null);
 
-  const effectiveMax =
+  const rawMax =
     containerHeight && containerHeight > 0
-      ? Math.max(min, Math.floor(containerHeight * TERMINAL_MAX_RATIO))
+      ? Math.floor(containerHeight * TERMINAL_MAX_RATIO)
       : (max ?? maxTerminalHeight());
-  const clamp = (value: number) => Math.min(effectiveMax, Math.max(min, Math.round(value)));
+  const effectiveMax = Math.max(min, Number.isFinite(rawMax) ? Math.round(rawMax) : min);
+  const clamp = (value: number) =>
+    Math.min(effectiveMax, Math.max(min, Number.isFinite(value) ? Math.round(value) : TERMINAL_DEFAULT_HEIGHT));
   const current = clamp(height);
-
-  useLayoutEffect(() => {
-    const separator = wrapRef.current?.querySelector<HTMLElement>('[role="separator"]');
-    if (!separator) return;
-    separator.setAttribute("aria-valuemin", String(min));
-    separator.setAttribute("aria-valuemax", String(effectiveMax));
-    separator.setAttribute("aria-valuenow", String(current));
-  }, [min, effectiveMax, current]);
 
   const handleDelta = (delta: number) => {
     const base = dragLatestRef.current ?? current;
@@ -95,6 +88,7 @@ export function TerminalResizer({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
     let next: number | null = null;
     if (event.key === "Home") next = min;
     else if (event.key === "End") next = effectiveMax;
@@ -113,7 +107,6 @@ export function TerminalResizer({
 
   return (
     <div
-      ref={wrapRef}
       className="term-resizer-host"
       onDoubleClick={onReset}
       onKeyDown={handleKeyDown}
@@ -122,6 +115,10 @@ export function TerminalResizer({
         orientation="horizontal"
         label="Resize terminal"
         className="term-resizer"
+        value={current}
+        min={min}
+        max={effectiveMax}
+        valueText={`${current} px`}
         onDelta={handleDelta}
         onResizeEnd={handleResizeEnd}
       />

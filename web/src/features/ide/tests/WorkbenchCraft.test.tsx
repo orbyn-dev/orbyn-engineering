@@ -164,20 +164,61 @@ describe("Workbench tabs, breadcrumbs, splitters, status bar, and binary preview
 
     // Sidebar splitter clamps 180-420px and double-click resets to 252px
     const sideSplitter = screen.getByRole("separator", { name: "Resize side pane" });
+    expect(sideSplitter).toHaveAttribute("aria-valuemin", "180");
+    expect(sideSplitter).toHaveAttribute("aria-valuemax", "420");
+    expect(sideSplitter).toHaveAttribute("aria-valuenow", "252");
+    expect(sideSplitter).toHaveAttribute("aria-valuetext", "252 px");
     fireEvent.keyDown(sideSplitter, { key: "ArrowRight", shiftKey: true });
     expect(session.store.getState().width).toBe(300);
+    expect(sideSplitter).toHaveAttribute("aria-valuenow", "300");
+    expect(sideSplitter).toHaveAttribute("aria-valuetext", "300 px");
+    fireEvent.keyDown(sideSplitter, { key: "ArrowLeft" });
+    expect(sideSplitter).toHaveAttribute("aria-valuenow", "284");
+    fireEvent.pointerDown(sideSplitter, { button: 0, pointerId: 1, clientX: 200 });
+    fireEvent.pointerMove(sideSplitter, { pointerId: 1, clientX: 400 });
+    expect(sideSplitter).toHaveAttribute("aria-valuenow", "420");
+    expect(sideSplitter).toHaveAttribute("aria-valuetext", "420 px");
+    fireEvent.pointerMove(sideSplitter, { pointerId: 1, clientX: 0 });
+    expect(sideSplitter).toHaveAttribute("aria-valuenow", "180");
+    expect(sideSplitter).toHaveAttribute("aria-valuetext", "180 px");
+    fireEvent.pointerUp(sideSplitter, { pointerId: 1, clientX: 0 });
     fireEvent.doubleClick(sideSplitter);
     expect(session.store.getState().width).toBe(252);
+    expect(sideSplitter).toHaveAttribute("aria-valuenow", "252");
+    expect(sideSplitter).toHaveAttribute("aria-valuetext", "252 px");
 
     // Split editor splitter resizes and double-click resets to 50%
     const splitSplitter = screen.getByRole("separator", { name: "Resize split editor" });
-    Object.defineProperty(splitSplitter.closest(".code-split")!, "clientWidth", { value: 800 });
+    expect(splitSplitter).toHaveAttribute("aria-valuemin", "25");
+    expect(splitSplitter).toHaveAttribute("aria-valuemax", "75");
+    expect(splitSplitter).toHaveAttribute("aria-valuenow", "50");
+    expect(splitSplitter).toHaveAttribute("aria-valuetext", "50%");
+    const splitRoot = splitSplitter.closest(".code-split")!;
+    Object.defineProperty(splitRoot, "clientWidth", { configurable: true, value: 800 });
     splitSplitter.focus();
     fireEvent.keyDown(splitSplitter, { key: "ArrowRight", shiftKey: true });
     expect(splitSplitter).toHaveFocus();
     expect(window.localStorage.getItem("orbyn.ide.splitRatio")).toBe("0.5600");
+    expect(splitSplitter).toHaveAttribute("aria-valuenow", "56");
+    expect(splitSplitter).toHaveAttribute("aria-valuetext", "56%");
+    fireEvent.keyDown(splitSplitter, { key: "ArrowLeft" });
+    expect(splitSplitter).toHaveAttribute("aria-valuenow", "54");
+    fireEvent.pointerDown(splitSplitter, { button: 0, pointerId: 2, clientX: 400 });
+    fireEvent.pointerMove(splitSplitter, { pointerId: 2, clientX: 700 });
+    expect(splitSplitter).toHaveAttribute("aria-valuenow", "75");
+    expect(splitSplitter).toHaveAttribute("aria-valuetext", "75%");
+    fireEvent.pointerMove(splitSplitter, { pointerId: 2, clientX: 0 });
+    expect(splitSplitter).toHaveAttribute("aria-valuenow", "25");
+    expect(splitSplitter).toHaveAttribute("aria-valuetext", "25%");
+    fireEvent.pointerUp(splitSplitter, { pointerId: 2, clientX: 0 });
+    Object.defineProperty(splitRoot, "clientWidth", { configurable: true, value: 400 });
+    fireEvent.keyDown(splitSplitter, { key: "ArrowRight" });
+    expect(splitSplitter).toHaveAttribute("aria-valuenow", "29");
+    expect(splitSplitter).toHaveAttribute("aria-valuetext", "29%");
     fireEvent.doubleClick(splitSplitter);
     expect(window.localStorage.getItem("orbyn.ide.splitRatio")).toBe("0.5000");
+    expect(splitSplitter).toHaveAttribute("aria-valuenow", "50");
+    expect(splitSplitter).toHaveAttribute("aria-valuetext", "50%");
 
     // Clickable breadcrumb segment moves focus into sibling popover for keyboard nav & restores focus on Escape
     const srcCrumbs = screen.getAllByRole("button", { name: "src" });
@@ -197,6 +238,21 @@ describe("Workbench tabs, breadcrumbs, splitters, status bar, and binary preview
     fireEvent.click(srcCrumb);
     fireEvent.click(await screen.findByRole("menuitem", { name: "sibling.ts" }));
     await waitFor(() => expect(session.store.getState().active).toBe("src/sibling.ts"));
+  });
+
+  it("clamps restored localStorage sidebarWidth and splitRatio on Workbench mount", async () => {
+    window.localStorage.setItem("orbyn.ide.sidebarWidth", "500");
+    window.localStorage.setItem("orbyn.ide.splitRatio", "0.10");
+    const session = sessionFor({ projectId: `wb-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    await session.open("src/a.ts", true);
+    await session.open("src/b.ts", true);
+    session.store.setState({ active: "src/a.ts", second: "src/b.ts" });
+    render(<Workbench session={session} row={worktree} git refreshed={0} refreshCheckout={vi.fn()} />);
+    await screen.findByRole("textbox", { name: "src/a.ts" });
+    expect(screen.getByRole("separator", { name: "Resize side pane" })).toHaveAttribute("aria-valuenow", "420");
+    expect(screen.getByRole("separator", { name: "Resize side pane" })).toHaveAttribute("aria-valuetext", "420 px");
+    expect(screen.getByRole("separator", { name: "Resize split editor" })).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.getByRole("separator", { name: "Resize split editor" })).toHaveAttribute("aria-valuetext", "25%");
   });
 
   it("renders native image and PDF previews for binary assets instead of a dead Binary file wall", async () => {

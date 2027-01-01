@@ -332,7 +332,7 @@ html.window-translucent .shell[data-ide-integrated="true"]:not([data-settings="t
   flex-direction: column;
   flex: none;
   min-width: 300px;
-  max-width: min(560px, 50vw);
+  max-width: min(560px, calc(50vw / var(--ui-scale, 1)));
   min-height: 0;
   background: var(--color-background);
   border-left: 1px solid var(--color-border);

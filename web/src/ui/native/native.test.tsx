@@ -240,6 +240,7 @@ describe("PaneSplitter", () => {
     const sep = screen.getByRole("separator", { name: "Resize sidebar" });
     expect(sep).toHaveAttribute("aria-orientation", "vertical");
     expect(sep).toHaveAttribute("tabindex", "0");
+    for (const a of ["aria-valuenow", "aria-valuemin", "aria-valuemax", "aria-valuetext"]) expect(sep).not.toHaveAttribute(a);
 
     const capture = vi.fn();
     const release = vi.fn();
@@ -260,9 +261,7 @@ describe("PaneSplitter", () => {
     expect(release).toHaveBeenCalledWith(1);
     expect(sep).not.toHaveAttribute("data-dragging");
     expect(onResizeEnd).toHaveBeenCalledTimes(1);
-
-    onDelta.mockClear();
-    onResizeEnd.mockClear();
+    onDelta.mockClear(); onResizeEnd.mockClear();
 
     fireEvent.keyDown(sep, { key: "ArrowRight" });
     fireEvent.keyDown(sep, { key: "ArrowLeft", shiftKey: true });
@@ -303,6 +302,24 @@ describe("PaneSplitter", () => {
     expect(onDelta).toHaveBeenNthCalledWith(1, -10);
     expect(onDelta).toHaveBeenNthCalledWith(2, 30);
     expect(onDelta).toHaveBeenCalledTimes(2);
+  });
+
+  it("clamps and updates ARIA values on drag and arrows in both orientations", () => {
+    const Box = ({ o }: { o: "vertical" | "horizontal" }) => { const [v, setV] = useState(200); return <PaneSplitter orientation={o} label={`R-${o}`} value={v} min={100} max={300} valueText={`${v} px`} title="Drag" onDelta={(d) => setV((p) => Math.min(300, Math.max(100, p + d)))} />; };
+    const { rerender } = render(<PaneSplitter orientation="vertical" label="C" value={450} min={100} max={300} valueText="300 px" title="Drag" onDelta={vi.fn()} />);
+    const c = screen.getByRole("separator", { name: "C" });
+    for (const [k, val] of [["aria-valuenow", "300"], ["aria-valuemin", "100"], ["aria-valuemax", "300"], ["aria-valuetext", "300 px"], ["title", "Drag"]] as const) expect(c).toHaveAttribute(k, val);
+    rerender(<PaneSplitter orientation="vertical" label="C" value={20} min={100} max={300} onDelta={vi.fn()} />); expect(c).toHaveAttribute("aria-valuenow", "100");
+    rerender(<PaneSplitter orientation="vertical" label="C" value={250} min={300} max={200} valueText="250 px" onDelta={vi.fn()} />); for (const [k, val] of [["aria-valuemin", "300"], ["aria-valuemax", "300"], ["aria-valuenow", "300"]] as const) expect(c).toHaveAttribute(k, val);
+    rerender(<PaneSplitter orientation="vertical" label="C" value={Number.NaN} min={100} max={300} valueText="NaN px" onDelta={vi.fn()} />); expect(c).not.toHaveAttribute("aria-valuenow"); expect(c).not.toHaveAttribute("aria-valuetext");
+    for (const [o, k1, k2, delta] of [["vertical", "ArrowRight", "ArrowLeft", { clientX: 150 }], ["horizontal", "ArrowDown", "ArrowUp", { clientY: 120 }]] as const) {
+      rerender(<Box key={o} o={o} />);
+      const s = screen.getByRole("separator", { name: `R-${o}` });
+      fireEvent.keyDown(s, { key: k1 }); expect(s).toHaveAttribute("aria-valuenow", "216");
+      fireEvent.keyDown(s, { key: k2, shiftKey: true }); expect(s).toHaveAttribute("aria-valuenow", "168"); expect(s).toHaveAttribute("aria-valuetext", "168 px");
+      fireEvent.pointerDown(s, { button: 0, pointerId: 1, clientX: 200, clientY: 100 }); fireEvent.pointerMove(s, { pointerId: 1, ...delta });
+      expect(s).toHaveAttribute("aria-valuenow", o === "vertical" ? "118" : "188");
+    }
   });
 });
 
