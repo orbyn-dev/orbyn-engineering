@@ -247,6 +247,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   const save = async () => {
     if (offline || saving || missing.length || !engineChosen) return;
     setSaving(true);
+    setError(null);
     try {
       const boundThread = threadId ? { thread_id: threadId } : {};
       const webhook =
@@ -298,11 +299,12 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       onClose={() => onClose()}
       footer={
         <>
+          {error ? <p className="field-error task-dialog-error" role="alert">{error}</p> : null}
           {task ? <NativeButton variant="ghost" className="task-delete" disabled={offline || saving} onClick={() => setDeleting(true)}>Delete task…</NativeButton> : null}
           <NativeButton variant="ghost" onClick={() => onClose()}>
             Cancel
           </NativeButton>
-          <NativeButton variant="primary" busy={saving} disabled={offline || saving || missing.length > 0} aria-describedby={saveReason ? saveReasonId : undefined} onClick={() => void save()}>
+          <NativeButton variant="primary" busy={saving} focusableWhenBusy disabled={offline || missing.length > 0} aria-describedby={saveReason ? saveReasonId : undefined} onClick={() => void save()}>
             {task ? "Save changes" : "Save task"}
           </NativeButton>
         </>
@@ -426,7 +428,6 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       {projectChosen && <ScheduleScope threadId={threadId || null} projectId={project} />}
       {offline && <p role="status">Reconnect to save changes. Your edits are still here.</p>}
       {saveReason ? <p id={saveReasonId} className="field-hint">{saveReason}</p> : null}
-      {error ? <p className="field-error" role="alert">{error}</p> : null}
       {deleting && !offline && task ? (
         <ConfirmDialog title={`Delete ${task.name}?`} confirmLabel="Delete task" tone="danger" onClose={() => setDeleting(false)}
           onConfirm={async () => { await deleteScheduledTask(task.id); onSaved(); onClose(true); }}>
