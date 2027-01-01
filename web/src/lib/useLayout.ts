@@ -100,6 +100,41 @@ export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(subscribeQuery, () => window.matchMedia(query).matches, () => false);
 }
 
+/** The first width where Settings shows its docked sidebar rail alongside the main pane. */
+export const SETTINGS_WIDE_FROM = 768;
+
+/** Active root CSS `zoom` factor (`1` when unscaled). */
+export function rootZoomScale(): number {
+  if (typeof document === "undefined") return 1;
+  const root = document.documentElement;
+  const raw = root.style.getPropertyValue("zoom").trim() || getComputedStyle(root).getPropertyValue("zoom").trim();
+  const parsed = !raw || raw === "normal" ? 1 : raw.endsWith("%") ? Number.parseFloat(raw) / 100 : Number.parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
+/** True when Settings has >= 768 local (pre-zoom) CSS px, matching ResizeObserver on `.settings-page`. */
+export function isSettingsWide(): boolean {
+  return typeof window === "undefined" || window.innerWidth / rootZoomScale() >= SETTINGS_WIDE_FROM;
+}
+
+/** Live subscription to `isSettingsWide()` across resizes, media changes, and root CSS `zoom` changes. */
+export function useSettingsWide(): boolean {
+  const subscribe = useCallback((notify: () => void) => {
+    if (typeof window === "undefined") return () => undefined;
+    const mq = typeof window.matchMedia === "function" ? window.matchMedia(`(min-width: ${SETTINGS_WIDE_FROM}px)`) : null;
+    mq?.addEventListener("change", notify);
+    window.addEventListener("resize", notify);
+    const observer = typeof MutationObserver === "function" ? new MutationObserver(notify) : null;
+    observer?.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+    return () => {
+      mq?.removeEventListener("change", notify);
+      window.removeEventListener("resize", notify);
+      observer?.disconnect();
+    };
+  }, []);
+  return useSyncExternalStore(subscribe, isSettingsWide, () => true);
+}
+
 /** Sidebar, thread and side panel all docked. */
 export const isWide = (layout: LayoutWidth) => layout === "wide" || layout === "xwide";
 

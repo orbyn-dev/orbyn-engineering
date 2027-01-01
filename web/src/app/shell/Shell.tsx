@@ -25,7 +25,7 @@ import { Loading } from "../../product/ui/states";
 import { Toasts } from "../../product/ui/Toasts";
 import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
 import { useTaskRunNotifications } from "../taskNotifications";
-import { useLayoutWidth, useMediaQuery } from "../../lib/useLayout";
+import { useLayoutWidth, useMediaQuery, useSettingsWide } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
 import { useRecentThreads } from "../../product/state/navigation/recentThreads";
 // eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling the lazy ide workspace into initial boot
@@ -212,7 +212,7 @@ export function Shell() {
   }, [integratedIde]);
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const sidebarWidth = useUi((state) => state.sidebarWidth);
-  const settingsWide = useMediaQuery("(min-width: 768px)");
+  const settingsWide = useSettingsWide();
   const behindSettings = useRef<PageRoute>({ name: "home" });
   const main = useRef<HTMLElement>(null);
   const routeKey = routeHref(route);

@@ -8,7 +8,8 @@
 }
 
 .cursor-auth-select {
-  min-width: 196px;
+  min-width: min(196px, 100%);
+  max-width: 100%;
 }
 
 .cursor-auth-link-row {

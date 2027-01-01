@@ -19,7 +19,7 @@ import { clientPlatform, isMacClient } from "../lib/platform";
 import { useAsync } from "../lib/useAsync";
 import { commandShortcut, formatShortcut, useCommand } from "../product/shell/shortcuts";
 import { toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
-import { useMediaQuery, type LayoutWidth } from "../lib/useLayout";
+import { useMediaQuery, useSettingsWide, type LayoutWidth } from "../lib/useLayout";
 import { useUi } from "../product/state/ui";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
 import { useWorkspace } from "../product/state/workspace";
@@ -203,7 +203,7 @@ export function TitleBar({ layout, navShown, drawerNav, drawerOpen = false, code
   const phone = layout === "phone";
   const small = layout === "small";
   const useDrawer = drawerNav ?? (small || phone);
-  const settingsWide = useMediaQuery("(min-width: 768px)");
+  const settingsWide = useSettingsWide();
   const narrowIde = useMediaQuery("(max-width: 720px)");
   const frame = useWindowFrame();
   const lights = frame === "lights";

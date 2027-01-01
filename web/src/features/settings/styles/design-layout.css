@@ -34,6 +34,7 @@
 }
 /* On a line of its own the control may use the row's whole width. */
 .settings-page .setting-line:not(.setting-line-stacked) > .setting-line-control {
+  min-width: 0;
   max-width: 100%;
 }
 /* A segmented control cannot shrink its choices away; it wraps them inside the width it has. */
