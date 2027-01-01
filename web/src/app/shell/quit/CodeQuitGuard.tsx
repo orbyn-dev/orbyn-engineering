@@ -2,7 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { bridge } from "../../../api/bridge";
 import type { Project } from "../../../api/types";
-import { pendingCodeChanges, prepareCodeExit, uniqueExternalDirtyBuffers, type ExternalDirtyBuffer } from "../../../features/ide";
+import {
+  copyDraftText,
+  discardOrphanedDrafts,
+  downloadDraftText,
+  formatOrphanedDraftsText,
+  orphanedDrafts,
+  pendingCodeChanges,
+  prepareCodeExit,
+  resolveOrphanedProjectName,
+  restoreOrphanedDrafts,
+  uniqueExternalDirtyBuffers,
+  type ExternalDirtyBuffer,
+  type OrphanedDraft,
+} from "../../../features/ide";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Dialog } from "../../../ui/Dialog";
@@ -13,12 +26,25 @@ type Request = {
   id: number;
   changes: ReturnType<typeof pendingCodeChanges>;
   external: ExternalDirtyBuffer[];
+  orphaned: OrphanedDraft[];
 };
 type Reply = "arm" | "show" | "confirm" | "cancel" | "install" | "block" | "resume";
 
 function collectPending() {
   const changes = pendingCodeChanges();
-  return { changes, external: uniqueExternalDirtyBuffers(changes) };
+  return { changes, external: uniqueExternalDirtyBuffers(changes), orphaned: orphanedDrafts() };
+}
+const hasPending = (p: Omit<Request, "id">) => p.changes.length > 0 || p.external.length > 0 || p.orphaned.length > 0;
+
+function prepareOrphanedExit(orphaned: OrphanedDraft[], discard: boolean, verb: string): (() => void) | undefined {
+  const live = orphanedDrafts();
+  if (orphaned.length === 0 && live.length === 0) return undefined;
+  if (live.length !== orphaned.length || live.some((d, i) => orphaned[i]?.id !== d.id || orphaned[i]?.text !== d.text)) {
+    throw new Error("The edited files changed. Review the list and try again.");
+  }
+  if (!discard) throw new Error(`Recovered edits from a removed project or checkout are read-only and cannot be saved. Copy, download, or discard them before ${verb}.`);
+  discardOrphanedDrafts(orphaned.map(d => d.id));
+  return () => restoreOrphanedDrafts(orphaned);
 }
 
 async function prepareExternalExit(external: ExternalDirtyBuffer[], discard: boolean): Promise<(() => void) | undefined> {
@@ -60,17 +86,48 @@ async function resolveReload(id: number, approve: boolean) {
   await api.invoke("resolve_code_reload", { id, approve });
 }
 
-function formatDrafts(changes: Request["changes"], external: ExternalDirtyBuffer[], projects: Project[] | null): string {
-  const codeParts = changes.map(({ session, doc }) => {
-    const projectName = projects?.find(row => row.id === session.root.projectId)?.name ?? session.root.projectId;
-    return `=== ${doc.file.path} (${projectName} · ${session.root.worktreeId}) ===\n${doc.text}`;
-  });
-  const externalParts = external.map((buffer) => {
-    const projectName = projects?.find(row => row.id === buffer.projectId)?.name ?? buffer.projectId;
-    const scope = buffer.worktreeId || buffer.worktreePath || "file panel";
-    return `=== ${buffer.path} (${projectName} · ${scope}) ===\n${buffer.text}`;
-  });
-  return [...codeParts, ...externalParts].join("\n\n");
+function formatDrafts(changes: Request["changes"], external: ExternalDirtyBuffer[], orphaned: OrphanedDraft[], projects: Project[] | null): string {
+  const codeParts = changes.map(({ session, doc }) =>
+    `=== ${doc.file.path} (${resolveOrphanedProjectName(session.root.projectId, projects)} · ${session.root.worktreeId}) ===\n${doc.text}`);
+  const externalParts = external.map((buffer) =>
+    `=== ${buffer.path} (${resolveOrphanedProjectName(buffer.projectId, projects)} · ${buffer.worktreeId || buffer.worktreePath || "file panel"}) ===\n${buffer.text}`);
+  const orphanedText = formatOrphanedDraftsText(orphaned, projects);
+  return [...codeParts, ...externalParts, ...(orphanedText ? [orphanedText] : [])].join("\n\n");
+}
+
+function ExitFilesBody({ req, projects, busy, notice, setNotice, setErr }: {
+  req: Request; projects: Project[] | null; busy: boolean; notice: string;
+  setNotice(msg: string): void; setErr(msg: string): void;
+}) {
+  const exportText = () => formatDrafts(req.changes, req.external, req.orphaned, projects);
+  const onCopy = () => void copyDraftText(exportText()).then(ok => { setErr(ok ? "" : "Couldn’t copy drafts."); setNotice(ok ? "Drafts copied to clipboard." : ""); });
+  const onDownload = () => { const ok = downloadDraftText(exportText(), "orbyn-unsaved-drafts.txt"); setErr(ok ? "" : "Couldn’t download drafts."); setNotice(ok ? "Drafts downloaded." : ""); };
+  return <>
+    {req.orphaned.length > 0 && (
+      <div className="code-recover-actions">
+        <Button small disabled={busy} onClick={onCopy}>Copy drafts</Button>
+        <Button small disabled={busy} onClick={onDownload}>Download drafts</Button>
+        {notice && <span className="code-recover-status" role="status">{notice}</span>}
+      </div>
+    )}
+    <ul className="code-quit-files">
+      {req.changes.map(({ session, doc }, index) => (
+        <li key={`code-${index}`}><strong>{doc.file.path}</strong> <span>{resolveOrphanedProjectName(session.root.projectId, projects)} · {session.root.worktreeId}</span></li>
+      ))}
+      {req.external.map((buffer) => (
+        <li key={`ext-${buffer.id}`}><strong>{buffer.path}</strong> <span>{resolveOrphanedProjectName(buffer.projectId, projects)} · {buffer.worktreeId || "File panel"}</span></li>
+      ))}
+      {req.orphaned.map((draft) => (
+        <li key={`orphaned-${draft.id}`}>
+          <strong>{draft.path}</strong> <span>{resolveOrphanedProjectName(draft.root.projectId, projects)} · {draft.root.worktreeId} · rev {draft.root.revision.slice(0, 8)} · Read-only — export or discard</span>
+          <details className="code-recover">
+            <summary>Preview {draft.path}</summary>
+            <textarea readOnly aria-label={"Recovered unsaved text in " + draft.path} spellCheck={false} value={draft.text} onFocus={e => e.currentTarget.select()} />
+          </details>
+        </li>
+      ))}
+    </ul>
+  </>;
 }
 
 /** Mounted independently of Chat, Code, Settings and the native host's return screen. */
@@ -124,14 +181,15 @@ export function CodeQuitGuard() {
       if (handling.current) return;
       dismissOpenReload();
       handling.current = true;
-      const { changes, external } = collectPending();
-      if (!changes.length && !external.length) {
+      const pending = collectPending();
+      if (!hasPending(pending)) {
         void reply("confirm", id).catch(warn).finally(() => { handling.current = false; });
         return;
       }
       openRequestId.current = id;
       setError("");
-      setRequest({ id, changes, external });
+      setDraftNotice("");
+      setRequest({ id, ...pending });
       void reply("show", id).catch(warn);
     };
     const receiveReload = (event: Event) => {
@@ -147,8 +205,8 @@ export function CodeQuitGuard() {
         return;
       }
       reloadHandling.current = true;
-      const { changes, external } = collectPending();
-      if (!changes.length && !external.length) {
+      const pending = collectPending();
+      if (!hasPending(pending)) {
         inFlightReloadId.current = id;
         void resolveReload(id, true)
           .catch(warn)
@@ -160,13 +218,14 @@ export function CodeQuitGuard() {
       }
       openReloadId.current = id;
       setError("");
-      setReloadRequest({ id, changes, external });
+      setDraftNotice("");
+      setReloadRequest({ id, ...pending });
     };
     const install = (id: number) => {
       // The download can finish long after the Updates page closed. Make the
       // document inert before acknowledging the install, including on Windows.
       const pending = collectPending();
-      if (handling.current || reloadHandling.current || pending.changes.length || pending.external.length) {
+      if (handling.current || reloadHandling.current || hasPending(pending)) {
         void reply("block", id).catch(warn);
         return;
       }
@@ -186,7 +245,7 @@ export function CodeQuitGuard() {
       }
       dismissOpenReload();
       reconnectRef.current = true;
-      const { changes, external } = collectPending();
+      const pending = collectPending();
       setRequest(undefined);
       updateInstallation(undefined);
       setError("");
@@ -195,8 +254,8 @@ export function CodeQuitGuard() {
       setPaused(false);
       resumingRef.current = false;
       setResuming(false);
-      flushSync(() => setReconnect({ id, changes, external }));
-      if (!changes.length && !external.length) {
+      flushSync(() => setReconnect({ id, ...pending }));
+      if (!hasPending(pending)) {
         resumingRef.current = true;
         setResuming(true);
         void reply("resume", id).catch(() => {
@@ -239,20 +298,25 @@ export function CodeQuitGuard() {
       setDraftNotice("");
       let undoCode: (() => void) | undefined;
       let undoExternal: (() => void) | undefined;
+      let undoOrphaned: (() => void) | undefined;
+      let staged = false;
       try {
         if (reconnect.changes.length > 0) undoCode = await prepareCodeExit(reconnect.changes, mode);
         if (reconnect.external.length > 0 && mode === "discard") {
           undoExternal = await prepareExternalExit(reconnect.external, true);
         }
+        undoOrphaned = prepareOrphanedExit(reconnect.orphaned, mode === "discard", "reconnecting");
+        staged = true;
         await reply("resume", reconnect.id);
       } catch (reason) {
         resumingRef.current = false;
         setResuming(false);
+        undoOrphaned?.();
         undoExternal?.();
         undoCode?.();
         setReconnect(current => current && ({ id: current.id, ...collectPending() }));
         setReconnectError(
-          mode === "reconnect-reapply" && !undoCode && reason instanceof Error && reason.message
+          (!staged || (mode === "reconnect-reapply" && !undoCode)) && reason instanceof Error && reason.message
             ? reason.message
             : "Couldn’t reconnect. Review the remaining edits and try again.",
         );
@@ -264,7 +328,7 @@ export function CodeQuitGuard() {
       setReconnectError("");
       setDraftNotice("");
       try {
-        await navigator.clipboard.writeText(formatDrafts(reconnect.changes, reconnect.external, projects));
+        await navigator.clipboard.writeText(formatDrafts(reconnect.changes, reconnect.external, reconnect.orphaned, projects));
         setDraftNotice("Drafts copied to clipboard.");
       } catch {
         setReconnectError("Couldn’t copy drafts. Copy the text from each file below.");
@@ -274,7 +338,7 @@ export function CodeQuitGuard() {
       setReconnectError("");
       setDraftNotice("");
       try {
-        const blob = new Blob([formatDrafts(reconnect.changes, reconnect.external, projects)], { type: "text/plain;charset=utf-8" });
+        const blob = new Blob([formatDrafts(reconnect.changes, reconnect.external, reconnect.orphaned, projects)], { type: "text/plain;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
@@ -289,14 +353,14 @@ export function CodeQuitGuard() {
         setReconnectError("Couldn’t download drafts. Copy the text from each file below.");
       }
     };
-    const edits = reconnect.changes.length > 0 || reconnect.external.length > 0;
+    const edits = hasPending(reconnect);
     const locked = busy || resuming;
     return <Dialog title={edits ? "Keep your edits before reconnecting" : "Reconnecting to Orbyn"} busy={locked}
       onClose={() => setPaused(true)} showClose={false} footer={<>
         <Button disabled={locked} data-dialog-focus onClick={() => setPaused(true)}>Stay here</Button>
         {edits ? <>
           <Button tone="danger" disabled={locked} onClick={() => void resume("discard")}>Discard edits and reconnect</Button>
-          {reconnect.changes.length > 0 ? (
+          {reconnect.changes.length > 0 && reconnect.orphaned.length === 0 ? (
             <Button tone="primary" busy={locked} disabled={locked} onClick={() => void resume("reconnect-reapply")}>Reconnect &amp; reapply drafts</Button>
           ) : null}
         </> : reconnectError ? <Button tone="primary" busy={locked} disabled={locked} onClick={() => void resume("discard")}>Retry</Button> : null}
@@ -322,6 +386,13 @@ export function CodeQuitGuard() {
               value={buffer.text} onFocus={event => event.currentTarget.select()} />
           </details>
         ))}
+        {reconnect.orphaned.map((draft) => (
+          <details key={`orphaned-${draft.id}`} className="code-recover">
+            <summary>{draft.path} · {resolveOrphanedProjectName(draft.root.projectId, projects)} · {draft.root.worktreeId} · rev {draft.root.revision.slice(0, 8)} · Read-only — export or discard</summary>
+            <textarea readOnly aria-label={"Recovered unsaved text in " + draft.path} spellCheck={false}
+              value={draft.text} onFocus={event => event.currentTarget.select()} />
+          </details>
+        ))}
       </> : null}
       {reconnectError && <p role="alert" className="field-error">{reconnectError}</p>}
     </Dialog>;
@@ -330,16 +401,19 @@ export function CodeQuitGuard() {
     const finish = async (action: "save" | "discard" | "cancel") => {
       if (busy) return;
       setBusy(true);
-      setError("");
+      setError(""); setDraftNotice("");
       let undoCode: (() => void) | undefined;
       let undoExternal: (() => void) | undefined;
+      let undoOrphaned: (() => void) | undefined;
       try {
         if (action !== "cancel") {
           const discard = action === "discard";
           if (request.changes.length > 0) undoCode = await prepareCodeExit(request.changes, discard);
           if (request.external.length > 0) undoExternal = await prepareExternalExit(request.external, discard);
+          undoOrphaned = prepareOrphanedExit(request.orphaned, discard, "quitting");
         }
         if (openRequestId.current !== request.id) {
+          undoOrphaned?.();
           undoExternal?.();
           undoCode?.();
           return;
@@ -351,6 +425,7 @@ export function CodeQuitGuard() {
           handling.current = false;
         }
       } catch (reason) {
+        undoOrphaned?.();
         undoExternal?.();
         undoCode?.();
         if (openRequestId.current !== request.id) return;
@@ -367,23 +442,14 @@ export function CodeQuitGuard() {
       }
     };
     const cancel = () => void finish("cancel");
+    const hasWritable = request.changes.length > 0 || request.external.length > 0;
     return <Dialog title="Save changes before quitting?" busy={busy} onClose={cancel} showClose={false} footer={<>
       <Button tone="danger" disabled={busy} onClick={() => void finish("discard")}>Discard</Button>
       <Button disabled={busy} data-dialog-focus onClick={cancel}>Cancel</Button>
-      <Button tone="primary" busy={busy} disabled={busy} onClick={() => void finish("save")}>Save all</Button>
+      {hasWritable && <Button tone="primary" busy={busy} disabled={busy} onClick={() => void finish("save")}>Save all</Button>}
     </>}>
       <p>Quitting will close all Code workspaces. Discarding will lose the edits listed below.</p>
-      <ul className="code-quit-files">
-        {request.changes.map(({ session, doc }, index) => {
-          const { projectId, worktreeId } = session.root;
-          const name = projects?.find(project => project.id === projectId)?.name ?? projectId;
-          return <li key={`code-${index}`}><strong>{doc.file.path}</strong> <span>{name} · {worktreeId}</span></li>;
-        })}
-        {request.external.map((buffer) => {
-          const name = projects?.find(project => project.id === buffer.projectId)?.name ?? buffer.projectId;
-          return <li key={`ext-${buffer.id}`}><strong>{buffer.path}</strong> <span>{name} · {buffer.worktreeId || "File panel"}</span></li>;
-        })}
-      </ul>
+      <ExitFilesBody req={request} projects={projects} busy={busy} notice={draftNotice} setNotice={setDraftNotice} setErr={setError} />
       {error && <p role="alert" className="field-error">{error}</p>}
     </Dialog>;
   }
@@ -391,16 +457,19 @@ export function CodeQuitGuard() {
     const finishReload = async (action: "save" | "discard" | "cancel") => {
       if (busy) return;
       setBusy(true);
-      setError("");
+      setError(""); setDraftNotice("");
       let undoCode: (() => void) | undefined;
       let undoExternal: (() => void) | undefined;
+      let undoOrphaned: (() => void) | undefined;
       try {
         if (action !== "cancel") {
           const discard = action === "discard";
           if (reloadRequest.changes.length > 0) undoCode = await prepareCodeExit(reloadRequest.changes, discard);
           if (reloadRequest.external.length > 0) undoExternal = await prepareExternalExit(reloadRequest.external, discard);
+          undoOrphaned = prepareOrphanedExit(reloadRequest.orphaned, discard, "reloading");
         }
         if (openReloadId.current !== reloadRequest.id) {
+          undoOrphaned?.();
           undoExternal?.();
           undoCode?.();
           return;
@@ -412,6 +481,7 @@ export function CodeQuitGuard() {
           reloadHandling.current = false;
         }
       } catch (reason) {
+        undoOrphaned?.();
         undoExternal?.();
         undoCode?.();
         if (openReloadId.current !== reloadRequest.id) return;
@@ -428,23 +498,14 @@ export function CodeQuitGuard() {
       }
     };
     const cancelReload = () => void finishReload("cancel");
+    const hasWritable = reloadRequest.changes.length > 0 || reloadRequest.external.length > 0;
     return <Dialog title="Save changes before reloading?" busy={busy} onClose={cancelReload} showClose={false} footer={<>
       <Button tone="danger" disabled={busy} onClick={() => void finishReload("discard")}>Discard &amp; Reload</Button>
       <Button disabled={busy} data-dialog-focus onClick={cancelReload}>Cancel</Button>
-      <Button tone="primary" busy={busy} disabled={busy} onClick={() => void finishReload("save")}>Save &amp; Reload</Button>
+      {hasWritable && <Button tone="primary" busy={busy} disabled={busy} onClick={() => void finishReload("save")}>Save &amp; Reload</Button>}
     </>}>
       <p>Reloading will discard unsaved Code edits. Save your changes first or discard them to continue.</p>
-      <ul className="code-quit-files">
-        {reloadRequest.changes.map(({ session, doc }, index) => {
-          const { projectId, worktreeId } = session.root;
-          const name = projects?.find(project => project.id === projectId)?.name ?? projectId;
-          return <li key={`code-${index}`}><strong>{doc.file.path}</strong> <span>{name} · {worktreeId}</span></li>;
-        })}
-        {reloadRequest.external.map((buffer) => {
-          const name = projects?.find(project => project.id === buffer.projectId)?.name ?? buffer.projectId;
-          return <li key={`ext-${buffer.id}`}><strong>{buffer.path}</strong> <span>{name} · {buffer.worktreeId || "File panel"}</span></li>;
-        })}
-      </ul>
+      <ExitFilesBody req={reloadRequest} projects={projects} busy={busy} notice={draftNotice} setNotice={setDraftNotice} setErr={setError} />
       {error && <p role="alert" className="field-error">{error}</p>}
     </Dialog>;
   }

@@ -41,6 +41,7 @@ import { useIdeMode, type OpenCodeLocation } from "./ideModeStore";
 import { RootPicker } from "./RootPicker";
 import { linkJump, useLinkFocus } from "./useLinkFocus";
 import { Workbench } from "./Workbench";
+import { OrphanedDraftsBanner } from "./workbench/OrphanedDraftsBanner";
 import { handleNativeFileDrop, type ActiveDropCheckout } from "./workbench/nativeFileDrop";
 import "./ideWorkspace.css";
 
@@ -260,6 +261,7 @@ export function IdeWorkspace({ hosted = false }: { hosted?: boolean } = {}) {
     setPicker(false);
   }
   return <section className="code-workspace" aria-label="Code workspace" tabIndex={-1}>
+    <OrphanedDraftsBanner />
     {project ? <ProjectRoot key={project.id} project={project} request={request}
       inheritedContext={activeContext?.projectId === project.id ? activeContext : null}
       unifiedTopBar={unifiedTopBar}

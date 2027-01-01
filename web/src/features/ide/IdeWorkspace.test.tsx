@@ -354,6 +354,14 @@ it("falls back to the primary worktree when the remembered worktree was deleted 
   expect(screen.queryByRole("heading", { name: "Checkout unavailable" })).toBeNull();
   await waitFor(() => expect(previousSelection()?.worktree).toBe(main.id));
   expect(pendingCodeChanges().some(change => change.session.root.worktreeId === "wt-deleted")).toBe(false);
+  expect(screen.getByRole("region", { name: "Recovered unsaved edits" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Review drafts" }));
+  const dialog = screen.getByRole("dialog", { name: "Recovered unsaved edits" });
+  expect(dialog).toBeVisible();
+  expect(dialog).toHaveTextContent("wt-deleted");
+  expect(dialog).toHaveTextContent("rev old-rev");
+  expect(screen.getByLabelText("Recovered unsaved text in a.ts")).toHaveValue("orphaned");
+  expect(api.save).not.toHaveBeenCalled();
 });
 
 it("opens subfolder Git checkouts where is_main is false and is_subfolder is true", async () => {

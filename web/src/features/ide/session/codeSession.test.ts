@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { FileContent } from "../../../api/types";
 import { previousView, remember } from "./codeRecovery";
+import { orphanedDrafts } from "./orphanedDrafts";
 import {
   activeSessionCount,
   dirty,
@@ -136,9 +137,16 @@ it("prunes orphaned sessions for closed projects and deleted worktrees so they c
 
   pruneProjectSessions(new Set(["p1"]));
   expect(pendingCodeChanges().map(c => c.session.root.projectId)).toEqual(["p1", "p1"]);
+  expect(orphanedDrafts()).toMatchObject([
+    { path: file.path, text: "dirty-p2-wt-main", reason: "project_removed", root: p2Main },
+  ]);
 
   pruneWorktreeSessions("p1", undefined, [{ id: "wt-main", checkout_revision: p1Main.revision }]);
   expect(pendingCodeChanges().map(c => c.session.root.worktreeId)).toEqual(["wt-main"]);
+  expect(orphanedDrafts()).toMatchObject([
+    { path: file.path, text: "dirty-p2-wt-main", reason: "project_removed", root: p2Main },
+    { path: file.path, text: "dirty-p1-wt-deleted", reason: "worktree_removed", root: p1Deleted },
+  ]);
 });
 
 it("evicts oldest clean sessions beyond LRU cap without evicting dirty sessions, and supports reopenClosed + saveAll", async () => {

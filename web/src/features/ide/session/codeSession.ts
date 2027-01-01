@@ -25,8 +25,9 @@ import {
   resolveStagedOnDirtyDoc,
 } from "./codeBufferBridge";
 import { noteCodeSave } from "./noteCodeSave";
-import type { Document, Point, Tool } from "./codeTypes";
-export type { ConflictKind, Document, Point, Tool } from "./codeTypes";
+import { orphanedDrafts, preserveOrphanedSession } from "./orphanedDrafts";
+import { rootKey, type ConflictKind, type Document, type Point, type Tool } from "./codeTypes";
+export { rootKey, type ConflictKind, type Document, type Point, type Tool };
 
 export const dirty = hasEdits;
 export const hasConflict = (doc: Document): boolean => Boolean(doc.conflict || doc.conflictKind);
@@ -89,7 +90,6 @@ export const parentDirOf = (path: string): string => {
   return idx > 0 ? path.slice(0, idx) : "";
 };
 export const errorText = (error: unknown) => error instanceof Error ? error.message : "Could not complete this action.";
-export const rootKey = (root: CodeRoot) => JSON.stringify([root.projectId, root.repoId, root.worktreeId, root.revision]);
 
 type Jump = Point & { revealEditor?(): boolean };
 
@@ -130,10 +130,8 @@ function createSession(root: CodeRoot) {
   let disposed = false;
   const tabClosedListeners = new Set<(path: string | null) => void>();
 
-  // Apply a link's pane change with the successful selection, before the editor
-  // can consume its focus request. A failed or superseded read never reveals it.
-  const panes = (jump?: Jump) =>
-    jump?.revealEditor?.() ? { tool: null, terminal: false } : {};
+  // Apply a link's pane change with the successful selection before the editor can consume focus.
+  const panes = (jump?: Jump) => jump?.revealEditor?.() ? { tool: null, terminal: false } : {};
 
   function select(path: string, jump?: Jump) {
     selection++;
@@ -188,8 +186,7 @@ function createSession(root: CodeRoot) {
     try {
       const file = await api.read(path, request.signal, full || !!retry);
       if (request.signal.aborted || disposed) return;
-      // Guard.clean can return a canonical spelling different from the link. Also
-      // account for edits or unresolved conflicts that arrived while the read was outstanding.
+      // Guard.clean can return a canonical spelling different from the link; keep edits/conflicts that arrived mid-read.
       const current = find(file.path);
       if (current && !(full && canExpand(current))) {
         const recovered = unavailableDraft(current)
@@ -262,7 +259,7 @@ function createSession(root: CodeRoot) {
 
   async function save(path: string, base?: string | null) {
     const doc = find(path);
-    if (!doc || doc.saving || doc.file.read_only || doc.file.binary || doc.file.truncated) return false;
+    if (disposed || !doc || doc.saving || doc.file.read_only || doc.file.binary || doc.file.truncated) return false;
     if (hasConflict(doc) && base === undefined) return false;
     update(path, { saving: true });
     set({ error: "" });
@@ -275,8 +272,7 @@ function createSession(root: CodeRoot) {
       // Only the snapshot actually replaced by this write can anchor an annotation.
       const previous = base === undefined || base === doc.file.revision ? doc.file
         : base === doc.conflict?.revision ? doc.conflict : undefined;
-      // Comment verification may need a task-folder read. It cannot hold up
-      // the editor or turn a committed write into a failed save.
+      // Comment verification may need a task-folder read; never block the editor or fail a committed write.
       void noteCodeSave(root, previous, file).catch(() => undefined);
       update(path, { file, saving: false, pinned: true, conflict: undefined, conflictKind: undefined, recoveryBase: undefined });
       set(s => ({ version: s.version + 1 }));
@@ -469,6 +465,7 @@ export function evictSession(rootOrId: CodeRoot | string) {
 export function pruneProjectSessions(validProjectIds: ReadonlySet<string>) {
   for (const [id, session] of [...sessions.entries()]) {
     if (!validProjectIds.has(session.root.projectId)) {
+      if (session.hasPendingEdits()) preserveOrphanedSession(session, "project_removed");
       sessions.delete(id);
       session.dispose();
       forget(id);
@@ -486,6 +483,7 @@ export function pruneWorktreeSessions(
   for (const [id, session] of [...sessions.entries()]) {
     if (session.root.projectId !== projectId || session.root.repoId !== repoId) continue;
     if (!byId.has(session.root.worktreeId)) {
+      if (session.hasPendingEdits()) preserveOrphanedSession(session, "worktree_removed");
       sessions.delete(id);
       session.dispose();
       forget(id);
@@ -504,7 +502,8 @@ export function activeSessionCount() {
 }
 
 export function hasUnsavedCode() {
-  return !reconnectHandoffActive && (pendingCodeChanges().length > 0 || hasExternalDirtyBuffers());
+  return orphanedDrafts().length > 0 ||
+    (!reconnectHandoffActive && (pendingCodeChanges().length > 0 || hasExternalDirtyBuffers()));
 }
 
 if (typeof window !== "undefined") {
