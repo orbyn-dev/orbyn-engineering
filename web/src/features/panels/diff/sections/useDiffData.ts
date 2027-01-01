@@ -1,16 +1,30 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileDiff } from "../../../../api/types";
-import { isAbortError, useAsync } from "../../../../lib/useAsync";
+import { isAbortError, toFailure, useAsync } from "../../../../lib/useAsync";
 import { listedCurrent } from "../../../../product/git/branchList";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { chooseRepo, threadWireRepoId, type usePickedRepo, type useThreadRepos } from "../../../repos";
+import { chooseRepo, plain, threadWireRepoId, type usePickedRepo, type useThreadRepos } from "../../../repos";
 import { useOnBranchChange } from "../../../workspace";
 import { ApiFailure, api, pullsApi } from "../../api";
 import type { RepoFile } from "../ChangedFiles";
 import type { DiffSource } from "../ChangesHeader";
 import type { DiffBookmark } from "../diffBookmark";
 import type { TurnTotals } from "../pickers";
+
+export interface FailedRepoDiff {
+  repo_id: string;
+  name: string;
+  message: string;
+}
+
+export interface GroupedDiffResult {
+  files: RepoFile[];
+  failedRepos: FailedRepoDiff[];
+}
+
+const EMPTY_FILES: RepoFile[] = [];
+const EMPTY_FAILED_REPOS: FailedRepoDiff[] = [];
 
 export interface UseDiffDataArgs {
   threadId: string;
@@ -161,23 +175,35 @@ export function useDiffData({
   // The service answers one repository's files per read (`?repo_id=`), and a file carries no repository of its own. So a thread in
   // several repositories reads once per repository and marks each file with the repository it came from; any other thread reads once.
   const repoList = threadRepos.repos;
-  const repoKey = repoList ? repoList.map((repo) => repo.repo_id).join(",") : "";
-  const diff = useAsync(`diff:${threadId}:${scope ?? "none"}:${repoKey}${source === "commit" || source === "branch" ? repoSuffix || ":primary" : ""}`, async (signal): Promise<RepoFile[]> => {
-    if (!scope) return [];
-    if (!repoList || repoList.length === 0) return api.diff(threadId, signal, scope);
+  const repoKey = repoList ? repoList.map((repo) => `${repo.repo_id}${repo.trusted ? "" : "!"}`).join(",") : "";
+  const diff = useAsync(`diff:${threadId}:${scope ?? "none"}:${repoKey}${source === "commit" || source === "branch" ? repoSuffix || ":primary" : ""}`, async (signal): Promise<GroupedDiffResult> => {
+    if (!scope) return { files: [], failedRepos: [] };
+    if (!repoList || repoList.length === 0) return { files: await api.diff(threadId, signal, scope), failedRepos: [] };
     // An untrusted repository reports no changes and its reads are refused (`409 repo_untrusted`): it is not read. A commit or a
     // branch comparison is one repository's, so those scopes read only the repository the pickers are on.
     const only = (source === "commit" || source === "branch") && choice.selected ? choice.selected.repo_id : null;
-    const reads = await Promise.allSettled(repoList.filter((repo) => repo.trusted && (only === null || repo.repo_id === only)).map(async (repo) => {
+    const targets = repoList.filter((repo) => repo.trusted && (only === null || repo.repo_id === only));
+    const reads = await Promise.allSettled(targets.map(async (repo) => {
       const files = await api.diff(threadId, signal, scope, threadWireRepoId(repoList, repo.repo_id));
       return files.map((file): RepoFile => ({ ...file, repo_id: repo.repo_id }));
     }));
-    // A repository that can't be read (untrusted, say) lists nothing; the thread's Changes fail only when none could be read.
+    const aborted = reads.find((read): read is PromiseRejectedResult => read.status === "rejected" && isAbortError(read.reason));
+    if (aborted) throw aborted.reason;
+    // The thread's Changes fail completely only when every queried repository failed to read.
     const failed = reads.find((read): read is PromiseRejectedResult => read.status === "rejected");
     if (failed && reads.every((read) => read.status === "rejected")) throw failed.reason;
-    return reads.flatMap((read) => (read.status === "fulfilled" ? read.value : []));
+    const files = reads.flatMap((read) => (read.status === "fulfilled" ? read.value : []));
+    const failedRepos = reads.flatMap((read, index): FailedRepoDiff[] => {
+      if (read.status !== "rejected") return [];
+      const repo = targets[index];
+      if (!repo) return [];
+      return [{ repo_id: repo.repo_id, name: plain(repo.name) || repo.repo_id, message: toFailure(read.reason).message }];
+    });
+    return { files, failedRepos };
   });
   const { reload } = diff;
+  const diffFiles = diff.data?.files ?? EMPTY_FILES;
+  const failedRepos = diff.data?.failedRepos ?? EMPTY_FAILED_REPOS;
   // Whether a pull request has anything to carry is the branch's question, not this view's:
   // a clean working tree after a commit, or Hide test files filtering a test-only change, still
   // leaves commits ahead of the base. The branch diff is read only where a pull could be made.
@@ -191,6 +217,18 @@ export function useDiffData({
   useEffect(() => {
     if (version > 0) reload();
   }, [version, reload]);
+
+  const { reload: reloadRepos } = threadRepos;
+  const { reload: reloadBranchAhead } = branchAhead;
+  const { reload: reloadLinkedPulls } = linkedPulls;
+  const { reload: reloadCommits } = commits;
+  const refreshOnRepoChange = useCallback(() => {
+    reloadRepos();
+    reload();
+    reloadBranchAhead();
+    reloadLinkedPulls();
+    if (source === "commit") reloadCommits();
+  }, [reloadRepos, reload, reloadBranchAhead, reloadLinkedPulls, reloadCommits, source]);
 
   return {
     repoId,
@@ -214,6 +252,9 @@ export function useDiffData({
     scope,
     origin,
     diff,
+    diffFiles,
+    failedRepos,
+    refreshOnRepoChange,
     branchAhead,
   };
 }

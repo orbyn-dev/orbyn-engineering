@@ -11,6 +11,7 @@ import { GitActionDialog } from "../GitActionDialog";
 import { RestoreFilesDialog, type RestoreTurnIdentity } from "../RestoreFilesDialog";
 import type { useHunkActions } from "../useHunkActions";
 import { CappedMenu, NEAREST, Placeholders, pickerWidth } from "./DiffHelpers";
+import type { FailedRepoDiff } from "./useDiffData";
 
 export function DiffHunkAlerts({
   hunkActions,
@@ -124,10 +125,10 @@ export function DiffEmptyOrError({
     );
   }
   if (failed) {
+    const detail = errorMessage && errorMessage !== "Couldn’t read the changes." ? ` ${errorMessage}` : "";
     return (
       <div className="x2banner err" role="alert" title={errorMessage}>
-        <span>Couldn’t read the changes.</span>
-        <span className="sp" />
+        <span>Couldn’t read the changes.{detail}</span>
         <Button small tone="quiet" onClick={onReload}>Try again</Button>
       </div>
     );
@@ -139,6 +140,25 @@ export function DiffEmptyOrError({
       <button type="button" className="linkish" onClick={() => onSource(NEAREST[source])}>
         Show {DIFF_SOURCES.find((entry) => entry.id === NEAREST[source])?.label} changes
       </button>
+    </div>
+  );
+}
+
+export function DiffPartialReadBanner({
+  failedRepos,
+  onRetry,
+}: {
+  failedRepos: readonly FailedRepoDiff[];
+  onRetry: () => void;
+}) {
+  if (failedRepos.length === 0) return null;
+  const names = failedRepos.map((repo) => repo.name).join(", ");
+  const details = failedRepos.map((repo) => `${repo.name}: ${repo.message}`).join("\n");
+  const detail = failedRepos.length === 1 && failedRepos[0]?.message ? ` ${failedRepos[0].message}` : "";
+  return (
+    <div className="x2banner err" role="alert" title={details}>
+      <span>{`Couldn’t read changes for ${names}.${detail}`}</span>
+      <Button small tone="quiet" onClick={onRetry}>Retry</Button>
     </div>
   );
 }

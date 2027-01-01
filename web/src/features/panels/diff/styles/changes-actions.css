@@ -16,9 +16,19 @@
   font-size: var(--text-meta);
 }
 .x2banner.err {
+  flex-wrap: wrap;
   background: var(--color-dangerSoft);
   color: var(--color-text);
   border: 1px solid color-mix(in srgb, var(--color-danger) 30%, transparent);
+}
+.x2banner.err > span {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.x2banner.err > button {
+  flex: none;
+  margin-left: auto;
 }
 .x2find {
   margin: 6px 12px;
