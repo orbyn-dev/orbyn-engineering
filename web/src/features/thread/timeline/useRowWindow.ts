@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import type { TimelineEntry } from "../../../product/timeline/timeline";
+import { scrollerScale } from "../trail/toolRowScroll";
 import { buildOffsets, indexAt, planRows, sizesFor, totalHeight, visibleRange, type Segment } from "./windowing";
 
 /** A row near the top of the view and how far its top sits from the view's top. */
@@ -28,15 +29,15 @@ interface Goal {
 }
 
 /** The row's block as the layout sees it: a "new since" line above a row counts as part of it. */
-function unit(element: HTMLElement): { top: number; height: number } {
+function unit(element: HTMLElement, scale: number): { top: number; height: number } {
   const rect = element.getBoundingClientRect();
   const before = element.previousElementSibling;
   if (before instanceof HTMLElement && before.classList.contains("visit-mark")) {
     const mark = before.getBoundingClientRect();
     const margin = Number.parseFloat(getComputedStyle(before).marginTop) || 0;
-    return { top: mark.top - margin, height: rect.bottom - mark.top + margin };
+    return { top: mark.top / scale - margin, height: (rect.bottom - mark.top) / scale + margin };
   }
-  return { top: rect.top, height: rect.height };
+  return { top: rect.top / scale, height: rect.height / scale };
 }
 
 /**
@@ -125,14 +126,15 @@ export function useRowWindow({
 
   /** Measures the rows that just mounted; rows already in the page report their own changes. */
   const measureFresh = useCallback((): boolean => {
+    const scale = scrollerScale(scroller.current);
     let changed = false;
     for (const key of fresh.current) {
       const element = mounted.current.get(key);
-      if (element && sizes.set(key, unit(element).height)) changed = true;
+      if (element && sizes.set(key, unit(element, scale).height)) changed = true;
     }
     fresh.current.clear();
     return changed;
-  }, [sizes]);
+  }, [scroller, sizes]);
 
   const onScroll = useCallback(() => {
     const element = scroller.current;
@@ -192,6 +194,7 @@ export function useRowWindow({
     onRowsResize.current = (changed) => {
       const element = scroller.current;
       if (!element || !element.clientHeight) return;
+      const scale = scrollerScale(element);
       const now = latest.current;
       const anchorAt = anchor.current ? now.indexByKey.get(anchor.current.key) : undefined;
       let shift = 0;
@@ -201,7 +204,7 @@ export function useRowWindow({
         const key = row.dataset.entry;
         if (!key) continue;
         const before = sizes.get(key);
-        const next = unit(row).height;
+        const next = unit(row, scale).height;
         if (!sizes.set(key, next)) continue;
         any = true;
         const at = now.indexByKey.get(key);
@@ -287,11 +290,12 @@ export function useRowWindow({
       return;
     }
     relayout.current = false;
+    const scale = scrollerScale(element);
     const previousTop = contentTop.current;
     const first = segments.find((segment) => segment.kind === "row");
     const firstElement = first && mounted.current.get(entries[first.index]!.key);
     if (first && firstElement) {
-      const place = unit(firstElement).top - element.getBoundingClientRect().top + element.scrollTop - offsets[first.index]!;
+      const place = unit(firstElement, scale).top - element.getBoundingClientRect().top / scale + element.scrollTop - offsets[first.index]!;
       if (Math.abs(place - contentTop.current) > 0.5) contentTop.current = place;
     }
     const wanted = goal.current;
@@ -301,7 +305,7 @@ export function useRowWindow({
       if (row) {
         // Align, and once the row's height is the same on a second pass the goal is done: after
         // that the reading place is kept by the anchor and nothing pulls the view back.
-        const height = unit(row).height;
+        const height = unit(row, scale).height;
         if (typeof row.scrollIntoView === "function") row.scrollIntoView({ block: wanted.align });
         wanted.resolve(row);
         if (wanted.height === height) endGoal();
@@ -376,5 +380,8 @@ export function useRowWindow({
     return true;
   }, [scroller]);
 
-  return { segments, rowRef, onScroll, stickToEnd, scrollToIndex, offsetOfRow, restoreAnchor, targeting: () => goal.current !== null, anchor: () => anchor.current, rev };
+  const targeting = useCallback(() => goal.current !== null, []);
+  const currentAnchor = useCallback(() => anchor.current, []);
+
+  return { segments, rowRef, onScroll, stickToEnd, scrollToIndex, offsetOfRow, restoreAnchor, targeting, anchor: currentAnchor, rev };
 }

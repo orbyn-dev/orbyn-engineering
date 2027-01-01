@@ -32,7 +32,7 @@ import { engineById, useWorkspace } from "../../product/state/workspace";
 import { UnmanagedFirstAction } from "./banners/UnmanagedFirstAction";
 import { useAnnounce } from "./timeline/useAnnounce";
 import { ReturningWorkerCall, useWorkerReturn } from "./background/workerReturn";
-import { TRANSCRIPT_REVEAL_SCROLL_EVENT } from "./trail/toolRowScroll";
+import { revealToolRow, TRANSCRIPT_REVEAL_SCROLL_EVENT } from "./trail/toolRowScroll";
 import { useHeldRows } from "./timeline/useHeldRows";
 import { NEAR_BOTTOM, useRowWindow, type Anchor } from "./timeline/useRowWindow";
 
@@ -221,6 +221,19 @@ export function Transcript({
   const win = useRowWindow({ threadId, active, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });
   const { scrollToIndex, offsetOfRow, onScroll: windowScrolled, restoreAnchor, targeting } = win;
 
+  const revealIntentTargetRef = useRef<HTMLElement | null>(null);
+  const wasFollowing = useRef(following);
+  useLayoutEffect(() => {
+    const jumpMounted = wasFollowing.current && !following;
+    wasFollowing.current = following;
+    if (!jumpMounted || targeting()) return;
+    const element = scroller.current;
+    const activeEl = document.activeElement;
+    if (element && activeEl instanceof HTMLElement && revealIntentTargetRef.current === activeEl && element.contains(activeEl) && activeEl.matches("button.tcr")) {
+      revealToolRow(activeEl);
+    }
+  }, [following, targeting]);
+
   const { stickToEnd } = win;
   const entriesNow = useRef(entries);
   const anchorNow = useRef(win.anchor);
@@ -394,8 +407,10 @@ export function Transcript({
     const element = scroller.current;
     if (!element) return;
     const markScroll = () => { userScrollAt.current = Date.now(); };
+    const markManualScroll = () => { markScroll(); revealIntentTargetRef.current = null; };
     const markLayout = () => { layoutIntentAt.current = Date.now(); };
-    const keys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Spacebar"]);
+    const manualScrollKeys = new Set(["PageUp", "PageDown", "Home", "End", " ", "Spacebar"]);
+    const arrowKeys = new Set(["ArrowUp", "ArrowDown"]);
     // Controls that open/close a panel or disclosure and reflow the thread; anything outside the
     // transcript column (sidebar, header, side panel) reflows it too. Clicks on ordinary transcript
     // content (a fold, a tool card, a link) are not layout intent and keep the old behaviour.
@@ -406,11 +421,12 @@ export function Transcript({
       return !element.contains(target);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (keys.has(event.key)) markScroll();
+      if (manualScrollKeys.has(event.key)) markManualScroll();
+      else if (arrowKeys.has(event.key)) markScroll();
       else if (event.key === "Escape") markLayout();
     };
     const onPointer = (event: Event) => {
-      if (event.target === element) markScroll();
+      if (event.target === element) markManualScroll();
       else if (isLayoutTarget(event.target)) markLayout();
     };
     const onClick = (event: Event) => {
@@ -428,13 +444,24 @@ export function Transcript({
         (trigger.matches("details > summary") && !trigger.parentElement?.hasAttribute("open"));
       if (expanding && pinned.current) setPinned(false);
     };
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      let visible = false;
+      if (target instanceof HTMLElement && target.matches("button.tcr")) {
+        try { visible = target.matches(":focus-visible"); } catch { visible = true; }
+      }
+      revealIntentTargetRef.current = visible ? (target as HTMLElement) : null;
+    };
     const onRevealScroll = () => {
       markScroll();
+      const activeEl = document.activeElement;
+      revealIntentTargetRef.current = activeEl instanceof HTMLElement && element.contains(activeEl) && activeEl.matches("button.tcr") ? activeEl : null;
       onScrollNow.current();
     };
-    element.addEventListener("wheel", markScroll, { passive: true });
-    element.addEventListener("touchstart", markScroll, { passive: true });
-    element.addEventListener("touchmove", markScroll, { passive: true });
+    element.addEventListener("wheel", markManualScroll, { passive: true });
+    element.addEventListener("touchstart", markManualScroll, { passive: true });
+    element.addEventListener("touchmove", markManualScroll, { passive: true });
+    element.addEventListener("focusin", onFocusIn);
     element.addEventListener(TRANSCRIPT_REVEAL_SCROLL_EVENT, onRevealScroll);
     element.addEventListener("click", onDisclosureClick, true);
     document.addEventListener("pointerdown", onPointer, true);
@@ -442,9 +469,10 @@ export function Transcript({
     document.addEventListener("click", onClick, true);
     document.addEventListener("keydown", onKey, true);
     return () => {
-      element.removeEventListener("wheel", markScroll);
-      element.removeEventListener("touchstart", markScroll);
-      element.removeEventListener("touchmove", markScroll);
+      element.removeEventListener("wheel", markManualScroll);
+      element.removeEventListener("touchstart", markManualScroll);
+      element.removeEventListener("touchmove", markManualScroll);
+      element.removeEventListener("focusin", onFocusIn);
       element.removeEventListener(TRANSCRIPT_REVEAL_SCROLL_EVENT, onRevealScroll);
       element.removeEventListener("click", onDisclosureClick, true);
       document.removeEventListener("pointerdown", onPointer, true);
@@ -458,6 +486,7 @@ export function Transcript({
     const element = scroller.current;
     if (!element) return;
     disclosureToggleAt.current = 0;
+    revealIntentTargetRef.current = null;
     setPinned(true);
     stickToEnd(true);
   };
