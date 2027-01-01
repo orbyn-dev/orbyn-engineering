@@ -321,12 +321,41 @@ function isRetryableUserPrompt(item: ThreadItem): item is MessageItem {
   );
 }
 
+type RecoverySendArgs = {
+  threadId: string;
+  prompt: MessageItem;
+  crew: Pick<ReturnType<typeof useComposerCrew>, "crewEnabled" | "routeChannelPost">;
+  onSuccess: () => void | Promise<unknown>;
+  onError: (error: unknown) => void;
+  onBlocked?: () => void;
+};
+
+function runRecoverySend({ threadId, prompt, crew, onSuccess, onError, onBlocked }: RecoverySendArgs): void {
+  const release = useThreadLogs.getState().beginResend(threadId);
+  if (!release) return;
+  const attachmentIds = prompt.attachments?.map((attachment) => attachment.id) ?? [];
+  const startDirect = () =>
+    (attachmentIds.length > 0 ? api.startRun(threadId, prompt.text, attachmentIds) : api.startRun(threadId, prompt.text))
+      .then(onSuccess, onError);
+  try {
+    const inFlight = !crew.crewEnabled
+      ? startDirect()
+      : crew.routeChannelPost(prompt.text.trim()).then((outcome) => {
+          if (outcome === "blocked") { onBlocked?.(); return undefined; }
+          return startDirect();
+        });
+    void inFlight.finally(release);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
 /** The latest failure, with a way to send the same prompt again. Dismissal lasts the session. */
 export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const items = useThreadLogs((state) => state.logs[thread.id]?.items);
+  const retrying = useThreadLogs((state) => Boolean(state.pendingResends[thread.id]));
   const [, redraw] = useState(0);
-  const [retrying, setRetrying] = useState(false);
-  const pending = useRef(false);
   const bannerRef = useRef<HTMLDivElement>(null);
   const refreshThread = useWorkspace((state) => state.refreshThread);
   const pushToast = useUi((state) => state.pushToast);
@@ -381,25 +410,16 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const resend = failureWantsResend(failure.text);
   const refusal = failureIsRefusal(failure.text, failure.code);
   const retry = () => {
-    if (pending.current || prompt?.kind !== "message") return;
-    const text = prompt.text;
-    const attachmentIds = prompt.attachments?.map((attachment) => attachment.id) ?? [];
-    const startDirect = () =>
-      (attachmentIds.length > 0 ? api.startRun(thread.id, text, attachmentIds) : api.startRun(thread.id, text)).then(
-        () => void refreshThread(thread.id),
-        (error: unknown) => { focusRestore.clear(); pushToast(`Couldn't retry. ${toFailure(error).message}`); },
-      );
+    if (prompt?.kind !== "message" || useThreadLogs.getState().pendingResends[thread.id]) return;
     focusRestore.arm(bannerRef.current);
-    pending.current = true;
-    setRetrying(true);
-    if (!crew.crewEnabled) {
-      void startDirect().finally(() => { pending.current = false; setRetrying(false); });
-      return;
-    }
-    void crew.routeChannelPost(text.trim()).then((outcome) => {
-      if (outcome === "blocked") { focusRestore.clear(); return undefined; }
-      return startDirect();
-    }).finally(() => { pending.current = false; setRetrying(false); });
+    runRecoverySend({
+      threadId: thread.id,
+      prompt,
+      crew,
+      onSuccess: () => refreshThread(thread.id),
+      onError: (error) => { focusRestore.clear(); pushToast(`Couldn't retry. ${toFailure(error).message}`); },
+      onBlocked: () => focusRestore.clear(),
+    });
   };
   const harnessEngine = engines?.find((entry) => entry.id === "orbyn-harness");
   const disabledHarness = thread.engine === "orbyn-harness" && engines !== null && (!harnessEngine || !harnessEngine.installed);
@@ -468,11 +488,10 @@ function SessionBusyBanner({ threadId, runId, dismissKey, onDismiss }: {
 /** Sends the person's last message before the failure again, as a new run. Disabled while it sends. */
 export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: string; seq: number; label?: string }) {
   const items = useThreadLogs((state) => state.logs[threadId]?.items);
+  const sending = useThreadLogs((state) => Boolean(state.pendingResends[threadId]));
   const thread = useWorkspace((state) => state.threads[threadId]);
   const refreshThread = useWorkspace((state) => state.refreshThread);
   const pushToast = useUi((state) => state.pushToast);
-  const [sending, setSending] = useState(false);
-  const pending = useRef(false);
   const crew = useComposerCrew(
     thread ?? ({ id: threadId, project_id: "" } as Thread),
     !thread || (thread.lifecycle?.relation === "side" || thread.lifecycle?.relation === "side_chat"),
@@ -484,36 +503,13 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
   const prompt = items?.findLast((item) => item.seq < seq && isRetryableUserPrompt(item));
   if (isHistoricalRecord(thread) || !prompt || prompt.kind !== "message") return null;
   const send = () => {
-    if (pending.current) return;
-    const text = prompt.text;
-    const attachmentIds = prompt.attachments?.map((attachment) => attachment.id) ?? [];
-    const startDirect = () =>
-      (attachmentIds.length > 0
-        ? api.startRun(threadId, text, attachmentIds)
-        : api.startRun(threadId, text)
-      ).then(
-        () => void refreshThread(threadId),
-        (error: unknown) => pushToast(`Couldn't resend. ${toFailure(error).message}`),
-      );
-    pending.current = true;
-    setSending(true);
-    if (!crew.crewEnabled) {
-      void startDirect().finally(() => {
-        pending.current = false;
-        setSending(false);
-      });
-      return;
-    }
-    void crew
-      .routeChannelPost(text.trim())
-      .then((outcome) => {
-        if (outcome === "blocked") return;
-        return startDirect();
-      })
-      .finally(() => {
-        pending.current = false;
-        setSending(false);
-      });
+    runRecoverySend({
+      threadId,
+      prompt,
+      crew,
+      onSuccess: () => refreshThread(threadId),
+      onError: (error) => pushToast(`Couldn't resend. ${toFailure(error).message}`),
+    });
   };
   return (
     <Button
