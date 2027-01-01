@@ -1,16 +1,16 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { projects, threads } from "../../../../mock/fixtures";
-import * as assignments from "../../../api/endpoints/threads";
-import type { SessionPlanAssignment } from "../../../generated/SessionPlanAssignment";
-import type { SessionPlanState } from "../../../generated/SessionPlanState";
-import { useConnection } from "../../../product/state/connection";
-import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
-import { viewportBounds } from "../../../ui/usePopover";
-import { SessionPlanDialog } from "./SessionPlanDialog";
-import { revealDialogTarget } from "./useDialogFocusReveal";
+import { projects, threads } from "../../../../../mock/fixtures";
+import * as assignments from "../../../../api/endpoints/threads";
+import type { SessionPlanAssignment } from "../../../../generated/SessionPlanAssignment";
+import type { SessionPlanState } from "../../../../generated/SessionPlanState";
+import { useConnection } from "../../../../product/state/connection";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import { viewportBounds } from "../../../../ui/usePopover";
+import { SessionPlanDialog } from "../SessionPlanDialog";
+import { revealDialogTarget } from "../useDialogFocusReveal";
 
 const path = "/api/threads/t-done/session-plan";
 let api: ReturnType<typeof installMockFetch>;
