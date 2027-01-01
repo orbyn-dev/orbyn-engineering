@@ -1,6 +1,6 @@
 import { ChevronLeft, Search } from "lucide-react";
 import { settingsLabel } from "../../settingsSearch";
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { readTriagePlaybook } from "../../api";
 import type { ServerInfo } from "../../../../generated/ServerInfo";
 import { toFailure } from "../../../../lib/useAsync";
@@ -45,6 +45,26 @@ interface PackageLicence {
 /** Both lists of direct dependencies, with each package's complete notices (`npm run licenses` writes them). */
 const packageLists: { scripts: PackageLicence[]; crates: PackageLicence[] } = licenses;
 
+/** Restores focus to `element` only when nothing else owns focus, scrolling only if clipped. */
+export function restoreLostFocus(element: HTMLElement | null): void {
+  const active = document.activeElement;
+  if (!element || (active && active !== document.body && active !== document.documentElement)) return;
+  element.focus({ preventScroll: true });
+  const scroller = element.closest(".settings-scroll") ?? document.scrollingElement;
+  if (!(scroller instanceof HTMLElement)) {
+    element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    return;
+  }
+  const elRect = element.getBoundingClientRect();
+  const scrollerRect = scroller === document.scrollingElement
+    ? { top: 0, bottom: window.innerHeight }
+    : scroller.getBoundingClientRect();
+  const pad = Math.min(6, Math.max(0, (scrollerRect.bottom - scrollerRect.top - elRect.height) / 2));
+  if (scrollerRect.bottom > scrollerRect.top && elRect.height > 0 && (elRect.top < scrollerRect.top + pad || elRect.bottom > scrollerRect.bottom - pad)) {
+    element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
+}
+
 /**
  * The two lists of open-source packages, one for the interface and one for the service.
  *
@@ -56,11 +76,17 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
   const [list, setList] = useState<"scripts" | "crates">("scripts");
   const [filter, setFilter] = useState("");
   const [opened, setOpened] = useState<string | null>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    restoreLostFocus(backRef.current);
+  }, []);
+  const listLabel = list === "scripts" ? "App" : "Service";
   const rows = packageLists[list].filter((entry) => entry.name.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
     <>
       <div className="set-back">
-        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>System</Button>
+        <Button ref={backRef} small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>System</Button>
         <h2 className="set-back-title">Open-source licences</h2>
       </div>
       <div className="set-licence-bar">
@@ -68,7 +94,7 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
           options={[{ value: "scripts", label: `App · ${packageLists.scripts.length}` }, { value: "crates", label: `Service · ${packageLists.crates.length}` }]} />
         <label className="set-find">
           <Search size={13} aria-hidden />
-          <input aria-label="Find a package" placeholder="Find a package" value={filter} onChange={(event) => setFilter(event.target.value)} />
+          <input ref={findInputRef} aria-label="Find a package" placeholder="Find a package" value={filter} onChange={(event) => setFilter(event.target.value)} />
         </label>
       </div>
       <div className="set-tbl-scroll">
@@ -114,6 +140,14 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
             );
           })}
         </div>
+      </div>
+      <div className={rows.length === 0 ? "set-licence-empty" : "sr-only"}>
+        <span role="status" aria-live="polite" aria-atomic="true">
+          {rows.length === 0 ? `No matching packages in ${listLabel}.` : ""}
+        </span>
+        {rows.length === 0 ? (
+          <Button small onClick={() => { setFilter(""); findInputRef.current?.focus(); }}>Clear filter</Button>
+        ) : null}
       </div>
     </>
   );
@@ -179,13 +213,16 @@ export function VersionCard({ info, update }: { info: ServerInfo | null; update:
 }
 
 /** Support & legal rows on System & About: triage, licences, offline app data notice, and orbyn.dev. */
-export function SupportLegalGroup({ onOpenLicences }: { onOpenLicences(): void }) {
+export function SupportLegalGroup({ onOpenLicences, viewLicencesRef }: {
+  onOpenLicences(): void;
+  viewLicencesRef?: RefObject<HTMLButtonElement | null>;
+}) {
   const [notice, setNotice] = useState(false);
   return (
     <SettingGroup title="Support & legal">
       <TriageRow />
       <SettingRow title="Open-source licences">
-        <Button small onClick={onOpenLicences}>View</Button>
+        <Button ref={viewLicencesRef} small onClick={onOpenLicences}>View</Button>
       </SettingRow>
       <SettingRow title="App data notice" description="What this app stores, requests and keeps on this computer, and what is optional">
         <AppDataNoticeButton open={notice} onToggle={() => setNotice(!notice)} />
