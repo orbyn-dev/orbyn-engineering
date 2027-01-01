@@ -4,6 +4,7 @@ import { api, ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
 import { deleteBranchChoice, rememberDeleteBranch, resetMergeOptions, useMergeOptions } from "../model/mergeOptions";
 import { MergeDialog, RowMergeDialog } from "./MergeDialog";
+import { PullDialogs } from "./sections/PullDialogs";
 import { makePullDetail } from "./support/fakePullsServer";
 
 const detail = makePullDetail(
@@ -295,5 +296,78 @@ describe("the options shared with the merge menu", () => {
     expect(screen.queryByRole("textbox", { name: "Commit message" })).toBeNull();
     expect(screen.queryByLabelText("Merge method")).toBeNull();
     expect(screen.getByText("Rebase and merge #7 into main.")).toBeInTheDocument();
+  });
+});
+
+describe("merge confirmation target binding", () => {
+  it("invalidates, resets options, focuses Cancel, and restores opener focus on target change", async () => {
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    opener.focus();
+    let open = true;
+    const props = { projectId: "p", initialMethod: "squash", onClose: () => { open = false; }, onMerged: vi.fn(), onStale: vi.fn() };
+    const { rerender } = render(<MergeDialog {...props} detail={detail} />);
+    await flush();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Delete the branch" }));
+    rerender(<MergeDialog {...props} detail={makePullDetail({ number: 8, base: "main", title: "Other" }, { body: "Other", head_sha: "def" })} />);
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent(/Pull request #7 is no longer the active target/);
+    expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(renderHook(() => useMergeOptions("p", 7)).result.current.deleteBranch).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(open).toBe(false);
+    rerender(<></>);
+    await flush();
+    expect(opener).toHaveFocus();
+    opener.remove();
+    expect(pullsApi.merge).not.toHaveBeenCalled();
+  });
+
+  it("invalidates on closure or draft/url/title drift and keeps PullDialogs invalidated on 7 -> 8", async () => {
+    const d8 = makePullDetail({ number: 8, base: "main", title: "Other" }, { body: "Other", head_sha: "def" });
+    const pdProps = { projectId: "p", page: false, confirm: null, setConfirm: vi.fn(), merging: true, setMerging: vi.fn(), method: "squash", menu: null, setMenu: vi.fn(), items: [], onConfirmAction: vi.fn(async () => {}), onStale: vi.fn(), onMerged: vi.fn() };
+    const pd = render(<PullDialogs {...pdProps} number={7} pull={detail.pull} current={detail} />);
+    await flush();
+    pd.rerender(<PullDialogs {...pdProps} number={8} pull={d8.pull} current={d8} />);
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent(/Pull request #7 is no longer the active target/);
+    expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+    pd.unmount();
+
+    const mProps = { projectId: "p", initialMethod: "squash", onClose: vi.fn(), onMerged: vi.fn(), onStale: vi.fn() };
+    const closed = render(<MergeDialog {...mProps} detail={detail} />);
+    await flush();
+    closed.rerender(<MergeDialog {...mProps} detail={makePullDetail({ number: 7, state: "closed", draft: true, base: "main", title: "T" }, { body: "Message", head_sha: "abc" })} />);
+    await flush();
+    expect(closed.getByRole("alert")).toHaveTextContent(/Pull request #7 is no longer the active target|Pull request #7 is closed/);
+    expect(pullsApi.merge).not.toHaveBeenCalled();
+  });
+
+  it("guards double-submit and stays busy across mid-flight merged refresh, and invalidates RowMergeDialog on drift", async () => {
+    let resolveMerge!: () => void;
+    vi.mocked(pullsApi.merge).mockImplementationOnce(() => new Promise<void>((res) => { resolveMerge = res; }));
+    const onMerged = vi.fn();
+    const onClose = vi.fn();
+    const props = { projectId: "p", initialMethod: "squash", onClose, onMerged, onStale: vi.fn() };
+    const { rerender, unmount } = render(<MergeDialog {...props} detail={detail} />);
+    await flush();
+    const mergeBtn = screen.getByRole("button", { name: "Merge" });
+    fireEvent.click(mergeBtn);
+    fireEvent.click(mergeBtn);
+    expect(pullsApi.merge).toHaveBeenCalledTimes(1);
+    rerender(<MergeDialog {...props} detail={makePullDetail({ number: 7, state: "merged", base: "main", title: "T" }, { body: "Message", head_sha: "abc" })} />);
+    expect(screen.getByRole("button", { name: "Merge" })).toHaveAttribute("aria-busy", "true");
+    resolveMerge();
+    await flush();
+    expect(onMerged).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const row = render(<RowMergeDialog projectId="p" number={7} onClose={vi.fn()} onMerged={vi.fn()} onStale={vi.fn()} />);
+    await flush();
+    row.rerender(<RowMergeDialog projectId="p" number={8} onClose={vi.fn()} onMerged={vi.fn()} onStale={vi.fn()} />);
+    await flush();
+    expect(row.getByRole("alert")).toHaveTextContent(/Pull request #7 is no longer the active target/);
+    expect(row.queryByRole("button", { name: "Merge" })).toBeNull();
   });
 });

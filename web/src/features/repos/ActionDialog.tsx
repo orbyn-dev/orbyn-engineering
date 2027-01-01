@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toFailure } from "../../lib/useAsync";
 import type { ButtonTone } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
@@ -16,7 +16,7 @@ const VARIANT: Record<ButtonTone, NativeButtonVariant> = {
  * renders, `busy` blocks Escape, Cancel and the button while it runs, and a failure keeps the dialog open and says why.
  * Nothing runs on open, and nothing runs unless the person presses the confirm button.
  */
-export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone = "primary", disabled, cancelFocus, confirmHidden, className, onFailure, onConfirm, onClose, children }: {
+export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone = "primary", disabled, cancelFocus, confirmHidden, className, fallbackFocus, onFailure, onConfirm, onClose, children }: {
   title: ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
@@ -26,6 +26,7 @@ export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone
   /** The write is not this page's to make (a `Person` route with no person key): the dialog says why and offers only the way out. */
   confirmHidden?: boolean;
   className?: string;
+  fallbackFocus?: () => HTMLElement | null;
   /** Returns `true` when the caller shows the failure beside a specific field instead of the dialog's footer error line. */
   onFailure?(failure: unknown): boolean;
   onConfirm(): Promise<void>;
@@ -35,6 +36,10 @@ export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (cancelFocus) cancelRef.current?.focus();
+  }, [cancelFocus]);
   const confirm = async () => {
     if (running.current || disabled) return;
     running.current = true;
@@ -54,9 +59,10 @@ export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone
       title={title}
       busy={busy}
       onClose={onClose}
+      fallbackFocus={fallbackFocus}
       className={["repos-dialog", className ?? ""].filter(Boolean).join(" ")}
       footer={<>
-        <NativeButton onClick={onClose} disabled={busy} data-dialog-focus={cancelFocus || undefined}>{cancelLabel}</NativeButton>
+        <NativeButton ref={cancelRef} onClick={onClose} disabled={busy} data-dialog-focus={cancelFocus || undefined}>{cancelLabel}</NativeButton>
         {confirmHidden ? null : <NativeButton variant={VARIANT[tone]} busy={busy} disabled={disabled} onClick={() => void confirm()}>{confirmLabel}</NativeButton>}
       </>}
     >

@@ -1,5 +1,5 @@
 import { Ellipsis } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { pullsApi } from "../../api/pulls";
 import { toFailure } from "../../lib/useAsync";
@@ -12,9 +12,13 @@ import { reposApi } from "./api";
 import type { RepoRow, ThreadGitAction, ThreadRepo } from "./contract";
 import { TrustDialog } from "./Dialogs";
 import { plain } from "./model";
-import { RepoMergeDialog, RepoReviewDialog } from "./RepoPullDialogs";
+import { RepoMergeDialog, repoMergeKey, RepoReviewDialog, type RepoMergeSnapshot } from "./RepoPullDialogs";
 
-type Open = "commit" | "pull_request" | "review" | "merge";
+type Open =
+  | { kind: "commit" }
+  | { kind: "pull_request" }
+  | { kind: "review"; snapshot: RepoMergeSnapshot }
+  | { kind: "merge"; snapshot: RepoMergeSnapshot };
 const STATE_WORDS: Record<string, string> = { open: "Open", merged: "Merged", closed: "Closed" };
 
 /**
@@ -78,22 +82,35 @@ export function RepoGitMenu({ threadId, repo, onChanged }: { threadId: string; r
     }
   };
   const pull = repo.pull_request ?? null;
-  const target = pull ? { threadId, number: Number(pull.number), repoId: primary ? undefined : repo.repo_id, name } : null;
+  const pullHeadSha = pull && "head_sha" in pull && typeof (pull as { head_sha?: unknown }).head_sha === "string"
+    ? (pull as { head_sha: string }).head_sha
+    : null;
+  const currentSnapshot = useMemo<RepoMergeSnapshot | null>(() => pull ? {
+    threadId, projectId, rawRepoId: repo.repo_id, repoId: primary ? undefined : repo.repo_id, name, branch: repo.branch,
+    number: Number(pull.number), state: pull.state, head: pull.head, base: pull.base, url: pull.url, title: pull.title, draft: pull.draft,
+    headSha: pullHeadSha, trusted: repo.trusted,
+  } : null, [threadId, projectId, repo.repo_id, primary, name, repo.branch, pull, pullHeadSha, repo.trusted]);
   const isOpen = pull?.state === "open";
+  const reviewMatches = open?.kind === "review" && currentSnapshot !== null && isOpen
+    && currentSnapshot.number === open.snapshot.number && currentSnapshot.repoId === open.snapshot.repoId
+    && currentSnapshot.rawRepoId === open.snapshot.rawRepoId && currentSnapshot.threadId === open.snapshot.threadId
+    && currentSnapshot.projectId === open.snapshot.projectId;
+  useEffect(() => { if (open?.kind === "review" && !reviewMatches) setOpen(null); }, [open, reviewMatches]);
   /** A merge or review changes the pull request: the forge is asked again before the list reads the repository's state. */
   const pullDone = async () => {
-    await pullsApi.refreshLinked(threadId, target?.repoId).catch(() => []);
+    const repoId = open?.kind === "review" || open?.kind === "merge" ? open.snapshot.repoId : currentSnapshot?.repoId;
+    await pullsApi.refreshLinked(threadId, repoId).catch(() => []);
     onChanged();
   };
   const once = (item: ContextMenuItem): ContextMenuItem => ({ ...item, onSelect: () => { if (picked.current) return; picked.current = true; item.onSelect(); } });
   const items: ContextMenuItem[] = [
-    { id: "commit", label: "Commit…", disabled: !repo.trusted, onSelect: () => { setText(""); setOpen("commit"); } },
+    { id: "commit", label: "Commit…", disabled: !repo.trusted, onSelect: () => { setText(""); setOpen({ kind: "commit" }); } },
     { id: "push", label: "Push", disabled: !repo.trusted, onSelect: () => { void quick({ kind: "push" }); } },
     ...(pull ? [{ id: "pull", label: `Pull request #${Number(pull.number)}`, disabled: true, description: STATE_WORDS[pull.state] ?? plain(pull.state), onSelect: () => {} }] : []),
-    ...(isOpen ? [
-      { id: "review", label: "Review…", disabled: !repo.trusted, onSelect: () => setOpen("review") },
-      { id: "merge", label: "Merge…", disabled: !repo.trusted, onSelect: () => setOpen("merge") },
-    ] : [{ id: "create-pr", label: "Create pull request…", disabled: !repo.trusted, onSelect: () => { setText(""); setOpen("pull_request"); } }]),
+    ...(isOpen && currentSnapshot ? [
+      { id: "review", label: "Review…", disabled: !repo.trusted, onSelect: () => setOpen({ kind: "review", snapshot: currentSnapshot }) },
+      { id: "merge", label: "Merge…", disabled: !repo.trusted, onSelect: () => setOpen({ kind: "merge", snapshot: currentSnapshot }) },
+    ] : [{ id: "create-pr", label: "Create pull request…", disabled: !repo.trusted, onSelect: () => { setText(""); setOpen({ kind: "pull_request" }); } }]),
   ].map(once);
   const close = () => setOpen(null);
   return (
@@ -122,22 +139,22 @@ export function RepoGitMenu({ threadId, repo, onChanged }: { threadId: string; r
         sections={[{ id: "git-actions", label: `${name} · ${plain(repo.branch)}`, items }]}
         onClose={() => setMenu(null)}
       />
-      {open === "commit" ? (
+      {open?.kind === "commit" ? (
         <ActionDialog title={`Commit ${name}`} confirmLabel="Commit" disabled={text.trim() === ""} onClose={close}
           onConfirm={() => run({ kind: "commit", message: text.trim() })}>
           <Field label="Message">{(field) => <input {...field} data-dialog-focus className="dialog-field" value={text} onChange={(event) => setText(event.target.value)} />}</Field>
           <p className="field-hint">Commits the changes in {name} only, on {plain(repo.branch)}.</p>
         </ActionDialog>
       ) : null}
-      {open === "pull_request" ? (
+      {open?.kind === "pull_request" ? (
         <ActionDialog title={`Create a pull request for ${name}`} confirmLabel="Create pull request" disabled={text.trim() === ""} onClose={close}
           onConfirm={() => run({ kind: "pull_request", title: text.trim() })}>
           <Field label="Title">{(field) => <input {...field} data-dialog-focus className="dialog-field" value={text} onChange={(event) => setText(event.target.value)} />}</Field>
           <p className="field-hint">Pushes {plain(repo.branch)} and opens one pull request in {name}.</p>
         </ActionDialog>
       ) : null}
-      {open === "review" && target ? <RepoReviewDialog key={JSON.stringify([threadId, projectId, target.repoId, target.number])} projectId={projectId} pull={target} onClose={close} onDone={() => pullDone()} /> : null}
-      {open === "merge" && target ? <RepoMergeDialog pull={target} onClose={close} onDone={() => pullDone()} /> : null}
+      {reviewMatches && open?.kind === "review" ? <RepoReviewDialog key={JSON.stringify([threadId, projectId, open.snapshot.repoId, open.snapshot.number])} projectId={projectId} pull={open.snapshot} onClose={close} onDone={() => pullDone()} /> : null}
+      {open?.kind === "merge" ? <RepoMergeDialog key={repoMergeKey(open.snapshot)} pull={open.snapshot} current={currentSnapshot} fallbackFocus={() => triggerRef.current} onClose={close} onDone={() => pullDone()} /> : null}
       {trust && projectId ? (
         <TrustDialog projectId={projectId} repo={trust} onClose={() => setTrust(null)} onDone={() => { pushToast(`Trusted ${plain(trust.name)}. Run the action again.`); onChanged(); }} />
       ) : null}

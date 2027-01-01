@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { pullsApi } from "../../api/pulls";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import { Field } from "../../ui/controls";
 import { NativeButton, NativeSelect } from "../../ui/native";
 import { allowsPullAction, canRequestChanges, pullHostLink } from "../pulls";
 import { ActionDialog } from "./ActionDialog";
+import { plain } from "./model";
+
+const TARGET_INVALIDATED = Symbol("target-invalidated");
 
 /** What a dialog needs to act on ONE repository's pull request: the thread, the number and the `repo_id` (absent for the primary). */
 export interface RepoPull {
@@ -13,6 +16,40 @@ export interface RepoPull {
   repoId: string | undefined;
   /** The repository's name, plain text, for the title. */
   name: string;
+}
+
+/** Exact PR identity snapshot captured when merge confirmation opens, used to detect target drift across refreshes. */
+export interface RepoMergeSnapshot extends RepoPull {
+  projectId: string | undefined;
+  rawRepoId: string;
+  branch: string;
+  state: string;
+  head: string;
+  base: string;
+  url: string;
+  title: string;
+  draft: boolean;
+  headSha: string | null;
+  trusted: boolean;
+}
+
+export function repoMergeKey(s: RepoMergeSnapshot): string {
+  return JSON.stringify([s.threadId, s.projectId ?? null, s.rawRepoId, s.repoId ?? null, s.number, s.state, s.head, s.base, s.branch, s.url, s.title, s.draft, s.headSha, s.trusted]);
+}
+
+export function sameRepoMergeTarget(opened: RepoMergeSnapshot, current: RepoMergeSnapshot | null): boolean {
+  return current !== null && current.state === "open" && current.trusted && repoMergeKey(opened) === repoMergeKey(current);
+}
+
+function mergeMismatchReason(opened: RepoMergeSnapshot, current: RepoMergeSnapshot | null): string {
+  if (!current) return `Pull request #${opened.number} is no longer available. Cancel and open Merge again if needed.`;
+  if (!current.trusted) return `${opened.name} is no longer trusted. Cancel and trust the repository before merging.`;
+  if (current.rawRepoId !== opened.rawRepoId || current.repoId !== opened.repoId || current.threadId !== opened.threadId || current.projectId !== opened.projectId) {
+    return "The target repository changed. Cancel and open Merge again to confirm.";
+  }
+  if (current.number !== opened.number) return `Pull request #${opened.number} changed to #${current.number}. Cancel and open Merge again to review #${current.number}.`;
+  if (current.state !== "open") return `Pull request #${opened.number} is ${plain(current.state)}. It can no longer be merged.`;
+  return `Pull request #${opened.number} changed. Cancel and open Merge again to confirm.`;
 }
 
 const REVIEWS = [
@@ -93,30 +130,78 @@ function RepoReview({ projectId, pull, onClose, onDone }: ReviewProps) {
 /**
  * Merges the repository's pull request now. The credit lines follow the account setting (no `remove_agent_credits` is sent):
  * the project's own merge dialog is where that choice is made per merge.
+ * Bound to the opened PR snapshot so any change in target PR, state, repository, or head invalidates pending choices.
  */
-export function RepoMergeDialog({ pull, onClose, onDone }: { pull: RepoPull; onClose(): void; onDone(): void }) {
+export function RepoMergeDialog({ pull, current, fallbackFocus, onClose, onDone }: {
+  pull: RepoMergeSnapshot;
+  current: RepoMergeSnapshot | null;
+  fallbackFocus?: () => HTMLElement | null;
+  onClose(): void;
+  onDone(): void;
+}) {
   const [method, setMethod] = useState("squash");
   const [deleteBranch, setDeleteBranch] = useState(false);
+  const [latchedNotice, setLatchedNotice] = useState<string | null>(null);
+  const [failedAfterDrift, setFailedAfterDrift] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const matches = sameRepoMergeTarget(pull, current);
+  const invalidated = latchedNotice !== null || (!submitting && !matches);
+  const notice = latchedNotice ?? (submitting || matches ? null : mergeMismatchReason(pull, current));
+  const currentRef = useRef(current);
+  const invalidatedRef = useRef(invalidated);
+  const submittingRef = useRef(submitting);
+  const latchInvalid = (reason: string) => { setLatchedNotice(reason); setDeleteBranch(false); setMethod("squash"); };
+  useLayoutEffect(() => { currentRef.current = current; invalidatedRef.current = invalidated; submittingRef.current = submitting; }, [current, invalidated, submitting]);
+  useEffect(() => {
+    if (!submitting && !matches && latchedNotice === null) latchInvalid(mergeMismatchReason(pull, current));
+  }, [submitting, matches, latchedNotice, pull, current]);
   return (
-    <ActionDialog title={`Merge pull request #${pull.number} in ${pull.name}`} confirmLabel="Merge" onClose={onClose}
-      onConfirm={async () => { await pullsApi.threadMerge(pull.threadId, pull.number, { method, auto: false, delete_branch: deleteBranch, strip_credits: false }, pull.repoId); onDone(); }}>
+    <ActionDialog
+      title={`Merge pull request #${pull.number} in ${pull.name}`}
+      confirmLabel="Merge"
+      disabled={invalidated}
+      cancelFocus={invalidated}
+      fallbackFocus={fallbackFocus}
+      onFailure={(err) => err === TARGET_INVALIDATED}
+      onClose={onClose}
+      onConfirm={async () => {
+        if (submittingRef.current || invalidatedRef.current || !sameRepoMergeTarget(pull, currentRef.current)) {
+          latchInvalid(mergeMismatchReason(pull, currentRef.current));
+          throw TARGET_INVALIDATED;
+        }
+        submittingRef.current = true;
+        setSubmitting(true);
+        setFailedAfterDrift(false);
+        try {
+          await pullsApi.threadMerge(pull.threadId, pull.number, { method, auto: false, delete_branch: deleteBranch, strip_credits: false }, pull.repoId);
+          onDone();
+        } catch (failure) {
+          if (!sameRepoMergeTarget(pull, currentRef.current)) {
+            setFailedAfterDrift(true);
+            latchInvalid(mergeMismatchReason(pull, currentRef.current));
+          }
+          throw failure;
+        } finally {
+          submittingRef.current = false;
+          setSubmitting(false);
+        }
+      }}
+    >
+      {notice ? <p className="field-error" role={failedAfterDrift ? "status" : "alert"}>{notice}</p> : null}
       <Field label="Merge method">
         {(field) => (
           <NativeSelect
             {...field}
-            data-dialog-focus
-            value={method}
-            options={[
-              { value: "squash", label: "Squash and merge" },
-              { value: "merge", label: "Create a merge commit" },
-              { value: "rebase", label: "Rebase and merge" },
-            ]}
-            onChange={setMethod}
+            data-dialog-focus={!invalidated || undefined}
+            disabled={invalidated}
+            value={invalidated ? "squash" : method}
+            options={[{ value: "squash", label: "Squash and merge" }, { value: "merge", label: "Create a merge commit" }, { value: "rebase", label: "Rebase and merge" }]}
+            onChange={(next) => { if (!invalidated) setMethod(next); }}
           />
         )}
       </Field>
       <label className="check">
-        <input type="checkbox" checked={deleteBranch} onChange={(change) => setDeleteBranch(change.target.checked)} />
+        <input type="checkbox" disabled={invalidated} checked={!invalidated && deleteBranch} onChange={(change) => { if (!invalidated) setDeleteBranch(change.target.checked); }} />
         <span>Delete the branch</span>
       </label>
       <p className="field-hint">Merges now, in {pull.name} only. Credit lines follow your account setting.</p>
