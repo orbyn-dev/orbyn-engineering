@@ -1,35 +1,35 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState, type CSSProperties } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Shell } from "../../app/shell/Shell";
+import { Shell } from "../../../app/shell/Shell";
 import {
   clampThreadDockWidth, maxThreadDockWidth, readStoredThreadDockWidth,
   THREAD_DOCK_DEFAULT_WIDTH, THREAD_DOCK_MIN_WIDTH, writeStoredThreadDockWidth,
-} from "../../features/ide/chrome/chromeTypes";
-import { useIdeMode } from "../../features/ide/ideModeStore";
-import { TERMINAL_DEFAULT_HEIGHT, TERMINAL_MIN_HEIGHT, TerminalResizer } from "../../features/ide/terminal/TerminalResizer";
+} from "../chrome/chromeTypes";
+import { useIdeMode } from "../ideModeStore";
+import { TERMINAL_DEFAULT_HEIGHT, TERMINAL_MIN_HEIGHT, TerminalResizer } from "../terminal/TerminalResizer";
 import {
   clampSidebarWidth, clampSplitRatio, readStoredSidebarWidth, readStoredSplitRatio,
   SIDEBAR_DEFAULT_WIDTH, SPLIT_DEFAULT_RATIO,
-} from "../../features/ide/workbench/tabUtils";
-import { SidebarRail } from "../../product/shell/SidebarRail";
-import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../product/state/ui";
-import { installMockFetch } from "../../test-support";
+} from "../workbench/tabUtils";
+import { SidebarRail } from "../../../product/shell/SidebarRail";
+import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
+import { installMockFetch } from "../../../test-support";
 
 vi.mock("../../lib/useLayout", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/useLayout")>();
   return { ...actual, useLayoutWidth: () => "wide", useMediaQuery: (q: string) => !q.includes("max-width: 720px") };
 });
-vi.mock("../../app/shell/loading", () => ({ lastFull: 0, loadAll: vi.fn(() => Promise.resolve()), loadEngines: vi.fn(() => Promise.resolve()) }));
-vi.mock("../../app/shell/dataRefresh", () => ({ startAppDataRefresh: () => () => undefined }));
-vi.mock("../../app/shell/polling", () => ({ startShellPolling: () => () => undefined }));
-vi.mock("../../app/shell/routes", () => ({ ScreenPainted: () => null, RouteView: () => <div data-testid="route-view" /> }));
+vi.mock("../../../app/shell/loading", () => ({ lastFull: 0, loadAll: vi.fn(() => Promise.resolve()), loadEngines: vi.fn(() => Promise.resolve()) }));
+vi.mock("../../../app/shell/dataRefresh", () => ({ startAppDataRefresh: () => () => undefined }));
+vi.mock("../../../app/shell/polling", () => ({ startShellPolling: () => () => undefined }));
+vi.mock("../../../app/shell/routes", () => ({ ScreenPainted: () => null, RouteView: () => <div data-testid="route-view" /> }));
 vi.mock("../../features/voice", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../features/voice")>();
   return { ...actual, VoiceRuntime: () => null, LivePillCoordinator: () => null, FloatingVoicePill: () => null };
 });
-vi.mock("../../features/ide/IdeWorkspace", () => ({ IdeWorkspace: () => <div data-testid="ide-workspace" /> }));
-vi.mock("../../features/ide/chrome/DockedThreadBar", () => ({ DockedThreadBar: () => null }));
+vi.mock("../IdeWorkspace", () => ({ IdeWorkspace: () => <div data-testid="ide-workspace" /> }));
+vi.mock("../chrome/DockedThreadBar", () => ({ DockedThreadBar: () => null }));
 
 const origInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
 const setInnerWidth = (w: number) => Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: w });
