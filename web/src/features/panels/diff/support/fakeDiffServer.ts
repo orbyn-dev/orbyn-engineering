@@ -108,7 +108,7 @@ export class FakeDiffServer {
   readonly semImpactCalls: SemImpactRequest[] = [];
 
   private diffHandler: (req: DiffRequest) => HandlerResult<FileDiff[]> = () => [REDIRECT, TEST];
-  private checkpointsData: Checkpoint[] = [];
+  private checkpointsHandler: () => HandlerResult<Checkpoint[]> = () => [];
   private commitsData: CommitInfo[] = [];
   private jjData: JjStatus | null = null;
   private branchesHandler: () => HandlerResult<BranchInfo[]> = () => BRANCHES;
@@ -129,7 +129,8 @@ export class FakeDiffServer {
 
   setDiff(files: HandlerResult<FileDiff[]>): this { this.diffHandler = () => files; return this; }
   onDiff(handler: (req: DiffRequest) => HandlerResult<FileDiff[]>): this { this.diffHandler = handler; return this; }
-  setCheckpoints(list: Checkpoint[]): this { this.checkpointsData = list; return this; }
+  setCheckpoints(list: Checkpoint[]): this { this.checkpointsHandler = () => list; return this; }
+  onCheckpoints(handler: () => HandlerResult<Checkpoint[]>): this { this.checkpointsHandler = handler; return this; }
   setCommits(list: CommitInfo[]): this { this.commitsData = list; return this; }
   setJjStatus(status: JjStatus | null): this { this.jjData = status; return this; }
   setBranches(result: HandlerResult<BranchInfo[]>): this { this.branchesHandler = () => result; return this; }
@@ -192,7 +193,7 @@ export class FakeDiffServer {
         this.diffCalls.push(req);
         return raceAbort(toResponse(this.diffHandler(req)), signal);
       }
-      if (method === "GET" && rest === "checkpoints") return Promise.resolve(jsonResponse(this.checkpointsData));
+      if (method === "GET" && rest === "checkpoints") return raceAbort(toResponse(this.checkpointsHandler()), signal);
       if (method === "GET" && rest === "commits") return Promise.resolve(jsonResponse(this.commitsData));
       if (method === "GET" && rest === "jj") return Promise.resolve(jsonResponse(this.jjData));
       if (method === "GET" && rest === "branches") {
