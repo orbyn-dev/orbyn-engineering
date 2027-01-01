@@ -80,6 +80,42 @@ export function diffCommentRange(rows: readonly Row[], start: number, end: numbe
   return { line: first, endLine: last, excerpt };
 }
 
+/**
+ * Stable key for an unsaved review comment draft in a diff, scoped to thread, revision,
+ * checkout, repository, file path, and target line range so switching lines never carries a draft over.
+ */
+export function diffCommentDraftKey(
+  threadId: string,
+  origin: string,
+  cwd: string | undefined,
+  repoId: string | undefined,
+  path: string,
+  start: number,
+  end: number,
+  range: { line: number; endLine: number } | null,
+): string {
+  const scope = `${threadId}\0${origin}\0${cwd ?? ""}\0${repoId ?? ""}\0${path}`;
+  return range
+    ? `${scope}\0line:${range.line}-${range.endLine}`
+    : `${scope}\0row:${Math.min(start, end)}-${Math.max(start, end)}`;
+}
+
+/** Updates a keyed comment draft map without retaining empty entries. */
+export function updateCommentDraft(
+  prev: Readonly<Record<string, string>>,
+  key: string | null,
+  next: string,
+): Readonly<Record<string, string>> {
+  if (!key) return prev;
+  if (next === "") {
+    if (!(key in prev)) return prev;
+    const copy = { ...prev };
+    delete copy[key];
+    return copy;
+  }
+  return prev[key] === next ? prev : { ...prev, [key]: next };
+}
+
 /** What kind of change a file is, for its letter. A copy is a file that is new here. */
 export function changeOf(file: Pick<FileDiff, "status">): ExplorerChange {
   switch (file.status) {

@@ -8,7 +8,7 @@ import { formatShortcut } from "../shell/shortcuts";
 import { charactersOver, chipId, chipLabel, languageForPath, promptWithChips, type ComposerChip, type ReviewChip } from "../composer/composerContext";
 import { ConfirmDialog } from "../../ui/Dialog";
 import { Button } from "../../ui/controls";
-import { diffCommentRange, diffSelectionAnchor, gutterNumber, isSelectableDiffRow, markers, numberRows, shownLimit, splitRows, targetEditorLine, type DiffLine, type Row } from "./diffModel";
+import { diffCommentDraftKey, diffCommentRange, diffSelectionAnchor, gutterNumber, isSelectableDiffRow, markers, numberRows, shownLimit, splitRows, targetEditorLine, updateCommentDraft, type DiffLine, type Row } from "./diffModel";
 import type { HunkStaging } from "../../generated/HunkStaging";
 import { changedLines, heldReason, hunksOf, type Hunk } from "./hunkModel";
 import { PatchHunkHeader, UNSTAGE_EDIT_TIP, type PatchActions } from "./PatchHunkHeader";
@@ -37,10 +37,7 @@ function Text({ text, needle, currentAt }: { text: string; needle: string; curre
   return <>{parts}</>;
 }
 
-interface Pick {
-  anchor: number;
-  end: number;
-}
+interface Pick { anchor: number; end: number; }
 
 /**
  * A diff comment is a review chip: the composer owns it, and the patch shows it under the line it ends
@@ -93,7 +90,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   const [pick, setPick] = useState<Pick | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
-  const [text, setText] = useState("");
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [commenting, setCommenting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Hunk | null>(null);
@@ -110,10 +107,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   const hunks = useMemo(() => hunksOf(rows), [rows]);
   const hunkLookup = useMemo(() => buildHunkLookup(rows.length, hunks), [rows.length, hunks]);
   const hunkIndexOf = (at: number) => (at >= 0 && at < hunkLookup.rowToHunk.length ? hunkLookup.rowToHunk[at]! : -1);
-  const hunkOf = (at: number): Hunk | undefined => {
-    const hi = hunkIndexOf(at);
-    return hi >= 0 ? hunks[hi] : undefined;
-  };
+  const hunkOf = (at: number): Hunk | undefined => hunks[hunkIndexOf(at)];
   const setHoveredHunk = (next: number | null) => {
     if (hoveredHunk.current === next) return;
     const el = root.current;
@@ -207,6 +201,9 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   useOneShotFocus(root, commenting && anchorAt !== null ? String(anchorAt) : null, "form.cmt2 textarea", winStart, winEnd);
   useOneShotFocus(root, editing ? String(editing.at) : null, ".pd-ledit input.pd-field", winStart, winEnd);
   const range = pick ? diffCommentRange(rows, pick.anchor, pick.end) : null;
+  const draftKey = pick ? diffCommentDraftKey(threadId, origin, cwd, repoId, path, pick.anchor, pick.end, range) : null;
+  const text = draftKey ? (drafts[draftKey] ?? "") : "";
+  const setText = (next: string) => setDrafts((prev) => updateCommentDraft(prev, draftKey, next));
   const where = range ? `${path} line ${range.line}${range.endLine !== range.line ? `–${range.endLine}` : ""}` : path;
   const heading = range
     ? range.endLine !== range.line ? `Comment on lines ${range.line}–${range.endLine}` : `Comment on line ${range.line}`
@@ -350,6 +347,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           dragged.current = false;
           setPick({ anchor: row.at, end: row.at });
           setCursor(row.at);
+          setError(null);
           setCommenting(false);
         }}
         onClick={(event) => {
