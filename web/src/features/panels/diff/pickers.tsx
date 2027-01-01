@@ -18,17 +18,21 @@ const clock = (iso: string) => {
   return Number.isNaN(at.getTime()) ? "" : `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
 };
 
+/** Formats a turn's timestamp, line totals, and file count caption. */
+export function turnCaption(createdAt: string, own: TurnTotals | null | undefined): string {
+  return [
+    clock(createdAt),
+    own ? `+${count(own.added)} −${count(own.removed)}` : "",
+    own ? (own.files === 1 ? "1 file" : `${count(own.files)} files`) : "",
+    own?.skipped ? `${own.skipped} ${own.skipped === 1 ? "repo" : "repos"} not counted` : "",
+  ].filter(Boolean).join(" · ");
+}
+
 /** The turn picker's rows, newest first: its number, when it ended, its totals and how many files it changed. */
 export function turnItems(turns: readonly Checkpoint[], totals: readonly (TurnTotals | null)[], current: string | null, onPick: (runId: string) => void): MenuItem[] {
   return turns
     .map((turn, at) => {
-      const own = totals[at];
-      const caption = [
-        clock(turn.created_at),
-        own ? `+${count(own.added)} −${count(own.removed)}` : "",
-        own ? (own.files === 1 ? "1 file" : `${count(own.files)} files`) : "",
-        own?.skipped ? `${own.skipped} ${own.skipped === 1 ? "repo" : "repos"} not counted` : "",
-      ].filter(Boolean).join(" · ");
+      const caption = turnCaption(turn.created_at, totals[at]);
       return {
         label: `Turn ${at + 1}`,
         selected: turn.run_id === current,

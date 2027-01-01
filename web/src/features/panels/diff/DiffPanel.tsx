@@ -11,7 +11,8 @@ import { ChangesHeader, DIFF_SOURCES, NARROW, WIDE, type ComparePair, type DiffS
 import type { DiffBookmark } from "./diffBookmark";
 import { FileView } from "./FileView";
 import { FindBar } from "./FindBar";
-import { commitItems, turnItems } from "./pickers";
+import { commitItems, turnCaption, turnItems } from "./pickers";
+import type { RestoreTurnIdentity } from "./RestoreFilesDialog";
 import { plain, RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
 import { findHits, SemDiffModeToggle, SemDiffView, shownLimit, type DiffViewMode } from "../../../product/diff";
 import { viewportBounds } from "../../../ui/usePopover";
@@ -50,13 +51,13 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const [pickerAt, setPickerAt] = useState<{ x: number; y: number } | null>(null);
   const turnPickerOpen = source === "turn" && pickerAt !== null;
   const {
-    repoId, projectId, thread, turns, pickedRun, setPickedRun, latestRun, totals,
+    repoId, projectId, thread, turns, checkpointsStatus, pickedRun, setPickedRun, latestRun, totals,
     pairBranches, canCreate, commits, picked, setPicked, sha, pickedBase, setPickedBase,
     base, scope, origin, diff, branchAhead,
   } = useDiffData({ threadId, version, source, setSource, resume, threadRepos, choice, turnPickerOpen });
   const { reload } = diff;
 
-  const [restoring, setRestoring] = useState(false);
+  const [restoreSession, setRestoreSession] = useState<{ target: RestoreTurnIdentity; invalidatedReason: string | null } | null>(null);
   const [creating, setCreating] = useState(false);
   // The repository the pull request dialog opened for. Held until it closes, so a repository read that fails while it is
   // open cannot move the submission to the primary repository or drop the note naming the one it acts on.
@@ -285,6 +286,59 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const offerPull = canCreate && (changedHere.length > 0 || (branchAhead.data?.length ?? 0) > 0);
   const foot = Boolean(thread && thread.active_run === null && ((source === "turn" && latestRun) || offerPull));
 
+  const openRestore = () => {
+    if (!latestRun || turnAt < 0 || !thread || thread.active_run !== null || source !== "turn") return;
+    const turn = turns[turnAt];
+    const raw = diff.status === "ready" ? diff.data : null;
+    const own =
+      totals.data?.[turnAt] ??
+      (raw
+        ? {
+            added: raw.reduce((sum, file) => sum + file.additions, 0),
+            removed: raw.reduce((sum, file) => sum + file.deletions, 0),
+            files: raw.length,
+          }
+        : null);
+    const summary = turn ? turnCaption(turn.created_at, own) || undefined : undefined;
+    setRestoreSession({
+      target: {
+        runId: latestRun,
+        turnLabel: `Turn ${turnAt + 1}`,
+        ...(summary ? { summary } : {}),
+      },
+      invalidatedReason: null,
+    });
+  };
+  const restoreFallbackFocus = () =>
+    root.current?.querySelector<HTMLElement>(".x2foot button") ??
+    root.current?.querySelector<HTMLElement>('button[aria-label^="Scope:"]') ??
+    null;
+  const restoreLiveInvalidation = restoreSession
+    ? !thread
+      ? "This thread is no longer available. Close this dialog before continuing."
+      : thread.active_run !== null
+        ? "A run is in progress. Wait for it to finish, then review the changes before restoring."
+        : source !== "turn"
+          ? "Changes switched away from Turn. Close this dialog and review the turn before restoring."
+          : checkpointsStatus === "error"
+            ? `Couldn’t verify whether ${restoreSession.target.turnLabel} is still available. Close this dialog and try again.`
+            : checkpointsStatus === "ready" && !turns.some((turn) => turn.run_id === restoreSession.target.runId)
+              ? `${restoreSession.target.turnLabel} is no longer available in this thread. Close this dialog and review the current turns before restoring.`
+              : null
+    : null;
+  const restoreInvalidated = restoreSession ? (restoreSession.invalidatedReason ?? restoreLiveInvalidation) : null;
+  const restoreVerifying = Boolean(restoreSession && !restoreInvalidated && source === "turn" && checkpointsStatus === "loading");
+  const restoreNotice =
+    restoreSession && !restoreInvalidated && !restoreVerifying && latestRun && latestRun !== restoreSession.target.runId
+      ? `Changes now shows ${turnAt >= 0 ? `Turn ${turnAt + 1}` : "a newer turn"}; confirming still restores ${restoreSession.target.turnLabel}.`
+      : null;
+  useEffect(() => {
+    if (!restoreSession || restoreSession.invalidatedReason || !restoreLiveInvalidation) return;
+    setRestoreSession((current) =>
+      current && !current.invalidatedReason ? { ...current, invalidatedReason: restoreLiveInvalidation } : current,
+    );
+  }, [restoreSession, restoreLiveInvalidation]);
+
   // A file of a multi-repository thread's primary repository opens as a tab that names it, and still reads and writes as
   // the thread's own; a file of another repository opens as that repository's tab, which sends its repo_id. Any other
   // thread's files are the thread's own, with no repository on them.
@@ -401,7 +455,14 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
       )}
       <DiffFooterAndDialogs
         foot={foot} source={source} latestRun={latestRun} offerPull={offerPull}
-        restoring={restoring} setRestoring={setRestoring} creating={creating} creatingRepo={creatingRepo}
+        restoreTarget={restoreSession?.target ?? null}
+        openRestore={openRestore}
+        closeRestore={() => setRestoreSession(null)}
+        restoreNotice={restoreNotice}
+        restoreInvalidated={restoreInvalidated}
+        restoreVerifying={restoreVerifying}
+        restoreFallbackFocus={restoreFallbackFocus}
+        creating={creating} creatingRepo={creatingRepo}
         openCreating={openCreating} closeCreating={() => { setCreating(false); setCreatingRepo(undefined); }}
         threadId={threadId} thread={thread}
       />

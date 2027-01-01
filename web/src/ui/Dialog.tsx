@@ -179,6 +179,8 @@ interface ConfirmProps {
   cancelFocus?: boolean;
   /** Extra classes on the dialog element, for a surface wider than a form. */
   className?: string;
+  /** Optional fallback focus target when the original opener unmounted or is unusable on close. */
+  fallbackFocus?: () => HTMLElement | null;
   onConfirm(): Promise<void>;
   onClose(): void;
 }
@@ -194,6 +196,7 @@ export function ConfirmDialog({
   keepOpen,
   cancelFocus,
   className,
+  fallbackFocus,
   onConfirm,
   onClose,
 }: ConfirmProps) {
@@ -217,6 +220,7 @@ export function ConfirmDialog({
       onClose={onClose}
       busy={busy}
       className={className}
+      fallbackFocus={fallbackFocus}
       footer={
         <>
           <Button tone={cancelTone} onClick={onClose} disabled={busy} data-dialog-focus={cancelFocus || undefined}>

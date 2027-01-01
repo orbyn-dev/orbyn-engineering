@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FileDiff } from "../../../../api/types";
 import { isAbortError, useAsync } from "../../../../lib/useAsync";
 import { listedCurrent } from "../../../../product/git/branchList";
@@ -35,11 +35,19 @@ export function useDiffData({
 }: UseDiffDataArgs) {
   const repoId = choice.repoId;
   const repoSuffix = repoId === undefined ? "" : `:${repoId}`;
-  const checkpoints = useAsync(`checkpoints:${threadId}:${source === "turn" ? version : "off"}`, (signal) =>
-    source === "turn" ? api.checkpoints(threadId, signal) : Promise.resolve([]),
+  const checkpoints = useAsync(
+    `checkpoints:${threadId}:${source === "turn" ? version : "off"}`,
+    (signal) => api.checkpoints(threadId, signal),
+    { enabled: source === "turn" },
   );
-  const turns = checkpoints.data ?? [];
+  const turns = useMemo(() => checkpoints.data ?? [], [checkpoints.data]);
   const [pickedRun, setPickedRun] = useState<string | null>(resume?.pickedRun ?? null);
+  useEffect(() => {
+    if (source !== "turn" || checkpoints.status !== "ready") return;
+    if (pickedRun && !turns.some((turn) => turn.run_id === pickedRun)) {
+      setPickedRun(null);
+    }
+  }, [source, checkpoints.status, turns, pickedRun]);
   const latestRun = (pickedRun && turns.some((turn) => turn.run_id === pickedRun) ? pickedRun : turns.at(-1)?.run_id) ?? null;
   // What each turn changed, for the turn picker's rows. One summary read sums the turn over the thread's trusted repositories;
   // a turn with no readable repository shows no totals and repositories not counted are named by the row.
@@ -189,6 +197,7 @@ export function useDiffData({
     projectId,
     thread,
     turns,
+    checkpointsStatus: checkpoints.status,
     pickedRun,
     setPickedRun,
     latestRun,

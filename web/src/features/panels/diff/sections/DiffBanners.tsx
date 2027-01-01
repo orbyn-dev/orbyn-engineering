@@ -8,7 +8,7 @@ import { TrustRepo, type usePickedRepo } from "../../../repos";
 import { openInEditor } from "../../files/openInEditor";
 import { DIFF_SOURCES, type DiffSource } from "../ChangesHeader";
 import { GitActionDialog } from "../GitActionDialog";
-import { RestoreFilesDialog } from "../RestoreFilesDialog";
+import { RestoreFilesDialog, type RestoreTurnIdentity } from "../RestoreFilesDialog";
 import type { useHunkActions } from "../useHunkActions";
 import { CappedMenu, NEAREST, Placeholders, pickerWidth } from "./DiffHelpers";
 
@@ -159,8 +159,13 @@ export function DiffFooterAndDialogs({
   source,
   latestRun,
   offerPull,
-  restoring,
-  setRestoring,
+  restoreTarget,
+  openRestore,
+  closeRestore,
+  restoreNotice,
+  restoreInvalidated,
+  restoreVerifying,
+  restoreFallbackFocus,
   creating,
   creatingRepo,
   openCreating,
@@ -172,8 +177,13 @@ export function DiffFooterAndDialogs({
   source: DiffSource;
   latestRun: string | null;
   offerPull: boolean;
-  restoring: boolean;
-  setRestoring: (open: boolean) => void;
+  restoreTarget: RestoreTurnIdentity | null;
+  openRestore: () => void;
+  closeRestore: () => void;
+  restoreNotice: string | null;
+  restoreInvalidated: string | null;
+  restoreVerifying: boolean;
+  restoreFallbackFocus?: () => HTMLElement | null;
   creating: boolean;
   creatingRepo: { id: string | undefined; name: string } | undefined;
   openCreating: () => void;
@@ -186,7 +196,7 @@ export function DiffFooterAndDialogs({
       {foot ? (
         <div className="x2foot">
           {source === "turn" && latestRun ? (
-            <Button small tone="quiet" icon={<Undo2 size={14} aria-hidden />} onClick={() => setRestoring(true)}>
+            <Button small tone="quiet" icon={<Undo2 size={14} aria-hidden />} onClick={openRestore}>
               Restore files to before this response
             </Button>
           ) : null}
@@ -197,7 +207,19 @@ export function DiffFooterAndDialogs({
           ) : null}
         </div>
       ) : null}
-      {restoring && latestRun ? <RestoreFilesDialog threadId={threadId} runId={latestRun} onClose={() => setRestoring(false)} /> : null}
+      {restoreTarget ? (
+        <RestoreFilesDialog
+          threadId={threadId}
+          runId={restoreTarget.runId}
+          turnLabel={restoreTarget.turnLabel}
+          summary={restoreTarget.summary}
+          notice={restoreNotice}
+          invalidatedReason={restoreInvalidated}
+          verifying={restoreVerifying}
+          fallbackFocus={restoreFallbackFocus}
+          onClose={closeRestore}
+        />
+      ) : null}
       {creating && thread ? <GitActionDialog thread={thread} plan={createPullRequestPlan()} repo={creatingRepo} onClose={closeCreating} /> : null}
     </>
   );
