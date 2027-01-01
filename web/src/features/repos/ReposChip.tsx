@@ -47,7 +47,7 @@ function TaskFolderLine({ root, branch, count, max }: { root: string; branch: st
   );
 }
 
-function List({ thread, repos, reload }: { thread: Thread; repos: ThreadRepo[]; reload(): void }) {
+export function RepoList({ thread, repos, reload }: { thread: Thread; repos: ThreadRepo[]; reload(): void }) {
   const pushToast = useUi((state) => state.pushToast);
   const { view, settled, loading, error, reload: reloadRepos } = useRepos(thread.project_id);
   // The folder is read again after an add: its repository count is the service's.
@@ -263,9 +263,9 @@ export function ReposChip({ thread }: { thread: Thread }) {
                 <span className="pulls-grab" aria-hidden />
                 <div className="pulls-sheet-head"><b>Repositories</b><NativeButton variant="ghost" size="sm" className="icon-btn" aria-label="Close" title="Close" icon={<X size={14} aria-hidden />} onClick={dismiss} /></div>
               </div>
-              <div className="pulls-sheet-body"><List thread={thread} repos={repos} reload={reload} /></div>
+              <div className="pulls-sheet-body"><RepoList thread={thread} repos={repos} reload={reload} /></div>
             </>
-          ) : <List thread={thread} repos={repos} reload={reload} />}
+          ) : <RepoList thread={thread} repos={repos} reload={reload} />}
         </ToolbarPopover>
       ) : null}
     </>

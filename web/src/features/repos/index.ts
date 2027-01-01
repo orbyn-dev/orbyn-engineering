@@ -2,7 +2,7 @@
 export { RepositoriesSection } from "./RepositoriesSection";
 export { PublishDialog } from "./Publish";
 export { NewThreadDialog } from "./NewThreadDialog";
-export { ReposChip } from "./ReposChip";
+export { RepoList, ReposChip } from "./ReposChip";
 export { RepoGitMenu } from "./RepoGitMenu";
 export { reposApi, setReposApi, useRepos, useThreadRepos } from "./api";
 export { groupByRepo, plain } from "./model";

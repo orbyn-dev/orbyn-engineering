@@ -198,7 +198,7 @@ export function LinkForm({ thread, onDone, onCancel }: { thread: Thread; onDone(
   );
 }
 
-function IssueList({ thread, anchor, onOpen, sheet = false }: { thread: Thread; anchor: HTMLElement; onOpen(): void; sheet?: boolean }) {
+export function IssueList({ thread, anchor, onOpen, sheet = false }: { thread: Thread; anchor: HTMLElement; onOpen(): void; sheet?: boolean }) {
   const { issues, unlinked } = useThreadIssues(thread.id);
   const [linking, setLinking] = useState(false);
   const phone = useLayoutWidth() === "phone";

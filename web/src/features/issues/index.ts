@@ -1,6 +1,6 @@
 // Front door: the only module other features import from issues.
 export { useCachedThreadIssues, useProjectIssueLinks } from "./model/links";
-export { IssueChip } from "./linking/IssueChip";
+export { IssueChip, IssueList } from "./linking/IssueChip";
 export { IssueMark } from "./list/IssueMark";
 export { IssuesNav } from "./IssuesNav";
 export { IssuesPage } from "./list/IssuesPage";

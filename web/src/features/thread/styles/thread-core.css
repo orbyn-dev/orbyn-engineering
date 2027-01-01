@@ -219,6 +219,7 @@
     min-width: 0;
   }
 }
+@container (max-width: 599px) { .thread-main > .topbar .crumbs h1, .thread-main > .topbar .session-follow-title[data-follow] { min-width: 0; } }
 @container (max-width: 620px) {
   .thread-main > .topbar .session-follow {
     display: none;

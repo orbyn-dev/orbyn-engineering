@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { PanelRight, Sparkles, X } from "lucide-react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
@@ -19,6 +20,7 @@ import { PullChip } from "../header/PullChip";
 import { RedactionOffChip } from "../header/RedactionOffChip";
 import { ThreadHeaderMenu, type ThreadChiefCommsMenuState } from "../header/ThreadHeaderMenu";
 import { SessionFollowTitle, useSessionHeader } from "../session/SessionFollow";
+import { useTopBarOverflow } from "./topbar/threadTopBarOverflow";
 
 export function TopBar({
   thread,
@@ -60,14 +62,37 @@ export function TopBar({
   const { enabled: privacyMode } = useScreenSharePrivacy();
   const { connection, follow, progress } = useSessionHeader(thread, project);
   const chip = useThreadChip(thread);
+  const headerRef = useRef<HTMLElement>(null);
+  const crumbsRef = useRef<HTMLDivElement>(null);
+  const pageSubRef = useRef<HTMLSpanElement>(null);
+  const branchGroupRef = useRef<HTMLDivElement>(null);
+  const togglesRef = useRef<HTMLDivElement>(null);
+  const overflowEnabled = !focused && !isDockedIde;
+  const folded = useTopBarOverflow({
+    headerRef,
+    crumbsRef,
+    pageSubRef,
+    branchGroupRef,
+    togglesRef,
+    enabled: overflowEnabled,
+    narrow,
+    resetKey: `${thread.id}:${narrow ? 1 : 0}:${overflowEnabled ? 1 : 0}`,
+    extraKey: `${thread.title}|${project?.name ?? ""}|${branch ?? ""}|${thread.active_run ? 1 : 0}|${follow ?? ""}|${progress ? `${progress.done}/${progress.total}` : ""}|${privacyMode ? 1 : 0}|${connection ?? ""}|${panelShown ? 1 : 0}`,
+  });
+  const hasOverflow = folded.issues || folded.repos || folded.prs || folded.git;
+  const overflowActions =
+    overflowEnabled && hasOverflow
+      ? { branch, git: folded.git, prs: folded.prs, issues: folded.issues, repos: folded.repos }
+      : undefined;
 
   return (
     <header
+      ref={headerRef}
       className="topbar"
       data-topbar-budget={focused ? "2" : isDockedIde ? "2" : "3"}
       data-docked-ide={isDockedIde ? "true" : undefined}
     >
-      <div className="crumbs" data-topbar-slot="title">
+      <div ref={crumbsRef} className="crumbs" data-topbar-slot="title">
         {project && !narrow && !focused && !isDockedIde ? (
           <>
             <span className="topbar-project" title={maskSensitiveDisplayText(project.path, privacyMode)}>{project.name}</span>
@@ -75,7 +100,7 @@ export function TopBar({
           </>
         ) : null}
         <SessionFollowTitle thread={thread} bots={bots} summary={follow} progress={progress} narrow={narrow || isDockedIde} />
-        <span className="page-sub">
+        <span ref={pageSubRef} className="page-sub">
           {!focused && !isDockedIde ? <RedactionOffChip projectId={thread.project_id} /> : null}
           {!focused && !isDockedIde ? <ThreadEngineMarks thread={thread} /> : null}
           {connection ? <ConnectionStatus /> : focused || isDockedIde ? null : chip}
@@ -85,17 +110,17 @@ export function TopBar({
             </span>
           ) : null}
         </span>
-        {!focused && !isDockedIde ? <ReposChip thread={thread} /> : null}
-        {!focused && !isDockedIde ? <IssueChip thread={thread} /> : null}
-        {!narrow && !focused && !isDockedIde ? <PullChip thread={thread} /> : null}
+        {!focused && !isDockedIde && !folded.repos ? <ReposChip thread={thread} /> : null}
+        {!focused && !isDockedIde && !folded.issues ? <IssueChip thread={thread} /> : null}
+        {!narrow && !focused && !isDockedIde && !folded.prs ? <PullChip thread={thread} /> : null}
       </div>
       {!narrow && !focused && !isDockedIde ? (
-        <div className="topbar-branch-group" data-topbar-slot="branch-diff">
-          <GitActions thread={thread} branch={branch} />
+        <div ref={branchGroupRef} className="topbar-branch-group" data-topbar-slot="branch-diff">
+          {!folded.git ? <GitActions thread={thread} branch={branch} /> : null}
         </div>
       ) : null}
-      {branch && !isDockedIde ? <BranchShortcut thread={thread} /> : null}
-      <div className="layout-toggles" role="group" aria-label="Layout" data-topbar-slot="inspector">
+      {(branch || folded.git) && !isDockedIde ? <BranchShortcut thread={thread} /> : null}
+      <div ref={togglesRef} className="layout-toggles" role="group" aria-label="Layout" data-topbar-slot="inspector">
         {isDockedIde && (!dockedNarrow || dockedHeader?.hasActiveFile) ? (
           <IconButton
             label="Fix with Orbyn"
@@ -115,6 +140,7 @@ export function TopBar({
         <ThreadHeaderMenu
           sessionHint={layout === "phone" || layout === "small" ? follow : null}
           phoneActions={narrow && !isDockedIde ? { branch } : undefined}
+          overflowActions={overflowActions}
           bots={bots}
           thread={thread}
           chiefComms={chiefComms}
