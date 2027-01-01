@@ -326,7 +326,7 @@ export const listVaultItems = (category?: VaultItemCategory | "all", signal?: Ab
 export const createVaultItem = (input: VaultCreateItemInput) => request<VaultItemSummary>("POST", "/api/vault/items", input);
 export const updateVaultItem = (id: string, input: VaultUpdateItemInput) => request<VaultItemSummary>("PATCH", `/api/vault/items/${q(id)}`, input);
 export const deleteVaultItem = (id: string) => request<void>("DELETE", `/api/vault/items/${q(id)}`);
-export const revealVaultItem = (id: string) => request<VaultRevealResponse>("POST", `/api/vault/items/${q(id)}/reveal`, {});
+export const revealVaultItem = (id: string, signal?: AbortSignal) => request<VaultRevealResponse>("POST", `/api/vault/items/${q(id)}/reveal`, {}, signal);
 
 export function createBrowserProfile(name: string) {
   return request<BrowserProfile>("POST", "/api/browser-profiles", { name });

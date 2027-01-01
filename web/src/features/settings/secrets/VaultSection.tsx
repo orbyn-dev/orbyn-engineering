@@ -4,7 +4,7 @@ import type { VaultItemCategory } from "../../../generated/VaultItemCategory";
 import type { VaultItemSummary } from "../../../generated/VaultItemSummary";
 import type { VaultListResponse } from "../../../generated/VaultListResponse";
 import type { VaultStorageBackend } from "../../../generated/VaultStorageBackend";
-import { toFailure, useAsync } from "../../../lib/useAsync";
+import { isAbortError, toFailure, useAsync } from "../../../lib/useAsync";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Button, IconButton } from "../../../ui/controls";
 import { tabKeys } from "../../../ui/tabKeys";
@@ -33,21 +33,32 @@ export function VaultSection() {
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const hideTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const revealGen = useRef<Map<string, number>>(new Map());
+  const revealControllers = useRef<Map<string, AbortController>>(new Map());
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyGen = useRef(0);
+  const copyController = useRef<AbortController | null>(null);
+  const copyItemId = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const redactionRef = useRef<HTMLDetailsElement>(null);
   const data = override ?? read.data;
   const items = useMemo(() => data?.items ?? [], [data]);
   useEffect(() => {
     mountedRef.current = true;
-    const timers = hideTimers.current, node = redactionRef.current, open = () => { if (node) node.open = true; };
+    const timers = hideTimers.current, controllers = revealControllers.current;
+    const node = redactionRef.current, open = () => { if (node) node.open = true; };
     node?.addEventListener("reveal-setting", open);
     return () => {
       mountedRef.current = false;
       node?.removeEventListener("reveal-setting", open);
       for (const t of timers.values()) clearTimeout(t);
       timers.clear();
-      if (copyTimer.current) clearTimeout(copyTimer.current);
+      for (const c of controllers.values()) c.abort();
+      controllers.clear();
+      copyGen.current += 1;
+      copyController.current?.abort();
+      clearCopyRequest();
+      if (copyTimer.current) { clearTimeout(copyTimer.current); copyTimer.current = null; }
     };
   }, []);
   const counts = useMemo(() => {
@@ -60,35 +71,78 @@ export function VaultSection() {
     return items.filter((i) => (category === "all" || i.category === category) && (!q || [i.name, i.env_var_name, i.username_or_hint, i.url_or_scope, CAT_LABELS[i.category]].some((v) => v?.toLowerCase().includes(q))));
   }, [items, category, query]);
   const hide = (id: string) => {
+    revealGen.current.set(id, (revealGen.current.get(id) ?? 0) + 1);
+    revealControllers.current.get(id)?.abort();
+    revealControllers.current.delete(id);
     clearTimeout(hideTimers.current.get(id));
     hideTimers.current.delete(id);
+    if (!mountedRef.current) return;
     setRevealed((prev) => { if (!(id in prev)) return prev; const next = { ...prev }; delete next[id]; return next; });
+  };
+  const clearCopyRequest = (onlyToken?: number) => {
+    if (onlyToken !== undefined && copyGen.current !== onlyToken) return;
+    copyController.current = null;
+    copyItemId.current = null;
+  };
+  const cancelPendingCopy = (id: string) => {
+    if (copyItemId.current !== id) return;
+    copyGen.current += 1;
+    copyController.current?.abort();
+    clearCopyRequest();
   };
   const toggleReveal = async (item: VaultItemSummary) => {
     if (item.id in revealed) return hide(item.id);
+    if (revealControllers.current.has(item.id)) return;
     setError(null);
+    const gen = revealGen.current.get(item.id) ?? 0;
+    const controller = new AbortController();
+    revealControllers.current.set(item.id, controller);
     try {
-      const res = await revealVaultItem(item.id);
-      if (!mountedRef.current) return;
+      const res = await revealVaultItem(item.id, controller.signal);
+      if (revealControllers.current.get(item.id) === controller) revealControllers.current.delete(item.id);
+      if (!mountedRef.current || (revealGen.current.get(item.id) ?? 0) !== gen) return;
       setRevealed((prev) => ({ ...prev, [item.id]: res.secret_value }));
       clearTimeout(hideTimers.current.get(item.id));
-      hideTimers.current.set(item.id, setTimeout(() => hide(item.id), 15_000));
-    } catch (f) { if (mountedRef.current) setError(toFailure(f).message); }
+      hideTimers.current.set(item.id, setTimeout(() => {
+        if (mountedRef.current && (revealGen.current.get(item.id) ?? 0) === gen) hide(item.id);
+      }, 15_000));
+    } catch (f) {
+      if (revealControllers.current.get(item.id) === controller) revealControllers.current.delete(item.id);
+      if (!mountedRef.current || (revealGen.current.get(item.id) ?? 0) !== gen || isAbortError(f)) return;
+      setError(toFailure(f).message);
+    }
   };
   const copySecret = async (item: VaultItemSummary) => {
     setError(null);
+    const token = ++copyGen.current;
+    copyController.current?.abort();
+    clearCopyRequest();
+    if (copyTimer.current) { clearTimeout(copyTimer.current); copyTimer.current = null; }
+    setCopiedId(null);
     if (!navigator.clipboard?.writeText) { setError("Clipboard is unavailable in this browser."); return; }
+    const controller = new AbortController();
+    copyController.current = controller;
+    copyItemId.current = item.id;
     try {
-      const text = item.id in revealed ? revealed[item.id]! : (await revealVaultItem(item.id)).secret_value;
+      const text = item.id in revealed ? revealed[item.id]! : (await revealVaultItem(item.id, controller.signal)).secret_value;
+      if (copyController.current === controller) copyController.current = null;
+      if (!mountedRef.current || copyGen.current !== token) return;
       await navigator.clipboard.writeText(text);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || copyGen.current !== token) return;
+      clearCopyRequest(token);
       setCopiedId(item.id);
-      if (copyTimer.current) clearTimeout(copyTimer.current);
-      copyTimer.current = setTimeout(() => { if (mountedRef.current) setCopiedId(null); }, 2000);
-    } catch (f) { if (mountedRef.current) setError(toFailure(f).message); }
+      copyTimer.current = setTimeout(() => {
+        if (mountedRef.current && copyGen.current === token) setCopiedId(null);
+      }, 2000);
+    } catch (f) {
+      clearCopyRequest(token);
+      if (!mountedRef.current || copyGen.current !== token || isAbortError(f)) return;
+      setError(toFailure(f).message);
+    }
   };
   const onSaved = (saved: VaultItemSummary) => {
     hide(saved.id);
+    cancelPendingCopy(saved.id);
     setOverride((prev) => {
       const base = prev ?? read.data ?? { items: [], backend: "keychain" as const, cipher: "XChaCha20-Poly1305" };
       const next = base.items.some((i) => i.id === saved.id) ? base.items.map((i) => (i.id === saved.id ? saved : i)) : [saved, ...base.items];
@@ -97,7 +151,12 @@ export function VaultSection() {
   };
   const onDelete = async (item: VaultItemSummary) => {
     setError(null);
-    try { await deleteVaultItem(item.id); hide(item.id); setOverride((prev) => { const base = prev ?? read.data; return base ? { ...base, items: base.items.filter((e) => e.id !== item.id) } : prev; }); } catch (f) { setError(toFailure(f).message); throw f; }
+    try {
+      await deleteVaultItem(item.id);
+      hide(item.id);
+      cancelPendingCopy(item.id);
+      setOverride((prev) => { const base = prev ?? read.data; return base ? { ...base, items: base.items.filter((e) => e.id !== item.id) } : prev; });
+    } catch (f) { if (mountedRef.current) setError(toFailure(f).message); throw f; }
   };
   return (
     <>
