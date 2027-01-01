@@ -266,8 +266,9 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
     }
     show(next);
   };
+  const correctionUnavailable = Boolean(correction && (connection || correction.unavailable));
   const save = async () => {
-    if (writing.current || !canWrite || (correction && !correction.current())) return;
+    if (writing.current || !canWrite || correctionUnavailable || (correction && !correction.current())) return;
     const blocked = planWriteBlockReason(threadId, target);
     if (blocked) { setError(blocked); return; }
     writing.current = true;
@@ -300,14 +301,14 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   };
   if (view === "correction" && correction) {
     return <PlanCorrection current={current} message={correction.text} onClose={onClose} onReview={(next) => {
-      if (!canWrite || !correction.current()) return;
+      if (!canWrite || !(correction.canReview ?? correction.current)()) return;
       setDraft(next);
       show("edit");
     }} />;
   }
   const footer = editing || detaching ? <>
     <Button disabled={busy} data-dialog-focus={detaching || undefined} onClick={close}>Cancel</Button>
-    <Button tone={detaching ? "danger" : "primary"} busy={busy} disabled={editing && !validPlan(draft, plan?.steps)} onClick={() => void save()}>
+    <Button tone={detaching ? "danger" : "primary"} busy={busy} disabled={correctionUnavailable || (editing && !validPlan(draft, plan?.steps))} onClick={() => void save()}>
       {detaching ? "Detach plan" : plan ? "Save revision" : "Use as session plan"}
     </Button>
   </> : undefined;

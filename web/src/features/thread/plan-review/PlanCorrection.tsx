@@ -9,6 +9,8 @@ import { NativeSelect } from "../../../ui/native";
 export interface CorrectionSource {
   text: string;
   current(): boolean;
+  canReview?(): boolean;
+  unavailable?: boolean;
 }
 
 export function PlanCorrection({ current, message, onClose, onReview }: {
