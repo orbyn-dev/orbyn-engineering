@@ -29,6 +29,7 @@ import { SessionSummary } from "../session/SessionSummary";
 import { PlanExport, SessionPlanComparison, SessionPlanHistory } from "./SessionPlanComparison";
 import { SessionPlanFields, StepCheckText, validPlan } from "./SessionPlanFields";
 import { SessionPlanFork } from "./SessionPlanFork";
+import { useDialogFocusReveal } from "./useDialogFocusReveal";
 import "./sessionPlan.css";
 
 interface Props {
@@ -47,20 +48,30 @@ function shouldManageFocus(dialog: HTMLElement | null): boolean {
   return !active || active === document.body || active === document.documentElement || active === dialog || dialog.contains(active);
 }
 
-function focusViewTarget(dialog: HTMLElement | null): void {
-  if (!dialog) return;
+function focusViewTarget(dialog: HTMLElement | null): HTMLElement | null {
+  if (!dialog) return null;
   const preferred = dialog.querySelector<HTMLElement>("[data-dialog-focus], [autofocus]");
   if (preferred && !preferred.matches(":disabled")) {
     preferred.focus();
-    return;
+    return preferred;
   }
   const body = dialog.querySelector<HTMLElement>(".dialog-body");
   const target = (body ? tabbables(body)[0] : undefined) ?? tabbables(dialog)[0] ?? null;
   target?.focus();
+  return target;
 }
 
 function focusableButton(button: HTMLButtonElement | null): button is HTMLButtonElement {
   return Boolean(button && button.isConnected && !button.disabled && !button.closest("[inert], [hidden]"));
+}
+
+function focusSummaryButton(dialog: HTMLElement | null, primary: HTMLButtonElement | null, fallback: HTMLButtonElement | null): HTMLElement | null {
+  const button = focusableButton(primary) ? primary : focusableButton(fallback) ? fallback : null;
+  if (button) {
+    button.focus();
+    return button;
+  }
+  return focusViewTarget(dialog);
 }
 
 export function SessionPlanDialog({ threadId, proposal, correction, target, bots, onClose, onNavigate }: Props) {
@@ -163,6 +174,7 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   const forkTriggerRef = useRef<HTMLButtonElement>(null);
   const detachTriggerRef = useRef<HTMLButtonElement>(null);
   const editTriggerRef = useRef<HTMLButtonElement>(null);
+  const focusReveal = useDialogFocusReveal(dialogId, view === "summary");
   useEffect(() => {
     const wasOpen = wasHandoffOpen.current;
     wasHandoffOpen.current = handoffOpen;
@@ -198,13 +210,13 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
     if (!shouldManageFocus(dialog)) return;
     const active = document.activeElement;
     if (active && active !== document.body && active !== document.documentElement && active !== dialog) return;
-    if (focusableButton(compareTriggerRef.current)) compareTriggerRef.current.focus();
-    else if (focusableButton(editTriggerRef.current)) editTriggerRef.current.focus();
-    else focusViewTarget(dialog);
-  }, [dialogId]);
+    const focusedTarget = focusSummaryButton(dialog, compareTriggerRef.current, editTriggerRef.current);
+    if (focusedTarget) focusReveal.track(focusedTarget);
+  }, [dialogId, focusReveal]);
   useLayoutEffect(() => {
     const previous = prevView.current;
     prevView.current = view;
+    if (view !== "summary") focusReveal.clear();
     if (previous === null || previous === view || view === "correction" || view === "merge") return;
     if (previous === "merge" && view === "conflict") return;
     const dialog = document.getElementById(dialogId);
@@ -217,17 +229,12 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
         : trigger === "detach" ? detachTriggerRef.current
         : trigger === "edit" ? editTriggerRef.current
         : null;
-      if (focusableButton(targetButton)) {
-        targetButton.focus();
-      } else if (focusableButton(editTriggerRef.current)) {
-        editTriggerRef.current.focus();
-      } else {
-        focusViewTarget(dialog);
-      }
+      const focusedTarget = focusSummaryButton(dialog, targetButton, editTriggerRef.current);
+      if (focusedTarget) focusReveal.track(focusedTarget);
       return;
     }
     focusViewTarget(dialog);
-  }, [view, dialogId]);
+  }, [view, dialogId, focusReveal]);
   const handleSubviewStatus = useCallback(() => {
     const dialog = document.getElementById(dialogId);
     if (!shouldManageFocus(dialog)) return;
@@ -244,6 +251,7 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   const title = view === "merge" ? "Review combined draft" : view === "fork" ? "Review fork draft" : view === "history" ? "Compare revisions" : view === "conflict" ? "Plan changed" :
     detaching ? "Detach plan?" : editing ? plan ? "Revise plan" : "Attach plan" : (thread?.title || "Session plan");
   const show = (next: View) => {
+    if (next !== "summary") focusReveal.clear();
     setError("");
     setNotice("");
     setView(next);
