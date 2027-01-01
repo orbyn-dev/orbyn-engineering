@@ -8,7 +8,7 @@ import type { SessionPlanState } from "../../../generated/SessionPlanState";
 import { blockedHelp, dependencyLabel, dependents, ready } from "../../../lib/sessionPlanSteps";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnectionKind } from "../../../product/state/connection";
-import type { PlanStepTarget } from "../../../product/state/planStep";
+import { planWriteBlockReason, type PlanStepTarget } from "../../../product/state/planStep";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
@@ -126,24 +126,25 @@ export function SessionPlanDialog({ threadId, proposal, correction, target, bots
       focusViewTarget(dialog);
     }
   }, [read.status, dialogId]);
-  if (read.status !== "ready") {
+  if (read.status !== "ready" && !read.data) {
     return <Dialog id={dialogId} title="Session plan" onClose={onClose}>
       {read.status === "error"
         ? <p role="alert">{read.error.message} <Button onClick={read.reload}>Retry</Button></p>
         : <p role="status">Reading session plan…</p>}
     </Dialog>;
   }
+  const initialPlan = read.data!;
   const targetKey = target ? `${threadId}:${target.thread_id}:${target.plan_id}:${target.revision}:${target.step_id}` : null;
   if (target && admittedTarget.current !== targetKey) {
-    if (target.thread_id !== threadId || target.plan_id !== read.data.plan?.id ||
-        target.revision !== read.data.revision || !read.data.plan.steps.some((step) => step.id === target.step_id)) {
+    if (target.thread_id !== threadId || target.plan_id !== initialPlan.plan?.id ||
+        target.revision !== initialPlan.revision || !initialPlan.plan.steps.some((step) => step.id === target.step_id)) {
       return <Dialog id={dialogId} title="Session plan" onClose={onClose}>
         <p role="alert">This step changed or is no longer available. Search again.</p>
       </Dialog>;
     }
     admittedTarget.current = targetKey;
   }
-  return <PlanView dialogId={dialogId} correction={correction} target={target} key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
+  return <PlanView dialogId={dialogId} correction={correction} target={target} key={threadId} threadId={threadId} initial={initialPlan} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
 }
 
 function blankPlan(proposal = ""): SessionPlan {
@@ -192,6 +193,8 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
       setCurrent(initial);
     }
   }, [initial, current.revision, view, handoffOpen, dialogId]);
+  const writeBlocked = useWorkspace((state) => Boolean(planWriteBlockReason(threadId, target, state, connection)));
+  useEffect(() => { if (!writeBlocked) setError((prev) => prev.endsWith("before saving.") ? "" : prev); }, [writeBlocked]);
   useEffect(() => {
     if (!restoreHandoffFocus) return;
     const cancelOnDeliberateMove = (event: FocusEvent) => {
@@ -265,6 +268,8 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   };
   const save = async () => {
     if (writing.current || !canWrite || (correction && !correction.current())) return;
+    const blocked = planWriteBlockReason(threadId, target);
+    if (blocked) { setError(blocked); return; }
     writing.current = true;
     setBusy(true);
     setError("");

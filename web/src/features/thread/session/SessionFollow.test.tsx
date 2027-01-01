@@ -1,9 +1,13 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { projects } from "../../../../mock/fixtures";
+import { ApiFailure, NETWORK_ERROR } from "../../../api/client";
 import { dataChanged } from "../../../api/shell";
 import type { SessionPlan } from "../../../generated/SessionPlan";
+import { startDataRefresh } from "../../../lib/dataRefresh";
 import { useConnection } from "../../../product/state/connection";
+import { eligiblePlanThread, usePlanStepTarget } from "../../../product/state/planStep";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { useThreadSessionView } from "../crew/session/useThreadSessionView";
@@ -310,4 +314,142 @@ describe("threadSessionStore single-flight and timer sharing", () => {
     } finally { view.unmount(); stopRefresh(); }
     expect(getThreadSessionEntryCountsForTests()).toEqual({ session: 0, plan: 0 });
   });
+});
+
+describe("UX-971: session plan draft across connection interruptions", () => {
+  const ready = <T,>(data: T) => ({ data, error: null, loading: false });
+  const online = { offline: false, serviceDown: false, remote: false };
+  const targetStep = { projectId: "p-app", thread_id: "t-done", plan_id: "synthetic-plan", revision: 1, step_id: "csv" };
+
+  afterEach(() => {
+    usePlanStepTarget.setState(null, true);
+    useConnection.setState(online);
+    resetThreadSessionStoreForTests();
+  });
+
+  for (const direct of [false, true]) {
+    for (const interruption of ["offline", "serviceDown", "none"] as const) {
+      it(`preserves draft on ${interruption} step target ${direct}`, async () => {
+        const user = userEvent.setup();
+        const id = "t-done";
+        mock.reset("invoice-jump");
+        window.location.hash = "#/threads/t-done";
+        useConnection.setState(online);
+        const thread = mock.threads.find((x) => x.id === id)!;
+        useWorkspace.setState({ projects: ready(projects), threads: { [id]: thread }, threadIds: { "p-app": ready([id]) } });
+        expect(eligiblePlanThread(useWorkspace.getState(), id)).toBe("p-app");
+        const saved = { revision: 1, plan: { ...plan, id: "synthetic-plan" } };
+        vi.spyOn(operations, "readSessionPlan").mockResolvedValue(saved as never);
+        const update = vi.spyOn(operations, "updateSessionPlan").mockResolvedValue(saved as never);
+        if (direct) usePlanStepTarget.setState(targetStep, true);
+        render(<SessionFollowTitle thread={thread} summary={plan.title} narrow={false} />);
+        if (!direct) await user.click(screen.getByRole("button", { name: "Open Session · Invoice exports" }));
+        await user.click(await screen.findByRole("button", { name: "Revise plan" }));
+        const title = screen.getByLabelText("Title");
+        await user.type(title, " unsent");
+        expect(title).toHaveValue("Invoice exports unsent");
+        if (interruption !== "none") await act(async () => { useConnection.setState({ ...online, [interruption]: true }); });
+        await act(async () => { useConnection.setState(online); });
+        expect(update).not.toHaveBeenCalled();
+        expect(await screen.findByLabelText("Title")).toHaveValue("Invoice exports unsent");
+      });
+    }
+  }
+
+  it.each(["offline", "serviceDown"] as const)(
+    "blocks saving on %s and while workspace errors remain after reconnect, then saves once revalidated",
+    async (kind) => {
+      const user = userEvent.setup();
+      const stopRefresh = startDataRefresh();
+      try {
+        const id = "t-done";
+        mock.reset("invoice-jump");
+        window.location.hash = "#/threads/t-done";
+        useConnection.setState(online);
+        const thread = mock.threads.find((x) => x.id === id)!;
+        useWorkspace.setState({ projects: ready(projects), threads: { [id]: thread }, threadIds: { "p-app": ready([id]) } });
+        const rev1 = { revision: 1, plan: { ...plan, id: "synthetic-plan" } };
+        const rev2 = { revision: 2, plan: { ...rev1.plan, title: "Server revision 2" } };
+        const read = vi.spyOn(operations, "readSessionPlan").mockResolvedValueOnce(rev1 as never).mockResolvedValue(rev2 as never);
+        const update = vi.spyOn(operations, "updateSessionPlan").mockResolvedValue({ revision: 3, plan: { ...rev1.plan, title: "Invoice exports unsent" } } as never);
+        usePlanStepTarget.setState(targetStep, true);
+        render(<SessionFollowTitle thread={thread} summary={plan.title} narrow={false} />);
+        await user.click(await screen.findByRole("button", { name: "Revise plan" }));
+        await user.type(screen.getByLabelText("Title"), " unsent");
+        const netErr = new ApiFailure(NETWORK_ERROR, "Can't reach the Orbyn service.", 0);
+        await act(async () => {
+          useConnection.setState({ ...online, [kind]: true });
+          useWorkspace.setState({
+            projects: { data: projects, error: netErr, loading: false },
+            threadIds: { "p-app": { data: [id], error: netErr, loading: false } },
+          });
+        });
+        await user.click(screen.getByRole("button", { name: "Save revision" }));
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+          kind === "offline" ? "You're offline. Reconnect before saving." : "Can't reach the Orbyn service. Reconnect before saving.",
+        );
+        expect(update).not.toHaveBeenCalled();
+        await act(async () => {
+          useConnection.setState(online);
+          dataChanged(`session_plan:${id}`);
+        });
+        await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+        expect(screen.getByLabelText("Title")).toHaveValue("Invoice exports unsent");
+        await user.click(screen.getByRole("button", { name: "Save revision" }));
+        expect(await screen.findByRole("alert")).toHaveTextContent("Reconnecting… wait for workspace sync before saving.");
+        expect(update).not.toHaveBeenCalled();
+        await act(async () => {
+          useWorkspace.setState({ projects: ready(projects), threadIds: { "p-app": ready([id]) } });
+        });
+        await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+        await user.click(screen.getByRole("button", { name: "Save revision" }));
+        await waitFor(() => expect(update).toHaveBeenCalledWith(id, expect.objectContaining({ expected_revision: 1 })));
+      } finally {
+        stopRefresh();
+      }
+    },
+  );
+
+  it.each(["untrusted", "moved", "remote", "forbidden", "cancel-close"] as const)(
+    "clears a search-opened plan and draft cleanly on %s",
+    async (cause) => {
+      const user = userEvent.setup();
+      const id = "t-done";
+      mock.reset("invoice-jump");
+      window.location.hash = "#/threads/t-done";
+      useConnection.setState(online);
+      const thread = mock.threads.find((x) => x.id === id)!;
+      useWorkspace.setState({ projects: ready(projects), threads: { [id]: thread }, threadIds: { "p-app": ready([id]) } });
+      const saved = { revision: 1, plan: { ...plan, id: "synthetic-plan" } };
+      vi.spyOn(operations, "readSessionPlan").mockResolvedValue(saved as never);
+      usePlanStepTarget.setState(targetStep, true);
+      render(<SessionFollowTitle thread={thread} summary={plan.title} narrow={false} />);
+      await user.click(await screen.findByRole("button", { name: "Revise plan" }));
+      await user.type(screen.getByLabelText("Title"), " unsent");
+      if (cause === "cancel-close") {
+        await user.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(await screen.findByRole("button", { name: "Revise plan" })).toBeVisible();
+        await user.click(screen.getByRole("button", { name: "Close" }));
+      } else {
+        await act(async () => {
+          if (cause === "untrusted") {
+            useWorkspace.setState({ projects: ready(projects.map((p) => (p.id === "p-app" ? { ...p, trusted: false } : p))) });
+          } else if (cause === "moved") {
+            useWorkspace.setState({
+              threads: { [id]: { ...thread, project_id: "p-other" } },
+              threadIds: { "p-app": ready([]), "p-other": ready([id]) },
+            });
+          } else if (cause === "remote") {
+            useConnection.setState({ ...online, remote: true });
+          } else {
+            useWorkspace.setState({
+              projects: { data: projects, error: new ApiFailure("forbidden", "Private", 403), loading: false },
+            });
+          }
+        });
+      }
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(usePlanStepTarget.getState()).toBeNull();
+    },
+  );
 });
