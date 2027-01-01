@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../../api/client";
 import { installMockFetch } from "../../../../test-support";
 import { wire, wireWrites } from "../../../../wire.test-support";
 import { SettingsScopeProvider } from "../../rows/SettingsScopeContext";
@@ -183,4 +184,173 @@ it("blocks Escape bubbling and keeps confirmation open while a prune is in fligh
   });
 
   await screen.findByText(/Pruned 110 tool-call rows/);
+});
+
+const makeReport = (
+  retention_days: number,
+  candidate_events: number,
+  candidate_items: number,
+  reclaimable_bytes: number,
+): storageHygieneApi.ToolCallHygieneReport => ({
+  retention_days,
+  candidate_events,
+  candidate_items,
+  reclaimable_bytes,
+  total_tool_payload_bytes: 9_600_000,
+  protected_active_threads: 2,
+  deleted_events: 0,
+  deleted_items: 0,
+  dry_run: true,
+});
+
+it("clears stale 30-day counts, disables pruning, and offers retry when 7-day preview fails", async () => {
+  const mock = installMockFetch();
+  const user = userEvent.setup();
+  renderCard();
+
+  await screen.findByText(/110 candidate rows/);
+  mock.fail("/api/diagnostics/storage-hygiene", 1, 503, "unavailable", "Seven-day preview failed.", "GET");
+
+  await user.click(screen.getByRole("button", { name: "Tool-call retention window" }));
+  await user.click(screen.getByRole("option", { name: "Older than 7 days" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Seven-day preview failed.");
+  expect(screen.queryByText(/110 candidate rows/)).toBeNull();
+  expect(screen.getByText("Preview unavailable.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Prune old tool calls" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Confirm prune" })).toBeNull();
+  expect(pruneWrites()).toHaveLength(0);
+
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  await screen.findByText(/165 candidate rows \(120 events, 45 items\)/);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Prune old tool calls" })).toBeEnabled();
+  expect(pruneWrites()).toHaveLength(0);
+});
+
+it("closes pending confirmation when switching retention period", async () => {
+  const mock = installMockFetch();
+  const user = userEvent.setup();
+  renderCard();
+
+  await screen.findByText(/110 candidate rows/);
+  await user.click(screen.getByRole("button", { name: "Prune old tool calls" }));
+  expect(screen.getByRole("button", { name: "Confirm prune" })).toBeVisible();
+
+  mock.fail("/api/diagnostics/storage-hygiene", 1, 503, "unavailable", "Seven-day preview failed.", "GET");
+  await user.click(screen.getByRole("button", { name: "Tool-call retention window" }));
+  await user.click(screen.getByRole("option", { name: "Older than 7 days" }));
+
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Confirm prune" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(screen.queryByText(/110 candidate rows/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Prune old tool calls" })).toBeDisabled();
+  expect(pruneWrites()).toHaveLength(0);
+});
+
+it("ignores slow out-of-order 30-day preview after 7-day failure and rejects mismatched retention_days", async () => {
+  installMockFetch();
+  let resolveSlow30!: (report: storageHygieneApi.ToolCallHygieneReport) => void;
+  const slow30 = new Promise<storageHygieneApi.ToolCallHygieneReport>((resolve) => {
+    resolveSlow30 = resolve;
+  });
+
+  const previewSpy = vi
+    .spyOn(storageHygieneApi, "previewStorageHygiene")
+    .mockImplementation((days) => {
+      if (days === 30) return slow30;
+      if (days === 7 && previewSpy.mock.calls.filter(([d]) => d === 7).length === 1) {
+        return Promise.reject(new ApiFailure("unavailable", "Seven-day preview failed.", 503));
+      }
+      return Promise.resolve(makeReport(30, 80, 30, 4_800_000));
+    });
+
+  const user = userEvent.setup();
+  renderCard();
+  expect(screen.getByText("Scanning settled threads…")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Prune old tool calls" })).toBeDisabled();
+
+  await user.click(screen.getByRole("button", { name: "Tool-call retention window" }));
+  await user.click(screen.getByRole("option", { name: "Older than 7 days" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Seven-day preview failed.");
+  expect(screen.getByText("Preview unavailable.")).toBeVisible();
+
+  await act(async () => {
+    resolveSlow30(makeReport(30, 80, 30, 4_800_000));
+    await slow30;
+  });
+
+  expect(screen.queryByText(/110 candidate rows/)).toBeNull();
+  expect(screen.getByText("Preview unavailable.")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Seven-day preview failed.");
+  expect(screen.getByRole("button", { name: "Prune old tool calls" })).toBeDisabled();
+  expect(pruneWrites()).toHaveLength(0);
+
+  // Retry returns a payload whose retention_days does not match the selected 7-day window.
+  await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Preview returned 30-day counts instead of 7-day counts. Try again.",
+    ),
+  );
+  expect(screen.queryByText(/110 candidate rows/)).toBeNull();
+  expect(screen.getByText("Preview unavailable.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Prune old tool calls" })).toBeDisabled();
+  expect(pruneWrites()).toHaveLength(0);
+});
+
+it("clears pre-prune counts and offers retry when post-prune refresh fails", async () => {
+  const mock = installMockFetch();
+  const user = userEvent.setup();
+  renderCard();
+
+  await screen.findByText(/110 candidate rows/);
+  await user.click(screen.getByRole("button", { name: "Prune old tool calls" }));
+
+  mock.fail("/api/diagnostics/storage-hygiene", 1, 503, "unavailable", "Post-prune refresh failed.", "GET");
+  await user.click(screen.getByRole("button", { name: "Confirm prune" }));
+
+  await screen.findByText(/Pruned 110 tool-call rows/);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Post-prune refresh failed.");
+  expect(screen.queryByText(/110 candidate rows/)).toBeNull();
+  expect(screen.getByText("Preview unavailable.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Confirm prune" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Prune old tool calls" })).toBeDisabled();
+  expect(pruneWrites()).toHaveLength(1);
+
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  await screen.findByText(/110 candidate rows/);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(/Pruned 110 tool-call rows/)).toBeVisible();
+  expect(pruneWrites()).toHaveLength(1);
+});
+
+it("shows zero candidates and disables prune when post-prune refresh succeeds with empty counts", async () => {
+  installMockFetch();
+  let previewCount = 0;
+  vi.spyOn(storageHygieneApi, "previewStorageHygiene").mockImplementation((days) => {
+    previewCount += 1;
+    if (previewCount === 1) {
+      return Promise.resolve(makeReport(days, 80, 30, 4_800_000));
+    }
+    return Promise.resolve(makeReport(days, 0, 0, 0));
+  });
+
+  const user = userEvent.setup();
+  renderCard();
+
+  await screen.findByText(/110 candidate rows/);
+  await user.click(screen.getByRole("button", { name: "Prune old tool calls" }));
+  await user.click(screen.getByRole("button", { name: "Confirm prune" }));
+
+  await screen.findByText(/Pruned 110 tool-call rows/);
+  await screen.findByText(/0 candidate rows \(0 events, 0 items\) · 0\.0 MB reclaimable/);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Prune old tool calls" })).toBeDisabled();
+  expect(pruneWrites()).toHaveLength(1);
 });
