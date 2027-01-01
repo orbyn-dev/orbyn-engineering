@@ -13,9 +13,14 @@ const MAX_TABS = 20;
 const MAX_DRAFT = 128 * 1024;
 const MAX_TOTAL = 512 * 1024;
 
-interface ReconnectEnvelope {
+interface ReconnectEntry {
   savedAt: number;
-  drafts: ReconnectDraftMap;
+  tabs: SavedTab[];
+}
+
+interface ReconnectEnvelope {
+  savedAt?: number;
+  drafts: Record<string, ReconnectEntry | SavedTab[]>;
 }
 
 // Key by stable constant prefix inside sessionStorage (already origin-scoped by the webview),
@@ -204,15 +209,110 @@ export function previousView(id: string): SavedView | null {
   };
 }
 
-/** One-shot in-tab handoff written only when the user explicitly requests "Reconnect & reapply drafts". */
-export function saveReconnectDrafts(drafts: ReconnectDraftMap, now = Date.now()): boolean {
+type ReconnectEntryMap = Record<string, ReconnectEntry>;
+
+function isValidReconnectTimestamp(savedAt: unknown, now: number): savedAt is number {
+  return (
+    typeof savedAt === "number" &&
+    Number.isFinite(savedAt) &&
+    now - savedAt <= RECONNECT_DRAFT_TTL_MS &&
+    savedAt - now <= 60_000
+  );
+}
+
+function writeReconnectEntries(entries: ReconnectEntryMap): boolean {
+  if (Object.keys(entries).length === 0) {
+    clearReconnectDrafts();
+    return true;
+  }
   try {
-    const envelope: ReconnectEnvelope = { savedAt: now, drafts };
-    sessionStorage.setItem(RECONNECT_DRAFTS_KEY, JSON.stringify(envelope));
+    sessionStorage.setItem(RECONNECT_DRAFTS_KEY, JSON.stringify({ drafts: entries }));
     return true;
   } catch {
     return false;
   }
+}
+
+/** Merge staged drafts into unexpired unopened roots and return an undo callback for touched keys. */
+export function stageReconnectDrafts(drafts: ReconnectDraftMap, now?: number): (() => void) | null {
+  const currentNow = () => now ?? Date.now();
+  const stagedAt = currentNow();
+  if (!Number.isFinite(stagedAt)) return null;
+  const existing = readReconnectEntries(stagedAt);
+  const prior = new Map<string, ReconnectEntry | undefined>();
+  const expected = new Map<string, string | null>();
+  const merged: ReconnectEntryMap = { ...existing };
+  for (const [id, tabs] of Object.entries(drafts)) {
+    prior.set(id, existing[id]);
+    if (tabs.length === 0) {
+      delete merged[id];
+      expected.set(id, null);
+    } else {
+      merged[id] = { savedAt: stagedAt, tabs };
+      expected.set(id, JSON.stringify(merged[id]));
+    }
+  }
+  if (!writeReconnectEntries(merged)) return null;
+  let undone = false;
+  return () => {
+    if (undone) return;
+    undone = true;
+    const undoNow = currentNow();
+    const current = readReconnectEntries(undoNow);
+    const restoredKeys: string[] = [];
+    let changed = false;
+    for (const [id, previous] of prior) {
+      const actual = id in current ? JSON.stringify(current[id]) : null;
+      if (actual !== expected.get(id)) continue;
+      changed = true;
+      if (previous && isValidReconnectTimestamp(previous.savedAt, undoNow)) {
+        current[id] = previous;
+        restoredKeys.push(id);
+      } else {
+        delete current[id];
+      }
+    }
+    if (!changed || writeReconnectEntries(current)) return;
+    for (const id of restoredKeys) delete current[id];
+    if (!writeReconnectEntries(current)) clearReconnectDrafts();
+  };
+}
+
+/** Remove staged reconnect drafts for specific roots and return an undo callback if rollback is needed. */
+export function stageForgetReconnectDrafts(ids: Iterable<string>, now?: number): () => void {
+  const currentNow = () => now ?? Date.now();
+  const entries = readReconnectEntries(currentNow());
+  const prior = new Map<string, ReconnectEntry | undefined>();
+  let changed = false;
+  for (const id of ids) {
+    if (!prior.has(id)) prior.set(id, entries[id]);
+    if (id in entries) {
+      delete entries[id];
+      changed = true;
+    }
+  }
+  if (changed && !writeReconnectEntries(entries)) clearReconnectDrafts();
+  let undone = false;
+  return () => {
+    if (undone) return;
+    undone = true;
+    const undoNow = currentNow();
+    const current = readReconnectEntries(undoNow);
+    let restored = false;
+    for (const [id, previous] of prior) {
+      if (id in current) continue;
+      if (previous && isValidReconnectTimestamp(previous.savedAt, undoNow)) {
+        current[id] = previous;
+        restored = true;
+      }
+    }
+    if (restored) writeReconnectEntries(current);
+  };
+}
+
+/** One-shot in-tab handoff written only when the user explicitly requests "Reconnect & reapply drafts". */
+export function saveReconnectDrafts(drafts: ReconnectDraftMap, now = Date.now()): boolean {
+  return stageReconnectDrafts(drafts, now) !== null;
 }
 
 export function clearReconnectDrafts(): void {
@@ -223,74 +323,77 @@ export function clearReconnectDrafts(): void {
   }
 }
 
-function readReconnectEnvelope(now = Date.now()): ReconnectEnvelope | null {
+function readReconnectEntries(now = Date.now()): ReconnectEntryMap {
   try {
     const raw = sessionStorage.getItem(RECONNECT_DRAFTS_KEY);
-    if (!raw) return null;
+    if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       clearReconnectDrafts();
-      return null;
+      return {};
     }
-    const candidate = parsed as Record<string, unknown>;
-    const savedAt = candidate.savedAt;
+    const candidate = parsed as Partial<ReconnectEnvelope>;
     const drafts = candidate.drafts;
-    if (
-      typeof savedAt !== "number" ||
-      !Number.isFinite(savedAt) ||
-      now - savedAt > RECONNECT_DRAFT_TTL_MS ||
-      savedAt - now > 60_000 ||
-      !drafts ||
-      typeof drafts !== "object" ||
-      Array.isArray(drafts)
-    ) {
+    if (!drafts || typeof drafts !== "object" || Array.isArray(drafts)) {
       clearReconnectDrafts();
-      return null;
+      return {};
     }
-    return { savedAt, drafts: drafts as ReconnectDraftMap };
+    const envelopeSavedAt = candidate.savedAt;
+    const valid: ReconnectEntryMap = {};
+    let pruned = false;
+    for (const [id, rawEntry] of Object.entries(drafts)) {
+      let savedAt: unknown;
+      let tabs: unknown;
+      if (Array.isArray(rawEntry)) {
+        savedAt = envelopeSavedAt;
+        tabs = rawEntry;
+        pruned = true;
+      } else if (rawEntry && typeof rawEntry === "object") {
+        const entry = rawEntry as { savedAt?: unknown; tabs?: unknown };
+        savedAt = "savedAt" in entry ? entry.savedAt : envelopeSavedAt;
+        tabs = entry.tabs;
+      } else {
+        pruned = true;
+        continue;
+      }
+      if (!Array.isArray(tabs) || !isValidReconnectTimestamp(savedAt, now)) {
+        pruned = true;
+        continue;
+      }
+      valid[id] = { savedAt, tabs: tabs as SavedTab[] };
+    }
+    if (Object.keys(valid).length === 0) {
+      clearReconnectDrafts();
+    } else if (pruned) {
+      writeReconnectEntries(valid);
+    }
+    return valid;
   } catch {
     clearReconnectDrafts();
-    return null;
+    return {};
   }
 }
 
 export function purgeExpiredReconnectDrafts(now = Date.now()): void {
-  readReconnectEnvelope(now);
+  readReconnectEntries(now);
 }
 
-export function forgetReconnectDrafts(id: string): void {
-  const envelope = readReconnectEnvelope();
-  if (!envelope || !(id in envelope.drafts)) return;
-  delete envelope.drafts[id];
-  if (Object.keys(envelope.drafts).length === 0) {
-    clearReconnectDrafts();
-    return;
-  }
-  try {
-    sessionStorage.setItem(RECONNECT_DRAFTS_KEY, JSON.stringify(envelope));
-  } catch {
-    clearReconnectDrafts();
-  }
+export function forgetReconnectDrafts(id: string, now = Date.now()): void {
+  const entries = readReconnectEntries(now);
+  if (!(id in entries)) return;
+  delete entries[id];
+  if (!writeReconnectEntries(entries)) clearReconnectDrafts();
 }
 
 export function takeReconnectDrafts(id: string, now = Date.now()): SavedTab[] {
-  const envelope = readReconnectEnvelope(now);
-  if (!envelope) return [];
-  const entries = envelope.drafts[id];
-  if (!Array.isArray(entries)) return [];
-  delete envelope.drafts[id];
-  if (Object.keys(envelope.drafts).length === 0) {
-    clearReconnectDrafts();
-  } else {
-    try {
-      sessionStorage.setItem(RECONNECT_DRAFTS_KEY, JSON.stringify(envelope));
-    } catch {
-      clearReconnectDrafts();
-    }
-  }
+  const entries = readReconnectEntries(now);
+  const entry = entries[id];
+  if (!entry || !Array.isArray(entry.tabs)) return [];
+  delete entries[id];
+  if (!writeReconnectEntries(entries)) clearReconnectDrafts();
   // Never truncate explicitly user-approved reconnect drafts; preserve every staged file.
   const tabs: SavedTab[] = [];
-  for (const item of entries as unknown[]) {
+  for (const item of entry.tabs as unknown[]) {
     if (!item || typeof item !== "object" || !("path" in item) || !validPath(item.path)) continue;
     if (!("text" in item) || typeof item.text !== "string") continue;
     const tab: SavedTab = {

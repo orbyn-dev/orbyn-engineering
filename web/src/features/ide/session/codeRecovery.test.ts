@@ -3,14 +3,18 @@ import { serviceUrl } from "../../../api/origin";
 import {
   clearReconnectDrafts,
   forget,
+  forgetReconnectDrafts,
   previousMode,
   previousSelection,
   previousView,
+  purgeExpiredReconnectDrafts,
   RECONNECT_DRAFT_TTL_MS,
   remember,
   safeDraft,
   saveReconnectDrafts,
   saveView,
+  stageForgetReconnectDrafts,
+  stageReconnectDrafts,
   takeReconnectDrafts,
 } from "./codeRecovery";
 import { rootKey, type Document } from "./codeSession";
@@ -212,4 +216,146 @@ it("purges expired reconnect drafts after TTL and removes staged drafts on forge
   expect(saveReconnectDrafts({ [idA]: [{ path: ".env", text: "STALE=1", base: "r1" }] }, expiredAt)).toBe(true);
   expect(previousView(idB)).toBeNull();
   expect(sessionStorage.getItem("orbyn:code-reconnect-drafts:v1")).toBeNull();
+});
+
+it("preserves unopened oversized drafts across a second handoff with their original expiry", () => {
+  const idA = rootKey(root);
+  const idB = rootKey({ ...root, worktreeId: "other" });
+  const t0 = 1_700_000_000_000;
+  const oversizedText = "x".repeat(131_073);
+
+  // Confirm B is excluded from ordinary saveView persistence.
+  expect(saveView(idB, { docs: [edited("huge.txt", oversizedText)], active: "huge.txt", second: null, width: 252, tool: null, terminal: false }, new Map())).toBe(false);
+  expect(previousView(idB)?.tabs).toEqual([{ path: "huge.txt" }]);
+
+  // Stage A & B -> consume A -> stage updated A before B's 5-min expiry -> B survives up to t0 + TTL.
+  expect(saveReconnectDrafts({
+    [idA]: [{ path: "a.ts", text: "first", base: "r1" }],
+    [idB]: [{ path: "huge.txt", text: oversizedText, base: "r2" }],
+  }, t0)).toBe(true);
+  expect(takeReconnectDrafts(idA, t0 + 60_000)).toEqual([{ path: "a.ts", text: "first", base: "r1" }]);
+  expect(saveReconnectDrafts({ [idA]: [{ path: "a.ts", text: "updated", base: "r1" }] }, t0 + 120_000)).toBe(true);
+  purgeExpiredReconnectDrafts(t0 + RECONNECT_DRAFT_TTL_MS);
+  expect(takeReconnectDrafts(idB, t0 + RECONNECT_DRAFT_TTL_MS)).toEqual([{ path: "huge.txt", text: oversizedText, base: "r2" }]);
+
+  // Repeat to verify B expires strictly after its own 5-min window while newer A remains valid.
+  expect(saveReconnectDrafts({
+    [idA]: [{ path: "a.ts", text: "first", base: "r1" }],
+    [idB]: [{ path: "huge.txt", text: oversizedText, base: "r2" }],
+  }, t0)).toBe(true);
+  expect(takeReconnectDrafts(idA, t0 + 60_000)).toEqual([{ path: "a.ts", text: "first", base: "r1" }]);
+  expect(saveReconnectDrafts({ [idA]: [{ path: "a.ts", text: "updated", base: "r1" }] }, t0 + 120_000)).toBe(true);
+  expect(takeReconnectDrafts(idB, t0 + RECONNECT_DRAFT_TTL_MS + 1)).toEqual([]);
+  expect(takeReconnectDrafts(idA, t0 + RECONNECT_DRAFT_TTL_MS + 1)).toEqual([{ path: "a.ts", text: "updated", base: "r1" }]);
+});
+
+it("supports legacy envelope timestamps and prunes invalid per-root entries without dropping valid ones", () => {
+  const idA = rootKey(root);
+  const idB = rootKey({ ...root, worktreeId: "other" });
+  const t0 = 1_700_000_000_000;
+
+  sessionStorage.setItem("orbyn:code-reconnect-drafts:v1", JSON.stringify({
+    savedAt: t0,
+    drafts: {
+      [idA]: [{ path: "a.ts", text: "legacy-a", base: "r1" }],
+      [idB]: [{ path: "b.ts", text: "legacy-b", base: "r2" }],
+    },
+  }));
+  expect(takeReconnectDrafts(idA, t0 + 10_000)).toEqual([{ path: "a.ts", text: "legacy-a", base: "r1" }]);
+  expect(saveReconnectDrafts({ [idA]: [{ path: "a.ts", text: "fresh-a", base: "r1" }] }, t0 + 100_000)).toBe(true);
+  // B keeps legacy t0 expiry while A keeps t0 + 100_000 expiry.
+  expect(takeReconnectDrafts(idB, t0 + RECONNECT_DRAFT_TTL_MS + 1)).toEqual([]);
+  expect(takeReconnectDrafts(idA, t0 + RECONNECT_DRAFT_TTL_MS + 1)).toEqual([{ path: "a.ts", text: "fresh-a", base: "r1" }]);
+
+  // Future timestamp > 60s ahead is pruned per root without losing valid roots.
+  sessionStorage.setItem("orbyn:code-reconnect-drafts:v1", JSON.stringify({
+    drafts: {
+      [idA]: { savedAt: t0 + 60_001, tabs: [{ path: "a.ts", text: "future", base: "r1" }] },
+      [idB]: { savedAt: t0, tabs: [{ path: "b.ts", text: "valid", base: "r2" }] },
+    },
+  }));
+  expect(takeReconnectDrafts(idA, t0)).toEqual([]);
+  expect(takeReconnectDrafts(idB, t0)).toEqual([{ path: "b.ts", text: "valid", base: "r2" }]);
+});
+
+it("rolls back only staged roots on undo while preserving untouched roots and supporting explicit forget", () => {
+  const idA = rootKey(root);
+  const idB = rootKey({ ...root, worktreeId: "other" });
+  const t0 = 1_700_000_000_000;
+
+  expect(saveReconnectDrafts({ [idB]: [{ path: "b.ts", text: "unopened", base: "r2" }] }, t0)).toBe(true);
+  const undo = stageReconnectDrafts({ [idA]: [{ path: "a.ts", text: "temp", base: "r1" }] }, t0 + 1_000);
+  expect(undo).not.toBeNull();
+  undo!();
+  expect(takeReconnectDrafts(idA, t0 + 2_000)).toEqual([]);
+  expect(takeReconnectDrafts(idB, t0 + 2_000)).toEqual([{ path: "b.ts", text: "unopened", base: "r2" }]);
+
+  expect(saveReconnectDrafts({
+    [idA]: [{ path: "a.ts", text: "a", base: "r1" }],
+    [idB]: [{ path: "b.ts", text: "b", base: "r2" }],
+  }, t0)).toBe(true);
+  forgetReconnectDrafts(idA, t0 + 1_000);
+  expect(takeReconnectDrafts(idA, t0 + 2_000)).toEqual([]);
+  expect(takeReconnectDrafts(idB, t0 + 2_000)).toEqual([{ path: "b.ts", text: "b", base: "r2" }]);
+
+  expect(saveReconnectDrafts({
+    [idA]: [{ path: "a.ts", text: "a", base: "r1" }],
+    [idB]: [{ path: "b.ts", text: "b", base: "r2" }],
+  }, t0)).toBe(true);
+  const undoForget = stageForgetReconnectDrafts([idA], t0 + 1_000);
+  expect(takeReconnectDrafts(idA, t0 + 2_000)).toEqual([]);
+  undoForget();
+  undoForget();
+  expect(takeReconnectDrafts(idA, t0 + 3_000)).toEqual([{ path: "a.ts", text: "a", base: "r1" }]);
+  expect(takeReconnectDrafts(idB, t0 + 3_000)).toEqual([{ path: "b.ts", text: "b", base: "r2" }]);
+});
+
+it("handles storage quota errors, malformed envelopes, CAS undo guards, and partial-take cleanup", () => {
+  const idA = rootKey(root);
+  const idB = rootKey({ ...root, worktreeId: "other" });
+  const t0 = 1_700_000_000_000;
+
+  // Partial take keeps storage key until the final root is consumed.
+  expect(saveReconnectDrafts({ [idA]: [{ path: "a.ts", text: "a", base: "r1" }], [idB]: [{ path: "b.ts", text: "b", base: "r2" }] }, t0)).toBe(true);
+  expect(takeReconnectDrafts(idA, t0 + 1)).toEqual([{ path: "a.ts", text: "a", base: "r1" }]);
+  expect(sessionStorage.getItem("orbyn:code-reconnect-drafts:v1")).not.toBeNull();
+  expect(takeReconnectDrafts(idB, t0 + 2)).toEqual([{ path: "b.ts", text: "b", base: "r2" }]);
+  expect(sessionStorage.getItem("orbyn:code-reconnect-drafts:v1")).toBeNull();
+
+  // Quota failure during merge preserves existing unopened B.
+  expect(saveReconnectDrafts({ [idB]: [{ path: "b.ts", text: "keep-b", base: "r2" }] }, t0)).toBe(true);
+  const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+  expect(saveReconnectDrafts({ [idA]: [{ path: "a.ts", text: "big", base: "r1" }] }, t0 + 10)).toBe(false);
+  setSpy.mockRestore();
+  expect(takeReconnectDrafts(idB, t0 + 20)).toEqual([{ path: "b.ts", text: "keep-b", base: "r2" }]);
+
+  // Malformed JSON clears storage; corrupted root entries are pruned without dropping valid siblings.
+  sessionStorage.setItem("orbyn:code-reconnect-drafts:v1", "{bad-json");
+  expect(takeReconnectDrafts(idA, t0)).toEqual([]);
+  expect(sessionStorage.getItem("orbyn:code-reconnect-drafts:v1")).toBeNull();
+  sessionStorage.setItem("orbyn:code-reconnect-drafts:v1", JSON.stringify({
+    drafts: { bad1: null, bad2: { savedAt: t0, tabs: "bad" }, [idB]: { savedAt: t0, tabs: [{ path: "b.ts", text: "ok", base: "r2" }] } },
+  }));
+  expect(takeReconnectDrafts(idB, t0)).toEqual([{ path: "b.ts", text: "ok", base: "r2" }]);
+  expect(sessionStorage.getItem("orbyn:code-reconnect-drafts:v1")).toBeNull();
+
+  // Concurrent write before undo/undoForget preserves the newer write; rollback quota fallback drops restored key to keep B.
+  const undoStage = stageReconnectDrafts({ [idA]: [{ path: "a.ts", text: "first", base: "r1" }] }, t0);
+  expect(saveReconnectDrafts({ [idA]: [{ path: "a.ts", text: "newer", base: "r1" }] }, t0 + 50)).toBe(true);
+  undoStage!();
+  expect(takeReconnectDrafts(idA, t0 + 60)).toEqual([{ path: "a.ts", text: "newer", base: "r1" }]);
+
+  expect(saveReconnectDrafts({ [idA]: [{ path: "a.ts", text: "old", base: "r1" }] }, t0)).toBe(true);
+  const undoForget = stageForgetReconnectDrafts([idA], t0 + 10);
+  expect(saveReconnectDrafts({ [idA]: [{ path: "a.ts", text: "concurrent", base: "r1" }] }, t0 + 20)).toBe(true);
+  undoForget();
+  expect(takeReconnectDrafts(idA, t0 + 30)).toEqual([{ path: "a.ts", text: "concurrent", base: "r1" }]);
+
+  expect(saveReconnectDrafts({ [idA]: [{ path: "a.ts", text: "prior-a", base: "r1" }], [idB]: [{ path: "b.ts", text: "keep-b", base: "r2" }] }, t0)).toBe(true);
+  const undoFallback = stageReconnectDrafts({ [idA]: [{ path: "a.ts", text: "new-a", base: "r1" }] }, t0 + 10);
+  const failOnce = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new DOMException("full", "QuotaExceededError"); });
+  undoFallback!();
+  failOnce.mockRestore();
+  expect(takeReconnectDrafts(idA, t0 + 20)).toEqual([]);
+  expect(takeReconnectDrafts(idB, t0 + 20)).toEqual([{ path: "b.ts", text: "keep-b", base: "r2" }]);
 });

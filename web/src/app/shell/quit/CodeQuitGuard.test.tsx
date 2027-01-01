@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { RECONNECT_DRAFT_TTL_MS } from "../../../features/ide/session/codeRecovery";
 import { evictSession, pendingCodeChanges, sessionFor } from "../../../features/ide/session/codeSession";
 import { registerDirtyBuffer, resetCodeBufferBridge, unregisterDirtyBuffer } from "../../../product/state/navigation/codeBufferBridge";
 import { CodeQuitGuard } from "./CodeQuitGuard";
@@ -31,6 +32,7 @@ beforeEach(() => {
   save.mockImplementation(async ({ path, content }) => file(path, content, "new"));
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   sessionStorage.clear();
   resetCodeBufferBridge();
@@ -469,4 +471,118 @@ it("does not confirm quit if reconnect supersedes an in-flight Save all", async 
   });
   expect(invoke).not.toHaveBeenCalledWith("code_quit_guard", { action: "confirm", request: 7 });
   expect(screen.getByRole("dialog", { name: "Keep your edits before reconnecting" })).toBeVisible();
+});
+
+it("preserves unopened oversized drafts across a second reconnect and failed resume undo until their own 5-min expiry", async () => {
+  const t0 = 1_700_000_000_000;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const oversized = "x".repeat(131_073);
+
+  const stageAndRestoreA = async (tag: string, req1: number, req2: number, failResume: boolean) => {
+    vi.setSystemTime(t0);
+    const sA = await edit(`${tag}-a`, "a.ts");
+    const sB = await edit(`${tag}-b`, "huge.txt");
+    sB.update("huge.txt", { text: oversized });
+    const [rA, rB] = [sA.root, sB.root];
+    const v1 = render(<CodeQuitGuard />);
+    lifecycle("reconnect", req1);
+    await choose("Reconnect & reapply drafts");
+    v1.unmount();
+    evictSession(rA);
+    evictSession(rB);
+
+    vi.setSystemTime(t0 + 60_000);
+    const reopenedA = sessionFor(rA);
+    await reopenedA.restore();
+    expect(reopenedA.find("a.ts")?.text).toBe(`${tag}-a edit`);
+    reopenedA.update("a.ts", { text: `${tag} updated` });
+
+    vi.setSystemTime(t0 + 120_000);
+    const v2 = render(<CodeQuitGuard />);
+    lifecycle("reconnect", req2);
+    if (failResume) {
+      invoke.mockRejectedValueOnce(new Error("service starting"));
+      await choose("Reconnect & reapply drafts");
+      expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t reconnect");
+    }
+    await choose("Reconnect & reapply drafts");
+    expect(invoke).toHaveBeenLastCalledWith("code_quit_guard", { action: "resume", request: req2 });
+    v2.unmount();
+    evictSession(rA);
+    return { rA, rB };
+  };
+
+  // At t0 + TTL (exact 5-min boundary for B), B still restores its oversized draft after failed resume + retry.
+  const first = await stageAndRestoreA("one", 201, 202, true);
+  vi.setSystemTime(t0 + RECONNECT_DRAFT_TTL_MS);
+  const a1 = sessionFor(first.rA);
+  await a1.restore();
+  expect(a1.find("a.ts")?.text).toBe("one updated");
+  const b1 = sessionFor(first.rB);
+  await b1.restore();
+  expect(b1.find("huge.txt")?.text).toBe(oversized);
+  evictSession(first.rA);
+  evictSession(first.rB);
+
+  // Past t0 + TTL + 1, B expires cleanly while A (re-staged at t0 + 120_000) still restores.
+  const second = await stageAndRestoreA("two", 203, 204, false);
+  vi.setSystemTime(t0 + RECONNECT_DRAFT_TTL_MS + 1);
+  const b2 = sessionFor(second.rB);
+  await b2.restore();
+  expect(b2.find("huge.txt")?.text).not.toBe(oversized);
+  const a2 = sessionFor(second.rA);
+  await a2.restore();
+  expect(a2.find("a.ts")?.text).toBe("two updated");
+  evictSession(second.rA);
+  evictSession(second.rB);
+});
+
+it("preserves unopened staged drafts across save-on-exit and clears only explicitly discarded roots", async () => {
+  const t0 = 1_700_000_000_000;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(t0);
+
+  const sA = await edit("save-a", "a.ts");
+  const sB = await edit("save-b", "b.ts");
+  const sC = await edit("drop-c", "c.ts");
+  const [rA, rB, rC] = [sA.root, sB.root, sC.root];
+  const view = render(<CodeQuitGuard />);
+  lifecycle("reconnect", 210);
+  await choose("Reconnect & reapply drafts");
+  view.unmount();
+  evictSession(rA);
+  evictSession(rB);
+  evictSession(rC);
+
+  // Reopen A and save-on-exit; unopened B and C remain staged.
+  vi.setSystemTime(t0 + 30_000);
+  await sessionFor(rA).restore();
+  const quitView = render(<CodeQuitGuard />);
+  ask();
+  await choose("Save all");
+  confirmed();
+  expect(save).toHaveBeenCalledWith({ path: "a.ts", content: "save-a edit", base_revision: "original" });
+  quitView.unmount();
+
+  // Reopen C and exercise UI discard (rejected invoke rollback + retry), while B stays unopened.
+  const restoredC = sessionFor(rC);
+  await restoredC.restore();
+  const discardView = render(<CodeQuitGuard />);
+  lifecycle("reconnect", 211);
+  invoke.mockRejectedValueOnce(new Error("Window busy"));
+  await choose("Discard edits and reconnect");
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t reconnect");
+  expect(restoredC.find("c.ts")?.text).toBe("drop-c edit");
+  await choose("Discard edits and reconnect");
+  expect(invoke).toHaveBeenLastCalledWith("code_quit_guard", { action: "resume", request: 211 });
+  expect(pendingCodeChanges()).toHaveLength(0);
+  discardView.unmount();
+
+  // Unopened B remains restorable before expiry.
+  const restoredB = sessionFor(rB);
+  await restoredB.restore();
+  expect(restoredB.find("b.ts")?.text).toBe("save-b edit");
+  evictSession(rA);
+  evictSession(rB);
+  evictSession(rC);
 });
