@@ -6,6 +6,9 @@
   scroll-padding-block: 16px 56px;
 }
 .session-plan .dialog-body > * { flex: none; min-width: 0; }
+.session-plan .dialog-body :is(button, a, summary, input, select, textarea) {
+  scroll-margin-block: 12px;
+}
 .session-plan .sp-sr-only {
   position: absolute;
   width: 1px;
