@@ -563,6 +563,8 @@ describe("StashDrawer", () => {
     await user.click(within(panel).getByRole("button", { name: "first prompt" }));
     expect(onRestore).toHaveBeenCalledWith("a");
     await user.click(within(panel).getByRole("button", { name: "Delete stash: second prompt" }));
+    expect(onDelete).not.toHaveBeenCalled();
+    await user.click(within(panel).getByRole("button", { name: "Confirm delete stash: second prompt" }));
     expect(onDelete).toHaveBeenCalledWith("b");
     await user.click(within(panel).getByRole("button", { name: "Close stash" }));
     expect(onClose).toHaveBeenCalledTimes(1);

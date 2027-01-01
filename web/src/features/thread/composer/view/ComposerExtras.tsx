@@ -17,6 +17,7 @@ import { useLimitsChecked } from "../../../../lib/limitsChecked";
 import { LimitsAge, LimitsFailure, LimitsRefresh } from "../../../../product/ui/LimitsChecked";
 import type { StashedPrompt } from "../../../../product/state/ui";
 import { openUsageSession } from "../../../usage";
+import { stashDeleteLabels } from "./useStash";
 
 export const usageShare = (usage: JsonValue | null | undefined): { used: number; window: number } | null => {
   if (!usage || typeof usage !== "object" || Array.isArray(usage)) return null;
@@ -472,12 +473,6 @@ function useComposerPanelFocus(onClose: () => void) {
   return { panelRef, openerRef, handleClose, handleKeyDown };
 }
 
-function stashDeleteLabel(text: string): string {
-  const compact = text.trim().replace(/\s+/g, " ");
-  if (!compact) return "Delete stash";
-  return `Delete stash: ${compact.length > 48 ? `${compact.slice(0, 47)}…` : compact}`;
-}
-
 /** The `/usage-limits` result, above the composer until dismissed. */
 export function InlineLimits({ threadId, onClose }: { threadId: string; onClose(): void }) {
   const limits = useAsync(`thread-limits:${threadId}`, (signal, context) => readLimits(limitsKey(engineOf(threadId), threadId), (force) => api.threadLimits(threadId, signal, force), { force: context.force, signal }), { fresh: true, keepOnManual: true, refreshOn: limitsRefreshOn(topics("limits", `limits:${engineOf(threadId)}`), () => limitsKey(engineOf(threadId), threadId)) });
@@ -509,10 +504,7 @@ export function InlineLimits({ threadId, onClose }: { threadId: string; onClose(
 }
 
 export function StashDrawer({
-  entries,
-  onRestore,
-  onDelete,
-  onClose,
+  entries, onRestore, onDelete, onClose,
 }: {
   entries: readonly StashedPrompt[];
   onRestore(id: string): void;
@@ -522,8 +514,28 @@ export function StashDrawer({
   const { panelRef, openerRef, handleClose, handleKeyDown } = useComposerPanelFocus(onClose);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const deleteBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
   const pendingDeleteIdxRef = useRef<number | null>(null);
+  const restoreDeleteFocusIdRef = useRef<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const activeConfirmId = entries.some((entry) => entry.id === confirmId) ? confirmId : null;
   const entryIdsKey = entries.map((entry) => entry.id).join("\0");
+  const deleteLabels = stashDeleteLabels(entries);
+  const bindRef = (map: Map<string, HTMLButtonElement>, id: string) => (el: HTMLButtonElement | null) => {
+    if (el) map.set(id, el); else map.delete(id);
+  };
+  const cancelConfirm = (id: string) => { restoreDeleteFocusIdRef.current = id; setConfirmId(null); };
+
+  useEffect(() => {
+    if (confirmId !== null && !entries.some((entry) => entry.id === confirmId)) setConfirmId(null);
+  }, [confirmId, entries]);
+
+  useEffect(() => {
+    if (activeConfirmId) { cancelBtnRef.current?.focus(); return; }
+    const restoreId = restoreDeleteFocusIdRef.current;
+    if (restoreId) { restoreDeleteFocusIdRef.current = null; deleteBtnRefs.current.get(restoreId)?.focus(); }
+  }, [activeConfirmId]);
 
   useEffect(() => {
     if (pendingDeleteIdxRef.current === null) return;
@@ -536,25 +548,46 @@ export function StashDrawer({
     else (closeBtnRef.current?.isConnected ? closeBtnRef.current : openerRef.current?.isConnected ? openerRef.current : null)?.focus();
   }, [entryIdsKey, openerRef]);
 
+  const onDrawerKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape" && activeConfirmId) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelConfirm(activeConfirmId);
+      return;
+    }
+    handleKeyDown(event);
+  };
+
   return (
-    <section ref={panelRef} className="composer-panel" aria-label="Stashed prompts" onKeyDown={handleKeyDown}>
+    <section ref={panelRef} className="composer-panel" aria-label="Stashed prompts" onKeyDown={onDrawerKeyDown}>
       <header>
         <strong>Stashed prompts</strong>
-        <IconButton ref={closeBtnRef} label="Close stash" onClick={handleClose}>
-          <X size={14} aria-hidden />
-        </IconButton>
+        <IconButton ref={closeBtnRef} label="Close stash" onClick={handleClose}><X size={14} aria-hidden /></IconButton>
       </header>
       <ul>
-        {entries.map((entry, index) => (
-          <li key={entry.id}>
-            <button ref={(el) => { if (el) rowRefs.current.set(entry.id, el); else rowRefs.current.delete(entry.id); }} type="button" className="stash-restore" onClick={() => onRestore(entry.id)}>
-              {entry.text}
-            </button>
-            <IconButton label={stashDeleteLabel(entry.text)} onClick={() => { pendingDeleteIdxRef.current = index; onDelete(entry.id); }}>
-              <X size={14} aria-hidden />
-            </IconButton>
-          </li>
-        ))}
+        {entries.map((entry, index) => {
+          const deleteLabel = deleteLabels[index] ?? "Delete stash";
+          const confirmLabel = `Confirm ${deleteLabel.charAt(0).toLowerCase()}${deleteLabel.slice(1)}`;
+          return (
+            <li key={entry.id}>
+              <button ref={bindRef(rowRefs.current, entry.id)} type="button" className="stash-restore" title={entry.text} onClick={() => { setConfirmId(null); onRestore(entry.id); }}>
+                <span className="stash-restore-text">{entry.text}</span>
+              </button>
+              {activeConfirmId === entry.id ? (
+                <span className="stash-confirm" role="group" aria-label={confirmLabel}>
+                  <Button ref={cancelBtnRef} small tone="quiet" onClick={() => cancelConfirm(entry.id)}>Cancel</Button>
+                  <Button small tone="danger" aria-label={confirmLabel} onClick={() => { pendingDeleteIdxRef.current = index; restoreDeleteFocusIdRef.current = null; setConfirmId(null); onDelete(entry.id); }}>
+                    Delete
+                  </Button>
+                </span>
+              ) : (
+                <IconButton ref={bindRef(deleteBtnRefs.current, entry.id)} label={deleteLabel} onClick={() => { restoreDeleteFocusIdRef.current = null; setConfirmId(entry.id); }}>
+                  <X size={14} aria-hidden />
+                </IconButton>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

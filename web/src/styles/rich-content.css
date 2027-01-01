@@ -387,12 +387,24 @@ button.context-meter[aria-expanded="true"] {
   color: var(--color-text);
   font: inherit;
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
+}
+.stash-restore-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .stash-restore:hover {
   background: var(--color-hover);
+}
+.stash-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 .attachment-thumb {
   width: 28px;
