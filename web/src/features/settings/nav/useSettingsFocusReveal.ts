@@ -70,7 +70,7 @@ export function revealStripItem(strip: HTMLElement, item: HTMLElement, fadeClear
     if (left >= cur && left <= cur + strip.clientWidth - OVERSIZED_HEADER_CLEARANCE) return false;
     next = left;
   } else if (left - pad < cur) next = left - pad;
-  else if (right + pad > cur + strip.clientWidth) next = right + pad - strip.clientWidth;
+  else if (right + pad > cur + strip.clientWidth) next = left - pad;
   else return false;
 
   const clamped = Math.max(0, Math.min(maxScroll, next));

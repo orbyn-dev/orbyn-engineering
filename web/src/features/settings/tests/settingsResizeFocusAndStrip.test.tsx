@@ -185,7 +185,7 @@ describe("UX-723: revealStripItem, Settings narrow strip reveal, and responsive 
     Object.defineProperty(item, "offsetWidth", { configurable: true, writable: true, value: 166 });
 
     expect(revealStripItem(strip, item, 24)).toBe(true);
-    expect(scrollLeft).toBe(150);
+    expect(scrollLeft).toBe(180 - 24);
     expect(revealStripItem(strip, item, 24)).toBe(false);
 
     Object.assign(strip, { clientWidth: 176 });
@@ -204,7 +204,7 @@ describe("UX-723: revealStripItem, Settings narrow strip reveal, and responsive 
     strip.getBoundingClientRect = () => rect(0, 0, 240 * 1.25, 44 * 1.25);
     item.getBoundingClientRect = () => rect(0, 200 * 1.25, 160 * 1.25, 44 * 1.25);
     expect(revealStripItem(strip, item, 16)).toBe(true);
-    expect(scrollLeft).toBe(200 + 160 + 16 - 240);
+    expect(scrollLeft).toBe(200 - 16);
 
     Object.assign(strip, { clientWidth: 0 });
     item.scrollIntoView = vi.fn();
@@ -251,7 +251,7 @@ describe("UX-723: revealStripItem, Settings narrow strip reveal, and responsive 
 
     systemLink.blur();
     rerender(<SettingsPage section="projects" onClose={() => undefined} />);
-    expect(nav.scrollLeft).toBe(508 + 96 + 24 - 210);
+    expect(nav.scrollLeft).toBe(508 - 24);
 
     // Wide -> narrow transition with non-active System focused keeps System revealed in the narrow strip.
     act(() => setViewportAndUiSize(1024, 16, hub));
