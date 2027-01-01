@@ -1,4 +1,4 @@
-import type { Dispatch, ReactNode, SetStateAction } from "react";
+import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import type { Thread } from "../../../../api/types";
 import { MAX_PROMPT_CHARS, charactersOver, promptWithChips, type ComposerChip } from "../../../../product/composer/composerContext";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
@@ -20,6 +20,7 @@ export function ComposerBoxShelf({
   overBy,
   pendingNotice,
   voiceShelf,
+  fieldRef,
   onSetDraft,
   onCancelSnapshot,
   setAttachments,
@@ -37,6 +38,7 @@ export function ComposerBoxShelf({
   overBy: number;
   pendingNotice?: string | null;
   voiceShelf?: ReactNode;
+  fieldRef?: RefObject<HTMLTextAreaElement | null>;
   onSetDraft: (threadId: string, draft: string) => void;
   onCancelSnapshot: () => void;
   setAttachments: Dispatch<SetStateAction<ShownAttachment[]>>;
@@ -59,6 +61,7 @@ export function ComposerBoxShelf({
           return true;
         }}
         onRemove={(id) => removeChip(thread.id, id)}
+        onEmptyFocus={() => fieldRef?.current?.focus()}
         onCopy={(copy) =>
           void copyChips(copy).then((ok) =>
             useUi.getState().pushToast(ok ? "Chip copied" : "Couldn't copy the chip"),

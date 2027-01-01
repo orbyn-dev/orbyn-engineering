@@ -1,5 +1,5 @@
 import { AppWindow, FileCode, FileDiff, GitPullRequest, MessageSquare, Quote, SquareTerminal, X } from "lucide-react";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "../../../ui/Dialog";
 import { Button } from "../../../ui/controls";
@@ -54,21 +54,62 @@ export function ComposerChipShelf({
   onRemove,
   onCopy,
   onUpdate,
+  onEmptyFocus,
 }: {
   threadId: string;
   chips: readonly ComposerChip[];
   onRemove(id: string): void;
   onCopy(chips: readonly ComposerChip[]): void;
   onUpdate?(chip: ReviewChip): boolean;
+  onEmptyFocus?: () => void;
 }) {
   const draft = useComposerChips((state) => state.reviewDrafts[threadId]);
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd);
   const setDraft = (value: { chipId: string; text: string } | undefined) => useComposerChips.getState().setReviewDraft(threadId, value);
   const review = chips.find((chip): chip is ReviewChip => chip.id === draft?.chipId && chip.kind === "review");
+  const removeButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingFocusRef = useRef<{ threadId: string; removedId: string; preferredIds: string[] } | null>(null);
+  const onEmptyFocusRef = useRef(onEmptyFocus);
+  onEmptyFocusRef.current = onEmptyFocus;
+
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    if (pending.threadId !== threadId) {
+      pendingFocusRef.current = null;
+      return;
+    }
+    if (chips.some((chip) => chip.id === pending.removedId)) return;
+    pendingFocusRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    for (const id of [...pending.preferredIds, ...chips.map((chip) => chip.id)]) {
+      const button = removeButtonsRef.current.get(id);
+      if (button && button.isConnected && !button.disabled) {
+        button.focus();
+        return;
+      }
+    }
+    onEmptyFocusRef.current?.();
+    const focused = document.activeElement;
+    if (focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement) {
+      const end = focused.value.length;
+      focused.setSelectionRange(end, end);
+    }
+  }, [chips, threadId]);
+
   if (chips.length === 0) return null;
+  const removeAt = (id: string, index: number) => {
+    const preferredIds = [
+      ...chips.slice(index + 1).map((chip) => chip.id),
+      ...chips.slice(0, index).reverse().map((chip) => chip.id),
+    ];
+    pendingFocusRef.current = { threadId, removedId: id, preferredIds };
+    onRemove(id);
+  };
   return (
     <><ul className="context-chips" aria-label="Context chips">
-      {chips.map((chip) => {
+      {chips.map((chip, index) => {
         const Icon = ICONS[chip.kind];
         const label = chipLabel(chip);
         return (
@@ -83,7 +124,20 @@ export function ComposerChipShelf({
             <button type="button" aria-label={`Copy ${chip.kind} chip: ${label}`} onClick={() => onCopy([chip])}>
               Copy
             </button>
-            <button type="button" aria-label={`Remove ${chip.kind} chip: ${label}`} onClick={() => onRemove(chip.id)}>
+            <button
+              ref={(element) => {
+                if (element) removeButtonsRef.current.set(chip.id, element);
+                else removeButtonsRef.current.delete(chip.id);
+              }}
+              type="button"
+              aria-label={`Remove ${chip.kind} chip: ${label}`}
+              onBlur={(event) => {
+                if (event.relatedTarget && event.relatedTarget !== event.currentTarget) {
+                  pendingFocusRef.current = null;
+                }
+              }}
+              onClick={() => removeAt(chip.id, index)}
+            >
               <X size={12} aria-hidden />
             </button>
           </li>
